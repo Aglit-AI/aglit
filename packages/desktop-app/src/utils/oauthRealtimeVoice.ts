@@ -1,5 +1,6 @@
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { getRemotePublicApiAuthHeaders } from '../config/api-auth-storage';
+import { RealtimeVoiceTurnDispatcher } from './realtimeVoiceTurnDispatcher';
 
 export type RealtimeVoiceEvent =
   | { type: 'ready' }
@@ -21,6 +22,7 @@ export class OAuthRealtimeVoice {
   private seenDelegations = new Set<string>();
   private pendingSpeech: string[] = [];
   private ready = false;
+  private turns = new RealtimeVoiceTurnDispatcher(text => this.emit({ type: 'request', text }));
   private speechInFlight = false;
   private speechTailTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -154,13 +156,16 @@ export class OAuthRealtimeVoice {
               .join('')
               .trim()
           : '';
-        if (text) this.emit({ type: 'request', text });
+        if (text) this.turns.accept('delegation', text, item.id);
         break;
       }
       case 'output_transcript.added':
         if (this.speechInFlight) this.emit({ type: 'speaking', active: true });
         break;
       case 'turn.done':
+        if (event.turn?.role === 'user' && typeof event.turn.transcript === 'string') {
+          this.turns.accept('turn', event.turn.transcript, event.turn.id);
+        }
         if (event.turn?.role === 'assistant') {
           // The final data event can precede the last Opus packets at the speaker.
           if (this.speechTailTimer) clearTimeout(this.speechTailTimer);

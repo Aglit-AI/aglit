@@ -4579,3 +4579,9 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
     animation: none;
   }
 }
+
+/* WKWebView keeps 100dvh behind the keyboard; voice chat follows the visible viewport. */
+html.aglit-mobile-webview-embed[data-aglit-mobile-voice-viewport='true'] #root {
+  height: var(--aglit-mobile-voice-viewport-height, 100dvh) !important;
+  min-height: var(--aglit-mobile-voice-viewport-height, 100dvh) !important;
+}
