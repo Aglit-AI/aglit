@@ -47,4 +47,41 @@ describe('mobile dialog layout', () => {
     host.remove();
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
   });
+  it('lets canvas gesture completion reach document listeners without leaking clicks', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const pointerUp = jest.fn();
+    const touchEnd = jest.fn();
+    const click = jest.fn();
+    const onClose = jest.fn();
+    document.addEventListener('pointerup', pointerUp);
+    document.addEventListener('touchend', touchEnd);
+    document.addEventListener('click', click);
+    try {
+      await act(async () => {
+        root.render(
+          <Dialog isOpen onClose={onClose} title="Sketch">
+            <canvas data-testid="canvas" />
+          </Dialog>
+        );
+      });
+      const canvas = document.querySelector('[data-testid="canvas"]');
+      await act(async () => {
+        canvas?.dispatchEvent(new Event('pointerup', { bubbles: true }));
+        canvas?.dispatchEvent(new Event('touchend', { bubbles: true }));
+        canvas?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(pointerUp).toHaveBeenCalledTimes(1);
+      expect(touchEnd).toHaveBeenCalledTimes(1);
+      expect(click).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('pointerup', pointerUp);
+      document.removeEventListener('touchend', touchEnd);
+      document.removeEventListener('click', click);
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
 });

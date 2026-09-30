@@ -246,10 +246,10 @@ export const Dialog = memo(function Dialog({
         data-dialog-root="true"
         className={`fixed inset-0 ${mobilePage ? 'bg-white' : `animate-fade-in-up ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
         style={{ zIndex, backgroundColor: mobilePage ? '#ffffff' : undefined }}
+        // Keep gesture completion events available to document-level listeners
+        // (canvas drawing, text editing, drag handles). Clicks remain isolated.
         onPointerDown={event => event.stopPropagation()}
-        onPointerUp={event => event.stopPropagation()}
         onTouchStart={event => event.stopPropagation()}
-        onTouchEnd={event => event.stopPropagation()}
         onClick={event => {
           event.stopPropagation();
           onClose();
