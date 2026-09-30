@@ -6,6 +6,7 @@ import * as path from 'path';
 import {
   LocalToolsProviderService,
   buildActionToolSearchPaths,
+  normalizeCustomPreviewPayload,
   sanitizeTopLevelFunctionSchema,
 } from './local-tools-provider-service';
 
@@ -134,5 +135,32 @@ describe('custom tool conditional contracts', () => {
     const actual = sanitizeTopLevelFunctionSchema(schema);
     expect(actual.oneOf).toEqual(schema.oneOf);
     expect(schema.oneOf).toHaveLength(1);
+  });
+});
+
+
+describe('custom tool preview fields', () => {
+  it('keeps safe links in authored previews and discards unsafe schemes', () => {
+    const preview = normalizeCustomPreviewPayload({
+      previewMode: 'message',
+      text: 'Read Values',
+      fields: [
+        {
+          name: 'url',
+          type: 'link',
+          label: 'Open Sheet',
+          value: 'https://docs.google.com/spreadsheets/d/example/edit',
+        },
+        { name: 'bad', type: 'link', value: 'javascript:alert(1)' },
+      ],
+    });
+    expect(preview?.fields).toEqual([
+      {
+        name: 'url',
+        type: 'link',
+        label: 'Open Sheet',
+        value: 'https://docs.google.com/spreadsheets/d/example/edit',
+      },
+    ]);
   });
 });

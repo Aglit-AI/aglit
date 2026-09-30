@@ -523,7 +523,7 @@ const normalizeCustomPreviewFields = (value: unknown): CustomPreviewField[] => {
   return fields;
 };
 
-const normalizeCustomPreviewPayload = (value: unknown): CustomToolPreviewPayload | null => {
+export const normalizeCustomPreviewPayload = (value: unknown): CustomToolPreviewPayload | null => {
   const previewPayload = toRecord(value);
   if (!previewPayload) {
     return null;
