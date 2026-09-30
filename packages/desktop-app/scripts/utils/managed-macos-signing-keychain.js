@@ -71,6 +71,31 @@ function prepareManagedMacSigningKeychain({ log = console.log, warn = console.wa
     return keychainPath;
   }
 
+  // codesign can consult the login keychain during its integrity checks even
+  // when the signing identity is explicitly scoped to the dedicated keychain.
+  // A locked login keychain causes errSecInteractionNotAllowed over SSH.
+  const loginKeychainPath = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
+  if (
+    path.basename(keychainPath) === 'aglit-signing.keychain-db' &&
+    loginKeychainPath !== keychainPath &&
+    fs.existsSync(loginKeychainPath)
+  ) {
+    const loginPassword =
+      normalizeOptionalString(process.env.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
+      normalizeOptionalString(process.env.ADMIN_PASSWORD) ||
+      normalizeOptionalString(process.env.KEYCHAIN_PASSWORD) ||
+      password;
+    const loginUnlock = runSecurityTool(
+      ['unlock-keychain', '-p', loginPassword, loginKeychainPath],
+      { allowFail: true }
+    );
+    if (loginUnlock === null) {
+      warn(
+        'Could not unlock the existing managed login keychain; codesign may require login-keychain access.'
+      );
+    }
+  }
+
   runSecurityTool(['unlock-keychain', '-p', password, keychainPath]);
   const partitionListResult = runSecurityTool(
     [
