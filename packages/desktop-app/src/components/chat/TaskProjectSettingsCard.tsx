@@ -57,8 +57,9 @@ export function TaskProjectSettingsCard({
     ...(workspaceId ? { workspaceId } : {}),
     persistExecution: false,
   };
-  const taskKey = ['chat-task-project', deviceId || 'local', taskId];
-  const projectKey = ['chat-project-options', deviceId || 'local', workspaceId || 'default'];
+  const contextKey = [workspaceId || 'local-workspace', deviceId || 'local-device', agentId, sessionId];
+  const taskKey = ['chat-task-project', ...contextKey, taskId];
+  const projectKey = ['chat-project-options', ...contextKey];
   const taskQuery = useQuery({
     queryKey: taskKey,
     queryFn: async (): Promise<TaskDetails> => {
@@ -106,7 +107,15 @@ export function TaskProjectSettingsCard({
   });
 
   const task = taskQuery.data;
-  if (!task || taskQuery.isLoading) return null;
+  if (taskQuery.isLoading) return null;
+  if (taskQuery.isError) {
+    return (
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2 text-[11px] text-rose-400" role="alert">
+        Project unavailable. <button type="button" className="underline" onClick={() => void taskQuery.refetch()}>Retry</button>
+      </div>
+    );
+  }
+  if (!task) return null;
 
   const projects = projectsQuery.data ?? [];
   const currentProject = projects.find(project => project.id === task.parentTaskId);
@@ -179,7 +188,7 @@ export function TaskProjectSettingsCard({
           <span className="ml-auto truncate text-[11px] text-slate-300">
             {currentProject?.name ||
               (unresolvedParent
-                ? 'Assigned Project unavailable here'
+                ? 'Parent task unavailable here'
                 : projectsQuery.isError
                   ? 'Projects unavailable'
                   : 'No Project')}
