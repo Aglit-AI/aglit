@@ -98,7 +98,8 @@ export const isLocalMacGuestHostRendererUrl = (
     return (
       parsed.protocol === 'http:' &&
       ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname.toLowerCase()) &&
-      (Number(parsed.port) === apiPort || (devPort !== undefined && Number(parsed.port) === devPort))
+      (Number(parsed.port) === apiPort ||
+        (devPort !== undefined && Number(parsed.port) === devPort))
     );
   } catch {
     return false;
@@ -120,11 +121,11 @@ export const canControlLocalMacGuest = (input: {
   isLocalMacGuestHostRendererUrl(input.currentUrl, input.apiPort, input.devPort);
 
 export const GUEST_PUBLISHING_PREFLIGHT_COMMAND =
-  'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem" && printf \'AGLIT_LOCAL_GUEST=%s\\nAGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED=%s\\nAGLIT_REMOTE_ACCESS_DEVICE_ID=%s\\nAGLIT_MANAGED_DEVICE=%s\\nAGLIT_MANAGED_RUNTIME=%s\\n\' "${AGLIT_LOCAL_GUEST-}" "${AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED-}" "${AGLIT_REMOTE_ACCESS_DEVICE_ID-}" "${AGLIT_MANAGED_DEVICE-}" "${AGLIT_MANAGED_RUNTIME-}"';
+  'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem" && printf \'AGLIT_LOCAL_GUEST=%s\\nAGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED=%s\\nAGLIT_REMOTE_ACCESS_DEVICE_ID=%s\\nAGLIT_MANAGED_DEVICE_ID=%s\\nAGLIT_MANAGED_DEVICE=%s\\nAGLIT_MANAGED_RUNTIME=%s\\n\' "${AGLIT_LOCAL_GUEST-}" "${AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED-}" "${AGLIT_REMOTE_ACCESS_DEVICE_ID-}" "${AGLIT_MANAGED_DEVICE_ID-}" "${AGLIT_MANAGED_DEVICE-}" "${AGLIT_MANAGED_RUNTIME-}"';
 
-const isEnabledEnv = (value: string | undefined): boolean => {
+const isDisabledGuestEnv = (value: string | undefined): boolean => {
   const normalized = (value || '').trim().toLowerCase();
-  return normalized === '1' || normalized === 'true' || normalized === 'yes';
+  return ['', '0', 'false', 'no', 'off'].includes(normalized);
 };
 
 export const parseGuestRuntimeEnv = (stdout: string): Record<string, string> => {
@@ -141,15 +142,27 @@ export const assertGuestPublishingPreflight = (env: Record<string, string>): voi
   if (env.AGLIT_LOCAL_GUEST !== '1') {
     throw new Error('Guest is not an isolated, remote-disabled local guest');
   }
-  if (isEnabledEnv(env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED)) {
+  if (!isDisabledGuestEnv(env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED)) {
     throw new Error('Guest remote publishing is enabled');
   }
-  if ((env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim() !== '') {
+  if (
+    (env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim() !== '' ||
+    (env.AGLIT_MANAGED_DEVICE_ID || '').trim() !== ''
+  ) {
     throw new Error('Guest has a remote access device identity');
   }
-  if (isEnabledEnv(env.AGLIT_MANAGED_DEVICE) || isEnabledEnv(env.AGLIT_MANAGED_RUNTIME)) {
+  if (
+    !isDisabledGuestEnv(env.AGLIT_MANAGED_DEVICE) ||
+    !isDisabledGuestEnv(env.AGLIT_MANAGED_RUNTIME)
+  ) {
     throw new Error('Guest inherited managed device identity');
   }
+};
+
+const assertGuestActivationReady = (): void => {
+  throw new Error(
+    'Local guest activation is unavailable until preboot provisioning, live publisher attestation, and host enrollment are verified'
+  );
 };
 
 export class LocalMacGuestController {
@@ -188,6 +201,7 @@ export class LocalMacGuestController {
       throw new Error('Guest is already starting or running');
     }
     const options = validateLocalMacGuestOptions(input);
+    assertGuestActivationReady();
     this.pending = this.startGuest(options);
     try {
       return await this.pending;

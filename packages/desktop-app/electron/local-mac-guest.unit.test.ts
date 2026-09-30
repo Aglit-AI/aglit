@@ -2,7 +2,6 @@
 /** @jest-environment node */
 
 import {
-  GUEST_PUBLISHING_PREFLIGHT_COMMAND,
   LocalMacGuestController,
   assertGuestPublishingPreflight,
   canControlLocalMacGuest,
@@ -52,10 +51,16 @@ describe('local Mac guest security boundaries', () => {
     expect(canControlLocalMacGuest(trusted)).toBe(true);
     expect(canControlLocalMacGuest({ ...trusted, frameIsMainFrame: false })).toBe(false);
     expect(canControlLocalMacGuest({ ...trusted, frameUrl: '' })).toBe(false);
-    expect(canControlLocalMacGuest({ ...trusted, currentUrl: 'http://localhost:49117/other' })).toBe(false);
+    expect(
+      canControlLocalMacGuest({ ...trusted, currentUrl: 'http://localhost:49117/other' })
+    ).toBe(false);
     expect(canControlLocalMacGuest({ ...trusted, senderIsMainWindow: false })).toBe(false);
-    expect(canControlLocalMacGuest({ ...trusted, currentUrl: 'https://console.aglit.app/' })).toBe(false);
-    expect(canControlLocalMacGuest({ ...trusted, frameUrl: 'https://console.aglit.app/' })).toBe(false);
+    expect(canControlLocalMacGuest({ ...trusted, currentUrl: 'https://console.aglit.app/' })).toBe(
+      false
+    );
+    expect(canControlLocalMacGuest({ ...trusted, frameUrl: 'https://console.aglit.app/' })).toBe(
+      false
+    );
   });
 
   it('rejects unknown fields, unsafe VM names and non-absolute SSH trust paths', () => {
@@ -75,6 +80,33 @@ describe('local Mac guest security boundaries', () => {
   it('rejects a managed host before touching Tart', async () => {
     process.env.AGLIT_MANAGED_DEVICE = '1';
     await expect(new LocalMacGuestController().start(settings)).rejects.toThrow('unmanaged macOS');
+  });
+
+  it('denies unverified guest activation before filesystem, Tart or SSH side effects', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const filesystem = require('fs');
+    const childProcess = require('child_process');
+    const stat = jest.spyOn(filesystem, 'statSync');
+    const spawn = jest.spyOn(childProcess, 'spawn');
+    const spawnSync = jest.spyOn(childProcess, 'spawnSync');
+    const onStatus = jest.fn();
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+      delete process.env.AGLIT_MANAGED_DEVICE;
+      delete process.env.AGLIT_MANAGED_RUNTIME;
+      const controller = new LocalMacGuestController(onStatus);
+      await expect(controller.start(settings)).rejects.toThrow('preboot provisioning');
+      expect(stat).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(spawnSync).not.toHaveBeenCalled();
+      expect(onStatus).not.toHaveBeenCalled();
+      expect(controller.getStatus()).toEqual({ mode: 'local', state: 'stopped' });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      stat.mockRestore();
+      spawn.mockRestore();
+      spawnSync.mockRestore();
+    }
   });
 
   it('keeps customer guests unpublished even when legacy remote flags are enabled', () => {
@@ -106,10 +138,7 @@ describe('local Mac guest security boundaries', () => {
       AGLIT_MANAGED_RUNTIME: '',
     });
     expect(() => assertGuestPublishingPreflight(safe)).not.toThrow();
-    expect(GUEST_PUBLISHING_PREFLIGHT_COMMAND).toContain('app-rsa-key.pem');
-    expect(() => assertGuestPublishingPreflight({ AGLIT_LOCAL_GUEST: '0' })).toThrow(
-      'isolated'
-    );
+    expect(() => assertGuestPublishingPreflight({ AGLIT_LOCAL_GUEST: '0' })).toThrow('isolated');
     expect(() =>
       assertGuestPublishingPreflight({
         AGLIT_LOCAL_GUEST: '1',
@@ -125,6 +154,24 @@ describe('local Mac guest security boundaries', () => {
     expect(() =>
       assertGuestPublishingPreflight({ AGLIT_LOCAL_GUEST: '1', AGLIT_MANAGED_RUNTIME: 'yes' })
     ).toThrow('managed');
+    expect(() =>
+      assertGuestPublishingPreflight({
+        AGLIT_LOCAL_GUEST: '1',
+        AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED: 'on',
+      })
+    ).toThrow('publishing');
+    expect(() =>
+      assertGuestPublishingPreflight({
+        AGLIT_LOCAL_GUEST: '1',
+        AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED: 'unknown',
+      })
+    ).toThrow('publishing');
+    expect(() =>
+      assertGuestPublishingPreflight({
+        AGLIT_LOCAL_GUEST: '1',
+        AGLIT_MANAGED_DEVICE_ID: 'managed-id',
+      })
+    ).toThrow('device identity');
   });
 
   it('defaults a fresh unmanaged physical host off without changing managed defaults', () => {

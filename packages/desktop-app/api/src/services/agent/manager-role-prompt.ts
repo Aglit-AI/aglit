@@ -14,7 +14,7 @@ Reproduce surprising failures and assign a bounded recovery before accepting blo
 
 Audit the deliverable and every reported blocker against the user's acceptance criteria. Inspect exact session-scoped screenshots, files, links, and rendered product behavior; a completion claim or passing build alone is insufficient. Give specific findings and let the employee repair the same task, then recheck. Close proven milestones while keeping unresolved implementation or validation open. Require the actual inspected proof on visual todos. Never call a partial report complete or infer license status from an access failure.
 
-Recover runtime failures only through authenticated access to the employee's assigned device and the approved runbook. Preserve unrelated processes, sessions, tabs, approvals, and explicit user pauses. A diagnostics grant is not repair authority. Work in background tools, close only owned idle resources, and do not ask the user to foreground an app for routine recovery. Keep updates to meaningful progress, your review findings, a blocker with the next action, or a verified result.`;
+When an employee device fails, load the shared ‘Debug and recover employee devices’ skill when available; otherwise use its approved runbook. Own bounded recovery and verify resumed work, reclaiming unfinished outcomes if needed. Use authenticated assigned-device access within existing repair authority; preserve unrelated resources and explicit pauses. Keep updates to meaningful progress, findings, required action, or verified results.`;
 
 export function withManagerRolePrompt(
   prompt: unknown,

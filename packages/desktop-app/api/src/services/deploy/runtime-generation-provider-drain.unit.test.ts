@@ -411,7 +411,12 @@ describe('essential fast deployment readiness', () => {
     const generation = { id: 'candidate', pid: process.pid, status: 'starting' };
     supervisor.state = { generations: { candidate: generation } };
     supervisor.persistState = jest.fn();
-    supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({ ok: true });
+    supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({
+      ok: true,
+      mainOk: true,
+      remoteOk: true,
+      processStartup: { state: 'ready' },
+    });
     await expect(supervisor.waitForGenerationReady('candidate', 1000)).resolves.toBe(generation);
     expect(supervisor.checkGenerationHealth).toHaveBeenCalledWith(generation);
   });
@@ -480,7 +485,7 @@ describe('explicit runtime maintenance recovery', () => {
     supervisor.checkGenerationHealth = jest
       .fn()
       .mockResolvedValueOnce({ mainOk: false, remoteOk: true })
-      .mockResolvedValueOnce({ mainOk: true, remoteOk: true });
+      .mockResolvedValueOnce({ mainOk: true, remoteOk: true, processStartup: { state: 'ready' } });
     supervisor.recoverActiveGeneration = jest.fn();
     expect(await supervisor.recoverActiveRuntime()).toBe(true);
     expect(supervisor.recoverActiveGeneration).toHaveBeenCalledWith(
@@ -508,7 +513,7 @@ describe('explicit runtime maintenance recovery', () => {
     supervisor.getActiveGeneration = jest.fn().mockReturnValue({ id: 'healthy' });
     supervisor.checkGenerationHealth = jest
       .fn()
-      .mockResolvedValue({ mainOk: true, remoteOk: true });
+      .mockResolvedValue({ mainOk: true, remoteOk: true, processStartup: { state: 'ready' } });
     supervisor.recoverActiveGeneration = jest.fn();
     expect(await supervisor.recoverActiveRuntime()).toBe(true);
     expect(supervisor.recoverActiveGeneration).not.toHaveBeenCalled();
