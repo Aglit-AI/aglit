@@ -254,7 +254,7 @@ test('employee run scope stays explicit and reported completion does not finaliz
   );
 });
 
-test('successful current employee execution permits manager review without completing the manager task', async () => {
+test('successful current employee execution completes only the scoped manager task', async () => {
   const s = setup();
   s.reference.latestResult = {
     action: 'run',
@@ -263,12 +263,12 @@ test('successful current employee execution permits manager review without compl
     sessionId: 'current-session',
   };
   await syncCanonicalManagerTaskResult(s.tasks, s.reference, 'manager-agent');
-  for (const [runId, status, expected] of [
-    ['old-run', 'succeeded', 'progress'],
-    ['current-run', 'running', 'progress'],
-    ['current-run', 'succeeded', 'completed'],
-    ['current-run', 'running', 'progress'],
-    ['current-run', 'succeeded', 'completed'],
+  for (const [runId, status, expected, expectedTaskStatus] of [
+    ['old-run', 'succeeded', 'progress', 'active'],
+    ['current-run', 'running', 'progress', 'active'],
+    ['current-run', 'succeeded', 'completed', 'completed'],
+    ['current-run', 'running', 'progress', 'completed'],
+    ['current-run', 'succeeded', 'completed', 'completed'],
   ]) {
     s.reference.latestResult = {
       action: 'get_run',
@@ -282,7 +282,7 @@ test('successful current employee execution permits manager review without compl
     const task = await syncCanonicalManagerTaskResult(s.tasks, s.reference, 'manager-agent');
     assert.equal(task.delegatedExecution?.runId, 'current-run');
     assert.equal(task.delegatedExecution?.reportedStatus, expected);
-    assert.equal(task.status, 'active');
+    assert.equal(task.status, expectedTaskStatus);
   }
   s.reference.latestResult = {
     action: 'run',
@@ -292,6 +292,7 @@ test('successful current employee execution permits manager review without compl
   };
   const next = await syncCanonicalManagerTaskResult(s.tasks, s.reference, 'manager-agent');
   assert.equal(next.delegatedExecution?.reportedStatus, 'progress');
+  assert.equal(next.status, 'active');
 });
 
 test('live get_run envelope retains matching employee run and rejects a foreign task run', async () => {
@@ -316,6 +317,22 @@ test('live get_run envelope retains matching employee run and rejects a foreign 
   const retained = await syncCanonicalManagerTaskResult(s.tasks, s.reference, 'manager-agent');
   assert.equal(retained.delegatedExecution!.runId, 'existing-run');
   assert.equal(retained.delegatedExecution!.sessionId, 'existing-session');
+});
+
+test('a paused manager task stays paused when its scoped run succeeds', async () => {
+  const s = setup();
+  s.reference.latestResult = {
+    action: 'run', status: 'started', runId: 'paused-run', sessionId: 'paused-session',
+  };
+  await syncCanonicalManagerTaskResult(s.tasks, s.reference, 'manager-agent');
+  await s.tasks.updateTask('et-child', { status: 'paused' });
+  s.reference.latestResult = {
+    action: 'get_run',
+    run: { taskId: 'et-child', id: 'paused-run', chatSessionId: 'paused-session', status: 'succeeded' },
+  };
+  const task = await syncCanonicalManagerTaskResult(s.tasks, s.reference, 'manager-agent');
+  assert.equal(task.status, 'paused');
+  assert.equal(task.delegatedExecution?.reportedStatus, 'completed');
 });
 
 test('continuation receipts retain exact execution identity and await manager completion review', async () => {

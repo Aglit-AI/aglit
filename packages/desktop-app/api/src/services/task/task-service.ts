@@ -555,6 +555,7 @@ const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unkn
 export type EnsureTaskForChatSessionParams = {
   sessionId: string;
   agentId: string;
+  startedByUserTurn?: boolean;
   taskId?: string | null;
   workspaceId?: string | null;
   agentName?: string | null;
@@ -3739,6 +3740,12 @@ export class TaskService {
     const parentTaskId = toOptionalTaskId(params.parentTaskId);
     const blockedByTaskIds = toTaskIdList(params.blockedByTaskIds);
     const now = new Date().toISOString();
+    const monday = new Date();
+    monday.setHours(0, 0, 0, 0);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const currentCycle = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+    const shouldAssignCycle = (task: Task) =>
+      params.startedByUserTurn === true && task.kind !== 'project' && !task.cycleStartDate;
     const sourceTaskId = toOptionalTaskId(params.taskId);
     const sourceTask = sourceTaskId ? await this.getTask(sourceTaskId) : null;
     if (sourceTask) {
@@ -3749,6 +3756,7 @@ export class TaskService {
       const shouldPatch =
         !existingSourceChatSessionId ||
         shouldRepairSequence ||
+        shouldAssignCycle(sourceTask) ||
         (workspaceId && getTaskWorkspaceId(sourceTask) !== workspaceId) ||
         (requestedByEmail && toTrimmedString(sourceRecord.requestedByEmail) !== requestedByEmail) ||
         (parentTaskId && sourceRecord.parentTaskId !== parentTaskId) ||
@@ -3759,6 +3767,7 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...sourceTask,
+              ...(shouldAssignCycle(sourceTask) ? { cycleStartDate: currentCycle } : {}),
               chatSessionId: canonicalChatSessionId,
               ...(shouldRepairSequence
                 ? {
@@ -3813,6 +3822,7 @@ export class TaskService {
         !getTaskTicketId(existing) ||
         !getTaskTicketNumber(existing) ||
         shouldRepairSequence ||
+        shouldAssignCycle(existing) ||
         (workspaceId && getTaskWorkspaceId(existing) !== workspaceId) ||
         (requestedByEmail &&
           toTrimmedString((existingRecord as Record<string, unknown>).requestedByEmail) !==
@@ -3826,6 +3836,7 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...existing,
+              ...(shouldAssignCycle(existing) ? { cycleStartDate: currentCycle } : {}),
               ...(shouldRepairSequence
                 ? {
                     sequence: this.createDefaultSequence({
@@ -3883,6 +3894,7 @@ export class TaskService {
       categories: [],
       status: 'active',
       source: 'chat-session',
+      ...(params.startedByUserTurn ? { cycleStartDate: currentCycle } : {}),
       ...(workspaceId ? { workspaceId } : {}),
       ...(requestedByEmail ? { requestedByEmail } : {}),
       chatSessionId: sessionId,

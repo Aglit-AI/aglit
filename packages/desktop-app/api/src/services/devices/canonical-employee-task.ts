@@ -252,6 +252,13 @@ export async function syncCanonicalManagerTaskResult(
     run.status === 'succeeded' &&
     typeof run.chatSessionId === 'string' &&
     run.chatSessionId === observedScope.sessionId;
+  const startedNextRun =
+    task.status === 'completed' &&
+    task.delegatedExecution?.reportedStatus === 'completed' &&
+    !!currentRunId &&
+    !!observedScope.runId &&
+    observedScope.runId !== currentRunId &&
+    ['started', 'queued', 'waiting'].includes(String(outcome.status));
   const executionResumed =
     !isHistoricalRead &&
     (['started', 'queued', 'waiting'].includes(String(outcome.status)) ||
@@ -262,8 +269,6 @@ export async function syncCanonicalManagerTaskResult(
   task = await tasks.linkDelegatedTaskExecution(task.id, {
     ...task.delegatedExecution!,
     ...(isHistoricalRead ? {} : observedScope),
-    // A successful authenticated run makes the employee result ready for review;
-    // the manager task itself remains open until the manager accepts the work.
     ...(completedCurrentRun
       ? { reportedStatus: 'completed' as const }
       : executionResumed
@@ -293,8 +298,11 @@ export async function syncCanonicalManagerTaskResult(
     task.status !== 'completed'
   ) {
     task = await tasks.updateTask(task.id, { status: snapshot.status });
-  } else if ((task.status === 'draft' || task.status === 'paused') && executionResumed) {
+  } else if (((task.status === 'draft' || task.status === 'paused') && executionResumed) || startedNextRun) {
     task = await tasks.updateTask(task.id, { status: 'active' });
+  }
+  if (completedCurrentRun && task.status === 'active') {
+    task = await tasks.updateTask(task.id, { status: 'completed' });
   }
   return task;
 }

@@ -460,6 +460,9 @@ export class ChatTool extends ChatInvocationTool {
   ): boolean {
     // Coordination delivers information to the existing owner; only user input or
     // a scheduler dispatch may turn that delivery into a new task continuation.
+    if (getTaskContinuationAuthor(context)) {
+      return true;
+    }
     if (
       context?.metadata?.userInitiated === true ||
       (context?.sessionId === sessionId && this.resolveTaskRuntimeIdentity(context))
@@ -1588,6 +1591,7 @@ export class ChatTool extends ChatInvocationTool {
     const taskMetadataPromise = this.ensureTaskForNewChatSession({
       sessionId,
       sessionPath,
+      startedByUserTurn: true,
       agentId,
       agentConfig,
       agentName: agentConfig.name ?? agentId,
@@ -3548,6 +3552,7 @@ export class ChatTool extends ChatInvocationTool {
   private async ensureTaskForNewChatSession(params: {
     sessionId: string;
     sessionPath: string;
+    startedByUserTurn?: boolean;
     agentId: string;
     agentConfig?: AgentConfig | null;
     agentName?: string | null;
@@ -3654,6 +3659,7 @@ export class ChatTool extends ChatInvocationTool {
     const taskMetadata = await taskService.ensureTaskForChatSession({
       sessionId: params.sessionId,
       agentId: params.agentId,
+      startedByUserTurn: params.startedByUserTurn,
       taskId: sourceTaskId,
       workspaceId,
       agentName: params.agentName,

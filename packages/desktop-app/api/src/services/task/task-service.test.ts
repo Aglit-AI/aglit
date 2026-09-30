@@ -302,6 +302,23 @@ describe('TaskService email trigger runtime state', () => {
     } as any)).rejects.toThrow('Projects cannot belong to a cycle');
   });
 
+  it('assigns the current cycle only on an actual chat turn', async () => {
+    const params = { sessionId: 'cycle-chat', agentId: 'root-agent', workspaceId: 'ws_cycles' };
+    const opened = await taskService.ensureTaskForChatSession(params);
+    expect(opened?.taskId).toBeTruthy();
+    expect((await taskService.getTaskForExecution(opened!.taskId))?.cycleStartDate).toBeUndefined();
+
+    await taskService.ensureTaskForChatSession({ ...params, startedByUserTurn: true });
+    const started = await taskService.getTaskForExecution(opened!.taskId);
+    const monday = new Date();
+    monday.setHours(0, 0, 0, 0);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const currentCycle = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+    expect(started?.cycleStartDate).toBe(currentCycle);
+    await taskService.ensureTaskForChatSession(params);
+    expect((await taskService.getTaskForExecution(opened!.taskId))?.cycleStartDate).toBe(currentCycle);
+  });
+
   it('allocates a persistent project chat on promotion without replacing an existing chat', async () => {
     const task = await taskService.createTask({ name: 'Plan onboarding', workspaceId: 'ws_one' } as any);
     expect(task.chatSessionId).toBeUndefined();
