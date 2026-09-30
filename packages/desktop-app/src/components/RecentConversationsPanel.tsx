@@ -2357,7 +2357,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   <EmployeeStreamThumbnail
                     src={previewSrc}
                     platform={device.platform}
-                    displayName={device.deviceName}
+                    displayName={device.desktopLabel || device.deviceName}
                     selected={selected}
                     className="h-[78px] w-[132px]"
                   />
