@@ -27,6 +27,10 @@ triggers; a scheduled task does not prove that the cadence fired or a report was
 The hourly check also audits all accessible unfinished tasks, including manager-owned work: it
 marks only inspected, evidence-backed completed todos through supported scoped APIs and asks the
 original owner when cross-device todo mutation is unavailable.
+Board cleanup groups evidenced multi-day outcomes as Projects and shorter work as tasks or
+subtasks, preserves inactive legacy work outside the selected cycle, and closes stale work only
+from original completion evidence. A manual hourly smoke needs before/after task records and a
+persisted report; it does not prove timer delivery.
 
 Email allowlists, mailbox aliases, and `emailTaskTriggers` remain in the managed-device registry.
 They feed the runtime's built-in email-task router and are intentionally independent of workspace
