@@ -389,7 +389,7 @@ type CustomPreviewAsset = {
   mimeType?: string;
 };
 
-type CustomPreviewFieldType = 'text' | 'markdown' | 'value' | 'json' | 'asset';
+type CustomPreviewFieldType = 'text' | 'markdown' | 'value' | 'json' | 'asset' | 'link';
 
 type CustomPreviewField = {
   name: string;
@@ -480,12 +480,23 @@ const normalizeCustomPreviewField = (value: unknown): CustomPreviewField | null 
     type !== 'markdown' &&
     type !== 'value' &&
     type !== 'json' &&
-    type !== 'asset'
+    type !== 'asset' &&
+    type !== 'link'
   ) {
     return null;
   }
   if (!Object.prototype.hasOwnProperty.call(record, 'value')) {
     return null;
+  }
+  if (type === 'link') {
+    const value = toOptionalString(record.value);
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    } catch {
+      return null;
+    }
   }
 
   const label = toOptionalString(record.label) ?? undefined;
@@ -598,12 +609,23 @@ const normalizeCustomPreviewPresentationObject = (
     type !== 'markdown' &&
     type !== 'value' &&
     type !== 'json' &&
-    type !== 'asset'
+    type !== 'asset' &&
+    type !== 'link'
   ) {
     return null;
   }
   if (!Object.prototype.hasOwnProperty.call(record, 'value')) {
     return null;
+  }
+  if (type === 'link') {
+    const value = toOptionalString(record.value);
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    } catch {
+      return null;
+    }
   }
 
   const label = toOptionalString(record.label) ?? undefined;
