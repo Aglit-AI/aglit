@@ -18,6 +18,7 @@ const {
   stageManagedExtension,
 } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
 const { validateMainFile } = require('./validate-electron-main-bundle');
+const { resolveManagedHostConcurrency } = require('./utils/managed-host-concurrency.cjs');
 const {
   prepareManagedMacSigningKeychain,
   runSecurityTool,
@@ -8954,9 +8955,12 @@ async function deployManagedHosts({
     hostQueuesByKey.set(hostKey, queue);
   });
   const hostQueues = [...hostQueuesByKey.values()];
-  const concurrency = Math.max(1, hostQueues.length);
+  const concurrency = resolveManagedHostConcurrency(
+    hostQueues.length,
+    process.env.AGLIT_MANAGED_HOST_CONCURRENCY
+  );
   log(
-    `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) in parallel (host-level concurrency=${concurrency})`
+    `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) with bounded parallelism (host-level concurrency=${concurrency})`
   );
   let cursor = 0;
   const failures = [];
