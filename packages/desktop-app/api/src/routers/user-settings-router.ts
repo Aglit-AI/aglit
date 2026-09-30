@@ -10,11 +10,11 @@ import {
   normalizeProviderInput,
   sanitizeAglitRouteTargets,
 } from '@aglit-ai/types';
-import { Response } from 'express';
+import { Response, Router } from 'express';
 import { container } from 'tsyringe';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { BaseRouterConfig } from '../utils/base-router';
 import { oauthAuth, AuthenticatedRequest } from '../middleware/oauth-auth-middleware';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
 import { SystemSettingsService } from '../services/system-settings-service';
@@ -51,14 +51,7 @@ export function createUserSettingsRouter(
 ) {
   const { userService, storageManager } = deps;
 
-  const baseRouter = new BaseRouter({
-    prefix: '',
-    ...config,
-    enableCSRF: false, // Disable automatic CSRF, we'll handle middleware manually
-  });
-
-  // Get the Express router to add routes with custom middleware
-  const router = baseRouter.getRouter();
+  const router = Router({ mergeParams: config?.mergeParams ?? false });
 
   // Create authentication and rate limiting middleware
   const authMiddleware = oauthAuth(storageManager, false);

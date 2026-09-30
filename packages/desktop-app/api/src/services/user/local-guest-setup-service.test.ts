@@ -51,6 +51,17 @@ describe('owner-scoped local guest setup intent', () => {
     ).toThrow('Unsupported');
   });
 
+  it('accepts on-device setup without VM lifecycle or remote publishing', () => {
+    const { vmId, ...onDeviceSetup } = setup;
+    expect(
+      parseLocalGuestSetup({ ...onDeviceSetup, executionTarget: 'host' }, 'owner@example.com')
+    ).toMatchObject({ executionTarget: 'host', employeeName: setup.employeeName, remotePublishingEnabled: false });
+    expect(() => parseLocalGuestSetup({ ...setup, executionTarget: 'host' }, 'owner@example.com'))
+      .toThrow('cannot select a VM');
+    expect(() => parseLocalGuestSetup({ ...onDeviceSetup, executionTarget: 'none' }, 'owner@example.com'))
+      .toThrow('Invalid execution target');
+  });
+
   it('persists for one authenticated owner and denies a different principal', async () => {
     let record: unknown = null;
     const storage = {

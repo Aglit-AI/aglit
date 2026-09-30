@@ -1,7 +1,7 @@
 import type { FileStorageManager } from '../core/file-storage-manager';
 
 export type LocalGuestSetupInput = {
-  executionTarget: 'vm' | 'host-test';
+  executionTarget: 'vm' | 'host';
   vmId?: string;
   employeeName: string;
   ownerEmail?: string;
@@ -92,12 +92,15 @@ export const parseLocalGuestSetup = (
   if (value.ownerEmail !== undefined && email(value.ownerEmail) !== ownerEmail) {
     throw new LocalGuestSetupError('Owner email does not match authenticated user', 403);
   }
-  if (value.executionTarget !== 'vm' && value.executionTarget !== 'host-test') {
+  if (value.executionTarget !== 'vm' && value.executionTarget !== 'host') {
     throw new LocalGuestSetupError('Invalid execution target', 400);
   }
   const vmId = value.vmId === undefined ? undefined : text(value.vmId, 'VM name', 64);
   if (vmId && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(vmId)) {
     throw new LocalGuestSetupError('Invalid VM name', 400);
+  }
+  if (value.executionTarget === 'host' && vmId !== undefined) {
+    throw new LocalGuestSetupError('On-device setup cannot select a VM', 400);
   }
   const invitedEmails = strings(value.invitedEmails, 'invited emails', 20, 254).map(email);
   return {

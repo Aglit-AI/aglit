@@ -1,6 +1,6 @@
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
-import { LocalMacGuestController, type LocalMacGuestOptions } from './local-mac-guest';
+import { LocalMacGuestController, canControlLocalMacGuest, type LocalMacGuestOptions } from './local-mac-guest';
 import { exec, execSync, spawn, spawnSync } from 'child_process';
 import { getLocalSdkAuthorizationHeaders } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
@@ -6026,7 +6026,18 @@ const localMacGuest = new LocalMacGuestController(status => {
 
 const registerAppLevelIpcHandlers = () => {
   const assertHostRenderer = (event: IpcMainInvokeEvent): void => {
-    if (!mainWindow || event.sender !== mainWindow.webContents || event.sender.isDestroyed()) {
+    if (
+      !mainWindow ||
+      event.sender.isDestroyed() ||
+      !canControlLocalMacGuest({
+        senderIsMainWindow: event.sender === mainWindow.webContents,
+        frameIsMainFrame: Boolean(event.senderFrame) && event.senderFrame === mainWindow.webContents.mainFrame,
+        frameUrl: event.senderFrame?.url || '',
+        currentUrl: mainWindow.webContents.getURL(),
+        apiPort: Number(process.env.SERVER_PORT || 49117),
+        devPort: isDev ? Number(process.env.VITE_DESKTOP_APP_PORT || 5174) : undefined,
+      })
+    ) {
       throw new Error('Guest control is restricted to the local host window');
     }
   };

@@ -3935,7 +3935,7 @@ components:
       properties:
         executionTarget:
           type: string
-          enum: [vm, host-test]
+          enum: [vm, host]
         vmId:
           type: string
         employeeName:

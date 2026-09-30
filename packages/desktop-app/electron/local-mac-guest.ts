@@ -79,6 +79,79 @@ const runTart = (args: string[]): string => {
   return result.stdout.trim();
 };
 
+export const isTartVmRunning = (metadata: unknown): boolean => {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    throw new Error('Invalid Tart VM status');
+  }
+  const running = (metadata as Record<string, unknown>).Running;
+  if (typeof running !== 'boolean') throw new Error('Invalid Tart VM status');
+  return running;
+};
+
+export const isLocalMacGuestHostRendererUrl = (
+  rendererUrl: string,
+  apiPort: number,
+  devPort?: number
+): boolean => {
+  try {
+    const parsed = new URL(rendererUrl);
+    return (
+      parsed.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname.toLowerCase()) &&
+      (Number(parsed.port) === apiPort || (devPort !== undefined && Number(parsed.port) === devPort))
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const canControlLocalMacGuest = (input: {
+  senderIsMainWindow: boolean;
+  frameIsMainFrame: boolean;
+  frameUrl: string;
+  currentUrl: string;
+  apiPort: number;
+  devPort?: number;
+}): boolean =>
+  input.senderIsMainWindow &&
+  input.frameIsMainFrame &&
+  input.frameUrl === input.currentUrl &&
+  isLocalMacGuestHostRendererUrl(input.frameUrl, input.apiPort, input.devPort) &&
+  isLocalMacGuestHostRendererUrl(input.currentUrl, input.apiPort, input.devPort);
+
+export const GUEST_PUBLISHING_PREFLIGHT_COMMAND =
+  'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem" && printf \'AGLIT_LOCAL_GUEST=%s\\nAGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED=%s\\nAGLIT_REMOTE_ACCESS_DEVICE_ID=%s\\nAGLIT_MANAGED_DEVICE=%s\\nAGLIT_MANAGED_RUNTIME=%s\\n\' "${AGLIT_LOCAL_GUEST-}" "${AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED-}" "${AGLIT_REMOTE_ACCESS_DEVICE_ID-}" "${AGLIT_MANAGED_DEVICE-}" "${AGLIT_MANAGED_RUNTIME-}"';
+
+const isEnabledEnv = (value: string | undefined): boolean => {
+  const normalized = (value || '').trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes';
+};
+
+export const parseGuestRuntimeEnv = (stdout: string): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const line of stdout.split(/\r?\n/)) {
+    const separator = line.indexOf('=');
+    if (separator <= 0) continue;
+    env[line.slice(0, separator)] = line.slice(separator + 1);
+  }
+  return env;
+};
+
+export const assertGuestPublishingPreflight = (env: Record<string, string>): void => {
+  if (env.AGLIT_LOCAL_GUEST !== '1') {
+    throw new Error('Guest is not an isolated, remote-disabled local guest');
+  }
+  if (isEnabledEnv(env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED)) {
+    throw new Error('Guest remote publishing is enabled');
+  }
+  if ((env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim() !== '') {
+    throw new Error('Guest has a remote access device identity');
+  }
+  if (isEnabledEnv(env.AGLIT_MANAGED_DEVICE) || isEnabledEnv(env.AGLIT_MANAGED_RUNTIME)) {
+    throw new Error('Guest inherited managed device identity');
+  }
+};
+
 export class LocalMacGuestController {
   private status: LocalMacGuestStatus = { mode: 'local', state: 'stopped' };
   private tunnel: ChildProcess | null = null;
@@ -149,14 +222,7 @@ export class LocalMacGuestController {
       string,
       unknown
     >;
-    if (!metadata || typeof metadata !== 'object') throw new Error('VM does not exist');
-    const list = JSON.parse(runTart(['list', '--format', 'json'])) as Array<
-      Record<string, unknown>
-    >;
-    if (!Array.isArray(list)) throw new Error('Invalid Tart inventory response');
-    const entry = list.find(item => item.Name === options.vmId || item.name === options.vmId);
-    if (!entry) throw new Error('VM does not exist in the local Tart inventory');
-    if (String(entry.State ?? entry.state).toLowerCase() !== 'running') {
+    if (!isTartVmRunning(metadata)) {
       this.guestProcess = spawn('tart', ['run', options.vmId, '--no-graphics'], {
         stdio: 'ignore',
       });
@@ -199,11 +265,7 @@ export class LocalMacGuestController {
     ];
     const identityCheck = spawnSync(
       'ssh',
-      [
-        ...sshOptions,
-        `${options.sshUser}@${guestIp}`,
-        'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"',
-      ],
+      [...sshOptions, `${options.sshUser}@${guestIp}`, GUEST_PUBLISHING_PREFLIGHT_COMMAND],
       { timeout: 12000, encoding: 'utf8' }
     );
     if (identityCheck.status !== 0) {
@@ -211,6 +273,7 @@ export class LocalMacGuestController {
         'Guest SSH trust failed or guest contains a pre-seeded managed device identity'
       );
     }
+    assertGuestPublishingPreflight(parseGuestRuntimeEnv(identityCheck.stdout || ''));
     this.socketDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-guest-'));
     fs.chmodSync(this.socketDirectory, 0o700);
     const socketPath = path.join(this.socketDirectory, 'api.sock');
