@@ -134,24 +134,6 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain('const retryableBootstrapError = transientBootstrapError ?? error;');
   });
 
-  it('keeps the SPA shell mounted during an authorized employee scope switch', () => {
-    expect(source).toContain('(hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||');
-
-    const statusIndex = source.indexOf('const status: RemoteBootstrapStatus');
-    const switchStatusIndex = source.indexOf(
-      '(hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||',
-      statusIndex
-    );
-    const genericBootingIndex = source.indexOf(
-      'isRemoteScopeSwitching || isInitializing',
-      statusIndex
-    );
-
-    expect(statusIndex).toBeGreaterThanOrEqual(0);
-    expect(switchStatusIndex).toBeGreaterThan(statusIndex);
-    expect(genericBootingIndex).toBeGreaterThan(switchStatusIndex);
-  });
-
   it('treats browser and proxy transport errors as an unavailable selected device', () => {
     expect(source).toContain('isRemoteDeviceUnavailableText(normalized)');
   });

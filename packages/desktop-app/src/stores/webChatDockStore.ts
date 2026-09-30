@@ -9,6 +9,10 @@ import { create } from 'zustand';
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { buildRemoteEmployeeSelectionScopeKey } from '../utils/remoteEmployeeSelection';
+import {
+  type AuthorizedRemoteScope,
+  isAuthorizedRemoteScope,
+} from '../utils/remoteBootstrapFailurePolicy';
 
 const STORAGE_KEY = 'aglit:web-chat-dock:v1';
 const ATTENTION_STATE_STORAGE_KEY = 'aglit:web-chat-dock-attention:v1';
@@ -152,10 +156,23 @@ export const filterDockChatsForEmployee = (
 
 export const filterUniversalDockChats = (
   chats: MiniChatDescriptor[],
-  options?: { excludeSessionId?: string | null }
+  options?: {
+    excludeSessionId?: string | null;
+    authorizedScopes?: AuthorizedRemoteScope[];
+  }
 ): MiniChatDescriptor[] => {
   const excludeSessionId = options?.excludeSessionId?.trim() || null;
-  return chats.filter(chat => !excludeSessionId || chat.sessionId !== excludeSessionId);
+  return chats.filter(
+    chat =>
+      (!excludeSessionId || chat.sessionId !== excludeSessionId) &&
+      (!options?.authorizedScopes ||
+        options.authorizedScopes.some(scope =>
+          isAuthorizedRemoteScope(scope, {
+            deviceId: chat.deviceId ?? null,
+            workspaceId: chat.workspaceId ?? null,
+          })
+        ))
+  );
 };
 
 const mergeOpenedDockChat = (
@@ -169,7 +186,9 @@ const mergeOpenedDockChat = (
           ? {
               ...next,
               deviceId: authenticatedOwner ? next.deviceId : chat.deviceId || next.deviceId,
-              workspaceId: authenticatedOwner ? next.workspaceId : chat.workspaceId || next.workspaceId,
+              workspaceId: authenticatedOwner
+                ? next.workspaceId
+                : chat.workspaceId || next.workspaceId,
             }
           : chat
       )

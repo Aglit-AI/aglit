@@ -122,6 +122,27 @@ describe('filterUniversalDockChats', () => {
     ).toEqual(['myra-1']);
   });
 
+  it('shows prior authorized chats during a new employee check without exposing that employee', () => {
+    expect(
+      filterUniversalDockChats([agleChat, myraChat], {
+        authorizedScopes: [{ deviceId: 'device-agle', workspaceId: 'workspace-1' }],
+      }).map(item => item.sessionId)
+    ).toEqual(['agle-1']);
+    expect(
+      filterUniversalDockChats([agleChat, myraChat], {
+        authorizedScopes: [
+          { deviceId: 'device-agle', workspaceId: 'workspace-1' },
+          { deviceId: 'device-myra', workspaceId: 'workspace-2' },
+        ],
+      }).map(item => item.sessionId)
+    ).toEqual(['agle-1', 'myra-1']);
+    expect(
+      filterUniversalDockChats([agleChat, myraChat], {
+        authorizedScopes: [],
+      })
+    ).toEqual([]);
+  });
+
   it('keeps all chats mounted across employee scopes', () => {
     const chats = Array.from({ length: CHAT_COUNT_ABOVE_FORMER_LIMIT }, (_, index) =>
       chat(`session-${index}`, `device-${index}`, 'workspace-1')

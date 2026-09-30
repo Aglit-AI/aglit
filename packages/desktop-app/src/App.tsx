@@ -90,6 +90,7 @@ import {
   useWebChatDockStore,
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
+import { type AuthorizedRemoteScope } from './utils/remoteBootstrapFailurePolicy';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
@@ -313,8 +314,10 @@ function RemoteScopedApp() {
   const remote = useRemoteAppBootstrap();
   const retainedChatDock =
     remote.remoteAuthenticated &&
-    (remote.status === 'authenticated' || remote.status === 'booting') ? (
-      <UniversalChatDock />
+    (remote.status === 'authenticated' ||
+      remote.status === 'booting' ||
+      (remote.status === 'error' && isSelectedDeviceUnavailableError(remote.error))) ? (
+      <UniversalChatDock authorizedScopes={remote.authorizedDockScopes} />
     ) : null;
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
@@ -338,28 +341,31 @@ function RemoteScopedApp() {
 
   if (remote.status === 'error') {
     return (
-      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-6 text-neutral-950">
-        {remote.shouldShowMobileAppHint ? (
-          <RemoteMobileAppDownloadHint
-            bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
-            downloadAppLabel={t('home.anywhereAccess.downloadApp')}
-            downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
-            orLabel={t('home.anywhereAccess.or')}
-            onDownloadClick={remote.onDownloadClick}
-          />
-        ) : null}
-        <div className="max-w-md rounded-xl border border-neutral-200 bg-white/88 p-6 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
-          <h2 className="text-lg font-semibold">Error</h2>
-          <p className="mt-2 text-sm text-neutral-600">{remote.error}</p>
-          <button
-            type="button"
-            className="mt-4 rounded-lg bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-700"
-            onClick={remote.onRetry}
-          >
-            Retry connection
-          </button>
+      <>
+        <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-6 text-neutral-950">
+          {remote.shouldShowMobileAppHint ? (
+            <RemoteMobileAppDownloadHint
+              bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
+              downloadAppLabel={t('home.anywhereAccess.downloadApp')}
+              downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
+              orLabel={t('home.anywhereAccess.or')}
+              onDownloadClick={remote.onDownloadClick}
+            />
+          ) : null}
+          <div className="max-w-md rounded-xl border border-neutral-200 bg-white/88 p-6 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
+            <h2 className="text-lg font-semibold">Error</h2>
+            <p className="mt-2 text-sm text-neutral-600">{remote.error}</p>
+            <button
+              type="button"
+              className="mt-4 rounded-lg bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-700"
+              onClick={remote.onRetry}
+            >
+              Retry connection
+            </button>
+          </div>
         </div>
-      </div>
+        {retainedChatDock}
+      </>
     );
   }
 
@@ -419,12 +425,16 @@ function RemoteScopedApp() {
   );
 }
 
-function UniversalChatDock() {
+function UniversalChatDock({ authorizedScopes }: { authorizedScopes?: AuthorizedRemoteScope[] }) {
   const dockChats = useWebChatDockStore(state => state.chats);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const visibleDockChats = useMemo(
-    () => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
-    [dockChats, remoteRouteSessionId]
+    () =>
+      filterUniversalDockChats(dockChats, {
+        excludeSessionId: remoteRouteSessionId,
+        authorizedScopes,
+      }),
+    [authorizedScopes, dockChats, remoteRouteSessionId]
   );
   const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
     closeMiniChat(chat);

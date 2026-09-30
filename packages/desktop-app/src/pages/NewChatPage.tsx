@@ -66,6 +66,7 @@ import {
   buildRemoteEmployeeSelectionScopeKey,
   persistRemoteEmployeeSelection,
   readRemoteEmployeeSelection,
+  resolveOpenChatStashAgentId,
   resolveRemoteEmployeeSelection,
 } from '@/utils/remoteEmployeeSelection';
 import { resolveRemoteWorkspaceScopeId } from '@/utils/remoteWorkspaceScope';
@@ -3985,7 +3986,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (isEmployeeSwap && openSessionId) {
         const conversationRecord =
           useSessionConversationStore.getState().conversations[openSessionId];
-        const stashAgentId = normalizeSessionAgentId(conversationRecord?.agentId);
+        // The transcript cache can be evicted while a concrete chat remains open.
+        // Its creation binding or explicit route agent still identifies that chat.
+        const stashAgentId = resolveOpenChatStashAgentId({
+          conversationAgentId: conversationRecord?.agentId,
+          createdSessionAgentId: createdSessionAgentIdsRef.current[openSessionId],
+          explicitRouteAgentId: routeRequestedChatAgentId,
+        });
         const taskId = resolveSessionTaskId(conversationRecord) || null;
         const title = resolveMiniChatTitle(
           conversationRecord?.title,
@@ -4035,6 +4042,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       openMiniChat,
       pushRemoteRoute,
       routeChatAgentId,
+      routeRequestedChatAgentId,
       selectedAssistant?.name,
       sessionLaunchAgentId,
       setCurrentView,
