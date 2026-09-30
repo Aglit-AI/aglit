@@ -620,6 +620,19 @@ export class ChatTool extends ChatInvocationTool {
     );
     const continuationAuthor = getTaskContinuationAuthor(context);
     const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
+    const scheduledOccurrenceKey =
+      typeof executionMetadata?.taskId === 'string' &&
+      typeof executionMetadata?.scheduledOccurrenceAt === 'string'
+        ? `task-scheduled-chat:${executionMetadata.taskId}:${executionMetadata.scheduledOccurrenceAt}`
+        : null;
+    const scheduledOccurrence = Boolean(
+      scheduledOccurrenceKey &&
+        context?.id === scheduledOccurrenceKey &&
+        clientMessageId === scheduledOccurrenceKey &&
+        context?.sessionId === sessionId &&
+        typeof executionMetadata?.taskRunId === 'string' &&
+        executionMetadata.taskRunId.length > 0
+    );
     const userInitiated =
       executionMetadata?.userInitiated === true ||
       (args as QueueMessageInput & { __userInitiated?: boolean }).__userInitiated === true;
@@ -645,7 +658,7 @@ export class ChatTool extends ChatInvocationTool {
     // the next in-flight tool result. Reset the previous turn before enqueueing
     // so respond_to_user can finalize this turn instead of being rejected and
     // triggering another durable recovery invocation.
-    if (!passiveCoordination) {
+    if (!passiveCoordination && !scheduledOccurrence) {
       clearFinalizedFlag(sessionId);
       clearClarificationFlag(sessionId);
     }
@@ -711,7 +724,7 @@ export class ChatTool extends ChatInvocationTool {
         // Human composer follow-ups supersede a pending approval. Treat any message other than an
         // explicit approval as rejection so the unresolved tool result releases immediately and
         // the provider can handle the new direction. Passive agent coordination remains excluded.
-        const waitingReply = passiveCoordination
+        const waitingReply = passiveCoordination || scheduledOccurrence
           ? undefined
           : await this.agentService.resolvePendingApprovalFromUserMessage?.({
               sessionId,
