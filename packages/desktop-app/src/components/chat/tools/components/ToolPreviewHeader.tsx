@@ -2,7 +2,6 @@ import { type ReactNode, createContext, memo, useContext } from 'react';
 
 import { ToolIcon } from '../../shared/ToolIcon';
 import { useToolPreviewPresentation } from '../../shared/ToolPreviewPresentation';
-import { useIsTimelineToolPreview } from '../../tool-previews/TimelineToolPreviewContext';
 
 export type ToolPreviewHeaderTone = 'default' | 'success' | 'error' | 'warning' | 'info';
 
@@ -45,12 +44,6 @@ export const ToolPreviewHeader = memo(
   }: ToolPreviewHeaderProps) => {
     const contextualAction = useContext(ToolPreviewHeaderActionContext);
     const presentation = useToolPreviewPresentation();
-    const isTimelinePreview = useIsTimelineToolPreview();
-
-    if (isTimelinePreview) {
-      return null;
-    }
-
     const resolvedAction = action ?? contextualAction;
     const resolvedIcon = presentation ? (
       <ToolIcon presentation={presentation} fallback={icon} />
