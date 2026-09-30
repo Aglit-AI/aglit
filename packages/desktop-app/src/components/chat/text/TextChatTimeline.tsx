@@ -506,6 +506,13 @@ export function buildTimelineItems(
     return argsAction || metaAction || '';
   };
   const resolveSpeakText = (tool: ToolExecutionRecord): string | null => {
+    if (
+      tool.isError === true ||
+      tool.status === 'error' ||
+      tool.toolExecutionContext?.status === 'error' ||
+      tool.metadata?.status === 'error'
+    )
+      return null;
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
     const action = resolveToolAction(tool).toLowerCase();
     const isSpeakTool = normalizedToolId === 'p1_system' && action === 'speak';
@@ -4325,6 +4332,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : (
             renderedItems
           )}
+          {isAssistantTurnActive &&
+          !effectiveIsAwaitingUserMessage &&
+          !shouldShowPendingApprovalBanner &&
+          !streamingPreviewVisible &&
+          lastUserIndex > lastAssistantIndex ? (
+            <TurnActivityCard tools={stableToolExecutions} onToolClick={handleToolBadgeClick} />
+          ) : null}
           {streamingTextElement}
           {pendingApprovalBannerElement}
         </div>
