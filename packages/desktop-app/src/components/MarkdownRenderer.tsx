@@ -25,13 +25,14 @@ import remarkGfm from 'remark-gfm';
 
 import { isExternalLink, openExternalUrl } from '../utils/externalLinks';
 import { Dialog } from './Dialog';
-import { navigateEmployeeChatLink } from './employeeChatLinkNavigation';
 import {
   SessionResourceLink,
   type SessionResourceScope,
 } from './chat/live-stream/SessionResourceLink';
 import { FilePreviewSurface } from './chat/shared/FilePreviewSurface';
+import { navigateEmployeeChatLink } from './employeeChatLinkNavigation';
 import { cn } from './layouts/typography';
+import { getSessionMediaIdentity, getSessionMediaLinkKind } from './markdownMediaIdentity';
 import { ExpandableSecureImage, ExpandableSecureVideo } from './shared/ExpandableSecureMedia';
 import { SecureAudio } from './shared/SecureMedia';
 
@@ -48,53 +49,10 @@ const listClassName = 'list-disc pl-5 space-y-1';
 const orderedListClassName = 'list-decimal pl-5 space-y-1';
 const MARKDOWN_MIME_PATTERN = /markdown|commonmark|gfm|mkd|mkdown|mdown|text\/md/i;
 const IMAGE_SIZE_TITLE_PREFIX = 'aglit-img-size:';
-const SESSION_VIDEO_LINK_PATTERN = /\.(?:m4v|mov|mp4|ogv|webm)(?:[?#]|$)/i;
-const SESSION_AUDIO_LINK_PATTERN = /\.(?:aac|flac|m4a|mp3|oga|ogg|wav)(?:[?#]|$)/i;
-
-export const getSessionMediaIdentity = (href: string): string => {
-  const trimmed = href.trim();
-  const schemeTail = trimmed.replace(/^aglit-ai(?:-dev)?:\/\/session\//i, '');
-  if (schemeTail !== trimmed) {
-    return `/session-assets/${schemeTail.split(/[?#]/, 1)[0]}`;
-  }
-  try {
-    const parsed = new URL(trimmed, 'https://session-asset.invalid');
-    const markerIndex = parsed.pathname.indexOf('/session-assets/');
-    return markerIndex >= 0 ? parsed.pathname.slice(markerIndex) : parsed.pathname;
-  } catch {
-    return trimmed.split(/[?#]/, 1)[0];
-  }
-};
-
-export const getSessionMediaIdentitiesFromMarkdown = (content: string): Set<string> => {
-  const identities = new Set<string>();
-  const markdownTargetPattern = /\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g;
-  for (const match of content.matchAll(markdownTargetPattern)) {
-    const href = match[1]?.trim();
-    if (href && getSessionMediaLinkKind(href)) {
-      identities.add(getSessionMediaIdentity(href));
-    }
-  }
-  return identities;
-};
-
-const getSessionMediaLinkKind = (href: string | undefined): 'video' | 'audio' | null => {
-  if (
-    !href ||
-    (!href.startsWith('aglit-ai://session/') &&
-      !href.startsWith('aglit-ai-dev://session/') &&
-      !href.includes('/session-assets/'))
-  ) {
-    return null;
-  }
-  if (SESSION_VIDEO_LINK_PATTERN.test(href)) {
-    return 'video';
-  }
-  if (SESSION_AUDIO_LINK_PATTERN.test(href)) {
-    return 'audio';
-  }
-  return null;
-};
+export {
+  getSessionMediaIdentitiesFromMarkdown,
+  getSessionMediaIdentity,
+} from './markdownMediaIdentity';
 
 const SessionMediaLink = ({
   href,
