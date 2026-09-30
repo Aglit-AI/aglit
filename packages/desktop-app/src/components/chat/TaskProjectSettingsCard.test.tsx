@@ -87,4 +87,23 @@ describe('TaskProjectSettingsCard', () => {
     expect(screen.getByText('Operations')).toBeInTheDocument();
     expect(executeTool).not.toHaveBeenCalled();
   });
+
+  it('reads every Project page using the returned cursor', async () => {
+    executeTool
+      .mockResolvedValueOnce({
+        success: true,
+        data: { tasks: [{ ...projects[0], kind: 'project' }], nextCursor: 'page-2' },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: { tasks: [{ id: 'project-2', kind: 'project', name: 'Research' }] },
+      });
+    renderCard();
+    const query = useQuery.mock.calls.find(([options]) => options.queryKey[0] === 'chat-project-options')?.[0];
+    expect(await query.queryFn()).toEqual([
+      { id: 'project-1', name: 'Operations', projectColor: '#27A6B1' },
+      { id: 'project-2', name: 'Research', projectColor: null },
+    ]);
+    expect(executeTool.mock.calls[1][0].args.cursor).toBe('page-2');
+  });
 });

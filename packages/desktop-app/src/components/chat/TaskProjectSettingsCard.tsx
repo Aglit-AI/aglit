@@ -86,16 +86,30 @@ export function TaskProjectSettingsCard({
     queryKey: projectKey,
     enabled: Boolean(taskQuery.data && taskQuery.data.kind !== 'project'),
     queryFn: async (): Promise<Project[]> => {
-      const result = await executeTool({
-        toolName: 'p1_task',
-        args: { action: 'list', kind: 'project', strict_workspace_scope: true, limit: 100 },
-        ...scope,
-        x_aglit_ai_tool_reason: 'UI: List workspace Projects',
-        x_aglit_ai_risk_score: 10,
-      });
-      if (!result.success) throw new Error(result.error || 'Unable to list Projects');
-      const tasks = record(result.data).tasks;
-      return (Array.isArray(tasks) ? tasks : [])
+      const tasks: unknown[] = [];
+      let cursor: string | undefined;
+      const seen = new Set<string>();
+      let pages = 0;
+      do {
+        if (++pages > 100) throw new Error('Project list is too large to load safely');
+        const result = await executeTool({
+          toolName: 'p1_task',
+          args: {
+            action: 'list', kind: 'project', strict_workspace_scope: true, limit: 100,
+            ...(cursor ? { cursor } : {}),
+          },
+          ...scope,
+          x_aglit_ai_tool_reason: 'UI: List workspace Projects',
+          x_aglit_ai_risk_score: 10,
+        });
+        if (!result.success) throw new Error(result.error || 'Unable to list Projects');
+        const data = record(result.data);
+        if (Array.isArray(data.tasks)) tasks.push(...data.tasks);
+        cursor = string(data.nextCursor) || undefined;
+        if (cursor && seen.has(cursor)) throw new Error('Project list pagination did not advance');
+        if (cursor) seen.add(cursor);
+      } while (cursor);
+      return tasks
         .map(record)
         .filter(task => string(task.id) && string(task.kind) === 'project')
         .map(task => ({
@@ -145,7 +159,11 @@ export function TaskProjectSettingsCard({
         x_aglit_ai_risk_score: 40,
       });
       if (!result.success) throw new Error(result.error || 'Unable to update task Project');
-      await queryClient.invalidateQueries({ queryKey: taskKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: taskKey }),
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+        queryClient.invalidateQueries({ queryKey: projectKey }),
+      ]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to update task Project');
     } finally {
