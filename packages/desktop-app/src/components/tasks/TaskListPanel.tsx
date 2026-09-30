@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   CircleDot,
   Clock3,
-  FolderKanban,
   Loader2,
   PauseCircle,
   Play,
@@ -21,7 +20,6 @@ import {
   type ParentTaskLabel,
   TaskAssigneeAvatar,
   TaskCompactMetadata,
-  TaskParentCard,
   getTaskAssigneeName,
 } from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
@@ -306,12 +304,6 @@ export function TaskListPanel({
                       <CircleDot className="h-4 w-4" />
                     )}
                   </span>
-                  <span
-                    className="hidden w-20 shrink-0 truncate text-xs font-medium text-neutral-400 sm:block"
-                    title={issueKey}
-                  >
-                    {issueKey}
-                  </span>
                   <div className="min-w-0 flex-1">
                     <div
                       className="truncate text-sm font-medium text-neutral-950"
@@ -319,32 +311,14 @@ export function TaskListPanel({
                     >
                       {summary.title || summary.id}
                     </div>
-                    <div className="mt-0.5 flex gap-2 text-[10px] text-neutral-500 sm:hidden">
-                      <span>{issueKey}</span>
-                      <span>{status}</span>
-                    </div>
-                    {parentId && onOpenParentTask ? (
-                      <div className="mt-1 max-w-64">
-                        <TaskParentCard
-                          parentId={parentId}
-                          parent={parentTaskLabels?.get(parentId)}
-                          onOpenParentTask={onOpenParentTask}
-                        />
-                      </div>
-                    ) : null}
+                    <TaskCompactMetadata
+                      summary={summary}
+                      issueKey={issueKey}
+                      project={project}
+                      parentTaskLabels={parentTaskLabels}
+                      onOpenParentTask={onOpenParentTask}
+                    />
                   </div>
-                  {project ? (
-                    <span
-                      className="hidden min-w-0 max-w-40 items-center gap-1.5 text-xs text-neutral-500 md:inline-flex"
-                      title={project.name}
-                    >
-                      <FolderKanban
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: project.color }}
-                      />
-                      <span className="truncate">{project.name}</span>
-                    </span>
-                  ) : null}
                   <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} />
                   {canRunTask ? (
                     <button
