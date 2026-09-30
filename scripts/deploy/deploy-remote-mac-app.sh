@@ -4702,6 +4702,9 @@ def sanitized_deploy_failure(exc):
         ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
         ('Permission denied', 'transport authentication denied'),
         ('Connection refused', 'transport connection refused'),
+        ('Connection reset', 'transport connection reset'),
+        ('Broken pipe', 'transport broken pipe'),
+        ('guest SSH command failed', 'guest SSH command failed'),
         ('invalid_generation_lifecycle_request', 'invalid generation lifecycle request'),
         ('timed out', 'operation timed out'),
     ):
@@ -7137,6 +7140,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 except Exception:
                     pass
             if supervised_promote_attempted:
+                recovery_started_at = time.time()
                 # A supervisor handoff can close the client transport after promotion has already
                 # committed. Never infer success from stale stdout or from any healthy generation:
                 # verify the exact requested generation, controller fingerprint, runtime health,
@@ -7189,7 +7193,8 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(
                         'supervised promotion transport failed after commit; recovered exact '
-                        f'generation {requested_generation_id} in {elapsed_ms / 1000:.1f}s'
+                        f'generation {requested_generation_id}; guestElapsed={elapsed_ms / 1000:.1f}s '
+                        f'recoveryElapsed={time.time() - recovery_started_at:.1f}s'
                     )
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
@@ -9759,6 +9764,9 @@ def sanitized_deploy_failure(exc):
         ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
         ('Permission denied', 'transport authentication denied'),
         ('Connection refused', 'transport connection refused'),
+        ('Connection reset', 'transport connection reset'),
+        ('Broken pipe', 'transport broken pipe'),
+        ('guest SSH command failed', 'guest SSH command failed'),
         ('invalid_generation_lifecycle_request', 'invalid generation lifecycle request'),
         ('timed out', 'operation timed out'),
     ):
@@ -12218,6 +12226,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 except Exception:
                     pass
             if supervised_promote_attempted:
+                recovery_started_at = time.time()
                 # A supervisor handoff can close the client transport after promotion has already
                 # committed. Never infer success from stale stdout or from any healthy generation:
                 # verify the exact requested generation, controller fingerprint, runtime health,
@@ -12270,7 +12279,8 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(
                         'supervised promotion transport failed after commit; recovered exact '
-                        f'generation {requested_generation_id} in {elapsed_ms / 1000:.1f}s'
+                        f'generation {requested_generation_id}; guestElapsed={elapsed_ms / 1000:.1f}s '
+                        f'recoveryElapsed={time.time() - recovery_started_at:.1f}s'
                     )
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
