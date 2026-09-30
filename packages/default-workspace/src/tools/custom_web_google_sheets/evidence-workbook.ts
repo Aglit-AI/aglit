@@ -210,7 +210,7 @@ export function buildEvidenceWorkbook(rawInput: unknown): {
   );
   put(
     'xl/worksheets/sheet1.xml',
-    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="${headers.length}" width="26" customWidth="1"/><col min="${headers.length + 1}" max="${headers.length + 1}" width="74" customWidth="1"/></cols><sheetData>${sheetRows.join('')}</sheetData><autoFilter ref="A4:${column(headers.length - 1)}${rows.length + 4}"/><drawing r:id="rId1"/></worksheet>`
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane xSplit="1" ySplit="4" topLeftCell="B5" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="${headers.length}" width="26" customWidth="1"/><col min="${headers.length + 1}" max="${headers.length + 1}" width="74" customWidth="1"/></cols><sheetData>${sheetRows.join('')}</sheetData><autoFilter ref="A4:${column(headers.length - 1)}${rows.length + 4}"/><drawing r:id="rId1"/></worksheet>`
   );
   put(
     'xl/worksheets/_rels/sheet1.xml.rels',

@@ -306,6 +306,7 @@ const DEFAULT_RUNTIME_TOOL_TAG = 'runtime';
 const RUNTIME_TOOL_MANIFEST_NAME = 'runtime-tools-manifest.json';
 const DEFAULT_RUNTIME_MODELS_ARCHIVE_NAME = 'dist-models.tar.gz';
 const RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES = [
+  'fast-xml-parser',
   '@xenova/transformers',
   'onnxruntime-node',
   'onnxruntime-web',

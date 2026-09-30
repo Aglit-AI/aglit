@@ -151,9 +151,11 @@ async function execute(
   const outcomes: RecordValue[] = [];
   let finalState: RecordValue = {};
   let lastResult: CallToolResult | undefined;
+  let stateTab: number | undefined;
   const read = async (tabId: number): Promise<RecordValue> => {
     const result = await invoke({ action: 'get_state', tabId, captureFrame: false });
     if (result.isError) fail(JSON.stringify(result.content).slice(0, 800));
+    stateTab = tabId;
     return stateOf(result);
   };
   const match = (
@@ -215,12 +217,14 @@ async function execute(
           Object.assign(args, { action: 'press_key', key: step.key });
           break;
         case 'screenshot':
+          if (stateTab !== tabId) finalState = await read(tabId!);
           args.action = 'view';
           delete args.skipPostActionPreview;
           break;
         default:
           Object.assign(args, { action: 'get_state', captureFrame: false });
       }
+      if (['open_tab', 'fill', 'select', 'click', 'press_key'].includes(step.action)) stateTab = undefined;
       lastResult = await invoke(args);
       if (lastResult.isError) fail(JSON.stringify(lastResult.content).slice(0, 800));
       const data = object(lastResult.structuredContent);
@@ -255,14 +259,28 @@ async function execute(
             );
           await new Promise(resolve => setTimeout(resolve, 200));
         }
-      } else if (step.action === 'get_state') finalState = stateOf(lastResult);
+      } else if (step.action === 'get_state') {
+        finalState = stateOf(lastResult);
+        stateTab = tabId;
+      }
+      const screenshotData = object(data.result);
+      const screenshotPath = screenshotData.localScreenshotPath ?? data.localScreenshotPath ?? meta.localScreenshotPath;
+      const screenshotUri = data.imageAssetUri ?? screenshotData.imageAssetUri ?? meta.imageAssetUri;
+      if (step.action === 'screenshot' && (typeof screenshotPath !== 'string' || typeof screenshotUri !== 'string'))
+        fail('Screenshot completed without a local proof path and asset URI; inspect this step before continuing');
       outcomes.push({
         index,
         action: step.action,
         tab_id: tabId,
         duration_ms: Date.now() - stepStarted,
         ...(step.action === 'screenshot'
-          ? { proof: data.proof ?? meta.proof ?? meta.resources, result: data }
+          ? { proof: { assetUri: screenshotUri }, localScreenshotPath: screenshotPath,
+              observedState: {
+                url: finalState.url ?? '', title: finalState.title ?? '',
+                visibleText: String(finalState.visibleText ?? '').slice(0, 6000),
+                fields: (finalState.elements ?? []).filter((element: RecordValue) => typeof element.value === 'string' && !element.sensitive)
+                  .map((element: RecordValue) => ({ role: element.role, name: element.name, value: element.value })),
+              } }
           : {}),
       });
     } catch (error) {
@@ -285,13 +303,10 @@ function result(
   duration: number,
   id: string
 ): CallToolResult {
-  const finalScreenshot =
-    success && steps[steps.length - 1]?.action === 'screenshot'
-      ? object(steps[steps.length - 1].result)
-      : {};
-  const screenshotResult = object(finalScreenshot.result);
-  const assetUri = finalScreenshot.imageAssetUri ?? screenshotResult.imageAssetUri;
-  const localScreenshotPath = screenshotResult.localScreenshotPath;
+  const finalScreenshot: RecordValue = success && steps[steps.length - 1]?.action === 'screenshot'
+    ? steps[steps.length - 1] : {};
+  const assetUri = object(finalScreenshot.proof).assetUri;
+  const localScreenshotPath = finalScreenshot.localScreenshotPath;
   const data = {
     action: 'run_sequence',
     success,

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import type { CallToolResult } from '@aglit-ai/types';
 import type { EmployeeFileTransferReceipt } from '@aglit-ai/types/generated/runtime-api-types';
 import { parseEmployeeFileTransferManifest } from '@aglit-ai/types/employee-task-delegation';
@@ -8,12 +10,78 @@ import { resolveEmployeeTransferSource } from '../../../../asset/employee-file-t
 import { withVerifiedFileStream } from '../../../../asset/verified-file-transfer';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
+export interface TransferFile { source_path: string; asset_name: string }
+type TransferResult = TransferFile & ({ success: true; receipt: EmployeeFileTransferReceipt } | { success: false; error: string });
+const SAFE_ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}(?![\s\S])/;
+/** Validate the complete batch before resolving paths or sending any bytes. */
+export function parseTransferFiles(args: Record<string, unknown>): TransferFile[] | undefined {
+  if (args.files === undefined) return undefined;
+  if (args.source_path !== undefined || args.asset_name !== undefined)
+    throw new Error('Use files OR source_path and asset_name, not both');
+  if (!Array.isArray(args.files) || !args.files.length || args.files.length > 32)
+    throw new Error('files must contain 1–32 transfers');
+  const names = new Set<string>();
+  return args.files.map((value, index) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw new Error(`files[${index}] must be an object`);
+    const file = value as Record<string, unknown>;
+    if (Object.keys(file).some(key => !['source_path', 'asset_name'].includes(key)) ||
+        typeof file.source_path !== 'string' || !path.isAbsolute(file.source_path) ||
+        typeof file.asset_name !== 'string' || !SAFE_ASSET_NAME.test(file.asset_name))
+      throw new Error(`files[${index}] requires an absolute source_path and safe asset_name only`);
+    const name = file.asset_name.toLowerCase();
+    if (names.has(name)) throw new Error('Batch asset_name values must be case-insensitively unique');
+    names.add(name);
+    return { source_path: file.source_path, asset_name: file.asset_name };
+  });
+}
 export class FileTransferTool {
-  async execute(_terminalService: unknown, args: Record<string, unknown>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(terminalService: unknown, args: Record<string, unknown>, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const files = parseTransferFiles(args);
+    if (!files) return this.executeSingle(terminalService, args, context);
+    if (!context?.id) throw new Error('Transfer requires current task context');
+    let bytes = 0;
+    // Authenticated scope and all local files must be valid before the first upload.
+    const targets: Awaited<ReturnType<typeof resolveEmployeeTransferSource>>[] = [];
+    for (let index = 0; index < files.length; index++) {
+      context.abortSignal?.throwIfAborted();
+      const target = await resolveEmployeeTransferSource(
+        { ...args, ...files[index] }, { ...context, id: `${context.id}:file:${index}` }
+      );
+      const stat = await fs.stat(target.sourcePath);
+      if (!stat.isFile() || (bytes += stat.size) > 256 * 1024 * 1024)
+        throw new Error('Batch sources must be regular files totaling at most 256 MiB');
+      targets.push(target);
+    }
+    const transfers: TransferResult[] = new Array(files.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(3, files.length) }, async () => {
+      for (;;) {
+        const index = next++;
+        if (index >= files.length) return;
+        try {
+          const result = await this.executeSingle(terminalService, { ...args, ...files[index] },
+            { ...context, id: `${context.id}:file:${index}` }, targets[index]);
+          transfers[index] = { source_path: files[index].source_path, asset_name: files[index].asset_name,
+            success: true, receipt: result._meta?.fileTransfer as EmployeeFileTransferReceipt };
+        } catch (error) {
+          transfers[index] = { source_path: files[index].source_path, asset_name: files[index].asset_name,
+            success: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      }
+    }));
+    const success = transfers.every(transfer => transfer.success === true);
+    const data = { action: 'transfer', success, employeeId: args.employee_id, transfers,
+      ...(!success ? { recovery: 'Keep successful receiver receipts. Inspect failed or unconfirmed transfers before retrying only those files; never resend the entire batch.' } : {}) };
+    return { isError: !success, content: [{ type: 'text', text: JSON.stringify(data) }],
+      structuredContent: data, _meta: { action: 'transfer', fileTransfers: transfers, receivingEmployeeId: args.employee_id } };
+  }
+  private async executeSingle(_terminalService: unknown, args: Record<string, unknown>, context?: ToolExecutionContext,
+    resolvedTarget?: Awaited<ReturnType<typeof resolveEmployeeTransferSource>>): Promise<CallToolResult> {
     if (!context || typeof args.asset_name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}(?![\s\S])/.test(args.asset_name)) {
       throw new Error('Transfer requires current task context and safe asset_name');
     }
-    const target = await resolveEmployeeTransferSource(args, context);
+    const target = resolvedTarget ?? await resolveEmployeeTransferSource(args, context);
     const controller = new AbortController();
     const cancel = () => controller.abort(context.abortSignal?.reason);
     if (context.abortSignal?.aborted) cancel();

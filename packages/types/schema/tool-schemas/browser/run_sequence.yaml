@@ -10,7 +10,10 @@ $defs:
       with required text or wait_for_value with required role, name and value.
       These poll conditions, not durations. The ambiguous wait_for action is not
       supported. Click/fill/select already wait for target readiness; add
-      explicit waits only for resulting page conditions.
+      explicit waits only for resulting page conditions. Each screenshot step returns
+      its absolute localScreenshotPath, proof assetUri and compact observedState.
+      Several independent IDs may share one bounded sequence; retain each
+      screenshot step as its own evidence, not only the final image.
     properties:
       action:
         const: run_sequence
@@ -349,6 +352,42 @@ $defs:
         type: array
         items:
           type: object
+          properties:
+            index:
+              type: integer
+            action:
+              type: string
+            tab_id:
+              type: integer
+            duration_ms:
+              type: number
+            localScreenshotPath:
+              type: string
+              description: Exact absolute file path for this screenshot step, usable directly for evidence handoff.
+            proof:
+              type: object
+              properties:
+                assetUri:
+                  type: string
+              required: [assetUri]
+            observedState:
+              type: object
+              description: Compact state of this same tab immediately before the screenshot; review the actual image before classifying.
+              properties:
+                url:
+                  type: string
+                title:
+                  type: string
+                visibleText:
+                  type: string
+                fields:
+                  type: array
+                  items:
+                    type: object
+            error:
+              type: string
+          required: [index, action, duration_ms]
+          additionalProperties: false
       proof:
         type: object
         description: Ready-to-use proof object for p1_todo mark_done after inspecting

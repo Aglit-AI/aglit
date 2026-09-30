@@ -273,3 +273,26 @@ describe('explicit read-only browser waits', () => {
     expect(invoke.mock.calls.every(([args]) => args.action === 'get_state')).toBe(true);
   });
 });
+
+
+it('retains each item screenshot and compact observation in a multi-item native sequence', async () => {
+  let submitted = '001', screenshot = 0;
+  const invoke = jest.fn(async (args: Record<string, unknown>) => {
+    if (args.action === 'press_key') { submitted = '002'; return ok(); }
+    if (args.action === 'view') return { content: [], isError: false,
+      structuredContent: { result: { imageAssetUri: `asset://proof-${++screenshot}.png`, localScreenshotPath: `/proof/${screenshot}.png` } } };
+    return ok({ url: 'https://portal.example/', visibleText: `Result ${submitted}`, elements: [] });
+  });
+  const result = await runBrowserSequence('proof-batch', { sequence_id: 'proofs', steps: [
+    { action: 'wait_for_text', tab_id: 1, text: 'Result 001' }, { action: 'screenshot', tab_id: 1 },
+    { action: 'press_key', tab_id: 1, key: 'Enter', expect_text: 'Result 002' }, { action: 'screenshot', tab_id: 1 }
+  ] }, invoke);
+  expect(result.isError).toBe(false);
+  const data = result.structuredContent as any;
+  expect(data.steps.filter((step: any) => step.action === 'screenshot')).toMatchObject([
+    { proof: { assetUri: 'asset://proof-1.png' }, localScreenshotPath: '/proof/1.png', observedState: { visibleText: 'Result 001' } },
+    { proof: { assetUri: 'asset://proof-2.png' }, localScreenshotPath: '/proof/2.png', observedState: { visibleText: 'Result 002' } }
+  ]);
+  expect(data.localScreenshotPath).toBe('/proof/2.png');
+  expect(invoke.mock.calls.filter(([args]) => args.action === 'get_state')).toHaveLength(3);
+});
