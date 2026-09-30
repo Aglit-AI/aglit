@@ -45,9 +45,7 @@ describe('TaskTriggerSettingsCard', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View task triggers' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'Daily at 09:00 America/Los_Angeles'
-    );
+    expect(screen.getByRole('dialog')).toHaveTextContent('Daily at 09:00 America/Los_Angeles');
     expect(executeTool).not.toHaveBeenCalled();
   });
 
