@@ -5859,6 +5859,14 @@ export class TaskSchedulerService {
         continue;
       }
 
+      if (task.sequence?.tool?.config?.toolId === TOOL_IDS.chat) {
+        const activeChatRun = await this.durableRuntime.getActiveByTaskId(task.id);
+        if (activeChatRun && (await this.queueDueChatOccurrence(task, activeChatRun, now))) {
+          dueCandidates[dueCandidates.length - 1].reason = 'queued_in_active_chat';
+          continue;
+        }
+      }
+
       const activeScheduledRunCount =
         activeScheduledRunsAtTickStart + scheduledStartsReservedThisTick;
       if (
@@ -5890,8 +5898,8 @@ export class TaskSchedulerService {
           Date.parse(task.nextRunAt) <= now.getTime();
         const next = isDueTriggerlessContinuation
           ? task.nextRunAt
-          : timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true
-            ? now.toISOString()
+          : timeTrigger?.runOnNextAvailability === true
+            ? (task.nextRunAt ?? now.toISOString())
             : timeTrigger
               ? (computeNextRunAt(timeTrigger, now)?.toISOString() ?? null)
               : null;
@@ -6039,6 +6047,96 @@ export class TaskSchedulerService {
       maxRuns: this.getMaxScheduledTaskRuns(),
       maxStartsThisTick,
     });
+  }
+
+  private async queueDueChatOccurrence(
+    task: Task,
+    activeRun: DurableTaskRun,
+    now: Date
+  ): Promise<boolean> {
+    const timeTrigger = getTimeTrigger(task.trigger);
+    const dueAt = task.nextRunAt;
+    const node = task.sequence?.tool;
+    const args = node?.config?.arguments;
+    const agentId = getConfiguredTaskAgentId(task);
+    const sessionId = activeRun.sessionId;
+    if (
+      !timeTrigger ||
+      timeTrigger.frequency === 'once' ||
+      timeTrigger.runOnNextAvailability !== true ||
+      !dueAt ||
+      Date.parse(dueAt) > now.getTime() ||
+      !Number.isFinite(Date.parse(dueAt)) ||
+      node?.config?.toolId !== TOOL_IDS.chat ||
+      !isRecord(args) ||
+      args.action !== 'send_message' ||
+      !agentId ||
+      !sessionId ||
+      (activeRun.state !== 'running' && activeRun.state !== 'starting') ||
+      coerceOptionalString(args.session_id) !== sessionId ||
+      this.getExistingTaskSessionId(task) !== sessionId
+    ) {
+      return false;
+    }
+    const message = coerceOptionalString(args.message);
+    if (!message || message.includes('{{')) return false;
+
+    const currentTask = await this.taskService.getTask(task.id);
+    if (
+      !currentTask ||
+      isTaskTerminalForAutomaticScheduling(currentTask) ||
+      isTaskSchedulingDisabled(currentTask) ||
+      currentTask.nextRunAt !== dueAt ||
+      this.getExistingTaskSessionId(currentTask) !== sessionId
+    ) {
+      return false;
+    }
+    const currentRun = await this.durableRuntime.getActiveByTaskId(task.id);
+    if (currentRun?.id !== activeRun.id || currentRun.sessionId !== sessionId) return false;
+
+    const occurrenceKey = `task-scheduled-chat:${task.id}:${dueAt}`;
+    try {
+      const recorded = await this.durableRuntime.getEvent(occurrenceKey);
+      if (!recorded) {
+        const result = await this.toolsProviderService.executeTool(
+          TOOL_IDS.chat,
+          {
+            action: 'queue_message',
+            agent_id: agentId,
+            session_id: sessionId,
+            message,
+            client_message_id: occurrenceKey,
+            resume_inactive_session: true,
+            focus: false,
+          },
+          {
+            id: occurrenceKey,
+            sessionId,
+            metadata: { taskId: task.id, taskRunId: activeRun.id, scheduledOccurrenceAt: dueAt },
+          }
+        );
+        if (result.isError) return false;
+        await this.durableRuntime.appendEvent({
+          runId: activeRun.id,
+          type: 'scheduled_chat_occurrence_queued',
+          idempotencyKey: occurrenceKey,
+          payload: { taskId: task.id, sessionId, scheduledAt: dueAt },
+        });
+      }
+      await this.taskService.updateTask(task.id, {
+        nextRunAt: computeNextRunAt(timeTrigger, now)?.toISOString() ?? null,
+      });
+      return true;
+    } catch (error) {
+      appendTaskSchedulerDebugLog('task.chat_occurrence_queue_failed', {
+        taskId: task.id,
+        runId: activeRun.id,
+        sessionId,
+        scheduledAt: dueAt,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
   }
 
   private sortTasksForScheduling(tasks: Task[], now: Date): Task[] {
