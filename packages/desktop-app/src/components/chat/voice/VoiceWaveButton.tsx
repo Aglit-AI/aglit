@@ -11,7 +11,6 @@ interface VoiceWaveButtonProps {
   audioLevel: number; // 0-1 normalized audio level
   size?: number;
   label?: string;
-  ariaLabel?: string;
   className?: string;
   /** When true, button stays in active (red) state even if not recording - for voice mode mute */
   isVoiceMode?: boolean;
@@ -85,7 +84,6 @@ export function VoiceWaveButton({
   audioLevel,
   size = 32,
   label,
-  ariaLabel,
   className = '',
   isVoiceMode = false,
 }: VoiceWaveButtonProps) {
@@ -215,12 +213,10 @@ export function VoiceWaveButton({
       }
       type="button"
       aria-label={
-        ariaLabel ||
         label ||
         (isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode')
       }
       title={
-        ariaLabel ||
         label ||
         (isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode')
       }
