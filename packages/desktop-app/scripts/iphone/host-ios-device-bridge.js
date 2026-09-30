@@ -3533,6 +3533,8 @@ async function controlPage(res, url) {
       return {
         x: Math.round((event.clientX - rect.left) * scaleX),
         y: Math.round((event.clientY - rect.top) * scaleY),
+        coordinateSpaceWidth: screen.naturalWidth,
+        coordinateSpaceHeight: screen.naturalHeight,
       };
     }
     document.querySelectorAll('button[data-action]').forEach(button => {
@@ -3880,7 +3882,8 @@ async function launchAppUnlocked(payload, deadline) {
   if (hasPymobiledevice3()) {
     // CoreDevice defaults to killing the existing process. Ordinary launch is
     // foreground/activate; preserving it is essential for lifecycle and drafts.
-    const coreDeviceArgs = ['developer', 'core-device', 'launch-application', '--no-kill-existing'];
+    const coreDeviceArgs = ['developer', 'core-device', 'launch-application'];
+    if (!payload.restart) coreDeviceArgs.push('--no-kill-existing');
     for (const envValue of launchEnv) {
       coreDeviceArgs.push('--env', envValue);
     }
