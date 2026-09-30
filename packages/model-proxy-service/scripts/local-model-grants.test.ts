@@ -42,4 +42,12 @@ test('grants bind authenticated principal, session, account and model', () => {
   const sessionGrant = store.issue('authenticated-a', 'session-a', 'account-a', 'gpt-6-astra', 60_000);
   store.revokeSession('session-a');
   assert.equal(store.resolve(sessionGrant.id), null);
+  for (const invalidTime of [NaN, Infinity, -Infinity]) {
+    const clockGrant = store.issue('authenticated-a', 'session-a', 'account-a', 'gpt-6-astra', 60_000);
+    const validTime = now;
+    now = invalidTime;
+    assert.equal(store.resolve(clockGrant.id), null);
+    now = validTime;
+    assert.equal(store.resolve(clockGrant.id), null);
+  }
 });

@@ -52,7 +52,8 @@ export class LocalModelGrantStore<Principal> {
     const grant = this.grants.get(grantId);
     if (!grant) return null;
     try {
-      if (grant.expiresAt <= this.now() ||
+      const now = this.now();
+      if (!Number.isFinite(now) || grant.expiresAt <= now ||
           this.authority.resolveSessionOwner(grant.sessionId) !== grant.ownerId) {
         this.grants.delete(grantId);
         return null;
