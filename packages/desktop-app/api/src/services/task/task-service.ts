@@ -20,7 +20,10 @@ import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
 import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
-import { ensureSessionTimeline, readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
+import {
+  ensureSessionTimeline,
+  readRecentSessionTimelineEntries,
+} from '../chat/session-timeline-log';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
 import {
@@ -64,6 +67,21 @@ const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
 const SESSION_CONFIG_FILENAME = 'session-config.json';
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
+const normalizeCycleStartDate = (value: unknown): string | undefined => {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error('Cycle start must be a Monday ISO date');
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (
+    !Number.isFinite(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== value ||
+    date.getUTCDay() !== 1
+  ) {
+    throw new Error('Cycle start must be a Monday ISO date');
+  }
+  return value;
+};
 const TASK_COUNTER_KEY_PREFIX = 'counter:';
 const TASK_COUNTER_LOCK_STALE_MS = 30_000;
 const TASK_COUNTER_LOCK_RETRY_MS = 25;
@@ -3120,6 +3138,8 @@ export class TaskService {
    * cancellation, run inspection, and terminal updates even when they are no longer safe to run.
    */
   async getTaskForLifecycle(taskId: string, workspaceId?: string): Promise<Task | null> {
+    const managerReplica = await this.getCanonicalManagerReplica(taskId, workspaceId, false);
+    if (managerReplica !== undefined) return managerReplica;
     const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
     if (bundledTask) {
       return normalizeTask(synchronizeGeneratedChatTaskObjective(bundledTask));
@@ -3153,6 +3173,8 @@ export class TaskService {
    * session cannot block execution of the task itself.
    */
   async getTaskForExecution(taskId: string, workspaceId?: string): Promise<Task | null> {
+    const managerReplica = await this.getCanonicalManagerReplica(taskId, workspaceId, true);
+    if (managerReplica !== undefined) return managerReplica;
     const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
     if (bundledTask) {
       const admission = validateTaskDefinition(synchronizeGeneratedChatTaskObjective(bundledTask), {
@@ -3239,6 +3261,48 @@ export class TaskService {
       await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), admission.task);
     }
     return normalizeTask(admission.task);
+  }
+
+  private async getCanonicalManagerReplica(
+    taskId: string,
+    workspaceId: string | undefined,
+    forExecution: boolean
+  ): Promise<Task | null | undefined> {
+    if (!/^et-[a-f0-9]{40}$/.test(taskId)) return undefined;
+    const stored = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
+    if (workspaceId && stored && stored.workspaceId !== workspaceId) return null;
+    if (!stored) return undefined;
+    const execution = stored?.delegatedExecution;
+    const tool = stored?.sequence?.tool?.config;
+    // Employee replicas follow the existing scoped task read and validation path.
+    // A manager dispatch with altered provenance must still be rejected below.
+    if (execution?.role !== 'manager' && tool?.toolId !== 'p1_employee') return undefined;
+    if (
+      execution?.role !== 'manager' ||
+      execution.taskId !== taskId ||
+      !execution.managerEmployeeId ||
+      !execution.managerDeviceId ||
+      !execution.managerAgentId ||
+      !execution.employeeId ||
+      !execution.employeeDeviceId ||
+      !execution.employeeAgentId ||
+      !execution.originSessionId
+    )
+      return null;
+    if (!forExecution) {
+      return normalizeTask(synchronizeGeneratedChatTaskObjective(stored));
+    }
+    const argumentsRecord = tool?.arguments as Record<string, unknown> | undefined;
+    const hasInvalidExecutionPath =
+      tool?.toolId !== 'p1_employee' ||
+      tool.agentId !== execution.managerAgentId ||
+      argumentsRecord?.action !== 'run' ||
+      argumentsRecord.taskId !== taskId ||
+      argumentsRecord.employee_id !== execution.employeeId;
+    if (hasInvalidExecutionPath) return null;
+    const admission = migrateAndValidatePersistedTaskDefinition(JSON.parse(JSON.stringify(stored)));
+    if (!admission.accepted) return null;
+    return (await this.getDelegatedTaskForExecution(taskId)) ?? null;
   }
 
   private readBundledTaskForExecution(taskId: string, workspaceId?: string): Task | null {
@@ -3399,15 +3463,20 @@ export class TaskService {
     const now = new Date().toISOString();
     const payloadRecord = payload as Record<string, unknown>;
     const workspaceId = toTrimmedString(payloadRecord.workspaceId);
-    if (payloadRecord.kind !== undefined && !['task', 'project'].includes(String(payloadRecord.kind))) {
+    if (
+      payloadRecord.kind !== undefined &&
+      !['task', 'project'].includes(String(payloadRecord.kind))
+    ) {
       throw new Error('Invalid task kind');
     }
     const kind = payloadRecord.kind === 'project' ? 'project' : 'task';
+    const cycleStartDate = normalizeCycleStartDate(payloadRecord.cycleStartDate);
+    if (kind === 'project' && cycleStartDate) throw new Error('Projects cannot belong to a cycle');
     const requestedProjectColor = toTrimmedString(payloadRecord.projectColor);
     if (requestedProjectColor && !/^#[0-9A-Fa-f]{6}$/.test(requestedProjectColor)) {
       throw new Error('Invalid project color');
     }
-    const projectColor = kind === 'project' ? requestedProjectColor ?? '#6366F1' : undefined;
+    const projectColor = kind === 'project' ? (requestedProjectColor ?? '#6366F1') : undefined;
     const suppliedChatSessionId = toTrimmedString(payloadRecord.chatSessionId);
     const chatSessionId = suppliedChatSessionId ?? (kind === 'project' ? randomUUID() : null);
     const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
@@ -3415,7 +3484,9 @@ export class TaskService {
       throw new Error('Projects cannot be child tasks');
     }
     if (parentTaskId) {
-      const parent = await this.getTaskForLifecycle(await this.resolveCanonicalTaskId(parentTaskId));
+      const parent = await this.getTaskForLifecycle(
+        await this.resolveCanonicalTaskId(parentTaskId)
+      );
       if (!parent && !trustedIdentity?.delegatedExecution) {
         throw new Error(`Parent task not found: ${parentTaskId}`);
       }
@@ -3464,6 +3535,7 @@ export class TaskService {
         ? { allowedNotificationRecipientEmails }
         : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
+      ...(cycleStartDate ? { cycleStartDate } : {}),
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       ...(priority ? { priority } : {}),
       complexity: taskComplexity(payload.complexity),
@@ -3983,10 +4055,19 @@ export class TaskService {
       updateRecord.parentTaskId === undefined
         ? toOptionalTaskId((existing as Record<string, unknown>).parentTaskId)
         : toOptionalTaskId(updateRecord.parentTaskId);
-    const kind = String(updateRecord.kind === undefined ? (existing.kind ?? 'task') : updateRecord.kind);
+    const kind = String(
+      updateRecord.kind === undefined ? (existing.kind ?? 'task') : updateRecord.kind
+    );
     if (kind !== 'task' && kind !== 'project') throw new Error('Invalid task kind');
-    const requestedProjectColor = toTrimmedString(updateRecord.projectColor === undefined
-      ? existing.projectColor : updateRecord.projectColor);
+    const cycleStartDate = normalizeCycleStartDate(
+      updateRecord.cycleStartDate === undefined
+        ? existing.cycleStartDate
+        : updateRecord.cycleStartDate
+    );
+    if (kind === 'project' && cycleStartDate) throw new Error('Projects cannot belong to a cycle');
+    const requestedProjectColor = toTrimmedString(
+      updateRecord.projectColor === undefined ? existing.projectColor : updateRecord.projectColor
+    );
     if (requestedProjectColor && !/^#[0-9A-Fa-f]{6}$/.test(requestedProjectColor)) {
       throw new Error('Invalid project color');
     }
@@ -3996,12 +4077,18 @@ export class TaskService {
     }
     if (parentTaskId) {
       if (parentTaskId === canonicalTaskId) throw new Error('A task cannot parent itself');
-      const parent = await this.getTaskForLifecycle(await this.resolveCanonicalTaskId(parentTaskId));
-      if (!parent && parentTaskId !== existing.parentTaskId && !(
-        verifiedExternalProject?.id === parentTaskId &&
-        verifiedExternalProject.workspaceId === workspaceId &&
-        existing.delegatedExecution?.role === 'employee'
-      )) {
+      const parent = await this.getTaskForLifecycle(
+        await this.resolveCanonicalTaskId(parentTaskId)
+      );
+      if (
+        !parent &&
+        parentTaskId !== existing.parentTaskId &&
+        !(
+          verifiedExternalProject?.id === parentTaskId &&
+          verifiedExternalProject.workspaceId === workspaceId &&
+          existing.delegatedExecution?.role === 'employee'
+        )
+      ) {
         throw new Error(`Parent task not found: ${parentTaskId}`);
       }
       if (verifiedExternalProject?.id === parentTaskId && parent && parent.kind !== 'project') {
@@ -4064,7 +4151,7 @@ export class TaskService {
       ...existing,
       ...updates,
       kind,
-      projectColor: kind === 'project' ? requestedProjectColor ?? '#6366F1' : undefined,
+      projectColor: kind === 'project' ? (requestedProjectColor ?? '#6366F1') : undefined,
       // nextRunAt is allowed to be explicitly cleared with null
       nextRunAt:
         updates.nextRunAt !== undefined
@@ -4092,6 +4179,7 @@ export class TaskService {
         ? { allowedNotificationRecipientEmails }
         : {}),
       parentTaskId: parentTaskId ?? undefined,
+      cycleStartDate,
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       priority,
       complexity: taskComplexity(updates.complexity ?? existing.complexity),

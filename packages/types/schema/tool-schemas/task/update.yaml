@@ -44,9 +44,16 @@ $defs:
         type: string
         description: Stable identity used to dedupe app-managed system tasks.
       parentTaskId:
-        type: string
-        nullable: true
+        oneOf:
+          - type: string
+          - type: 'null'
         description: Parent task ID for hierarchy or project association; null clears it.
+      cycle_start_date:
+        oneOf:
+          - type: string
+            format: date
+          - type: 'null'
+        description: Monday date for a seven-day planning cycle; null returns the task to Backlog.
       blockedByTaskIds:
         type: array
         items:

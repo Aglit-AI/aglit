@@ -88,6 +88,10 @@ $defs:
         type: string
         minLength: 1
         description: Existing Project task or ticket id owned by this agent in the task workspace. Rejected if parentTaskId is also supplied.
+      cycle_start_date:
+        type: string
+        format: date
+        description: Optional Monday date for a seven-day planning cycle. Omit for Backlog; not an execution schedule.
       blockedByTaskIds:
         type: array
         items:

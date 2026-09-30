@@ -40,7 +40,11 @@ export type TaskEmployeeScope = {
   agentId?: string | null;
   agentName?: string | null;
 };
-export type TaskActionScope = { deviceId: string; workspaceId: string; agentId?: string };
+export type TaskActionScope = {
+  deviceId: string;
+  workspaceId: string;
+  agentId?: string;
+};
 
 function useTaskMutationScope(scope: TaskActionScope | undefined, ready: boolean) {
   const current = useRef({ scope, ready });
@@ -66,8 +70,16 @@ export type TaskRunDetail = ApiTaskRunDetail;
 export type TaskStatus = ApiTask['status'];
 export type TaskTrigger = ApiTaskTrigger;
 export type TaskSequenceGraph = ApiTaskSequenceGraph;
-export type TaskRunListResponse = { success: boolean; taskId: string; runs: TaskRun[] };
-export type CancelTaskResponse = { success: boolean; taskId: string; cancelled: boolean };
+export type TaskRunListResponse = {
+  success: boolean;
+  taskId: string;
+  runs: TaskRun[];
+};
+export type CancelTaskResponse = {
+  success: boolean;
+  taskId: string;
+  cancelled: boolean;
+};
 export type RunTaskResponse = {
   success: boolean;
   taskId: string;
@@ -107,7 +119,7 @@ const shouldPreferTask = (candidate: Task, current: Task): boolean => {
   return candidate.id.localeCompare(current.id) > 0;
 };
 
-const dedupeTasks = (tasks: Task[]): Task[] => {
+export const dedupeTasks = (tasks: Task[]): Task[] => {
   const deduped = new Map<string, Task>();
 
   for (const task of tasks) {
@@ -118,7 +130,51 @@ const dedupeTasks = (tasks: Task[]): Task[] => {
     }
   }
 
-  return Array.from(deduped.values());
+  const scopedTasks = Array.from(deduped.values());
+  const managers = new Map<string, Task>();
+  for (const task of scopedTasks) {
+    const execution = task.delegatedExecution;
+    const deviceId = (task as { __remoteDeviceId?: string }).__remoteDeviceId;
+    const agentId = (task as { __remoteAgentId?: string }).__remoteAgentId;
+    if (
+      execution?.role === 'manager' &&
+      execution.taskId === task.id &&
+      Boolean(task.workspaceId && deviceId) &&
+      deviceId === execution.managerDeviceId &&
+      task.workspaceId === (task as { __remoteWorkspaceId?: string }).__remoteWorkspaceId &&
+      (!agentId || agentId === execution.managerAgentId)
+    ) {
+      managers.set(`${task.workspaceId}:${task.id}`, task);
+    }
+  }
+  const identityFields = [
+    'managerEmployeeId',
+    'managerDeviceId',
+    'managerAgentId',
+    'employeeId',
+    'employeeDeviceId',
+    'employeeAgentId',
+    'taskId',
+    'originSessionId',
+  ] as const;
+  return scopedTasks.filter(task => {
+    const execution = task.delegatedExecution;
+    if (execution?.role !== 'employee' || execution.taskId !== task.id) return true;
+    const manager = managers.get(`${task.workspaceId}:${task.id}`);
+    const managerExecution = manager?.delegatedExecution;
+    if (!manager || managerExecution?.role !== 'manager') return true;
+    const deviceId = (task as { __remoteDeviceId?: string }).__remoteDeviceId;
+    const agentId = (task as { __remoteAgentId?: string }).__remoteAgentId;
+    return !(
+      Boolean(task.workspaceId && deviceId) &&
+      deviceId === execution.employeeDeviceId &&
+      task.workspaceId === (task as { __remoteWorkspaceId?: string }).__remoteWorkspaceId &&
+      (!agentId || agentId === execution.employeeAgentId) &&
+      identityFields.every(
+        field => Boolean(execution[field]) && execution[field] === managerExecution[field]
+      )
+    );
+  });
 };
 
 const getTaskActivityTime = (task: Task): number => {
@@ -305,6 +361,7 @@ export function useTasks(options?: {
   rangeStart?: string;
   rangeEnd?: string;
   dateField?: 'activity' | 'created' | 'updated';
+  kind?: 'task' | 'project';
 }) {
   const identity = useTaskQueryIdentity();
   const queryClient = useQueryClient();
@@ -351,7 +408,8 @@ export function useTasks(options?: {
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
     if (!remoteWorkspaceAuthReady || !identity.principal || !agentId) return null;
-    if (employeeScopes.length > 0 || options?.rangeStart || options?.rangeEnd) return null;
+    if (employeeScopes.length > 0 || options?.rangeStart || options?.rangeEnd || options?.kind)
+      return null;
     if (!remoteWorkspaceContext && !deviceId && !workspaceId) return null;
     return loadPersistedRemoteTasks(deviceId, workspaceId, agentId, identity.principal);
   }, [
@@ -364,18 +422,27 @@ export function useTasks(options?: {
     workspaceId,
     options?.rangeStart,
     options?.rangeEnd,
+    options?.kind,
   ]);
 
   const scopesToLoad: TaskEmployeeScope[] =
     employeeScopes.length > 0
       ? employeeScopes
-      : [{ deviceId: deviceId || '', workspaceId: workspaceId || '', agentId, agentName: null }];
+      : [
+          {
+            deviceId: deviceId || '',
+            workspaceId: workspaceId || '',
+            agentId,
+            agentName: null,
+          },
+        ];
   const scopeQueryKey = (scope: TaskEmployeeScope) => [
     ...taskKeys.list(scope.workspaceId, scope.agentId, scope.deviceId),
     identity.key,
     options?.rangeStart ?? null,
     options?.rangeEnd ?? null,
     options?.dateField ?? 'activity',
+    options?.kind ?? null,
   ];
   const result = useQueries({
     queries: scopesToLoad.map(scope => ({
@@ -411,6 +478,7 @@ export function useTasks(options?: {
                 ...(options?.rangeStart ? { range_start: options.rangeStart } : {}),
                 ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
                 date_field: options?.dateField ?? 'activity',
+                ...(options?.kind ? { kind: options.kind } : {}),
                 limit: 100,
                 ...(cursor ? { cursor } : {}),
                 ...(scope.workspaceId ? { strict_workspace_scope: true } : {}),
@@ -498,6 +566,7 @@ export function useTasks(options?: {
           if (
             !options?.rangeStart &&
             !options?.rangeEnd &&
+            !options?.kind &&
             employeeScopes.length === 0 &&
             (remoteWorkspaceContext || devId || wsId)
           ) {
@@ -645,7 +714,9 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
           ...(resolution !== undefined && resolution !== null ? { resolution } : {}),
           ...(resolutionNote !== undefined && resolutionNote !== null ? { resolutionNote } : {}),
           ...(nextRunAt !== undefined
-            ? { nextRunAt: nextRunAt === null ? (null as unknown as string) : nextRunAt }
+            ? {
+                nextRunAt: nextRunAt === null ? (null as unknown as string) : nextRunAt,
+              }
             : {}),
         } as P1TaskInput,
         ...requireMutationScope(),
@@ -799,8 +870,12 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
       };
     },
     onSuccess: (_response, variables) => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.runs(variables.taskId) });
-      queryClient.invalidateQueries({ queryKey: taskKeys.detail(variables.taskId) });
+      queryClient.invalidateQueries({
+        queryKey: taskKeys.runs(variables.taskId),
+      });
+      queryClient.invalidateQueries({
+        queryKey: taskKeys.detail(variables.taskId),
+      });
       syncTaskListCaches(queryClient);
     },
   });
@@ -906,7 +981,10 @@ function loadPersistedRemoteTasks(
     }
     if (parsed.savedAt && Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null; // 1 day expiry
     // tasks are already normalized Task shape from prior successful query
-    return { tasks: parsed.tasks as Task[], savedAt: Number(parsed.savedAt) || Date.now() };
+    return {
+      tasks: parsed.tasks as Task[],
+      savedAt: Number(parsed.savedAt) || Date.now(),
+    };
   } catch {
     return null;
   }

@@ -15,6 +15,7 @@ import {
 } from '@aglit-ai/types';
 import {
   Bot,
+  CalendarClock,
   Check,
   Copy,
   History,
@@ -36,6 +37,8 @@ import { participantsFromSession } from '../../../utils/sessionParticipants';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { Dialog } from '../../Dialog';
 import { SecureImage } from '../../shared/SecureMedia';
+import { TaskProjectSettingsCard } from '../TaskProjectSettingsCard';
+import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 
 type Props = {
   chat: MiniChatDescriptor;
@@ -43,7 +46,7 @@ type Props = {
   buttonClassName: string;
   iconClassName: string;
 };
-type Tab = 'participants' | 'audit' | 'models' | 'permissions' | 'approvals';
+type Tab = 'participants' | 'task' | 'audit' | 'models' | 'permissions' | 'approvals';
 type AgentConfig = {
   model?: string;
   provider?: string;
@@ -310,6 +313,7 @@ export function MiniChatSettingsPopover({
 
   const tabs: Array<{ id: Tab; label: string; Icon: typeof UserPlus }> = [
     { id: 'participants', label: 'Participants', Icon: UserPlus },
+    ...(chat.taskId ? [{ id: 'task' as const, label: 'Task', Icon: CalendarClock }] : []),
     { id: 'audit', label: 'Audit history', Icon: History },
     { id: 'models', label: 'Models', Icon: Bot },
     { id: 'permissions', label: 'Permissions', Icon: LockKeyhole },
@@ -356,6 +360,30 @@ export function MiniChatSettingsPopover({
             {notice ? (
               <div className="mb-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-[11px] text-neutral-700">
                 {notice}
+              </div>
+            ) : null}
+            {tab === 'task' && chat.taskId ? (
+              <div className="space-y-3">
+                <header>
+                  <h3 className="text-sm font-semibold">Task settings</h3>
+                  <p className="mt-1 text-[11px] text-neutral-500">
+                    Review this chat’s Project, planning cycle, and scheduled triggers.
+                  </p>
+                </header>
+                <TaskProjectSettingsCard
+                  taskId={chat.taskId}
+                  sessionId={chat.sessionId}
+                  agentId={chat.agentId}
+                  deviceId={chat.deviceId}
+                  workspaceId={chat.workspaceId}
+                />
+                <TaskTriggerSettingsCard
+                  taskId={chat.taskId}
+                  sessionId={chat.sessionId}
+                  agentId={chat.agentId}
+                  deviceId={chat.deviceId}
+                  workspaceId={chat.workspaceId}
+                />
               </div>
             ) : null}
             {tab === 'participants' ? (

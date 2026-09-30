@@ -46,6 +46,10 @@ $defs:
       project_id:
         type: string
         description: Filter tasks by canonical parent project task ID. Use unassigned for tasks without a project.
+      cycle_start_date:
+        type: string
+        pattern: '^(?:\d{4}-\d{2}-\d{2}|backlog)$'
+        description: Filter tasks by Monday planning-cycle date or backlog for tasks without a cycle. Independent of execution dates.
       limit:
         type: integer
         minimum: 1

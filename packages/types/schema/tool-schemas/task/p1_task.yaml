@@ -308,7 +308,7 @@ p1_task:
           complexity:
             type: string
             enum: [low, medium, high]
-            description: "Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned agent default (managers medium, individual contributors low). An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level."
+            description: 'Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned agent default (managers medium, individual contributors low). An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level.'
           id:
             type: string
             description: ID.
@@ -355,6 +355,10 @@ p1_task:
           parentTaskId:
             type: string
             description: Parent task/session ticket id or task id. Use this whenever creating a subtask for a larger user request so the Tasks page can group delegated work.
+          cycleStartDate:
+            type: string
+            format: date
+            description: Monday date identifying the task's seven-day planning cycle. Absence means Backlog.
           blockedByTaskIds:
             type: array
             items:

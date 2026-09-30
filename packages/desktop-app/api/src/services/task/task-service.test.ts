@@ -209,6 +209,8 @@ describe('TaskService email trigger runtime state', () => {
     expect(task.id).toBe(taskId);
     expect(task.ticketId).toMatch(/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/);
     expect(task.ticketNumber).toBeGreaterThan(0);
+    expect((await taskService.getTaskForLifecycle(taskId, 'ws_aglit'))?.id).toBe(taskId);
+    expect((await taskService.getTaskForExecution(taskId, 'ws_aglit'))?.id).toBe(taskId);
   });
 
   it('persists task complexity, defaults low, and preserves it on unrelated updates', async () => {
@@ -238,11 +240,24 @@ describe('TaskService email trigger runtime state', () => {
     expect(project.kind).toBe('project');
     expect(project.projectColor).toBe('#6366F1');
     expect(project.chatSessionId).toBeTruthy();
-    const projectConfig = JSON.parse(fs.readFileSync(path.join(
-      tempRoot, 'agents', 'root-agent', 'sessions', project.chatSessionId!, 'session-config.json'
-    ), 'utf8'));
+    const projectConfig = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          tempRoot,
+          'agents',
+          'root-agent',
+          'sessions',
+          project.chatSessionId!,
+          'session-config.json'
+        ),
+        'utf8'
+      )
+    );
     expect(projectConfig).toMatchObject({
-      agentId: 'root-agent', taskId: project.id, workspaceId: 'ws_projects', title: project.name,
+      agentId: 'root-agent',
+      taskId: project.id,
+      workspaceId: 'ws_projects',
+      title: project.name,
     });
 
     const child = await taskService.createTask({
@@ -254,7 +269,9 @@ describe('TaskService email trigger runtime state', () => {
     expect(child.chatSessionId).toBeUndefined();
     await taskService.updateTask(child.id, { parentTaskId: null } as any);
     expect((await taskService.getTaskForExecution(child.id))?.parentTaskId).toBeUndefined();
-    expect((await taskService.getTaskForExecution(project.id))?.chatSessionId).toBe(project.chatSessionId);
+    expect((await taskService.getTaskForExecution(project.id))?.chatSessionId).toBe(
+      project.chatSessionId
+    );
   });
 
   it('rejects cross-workspace projects and self-parenting before persistence', async () => {
@@ -263,83 +280,184 @@ describe('TaskService email trigger runtime state', () => {
       kind: 'project',
       workspaceId: 'ws_one',
     } as any);
-    await expect(taskService.createTask({
-      name: 'Foreign child',
-      workspaceId: 'ws_two',
-      parentTaskId: project.id,
-    } as any)).rejects.toThrow('same workspace');
+    await expect(
+      taskService.createTask({
+        name: 'Foreign child',
+        workspaceId: 'ws_two',
+        parentTaskId: project.id,
+      } as any)
+    ).rejects.toThrow('same workspace');
     await expect(taskService.updateTask(project.id, { parentTaskId: project.id })).rejects.toThrow(
       'Projects cannot be child tasks'
     );
-    await expect(taskService.createTask({
-      name: 'Unknown parent',
+    await expect(
+      taskService.createTask({
+        name: 'Unknown parent',
+        workspaceId: 'ws_one',
+        parentTaskId: 'missing-project',
+      } as any)
+    ).rejects.toThrow('Parent task not found');
+    const child = await taskService.createTask({
+      name: 'Unassigned child',
       workspaceId: 'ws_one',
-      parentTaskId: 'missing-project',
-    } as any)).rejects.toThrow('Parent task not found');
-    const child = await taskService.createTask({ name: 'Unassigned child', workspaceId: 'ws_one' } as any);
-    await expect(taskService.updateTask(child.id, { parentTaskId: 'missing-project' })).rejects.toThrow(
-      'Parent task not found'
-    );
+    } as any);
+    await expect(
+      taskService.updateTask(child.id, { parentTaskId: 'missing-project' })
+    ).rejects.toThrow('Parent task not found');
     expect((await taskService.getTaskForExecution(child.id))?.parentTaskId).toBeUndefined();
   });
 
+  it('persists weekly planning membership independently of execution and clears to Backlog', async () => {
+    const task = await taskService.createTask({
+      name: 'Plan release',
+      workspaceId: 'ws_cycles',
+      cycleStartDate: '2026-09-28',
+      trigger: [],
+    } as any);
+    expect(task.cycleStartDate).toBe('2026-09-28');
+    expect(task.trigger).toEqual([]);
+    await taskService.updateTask(task.id, { description: 'Keep planning' });
+    expect((await taskService.getTaskForExecution(task.id))?.cycleStartDate).toBe('2026-09-28');
+    await taskService.updateTask(task.id, { cycleStartDate: null });
+    expect((await taskService.getTaskForExecution(task.id))?.cycleStartDate).toBeUndefined();
+    await expect(taskService.updateTask(task.id, { cycleStartDate: '2026-09-29' })).rejects.toThrow(
+      'Monday'
+    );
+    await expect(taskService.updateTask(task.id, { cycleStartDate: '2026-02-30' })).rejects.toThrow(
+      'Monday'
+    );
+    expect((await taskService.getTaskForExecution(task.id))?.cycleStartDate).toBeUndefined();
+    await expect(
+      taskService.createTask({
+        name: 'Project cannot cycle',
+        kind: 'project',
+        cycleStartDate: '2026-09-28',
+      } as any)
+    ).rejects.toThrow('Projects cannot belong to a cycle');
+  });
+
   it('allocates a persistent project chat on promotion without replacing an existing chat', async () => {
-    const task = await taskService.createTask({ name: 'Plan onboarding', workspaceId: 'ws_one' } as any);
+    const task = await taskService.createTask({
+      name: 'Plan onboarding',
+      workspaceId: 'ws_one',
+    } as any);
     expect(task.chatSessionId).toBeUndefined();
     const project = await taskService.updateTask(task.id, { kind: 'project' });
     expect(project.chatSessionId).toBeTruthy();
-    expect(fs.existsSync(path.join(tempRoot, 'agents', 'root-agent', 'sessions',
-      project.chatSessionId!, 'session-config.json'))).toBe(true);
-    expect((await taskService.updateTask(task.id, { description: 'Retain chat' })).chatSessionId)
-      .toBe(project.chatSessionId);
-    expect((await taskService.openProjectChat(project.id)).chatSessionId).toBe(project.chatSessionId);
+    expect(
+      fs.existsSync(
+        path.join(
+          tempRoot,
+          'agents',
+          'root-agent',
+          'sessions',
+          project.chatSessionId!,
+          'session-config.json'
+        )
+      )
+    ).toBe(true);
+    expect(
+      (await taskService.updateTask(task.id, { description: 'Retain chat' })).chatSessionId
+    ).toBe(project.chatSessionId);
+    expect((await taskService.openProjectChat(project.id)).chatSessionId).toBe(
+      project.chatSessionId
+    );
     await expect(taskService.openProjectChat('not-a-project')).rejects.toThrow('Project not found');
   });
 
   it('reuses one chat allocation for concurrent legacy Project opens', async () => {
-    const task = await taskService.createTask({ name: 'Legacy Project', workspaceId: 'ws_one' } as any);
+    const task = await taskService.createTask({
+      name: 'Legacy Project',
+      workspaceId: 'ws_one',
+    } as any);
     await storageManager.put('tasks', `task:${task.id}`, {
-      ...task, kind: 'project', chatSessionId: undefined,
+      ...task,
+      kind: 'project',
+      chatSessionId: undefined,
     });
 
     const [first, second] = await Promise.all([
-      taskService.openProjectChat(task.id), taskService.openProjectChat(task.id),
+      taskService.openProjectChat(task.id),
+      taskService.openProjectChat(task.id),
     ]);
     expect(first.chatSessionId).toBeTruthy();
     expect(second.chatSessionId).toBe(first.chatSessionId);
-    expect((await taskService.getTaskForExecution(task.id))?.chatSessionId).toBe(first.chatSessionId);
+    expect((await taskService.getTaskForExecution(task.id))?.chatSessionId).toBe(
+      first.chatSessionId
+    );
     expect((await taskService.openProjectChat(task.id)).chatSessionId).toBe(first.chatSessionId);
-    expect(fs.existsSync(path.join(tempRoot, 'agents', 'root-agent', 'sessions',
-      first.chatSessionId!, 'session-config.json'))).toBe(true);
+    expect(
+      fs.existsSync(
+        path.join(
+          tempRoot,
+          'agents',
+          'root-agent',
+          'sessions',
+          first.chatSessionId!,
+          'session-config.json'
+        )
+      )
+    ).toBe(true);
   });
 
   it('accepts only a signed external project assertion for an employee-owned task', async () => {
-    const employee = await taskService.createTask({ name: 'Employee child', workspaceId: 'ws_one' } as any);
+    const employee = await taskService.createTask({
+      name: 'Employee child',
+      workspaceId: 'ws_one',
+    } as any);
     const trustedProject = { id: 'manager-project', workspaceId: 'ws_one' };
-    await expect(taskService.updateTask(employee.id, { parentTaskId: trustedProject.id }, trustedProject))
-      .rejects.toThrow('Parent task not found');
+    await expect(
+      taskService.updateTask(employee.id, { parentTaskId: trustedProject.id }, trustedProject)
+    ).rejects.toThrow('Parent task not found');
     const delegated = await taskService.createTask(
       { name: 'Delegated child', workspaceId: 'ws_one' } as any,
       {
         taskId: 'et-0123456789abcdef0123456789abcdef01234567',
         delegatedExecution: {
-          role: 'employee', managerEmployeeId: 'manager', managerDeviceId: 'manager-device',
-          managerAgentId: 'manager-agent', employeeId: 'employee', employeeDeviceId: 'employee-device',
-          employeeAgentId: 'employee-agent', taskId: 'et-0123456789abcdef0123456789abcdef01234567',
+          role: 'employee',
+          managerEmployeeId: 'manager',
+          managerDeviceId: 'manager-device',
+          managerAgentId: 'manager-agent',
+          employeeId: 'employee',
+          employeeDeviceId: 'employee-device',
+          employeeAgentId: 'employee-agent',
+          taskId: 'et-0123456789abcdef0123456789abcdef01234567',
           originSessionId: 'manager-session',
         },
       }
     );
-    await expect(taskService.updateTask(delegated.id, { parentTaskId: trustedProject.id },
-      { ...trustedProject, workspaceId: 'ws_other' })).rejects.toThrow('Parent task not found');
-    expect((await taskService.updateTask(delegated.id, { parentTaskId: trustedProject.id }, trustedProject))
-      .parentTaskId).toBe(trustedProject.id);
+    await expect(
+      taskService.updateTask(
+        delegated.id,
+        { parentTaskId: trustedProject.id },
+        { ...trustedProject, workspaceId: 'ws_other' }
+      )
+    ).rejects.toThrow('Parent task not found');
+    expect(
+      (
+        await taskService.updateTask(
+          delegated.id,
+          { parentTaskId: trustedProject.id },
+          trustedProject
+        )
+      ).parentTaskId
+    ).toBe(trustedProject.id);
   });
 
   it('invalidates a cached next run when a schedule changes', async () => {
-    const firstTrigger = [{ type: 'time', frequency: 'daily', startDate: '2026-10-01',
-      timeOfDay: '09:00', timezone: 'America/Los_Angeles' }];
-    const task = await taskService.createTask({ name: 'Daily audit', trigger: firstTrigger } as any);
+    const firstTrigger = [
+      {
+        type: 'time',
+        frequency: 'daily',
+        startDate: '2026-10-01',
+        timeOfDay: '09:00',
+        timezone: 'America/Los_Angeles',
+      },
+    ];
+    const task = await taskService.createTask({
+      name: 'Daily audit',
+      trigger: firstTrigger,
+    } as any);
     const cached = await taskService.updateTask(task.id, {
       nextRunAt: '2026-10-02T16:00:00.000Z',
     });
@@ -349,7 +467,8 @@ describe('TaskService email trigger runtime state', () => {
     } as any);
     expect(changed.nextRunAt).toBeUndefined();
     const unchanged = await taskService.updateTask(task.id, {
-      nextRunAt: '2026-10-02T17:00:00.000Z', trigger: changed.trigger,
+      nextRunAt: '2026-10-02T17:00:00.000Z',
+      trigger: changed.trigger,
     });
     expect(unchanged.nextRunAt).toBe('2026-10-02T17:00:00.000Z');
   });
@@ -771,7 +890,11 @@ describe('TaskService email trigger runtime state', () => {
         tool: {
           id: 'node-1',
           type: 'call-tool',
-          config: { toolId: 'p1_chat', agentId: 'assistant', arguments: { action: 'send_message', message: 'Test' } },
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'assistant',
+            arguments: { action: 'send_message', message: 'Test' },
+          },
         },
       },
     } as any);
@@ -840,7 +963,11 @@ describe('TaskService email trigger runtime state', () => {
           tool: {
             id: 'node-1',
             type: 'call-tool',
-            config: { toolId: 'p1_chat', agentId: 'aglit-brian-agent', arguments: { action: 'send_message', message: 'Test Arkansas' } },
+            config: {
+              toolId: 'p1_chat',
+              agentId: 'aglit-brian-agent',
+              arguments: { action: 'send_message', message: 'Test Arkansas' },
+            },
           },
         },
       });
@@ -1086,6 +1213,168 @@ describe('TaskService email trigger runtime state', () => {
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
+  });
+
+  it('does not overwrite a persisted canonical manager replica with a colliding bundled employee task', async () => {
+    const taskId = `et-${'a'.repeat(40)}`;
+    const manager = createEmailTask({
+      id: taskId,
+      workspaceId: 'ws_manager',
+      delegatedExecution: {
+        role: 'manager',
+        taskId,
+        managerEmployeeId: 'manager',
+        managerDeviceId: 'manager-device',
+        managerAgentId: 'manager-agent',
+        employeeId: 'employee',
+        employeeDeviceId: 'employee-device',
+        employeeAgentId: 'employee-agent',
+        originSessionId: 'manager-session',
+      },
+      sequence: {
+        tool: {
+          id: 'delegate-task',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_employee',
+            agentId: 'manager-agent',
+            arguments: { action: 'run', employee_id: 'employee', taskId },
+          },
+        },
+      },
+    });
+    await storageManager.put('tasks', `task:${taskId}`, manager);
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-delegation-collision-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'employee-workspace',
+      workspaceId: 'ws_employee',
+      taskId,
+    });
+    const taskFile = path.join(bundleRoot, 'employee-workspace', 'tasks', 'tasks.json');
+    const templates = JSON.parse(fs.readFileSync(taskFile, 'utf8'));
+    templates[0].task.delegatedExecution = { role: 'employee', taskId };
+    fs.writeFileSync(taskFile, JSON.stringify(templates), 'utf8');
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+
+    expect(
+      (await taskService.getTaskForExecution(taskId, 'ws_manager'))?.delegatedExecution?.role
+    ).toBe('manager');
+    expect(
+      (await taskService.getTaskForLifecycle(taskId, 'ws_manager'))?.delegatedExecution?.role
+    ).toBe('manager');
+    const writes = jest.spyOn(storageManager, 'put');
+    expect(await taskService.getTaskForExecution(taskId, 'ws_employee')).toBeNull();
+    expect(await taskService.getTaskForLifecycle(taskId, 'ws_employee')).toBeNull();
+    expect(
+      writes.mock.calls.some(([database, key]) => database === 'tasks' && key === `task:${taskId}`)
+    ).toBe(false);
+    writes.mockRestore();
+    const updated = await taskService.updateTask(taskId, { parentTaskId: null });
+    expect(updated.delegatedExecution?.role).toBe('manager');
+    expect(
+      (await storageManager.get<any>('tasks', `task:${taskId}`))?.delegatedExecution?.role
+    ).toBe('manager');
+
+    for (const change of [
+      { delegatedExecution: { ...manager.delegatedExecution, role: 'employee' } },
+      { delegatedExecution: { ...manager.delegatedExecution, taskId: 'wrong-task' } },
+      {
+        sequence: {
+          ...manager.sequence,
+          tool: {
+            ...manager.sequence.tool,
+            config: {
+              ...manager.sequence.tool.config,
+              agentId: 'wrong-agent',
+            },
+          },
+        },
+      },
+      {
+        sequence: {
+          ...manager.sequence,
+          tool: {
+            ...manager.sequence.tool,
+            config: {
+              ...manager.sequence.tool.config,
+              arguments: {
+                ...manager.sequence.tool.config.arguments,
+                employee_id: 'wrong-employee',
+              },
+            },
+          },
+        },
+      },
+      {
+        sequence: {
+          ...manager.sequence,
+          tool: {
+            ...manager.sequence.tool,
+            config: {
+              ...manager.sequence.tool.config,
+              arguments: {
+                ...manager.sequence.tool.config.arguments,
+                action: 'list',
+              },
+            },
+          },
+        },
+      },
+      {
+        sequence: {
+          ...manager.sequence,
+          tool: {
+            ...manager.sequence.tool,
+            config: {
+              ...manager.sequence.tool.config,
+              arguments: {
+                ...manager.sequence.tool.config.arguments,
+                taskId: 'wrong-task',
+              },
+            },
+          },
+        },
+      },
+    ]) {
+      await storageManager.put('tasks', `task:${taskId}`, { ...manager, ...change });
+      const deniedWrites = jest.spyOn(storageManager, 'put');
+      const changedExecution = (change as { delegatedExecution?: { role?: string } })
+        .delegatedExecution;
+      const validIdentity =
+        !changedExecution ||
+        (changedExecution.role === 'manager' &&
+          (change as { delegatedExecution?: { taskId?: string } }).delegatedExecution?.taskId ===
+            taskId);
+      if (validIdentity) {
+        expect((await taskService.getTaskForLifecycle(taskId, 'ws_manager'))?.name).toBe(
+          manager.name
+        );
+      } else {
+        expect(await taskService.getTaskForLifecycle(taskId, 'ws_manager')).toBeNull();
+      }
+      expect(await taskService.getTaskForExecution(taskId, 'ws_manager')).toBeNull();
+      expect(deniedWrites).not.toHaveBeenCalled();
+      deniedWrites.mockRestore();
+    }
+    await storageManager.put('tasks', `task:${taskId}`, {
+      ...manager,
+      schemaVersion: 0,
+      sequence: {
+        ...manager.sequence,
+        tool: {
+          ...manager.sequence.tool,
+          config: {
+            ...manager.sequence.tool.config,
+            arguments: { ...manager.sequence.tool.config.arguments, unknownLegacyField: true },
+          },
+        },
+      },
+    });
+    const migrationWrites = jest.spyOn(storageManager, 'put');
+    expect((await taskService.getTaskForLifecycle(taskId, 'ws_manager'))?.name).toBe(manager.name);
+    expect(await taskService.getTaskForExecution(taskId, 'ws_manager')).toBeNull();
+    expect(migrationWrites).not.toHaveBeenCalled();
+    migrationWrites.mockRestore();
   });
 
   it('caches immutable bundled tasks until the package generation changes', async () => {
