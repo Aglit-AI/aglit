@@ -45,8 +45,26 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
   ) {
     employee.sessionId = legacySessionId;
   }
+  const navigation =
+    employee.chatPath &&
+    employee.sessionId &&
+    employee.agentId &&
+    employee.deviceId &&
+    employee.workspaceId &&
+    employee.chatPath ===
+      `/devices/${encodeURIComponent(employee.deviceId)}/workspaces/${encodeURIComponent(employee.workspaceId)}/chats/${encodeURIComponent(employee.sessionId)}`
+      ? {
+          kind: 'chat' as const,
+          path: employee.chatPath,
+          sessionId: employee.sessionId,
+          agentId: employee.agentId,
+          deviceId: employee.deviceId,
+          workspaceId: employee.workspaceId,
+        }
+      : undefined;
   return {
     ...roster,
+    ...(navigation ? { navigation } : {}),
     employeeTask: {
       handoff,
       employeeDisplayName: strings(employeeTask, ['employeeDisplayName']).employeeDisplayName,

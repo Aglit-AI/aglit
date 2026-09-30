@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import { addTaskAssignmentEntries } from '../../../text/taskAssignmentTimeline';
 import { TaskAssignmentPreview, isTaskAssignment } from './TaskAssignmentPreview';
@@ -9,6 +9,14 @@ jest.mock('../../../../../utils/remoteScopedNavigation', () => ({
 }));
 
 const meta = {
+  navigation: {
+    kind: 'chat',
+    path: '/devices/device/workspaces/workspace/chats/chat',
+    sessionId: 'chat',
+    agentId: 'agle-agent',
+    deviceId: 'device',
+    workspaceId: 'workspace',
+  },
   employeeTask: {
     handoff: {
       manager_name: 'Mike',
@@ -48,6 +56,14 @@ it('keeps task identity when an update has no descriptive arguments', () => {
     <TaskAssignmentPreview args={{ action: 'update' }} result={{}} _meta={meta} response />
   );
   expect(screen.getByText('Mike updated AGLI-21: Check metrics')).toBeVisible();
+  fireEvent.click(screen.getByRole('link', { name: /Mike updated AGLI-21/ }));
+  expect(require('../../../../../utils/remoteScopedNavigation').navigateToRemoteScopedChatSession)
+    .toHaveBeenCalledWith('chat', {
+      agentId: 'agle-agent',
+      deviceId: 'device',
+      workspaceId: 'workspace',
+      mode: 'text',
+    });
   expect(container.textContent).not.toContain('details unavailable');
 });
 it('shows the task identity and new state for status-only updates', () => {

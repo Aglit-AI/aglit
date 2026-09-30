@@ -1,5 +1,8 @@
 import { providerMessageType } from './provider-message-type';
-import { readTaskAssignmentPresentation } from './task-assignment-presentation';
+import {
+  projectTaskAssignmentPresentation,
+  readTaskAssignmentPresentation,
+} from './task-assignment-presentation';
 import {
   canProjectHiddenTaskLaunch,
   isOriginalBackgroundTaskRequest,
@@ -4029,6 +4032,12 @@ ${toolsList}
               arguments: toolRecord.arguments,
             });
             toolRecord.metadata = { ...toolRecord.metadata, ...assignment };
+          }
+          if (toolRecord.metadata?.employeeTask) {
+            toolRecord.metadata = {
+              ...toolRecord.metadata,
+              ...projectTaskAssignmentPresentation(toolRecord.metadata),
+            };
           }
           if (options.includeFullToolData && toolUseFilePath && fs.existsSync(toolUseFilePath)) {
             try {

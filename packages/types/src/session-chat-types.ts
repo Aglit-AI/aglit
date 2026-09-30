@@ -190,6 +190,16 @@ export interface ToolPresentation {
   appId?: string | null;
 }
 
+/** An audited destination for a tool receipt. Presence never executes the task. */
+export interface ToolPreviewNavigation {
+  kind: 'chat';
+  path: string;
+  sessionId: string;
+  agentId: string;
+  deviceId: string;
+  workspaceId: string;
+}
+
 /**
  * Represents a pending or recently resolved action that paused the session flow
  */
