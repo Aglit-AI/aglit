@@ -1780,14 +1780,14 @@ describe('User management auth routes', () => {
     }
   );
 
-  it('does not accept the former review email with the fixed code', async () => {
+  it('does not accept a non-review email with the fixed code', async () => {
     const env = { ...createEnv(), ENVIRONMENT: 'production' };
     const verified = await app.request(
       '/auth/email/verify-code',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'allen@aglit.ai', code: '894567' }),
+        body: JSON.stringify({ email: 'unlisted-review@example.com', code: '894567' }),
       },
       env
     );
