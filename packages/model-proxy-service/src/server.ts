@@ -48,6 +48,15 @@ export type LocalModelAccountOwners = Record<
   { codex: Record<string, string>; grok: Record<string, string> }
 >;
 
+export type LocalModelSessionGrant = {
+  ownerId: string;
+  sessionId: string;
+  provider: 'codex' | 'grok';
+  accountId: string;
+  model: string;
+  expiresAt: number;
+};
+
 type ServiceConfig = GlmFallbackConfig & {
   host: string;
   port: number;
@@ -61,6 +70,8 @@ type ServiceConfig = GlmFallbackConfig & {
   codexAccountHomes?: Record<string, string>;
   codexAccountPools?: Record<string, string[]>;
   localAccountOwners?: LocalModelAccountOwners;
+  localSignerPublicKey?: string;
+  resolveLocalSessionGrant?: (grantId: string) => LocalModelSessionGrant | null;
   localAccountScoped?: boolean;
   localCodexModels?: string[];
   grokApiBaseUrl?: string;
@@ -109,6 +120,7 @@ type StickyHomeAssignment = {
 type StickyProviderAssignment = 'codex' | 'grok' | 'glm';
 
 type RuntimeState = {
+  localDispatchNonces: Map<string, number>;
   activeCodexHomeIndex: number;
   activeCodexHomeIndexesByPool: Map<string, number>;
   nextCodexHomeIndexesByPool: Map<string, number>;
@@ -1363,6 +1375,8 @@ const buildCanonicalDispatch = (params: {
   bodySha256: string;
   localOwnerId?: string;
   localPoolId?: string;
+  localGrantId?: string;
+  localSessionId?: string;
 }): string =>
   [
     `method=${params.method.toUpperCase()}`,
@@ -1375,6 +1389,12 @@ const buildCanonicalDispatch = (params: {
       ? [
           `localOwnerId=${JSON.stringify(params.localOwnerId)}`,
           `localPoolId=${JSON.stringify(params.localPoolId)}`,
+        ]
+      : []),
+    ...(params.localGrantId !== undefined
+      ? [
+          `localGrantId=${JSON.stringify(params.localGrantId)}`,
+          `localSessionId=${JSON.stringify(params.localSessionId)}`,
         ]
       : []),
   ].join('\n');
@@ -2555,11 +2575,20 @@ const verifyDispatch = (
   if (signedPath && signedPath !== requestUrl) {
     return { ok: false, status: 401, message: 'Dispatch signed path mismatch.' };
   }
-  if ((version !== 'v1' && version !== 'v2') || algorithm !== 'RSA-SHA256') {
+  if ((version !== 'v1' && version !== 'v2' && version !== 'v3') || algorithm !== 'RSA-SHA256') {
     return { ok: false, status: 401, message: 'Unsupported dispatch signature algorithm.' };
   }
   const localPoolId = singleHeader(req.headers, 'x-aglit-model-account-pool-id');
   const localOwnerId = singleHeader(req.headers, 'x-aglit-authenticated-user-id');
+  const localGrantId = singleHeader(req.headers, 'x-aglit-local-grant-id');
+  const localSessionId = singleHeader(req.headers, 'x-aglit-session-id');
+  if (localPoolId?.startsWith('local:') && version !== 'v3') {
+    return { ok: false, status: 401, message: 'Local dispatch requires device-local signing.' };
+  }
+  if (version === 'v3' &&
+    (!workerId || !localPoolId?.startsWith('local:') || !localOwnerId || !localGrantId || !localSessionId || deviceId)) {
+    return { ok: false, status: 401, message: 'Invalid local grant dispatch scope.' };
+  }
   if (version === 'v2' && (!workerId || !localPoolId?.startsWith('local:') || !localOwnerId)) {
     return { ok: false, status: 401, message: 'Invalid local account dispatch scope.' };
   }
@@ -2592,9 +2621,22 @@ const verifyDispatch = (
     nonce,
     workerId: workerId as string,
     bodySha256: actualBodySha,
-    localOwnerId: version === 'v2' ? localOwnerId! : undefined,
-    localPoolId: version === 'v2' ? localPoolId! : undefined,
+    localOwnerId: version === 'v2' || version === 'v3' ? localOwnerId! : undefined,
+    localPoolId: version === 'v2' || version === 'v3' ? localPoolId! : undefined,
+    localGrantId: version === 'v3' ? localGrantId! : undefined,
+    localSessionId: version === 'v3' ? localSessionId! : undefined,
   });
+  if (version === 'v3') {
+    const localKey = config.localSignerPublicKey?.trim();
+    if (!localKey ||
+      normalizePublicKeyMaterial(localKey) === normalizePublicKeyMaterial(TRUSTED_WORKER_PUBLIC_KEY) ||
+      (config.trustedWorkerPublicKey &&
+        normalizePublicKeyMaterial(localKey) === normalizePublicKeyMaterial(config.trustedWorkerPublicKey)) ||
+      !verifyRsaSha256(localKey, canonical, normalizedSignature)) {
+      return { ok: false, status: 401, message: 'Invalid device-local dispatch signature.' };
+    }
+    return { ok: true };
+  }
   const configuredWorkerKey = config.trustedWorkerPublicKey
     ? normalizePublicKeyMaterial(config.trustedWorkerPublicKey)
     : '';
@@ -2633,6 +2675,7 @@ const stripHopByHopHeaders = (headers: IncomingHttpHeaders): Headers => {
     'x-aglit-device-host',
     'x-aglit-device-id',
     'x-aglit-dispatch-id',
+    'x-aglit-local-grant-id',
     'x-aglit-request-nonce',
     'x-aglit-request-signature',
     'x-aglit-request-timestamp',
@@ -2688,6 +2731,7 @@ const stripSignedProxyHeadersForUpgrade = (
     'x-aglit-device-host',
     'x-aglit-device-id',
     'x-aglit-dispatch-id',
+    'x-aglit-local-grant-id',
     'x-aglit-request-nonce',
     'x-aglit-request-signature',
     'x-aglit-request-timestamp',
@@ -5304,6 +5348,10 @@ const handleProxyRequest = async (
   transportBodyByteLength = wireBody.length;
   const localDispatch = requestedModelAccountPoolId?.startsWith('local:');
   if (localDispatch) {
+    if (req.method !== 'POST' || !config.localSignerPublicKey || !config.resolveLocalSessionGrant) {
+      json(res, 403, { error: 'Local model grant verification is unavailable.' });
+      return;
+    }
     if (singleHeader(req.headers, 'x-aglit-responses-transport')) {
       json(res, 403, { error: 'Local model transport is unavailable.' });
       return;
@@ -5363,16 +5411,51 @@ const handleProxyRequest = async (
   }
 
   if (requestedModelAccountPoolId?.startsWith('local:')) {
+    const grantId = singleHeader(req.headers, 'x-aglit-local-grant-id');
+    const nonce = singleHeader(req.headers, 'x-aglit-request-nonce');
+    let grant: LocalModelSessionGrant | null = null;
+    try {
+      grant = grantId ? config.resolveLocalSessionGrant?.(grantId) ?? null : null;
+    } catch {
+      grant = null;
+    }
+    const now = Date.now();
+    if (
+      !grant || !nonce || !sessionId || !requestedModel ||
+      grant.ownerId !== authenticatedUserId ||
+      grant.sessionId !== sessionId ||
+      grant.model !== requestedModel ||
+      !Number.isFinite(grant.expiresAt) || grant.expiresAt <= now ||
+      grant.expiresAt > now + 5 * 60_000 ||
+      !['codex', 'grok'].includes(grant.provider) ||
+      runtimeState.localDispatchNonces.has(`${grantId}:${nonce}`)
+    ) {
+      json(res, 403, { error: 'Local model grant is unavailable.' });
+      return;
+    }
     const scopedConfig =
       !config.allowUnsignedRequests &&
-      singleHeader(req.headers, 'x-aglit-signature-version') === 'v2'
+      singleHeader(req.headers, 'x-aglit-signature-version') === 'v3'
         ? resolveLocalAccountConfig(config, authenticatedUserId || '', requestedModelAccountPoolId)
         : null;
-    if (!scopedConfig) {
+    const home = scopedConfig &&
+      (grant.provider === 'codex'
+        ? scopedConfig.codexAccountHomes?.[grant.accountId]
+        : scopedConfig.grokAccountHomes?.[grant.accountId]);
+    if (!scopedConfig || !home ||
+      (grant.provider === 'grok') !== isGrokRequestedModel(requestedModel)) {
       json(res, 403, { error: 'Local model account scope unavailable.' });
       return;
     }
-    config = scopedConfig;
+    for (const [key, expiry] of runtimeState.localDispatchNonces) {
+      if (expiry <= now) runtimeState.localDispatchNonces.delete(key);
+    }
+    runtimeState.localDispatchNonces.set(`${grantId}:${nonce}`, grant.expiresAt);
+    config = grant.provider === 'codex'
+      ? { ...scopedConfig, codexHomes: [home], codexAccountHomes: { [grant.accountId]: home },
+          codexAccountPools: { default: [grant.accountId] }, grokHomes: [], grokAccountHomes: {} }
+      : { ...scopedConfig, codexHomes: [], codexAccountHomes: {}, codexAccountPools: { default: [] },
+          grokHomes: [home], grokAccountHomes: { [grant.accountId]: home } };
     codexPool = resolveCodexPool(config, 'default');
     isCodexResponsesRequest =
       req.method === 'POST' &&
@@ -5608,6 +5691,7 @@ const withModelProxyRuntimeDefaults = (config: ServiceConfig): ServiceConfig => 
 export const createModelProxyServer = (config: ServiceConfig) => {
   const normalizedConfig: ServiceConfig = withModelProxyRuntimeDefaults(config);
   const runtimeState: RuntimeState = {
+    localDispatchNonces: new Map(),
     activeCodexHomeIndex: 0,
     activeCodexHomeIndexesByPool: new Map(),
     nextCodexHomeIndexesByPool: new Map(),

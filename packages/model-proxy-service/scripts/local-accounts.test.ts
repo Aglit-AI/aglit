@@ -33,6 +33,13 @@ test('local accounts require signed owner and pool, reject other owners and unsu
   chmodSync(home, 0o700);
   chmodSync(authFile, 0o600);
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const { privateKey: fleetPrivateKey, publicKey: fleetPublicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const grants = new Map<string, {
+    ownerId: string; sessionId: string; provider: 'codex'; accountId: string;
+    model: string; expiresAt: number;
+  }>();
+  grants.set('grant', { ownerId: 'owner', sessionId: 'session', provider: 'codex',
+    accountId: 'first', model: 'gpt-6-astra', expiresAt: Date.now() + 60_000 });
   const upstreamModels: string[] = [];
   const upstream = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -50,24 +57,29 @@ test('local accounts require signed owner and pool, reject other owners and unsu
     backend: 'codex',
     upstreamBaseUrl: null,
     upstreamAuthorization: null,
-    trustedWorkerPublicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+    trustedWorkerPublicKey: fleetPublicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+    localSignerPublicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+    resolveLocalSessionGrant: grantId => grants.get(grantId) || null,
     codexBackendBaseUrl: `http://127.0.0.1:${upstreamPort}/backend-api/codex`,
     localAccountOwners: { owner: { codex: { first: home }, grok: {} } },
     localCodexModels: ['gpt-6-astra', 'gpt-5.6-sol'],
   });
   const port = await listen(proxy);
+  let nonceCounter = 0;
   const dispatch = async (
     ownerId: string,
     poolId: string,
     model: string,
-    version = 'v2',
+    version = 'v3',
     headerOwnerId = ownerId,
-    transport = ''
+    transport = '',
+    grantId = 'grant',
+    nonce = `local-test-nonce-${++nonceCounter}`,
+    signingKey = privateKey
   ) => {
     const path = '/v1/responses';
     const body = JSON.stringify({ model, input: 'hello', stream: true });
     const timestamp = new Date().toISOString();
-    const nonce = 'local-test-nonce';
     const bodySha256 = createHash('sha256').update(body).digest('hex');
     const canonical = [
       'method=POST',
@@ -76,8 +88,11 @@ test('local accounts require signed owner and pool, reject other owners and unsu
       `nonce=${nonce}`,
       'workerId=mike',
       `bodySha256=${bodySha256}`,
-      ...(version === 'v2'
+      ...(version === 'v2' || version === 'v3'
         ? [`localOwnerId=${JSON.stringify(ownerId)}`, `localPoolId=${JSON.stringify(poolId)}`]
+        : []),
+      ...(version === 'v3'
+        ? [`localGrantId=${JSON.stringify(grantId)}`, 'localSessionId="session"']
         : []),
     ].join('\n');
     return fetch(`http://127.0.0.1:${port}${path}`, {
@@ -92,9 +107,11 @@ test('local accounts require signed owner and pool, reject other owners and unsu
         'x-aglit-signature-version': version,
         'x-aglit-signature-algorithm': 'RSA-SHA256',
         'x-aglit-authenticated-user-id': headerOwnerId,
+        'x-aglit-session-id': 'session',
+        'x-aglit-local-grant-id': grantId,
         'x-aglit-model-account-pool-id': poolId,
         ...(transport ? { 'x-aglit-responses-transport': transport } : {}),
-        'x-aglit-request-signature': sign('sha256', Buffer.from(canonical), privateKey).toString(
+        'x-aglit-request-signature': sign('sha256', Buffer.from(canonical), signingKey).toString(
           'base64'
         ),
       },
@@ -103,18 +120,42 @@ test('local accounts require signed owner and pool, reject other owners and unsu
   };
 
   try {
-    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v1')).status, 403);
+    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v1')).status, 401);
+    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v2')).status, 401);
     assert.equal(
-      (await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v2', 'other')).status,
+      (await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'other')).status,
       401
     );
     assert.equal(
-      (await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v2', 'owner', 'delta-v1')).status,
+      (await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', 'delta-v1')).status,
       403
     );
+    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'grant',
+      'fleet-key-nonce', fleetPrivateKey)).status, 401);
+    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'unknown')).status, 403);
     assert.equal((await dispatch('other', 'local:other', 'gpt-6-astra')).status, 403);
     assert.equal((await dispatch('owner', 'local:other', 'gpt-6-astra')).status, 403);
     assert.equal((await dispatch('owner', 'local:owner', 'unlisted-model')).status, 403);
+    grants.set('forged-session', { ...grants.get('grant')!, sessionId: 'another-session' });
+    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'forged-session')).status, 403);
+    grants.set('forged-account', { ...grants.get('grant')!, accountId: 'unknown' });
+    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'forged-account')).status, 403);
+    grants.set('forged-model', { ...grants.get('grant')!, model: 'gpt-5.6-sol' });
+    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'forged-model')).status, 403);
+    grants.set('expired', { ...grants.get('grant')!, expiresAt: Date.now() - 1 });
+    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'expired')).status, 403);
+    grants.delete('expired');
+    const replayNonce = 'replay-nonce';
+    const first = await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'grant', replayNonce);
+    assert.equal(first.status, process.platform === 'win32' ? 403 : 200);
+    await first.text();
+    if (process.platform !== 'win32') {
+      assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'grant', replayNonce)).status, 403);
+    }
+    grants.delete('grant');
+    assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra')).status, 403);
+    grants.set('grant', { ownerId: 'owner', sessionId: 'session', provider: 'codex',
+      accountId: 'first', model: 'gpt-6-astra', expiresAt: Date.now() + 60_000 });
     assert.ok(createModelsWorker);
     const app = createModelsWorker({
       requireAuth: async (context: any, next: () => Promise<void>) => {
@@ -160,7 +201,7 @@ test('local accounts require signed owner and pool, reject other owners and unsu
         },
       },
       MODEL_WORKER_BASE_URL: `http://127.0.0.1:${port}`,
-      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKey
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: fleetPrivateKey
         .export({ format: 'der', type: 'pkcs8' })
         .toString('base64'),
     });
@@ -170,17 +211,8 @@ test('local accounts require signed owner and pool, reject other owners and unsu
     );
     assert.equal(malformedPool.status, 403);
     const signedResponse = await app.fetch(gatewayRequest(), gatewayEnv('local:owner') as any);
-    if (process.platform !== 'win32') {
-      assert.equal(signedResponse.status, 200);
-      assert.match(await signedResponse.text(), /response.completed/);
-      const response = await dispatch('owner', 'local:owner', 'gpt-5.6-sol');
-      assert.equal(response.status, 200);
-      await response.text();
-      assert.deepEqual(upstreamModels, ['gpt-6-sol', 'gpt-5.6-sol']);
-    } else {
-      assert.equal(signedResponse.status, 403);
-      assert.deepEqual(upstreamModels, []);
-    }
+    assert.equal(signedResponse.status, 401);
+    assert.deepEqual(upstreamModels, process.platform === 'win32' ? [] : ['gpt-6-sol']);
   } finally {
     await close(proxy);
     await close(upstream);
