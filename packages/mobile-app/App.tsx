@@ -1038,20 +1038,32 @@ function AppContent(): React.JSX.Element {
     ]
   );
 
-  const { remoteDevices, remoteDevicesLoading, remoteDevicesError, loadRemoteDevices } =
-    useMobileRemoteDevices({
-      hasSession,
-      publicAuthReady: !isPublicLoginRequired,
-      remoteAuthBootstrapReady,
-      refreshKey: accessTokenVersion,
-      apiBaseUrl: API_BASE_URL,
-      buildAuthHeaders,
-      refreshAccessTokenSafely,
-      activeRemoteDeviceIdRef,
-      remoteSessionByDeviceRef,
-      persistRemoteSessionMap,
-      applyRemoteSessionForDevice,
-    });
+  const {
+    remoteDevices,
+    remoteDevicesLoading,
+    remoteDevicesLoaded,
+    remoteDevicesError,
+    loadRemoteDevices,
+  } = useMobileRemoteDevices({
+    hasSession,
+    publicAuthReady: !isPublicLoginRequired,
+    remoteAuthBootstrapReady,
+    refreshKey: accessTokenVersion,
+    apiBaseUrl: API_BASE_URL,
+    buildAuthHeaders,
+    refreshAccessTokenSafely,
+    activeRemoteDeviceIdRef,
+    remoteSessionByDeviceRef,
+    persistRemoteSessionMap,
+    applyRemoteSessionForDevice,
+  });
+
+  const hasNoAccessibleEmployees =
+    hasSession &&
+    remoteDevicesLoaded &&
+    remoteDevices.length === 0 &&
+    !remoteDevicesLoading &&
+    !remoteDevicesError;
 
   const inferredManagedWorkspace = useMemo(() => {
     if (!mobileWebChatDeviceId) {
@@ -1144,7 +1156,7 @@ function AppContent(): React.JSX.Element {
       ].join('|')
     : null;
   const mobileWebChatSource = useMemo(() => {
-    if (!hasSession) {
+    if (!hasSession || hasNoAccessibleEmployees) {
       webViewSourceCacheRef.current = null;
       return null;
     }
@@ -1236,6 +1248,7 @@ function AppContent(): React.JSX.Element {
     externalLaunchRevision,
     effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
+    hasNoAccessibleEmployees,
     hasSession,
     initialLinkHydrationReady,
     isWaitingForManagedWorkspaceSelection,
@@ -2325,6 +2338,7 @@ function AppContent(): React.JSX.Element {
         reloadKey={webViewReloadKey}
         loadingLabel="Opening chat"
         loadingError={!mobileWebChatSource ? remoteDevicesError : null}
+        noEmployees={!mobileWebChatSource && hasNoAccessibleEmployees}
         onRetry={() => {
           handleMobileWebViewRenderReady(false);
           setWebViewReloadKey(value => value + 1);

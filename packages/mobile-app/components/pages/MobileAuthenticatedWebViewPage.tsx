@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   NativeModules,
   Platform,
   Pressable,
@@ -38,6 +39,7 @@ type MobileAuthenticatedWebViewPageProps = {
   reloadKey: number;
   loadingLabel: string;
   loadingError?: string | null;
+  noEmployees?: boolean;
   onRetry: () => void;
   onReturnToSignIn: () => void;
   debugLabel?: string | null;
@@ -58,6 +60,7 @@ export function MobileAuthenticatedWebViewPage({
   reloadKey,
   loadingLabel,
   loadingError,
+  noEmployees = false,
   onRetry,
   onReturnToSignIn,
   debugLabel,
@@ -73,16 +76,38 @@ export function MobileAuthenticatedWebViewPage({
   useEffect(() => {
     setLoadTimedOut(false);
     setWebViewFailed(false);
-    if (ready) return;
+    if (ready || noEmployees) return;
     const timer = setTimeout(() => setLoadTimedOut(true), 30_000);
     return () => clearTimeout(timer);
-  }, [ready, reloadKey, source]);
+  }, [ready, reloadKey, source, noEmployees]);
   const failureMessage =
-    loadingError ||
+    (noEmployees ? null : loadingError) ||
     (webViewFailed || loadTimedOut
       ? 'Unable to open Aglit. Please retry, or return to sign in.'
       : null);
-  const loadingContent = failureMessage ? (
+  const loadingContent = noEmployees ? (
+    <>
+      <Text accessibilityRole="header" style={styles.mobileWebShellLoadingText}>
+        No employees yet
+      </Text>
+      <Text style={styles.mobileWebShellLoadingText}>
+        You don't have any employees registered to your account. Visit aglit.ai to set one up.
+      </Text>
+      <Pressable
+        accessibilityRole="link"
+        onPress={() => void Linking.openURL('https://aglit.ai')}
+        style={{ padding: 16 }}
+      >
+        <Text style={{ color: '#0369a1', fontWeight: '600' }}>Open aglit.ai</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 16 }}>
+        <Text style={{ color: '#0369a1' }}>Check again</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 16 }}>
+        <Text style={{ color: '#0369a1' }}>Use another account</Text>
+      </Pressable>
+    </>
+  ) : failureMessage ? (
     <>
       <Text accessibilityRole="alert" style={styles.mobileWebShellLoadingText}>
         {failureMessage}
