@@ -11,6 +11,7 @@ import {
   resolvePrimaryDesktopStreamBanner,
   resolveRemoteDesktopControlBanner,
   DEMO_DEVICE_HIRE_TEAM_CTA_LABEL,
+  isDemoDesktopStreamDevice,
   DEMO_DEVICE_SENSITIVE_INFO_WARNING,
   viewerHasRemoteDesktopControl,
   viewerReclaimsRemoteDesktopControlOnHello,
@@ -450,6 +451,34 @@ describe('remote desktop input control', () => {
       showTakeControl: false,
       warning: null,
     });
+  });
+
+  it('uses the selected stream device tag instead of the viewer demo setting', () => {
+    const devices = [
+      { deviceId: 'milly', tags: ['demo', 'milly'] },
+      { deviceId: 'agle', tags: ['dev-box'] },
+    ];
+    expect(
+      isDemoDesktopStreamDevice({
+        deviceId: 'milly',
+        devices,
+        fallbackIsDemoComputer: false,
+      })
+    ).toBe(true);
+    expect(
+      isDemoDesktopStreamDevice({
+        deviceId: 'agle',
+        devices,
+        fallbackIsDemoComputer: true,
+      })
+    ).toBe(false);
+    expect(
+      isDemoDesktopStreamDevice({
+        deviceId: 'unknown',
+        devices,
+        fallbackIsDemoComputer: true,
+      })
+    ).toBe(true);
   });
 
   it('keeps the demo-device warning beside the control message and action', () => {

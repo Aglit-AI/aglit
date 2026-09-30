@@ -314,6 +314,16 @@ export const resolveRemoteDesktopControlBanner = (input: {
   return { showTakeControl: false, warning: null };
 };
 
+export const isDemoDesktopStreamDevice = (input: {
+  deviceId: string | null | undefined;
+  devices: readonly { deviceId: string; tags?: readonly string[] }[];
+  fallbackIsDemoComputer: boolean;
+}): boolean => {
+  const device = input.devices.find(candidate => candidate.deviceId === input.deviceId);
+  if (!device) return input.fallbackIsDemoComputer;
+  return device.tags?.some(tag => tag.trim().toLowerCase() === 'demo') === true;
+};
+
 export const DEMO_DEVICE_SENSITIVE_INFO_WARNING =
   "Don't enter sensitive information on this demo device.";
 export const DEMO_DEVICE_HIRE_TEAM_CTA_LABEL = 'Ask Milly about hiring a team';

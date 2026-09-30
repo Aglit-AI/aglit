@@ -15,6 +15,7 @@ import { compareStreamThumbnailOrder } from '@/components/chat/dialog/useLiveStr
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
+import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
 import {
   useAssignedStreamDevices,
   useDeviceDesktopAgentId,
@@ -7085,6 +7086,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const focusedEmployeeDesktop = isDesktopLiveStream(participantBaseStream)
     ? selectedEmployeeDesktop
     : null;
+  const primaryStreamDeviceId = focusedEmployeeDesktop?.deviceId ?? headerSelectorSelectedDeviceId;
+  const primaryStreamIsDemoComputer = isDemoDesktopStreamDevice({
+    deviceId: primaryStreamDeviceId,
+    devices: headerSelectorDevices,
+    fallbackIsDemoComputer: isDemoComputer === true,
+  });
   const participantPrimaryStream = React.useMemo(() => {
     if (!selectedDesktopParticipant || !isDesktopLiveStream(participantBaseStream))
       return participantBaseStream;
@@ -7765,7 +7772,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   }}
                   onOpenStream={handleOpenStreamFromStage}
                   onOpenComputer={handleOpenComputerFromStreamStage}
-                  isDemoComputer={isDemoComputer === true}
+                  isDemoComputer={primaryStreamIsDemoComputer}
                   onAskMillyAboutHiring={handleAskMillyAboutHiring}
                   onRetry={() => {
                     if (participantDesktopOpen && participantPrimaryStream?.sessionId) {
