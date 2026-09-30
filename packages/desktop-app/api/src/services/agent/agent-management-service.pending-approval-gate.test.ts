@@ -342,7 +342,7 @@ describe('AgentManagementService pending-approval dependency gate', () => {
     const sessionId = 'sensitive-browser-approval';
     const sessionPath = harness.storage.getFullFilePath(
       ['agents', 'root-agent', 'sessions', sessionId],
-      { ensureDirectory: true }
+      { ensureParent: true }
     );
     const framePath = path.join(sessionPath, 'live-streams', 'browser', 'secret.png');
     fs.mkdirSync(path.dirname(framePath), { recursive: true });
@@ -553,6 +553,8 @@ describe('AgentManagementService pending-approval dependency gate', () => {
     };
 
     const { res, state } = buildMockResponse();
+    const writeContinue = jest.fn();
+    Object.assign(res, { writeContinue });
     await service.executeAgentTool(req, res);
 
     expect(waitForApprovalResolutionSpy).toHaveBeenCalledWith(
@@ -560,6 +562,10 @@ describe('AgentManagementService pending-approval dependency gate', () => {
       expect.objectContaining({
         pollerKind: 'dependency_waiter',
       })
+    );
+    expect(writeContinue).toHaveBeenCalledTimes(1);
+    expect(writeContinue.mock.invocationCallOrder[0]).toBeLessThan(
+      waitForApprovalResolutionSpy.mock.invocationCallOrder[0]
     );
     expect(state.payload?.result?.content?.[0]?.text).toContain('Executed p1_terminal');
     expect(state.payload?.result?.content?.[0]?.text).not.toContain('PENDING_APPROVAL:');

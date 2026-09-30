@@ -1,5 +1,11 @@
 # Shared development environment
 
+For authenticated chat validation, select the registered employee and use its scoped `/employees/<deviceId>/chats` route on the canonical local app host. Confirm that the page uses the remote Vite shell and completes a real chat response. An unscoped page calling the local SDK is not equivalent evidence; do not loosen SDK authentication to make that route work.
+
+Long-lived supervisors can retain both the old public origin and the higher-precedence `AGLIT_APP_ORIGIN`. The local development migration handles both slash spellings of the known obsolete origin when the selected development file explicitly opts into the canonical replacement. Custom origins remain unchanged.
+
+Terminal requests forwarded to a surviving runtime generation retain their approval lifetime. After authentication and generated input validation, the owner sends an informational HTTP 100 response before waiting for approval. The forwarder then clears its 30-second startup timer while preserving the final status, headers, approval decision, and disconnect cleanup. A pending approval is a wait state: do not launch additional diagnostics or restart services while that approval is unresolved.
+
 Local hosted validation uses `https://console.aglit.app/`. When migrating an existing development supervisor from the obsolete `aglit.dev` defaults, set the local domain root, app hostname, public origin, and demo domain root in `.env.development` to the canonical `.app` values. The local Public API loader refreshes only those known legacy defaults when the development file explicitly selects their canonical replacements; custom overrides and production mode retain their existing precedence. Restart only the supervised Public API owner to consume updated routing, preserving the model gateway and Vite services.
 
 The local workers consume compiled `@aglit-ai/types` origin helpers. If source and live OAuth origin validation disagree after an upstream update, refresh the shared artifact with `pnpm --filter @aglit-ai/types exec tsc --incremental` and verify the same canonical callback. Do not loosen authentication or callback validation to compensate for stale build output.

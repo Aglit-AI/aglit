@@ -129,6 +129,12 @@ export async function forwardTerminalRequestToOwner(
       );
     }, 30_000);
     headerTimer.unref();
+    // The owner acknowledges an authenticated terminal request with HTTP 100
+    // before waiting for approval. That proves transport startup without
+    // shortening the existing approval/tool lifetime or changing final headers.
+    upstream.on('information', response => {
+      if (response.statusCode === 100) clearTimeout(headerTimer);
+    });
     const abort = () => {
       if (!res.writableEnded) upstream.destroy(new Error('Terminal owner client disconnected'));
     };
