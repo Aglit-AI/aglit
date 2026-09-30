@@ -11,10 +11,25 @@ const reconcileLegacyLocalRouting = (env, readDevelopmentValue) => {
   ];
   let changed = false;
   for (const [key, legacy, canonical] of migrations) {
-    if (env[key] === legacy && readDevelopmentValue(key) === canonical) {
-      env[key] = canonical;
+    const selected = readDevelopmentValue(key);
+    const compare = value =>
+      key.endsWith('_ORIGIN') && typeof value === 'string' ? value.replace(/\/$/, '') : value;
+    if (compare(env[key]) === compare(legacy) && compare(selected) === compare(canonical)) {
+      env[key] = selected;
       changed = true;
     }
+  }
+  // The worker and publisher prefer AGLIT_APP_ORIGIN over the local public
+  // origin. An old parent supervisor can therefore undo the migration above.
+  const developmentAppOrigin =
+    readDevelopmentValue('AGLIT_APP_ORIGIN') ||
+    readDevelopmentValue('AGLIT_LOCAL_APP_PUBLIC_ORIGIN');
+  if (
+    /^https:\/\/app\.aglit\.dev\/?$/.test(env.AGLIT_APP_ORIGIN || '') &&
+    /^https:\/\/console\.aglit\.app\/?$/.test(developmentAppOrigin || '')
+  ) {
+    env.AGLIT_APP_ORIGIN = developmentAppOrigin;
+    changed = true;
   }
   return changed;
 };
