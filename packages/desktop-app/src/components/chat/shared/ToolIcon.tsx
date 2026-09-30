@@ -4,6 +4,7 @@ import type { ToolPresentation } from '@aglit-ai/types';
 import { Wrench } from 'lucide-react';
 
 import type { ToolPresentationModel } from '../../../stores/toolPresentationStore';
+import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { resolveCoreToolPillGlyph } from './ToolPillGlyph';
 import { ToolPillIcon } from './ToolPillIcon';
 
@@ -46,15 +47,17 @@ export const ToolIcon = memo(function ToolIcon({
   const fallbackIcon = fallback ?? (
     <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
   );
+  const toolId = presentation?.rawToolName ?? toolPresentation?.resolvedToolId;
+  const normalizedToolId = normalizeToolIdentifier(toolId);
+  if (normalizedToolId === 'p1_wait' || normalizedToolId === 'p1_system_wait') {
+    return <>{applyTone(resolveCoreToolPillGlyph(toolId, glyphClassName), tone)}</>;
+  }
   const iconSrc = src ?? presentation?.icon ?? toolPresentation?.appIcon ?? null;
   if (iconSrc) {
     return <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} />;
   }
 
-  const semanticGlyph = resolveCoreToolPillGlyph(
-    presentation?.rawToolName ?? toolPresentation?.resolvedToolId,
-    glyphClassName
-  );
+  const semanticGlyph = resolveCoreToolPillGlyph(toolId, glyphClassName);
   if (semanticGlyph) {
     return <>{applyTone(semanticGlyph, tone)}</>;
   }

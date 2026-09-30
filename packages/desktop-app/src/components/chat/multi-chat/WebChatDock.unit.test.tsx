@@ -145,10 +145,11 @@ jest.mock('../../../stores/sessionStreamingStore', () => ({
 }));
 
 const mockUpdateChat = jest.fn();
+let mockAccountScopeKey = 'email:allen@aglit.ai';
 jest.mock('../../../stores/webChatDockStore', () => ({
   resolveMiniChatTitle: () => ({ title: '', hasExplicitTitle: false }),
   useWebChatDockStore: (selector: (state: unknown) => unknown) =>
-    selector({ updateChat: mockUpdateChat }),
+    selector({ updateChat: mockUpdateChat, accountScopeKey: mockAccountScopeKey }),
 }));
 
 const chat: MiniChatDescriptor = {
@@ -179,6 +180,7 @@ describe('WebChatDock presentation handoff', () => {
     mockChatParticipants = [];
     mockSelectParticipant.mockReset();
     window.sessionStorage.clear();
+    mockAccountScopeKey = 'email:allen@aglit.ai';
     useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
   });
 
@@ -1087,18 +1089,44 @@ describe('WebChatDock presentation handoff', () => {
     const dock = first.getByRole('region', { name: 'Open chats' });
     dock.scrollLeft = 420;
     fireEvent.scroll(dock);
-    expect(window.sessionStorage.getItem('aglit:web-chat-dock-scroll-left:v1')).toBe('420');
+    expect(
+      window.sessionStorage.getItem('aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai')
+    ).toBe('420');
 
     first.unmount();
-    const restored = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    const restored = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
     expect(restored.getByRole('region', { name: 'Open chats' }).scrollLeft).toBe(420);
   });
 
   it('restores saved scroll when chats appear after the dock mounts', () => {
-    window.sessionStorage.setItem('aglit:web-chat-dock-scroll-left:v1', '320');
+    window.sessionStorage.setItem('aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai', '320');
     const view = render(<WebChatDock chats={[]} onClose={jest.fn()} onExpand={jest.fn()} />);
     view.rerender(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
     expect(view.getByRole('region', { name: 'Open chats' }).scrollLeft).toBe(320);
+  });
+
+  it('keeps horizontal dock scroll separate for each signed-in user', () => {
+    const first = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    const firstDock = first.getByRole('region', { name: 'Open chats' });
+    firstDock.scrollLeft = 420;
+    fireEvent.scroll(firstDock);
+    first.unmount();
+
+    mockAccountScopeKey = 'email:brian@aglit.ai';
+    const second = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    const secondDock = second.getByRole('region', { name: 'Open chats' });
+    expect(secondDock.scrollLeft).toBe(0);
+    secondDock.scrollLeft = 180;
+    fireEvent.scroll(secondDock);
+    second.unmount();
+
+    mockAccountScopeKey = 'email:allen@aglit.ai';
+    const restored = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    expect(restored.getByRole('region', { name: 'Open chats' }).scrollLeft).toBe(420);
   });
 
   it('reveals a newly appended chat at the right edge of the dock', () => {

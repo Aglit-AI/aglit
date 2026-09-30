@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 
-import { UserRound } from 'lucide-react';
+import { Hourglass, UserRound } from 'lucide-react';
 
 import { resolveCoreToolPillGlyph } from './ToolPillGlyph';
 
@@ -19,6 +19,11 @@ describe('resolveCoreToolPillGlyph', () => {
   it('uses a person glyph for employee tools', () => {
     const glyph = resolveCoreToolPillGlyph('p1_employee') as ReactElement;
     expect(glyph.type).toBe(UserRound);
+  });
+
+  it('uses an hourglass for wait tools', () => {
+    expect((resolveCoreToolPillGlyph('p1_wait') as ReactElement).type).toBe(Hourglass);
+    expect((resolveCoreToolPillGlyph('p1_system_wait') as ReactElement).type).toBe(Hourglass);
   });
 
   it('renders literal target-platform marks for desktop tools', () => {

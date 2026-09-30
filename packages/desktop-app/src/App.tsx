@@ -445,6 +445,7 @@ function UniversalChatDock({ accountScopeKey }: { accountScopeKey: string | null
 
   return (
     <WebChatDock
+      key={accountScopeKey ?? 'unscoped'}
       chats={visibleDockChats}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}

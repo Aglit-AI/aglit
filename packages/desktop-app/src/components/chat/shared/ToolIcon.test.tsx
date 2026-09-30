@@ -57,6 +57,17 @@ describe('ToolIcon', () => {
     expect(container.querySelector('.lucide-file')).toBeNull();
   });
 
+  it('shows the wait hourglass even when the backend supplies a generic system icon', () => {
+    const { container } = render(
+      <ToolIcon
+        presentation={{ rawToolName: 'p1_system_wait', glyph: null, icon: '/icons/system.svg' }}
+      />
+    );
+
+    expect(container.querySelector('.lucide-hourglass')).not.toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+  });
+
   it('enforces a dark semantic glyph with an inline color contract', () => {
     const { container } = render(
       <ToolIcon

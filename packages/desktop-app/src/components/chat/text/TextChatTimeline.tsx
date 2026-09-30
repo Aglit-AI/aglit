@@ -3428,22 +3428,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     toolDetailOpenRef.current = isOpen;
   }, [selectedTool, trackTimelineEvent]);
 
-  const scrollToTimelineEnd = useCallback(
-    (behavior: 'smooth' | 'auto' = 'smooth') => {
-      const container = scrollContainerRef.current;
-      if (!container) {
-        return;
-      }
+  const scrollToTimelineEnd = useCallback((behavior: 'smooth' | 'auto' = 'smooth') => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
 
-      const targetTop = container.scrollHeight - container.clientHeight;
-      if (behavior === 'smooth' && typeof container.scrollTo === 'function') {
-        container.scrollTo({ top: Math.max(targetTop, 0), behavior: 'smooth' });
-      } else {
-        container.scrollTop = Math.max(targetTop, 0);
-      }
-    },
-    [displayItems.length]
-  );
+    const targetTop = container.scrollHeight - container.clientHeight;
+    if (behavior === 'smooth' && typeof container.scrollTo === 'function') {
+      container.scrollTo({ top: Math.max(targetTop, 0), behavior: 'smooth' });
+    } else {
+      container.scrollTop = Math.max(targetTop, 0);
+    }
+  }, []);
 
   useEffect(() => {
     if (!displayItems.length || !scrollContainerRef.current) {
@@ -3565,25 +3562,32 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return () => cancelAnimationFrame(raf);
   }, [isDialogOpen, displayItems.length, scrollToTimelineEnd]);
 
-  // Scroll to bottom when user sends a message (triggered by counter increment)
+  // An explicit send takes the user to the new message even after they scrolled up.
   useEffect(() => {
-    if (userMessageSentCounter === undefined || userMessageSentCounter === 0 || !isAtBottom) {
+    if (userMessageSentCounter === undefined || userMessageSentCounter === 0) {
       return;
     }
 
-    if (!scrollContainerRef.current || effectiveLoadingOlderHistory) {
+    if (!scrollContainerRef.current) {
       return;
     }
 
-    // Use multiple RAF frames to ensure DOM has updated with the new message
+    olderHistoryRestoreRef.current = null;
+    // Let the optimistic message render before measuring the new bottom.
+    let secondFrame: number | null = null;
     const raf = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        scrollToTimelineEnd('smooth');
+      secondFrame = requestAnimationFrame(() => {
+        scrollToTimelineEnd('auto');
       });
     });
 
-    return () => cancelAnimationFrame(raf);
-  }, [isAtBottom, effectiveLoadingOlderHistory, userMessageSentCounter, scrollToTimelineEnd]);
+    const fallback = setTimeout(() => scrollToTimelineEnd('auto'), 120);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (secondFrame !== null) cancelAnimationFrame(secondFrame);
+      clearTimeout(fallback);
+    };
+  }, [userMessageSentCounter, scrollToTimelineEnd]);
 
   const renderTimelineItem = (
     item: TextChatTimelineItem,
@@ -4036,7 +4040,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         }
       : null;
   const taskUpdateWaitingElement = taskUpdateActivityMessage ? (
-    <div className="mt-4" role="status" aria-label="Agent is working" data-testid="task-update-active-thought">
+    <div
+      className="mt-4"
+      role="status"
+      aria-label="Agent is working"
+      data-testid="task-update-active-thought"
+    >
       <MessageItem
         deviceId={deviceId}
         item={{
