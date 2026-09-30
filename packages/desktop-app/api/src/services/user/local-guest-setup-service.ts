@@ -1,17 +1,7 @@
+import type { components } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 
-export type LocalGuestSetupInput = {
-  executionTarget: 'vm' | 'host';
-  vmId?: string;
-  employeeName: string;
-  ownerEmail?: string;
-  invitedEmails?: string[];
-  provider: string;
-  model: string;
-  systemPrompt: string;
-  skillIds?: string[];
-  requestedSharedFolders?: string[];
-};
+export type LocalGuestSetupInput = components['schemas']['LocalGuestSetupInput'];
 
 export type LocalGuestSetup = Omit<LocalGuestSetupInput, 'ownerEmail'> & {
   ownerEmail: string;

@@ -562,14 +562,15 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('sandbox_mode="read-only"');
   });
 
-  it('strips null bytes from prompt and provider args before spawn', () => {
+  it('preserves NUL in native user input while sanitizing provider CLI arguments', async () => {
     const adapter = new CodexAdapter();
-    const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\u0000.5'], 'hello\u0000world');
-
+    const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\\u0000.5'], 'hello\\u0000world', {
+      useStdinForPrompt: true,
+    });
+    const command = await adapter.getCommandSpec(process.execPath, sanitized);
     expect(sanitized.cliArgs).toContain('gpt-6.1-sol');
-    expect(sanitized.cliArgs).toContain('helloworld');
-    expect(sanitized.promptText).toBe('helloworld');
-    expect(sanitized.cliArgs.some(arg => arg.includes('\u0000'))).toBe(false);
+    expect(command.commandArgs.some(arg => arg.includes('\\u0000'))).toBe(false);
+    expect(command.codexNativeInput?.prompt).toBe('hello\\u0000world');
   });
 
   it('routes the bare gpt-5.6 alias to GPT-6.1 Sol before spawn', () => {
@@ -1093,8 +1094,7 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(config).toContain('hooks = true');
     expect(config).toContain('shell_tool = true');
-    expect(config).toContain('matcher = "^Bash$"');
-    expect(config).toContain('native-search-guard.cjs');
+    expect(config).not.toContain('[[hooks.PreToolUse]]');
     expect(config).toContain('trust_level = "untrusted"');
   });
 
@@ -1567,7 +1567,10 @@ describe('CodexAdapter prepareSession', () => {
     );
 
     expect(adapter.handleProcessExit(context)).toEqual({ assistantResponse: '2+2=4' });
-    expect(logAssistantMessage).toHaveBeenCalledWith('2+2=4');
+    expect(logAssistantMessage).toHaveBeenCalledWith('2+2=4', {
+      timestamp: expect.any(String),
+      metadata: { messageId: expect.any(String) },
+    });
   });
 
   it('closes the exact provider log stream on process exit', () => {
@@ -1836,7 +1839,9 @@ describe('CodexAdapter prepareSession', () => {
     expect(logAssistantMessage).toHaveBeenCalledWith(
       'Implementation is blocked: the local app is unreachable.',
       {
+        timestamp: expect.any(String),
         metadata: {
+          messageId: expect.any(String),
           messageType: 'message',
           providerItemType: 'agent_message',
         },

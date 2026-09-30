@@ -4,6 +4,52 @@ import {
 } from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
+  it('requires an audited reason and exact employee task for manager cancellation', () => {
+    const args = {
+      action: 'cancel',
+      employee_id: 'worker',
+      taskId: 'existing',
+      reason: 'Reassign higher priority work',
+    };
+    expect(validateGeneratedToolInput('p1_employee', args)).toEqual({ ok: true });
+    for (const invalid of [
+      { ...args, reason: '' },
+      { ...args, reason: '   ' },
+      { ...args, reason: 5 },
+      { ...args, taskId: '' },
+      { ...args, run_id: 'invented' },
+      { ...args, status: 'completed' },
+    ]) {
+      expect(validateGeneratedToolInput('p1_employee', invalid).ok).toBe(false);
+    }
+  });
+
+  it('validates employee waits with the same dependency contract as task waits', () => {
+    const base = {
+      action: 'pause_until',
+      employee_id: 'worker',
+      task_id: 'current',
+      reason: 'Wait for prerequisite',
+    };
+    for (const condition of [
+      { type: 'task_completed', task_id: 'prerequisite' },
+      { type: 'action_completed', task_id: 'prerequisite', action_id: 'check' },
+      { type: 'resource_available', resource_key: 'physical_iphone:device' },
+    ]) {
+      expect(validateGeneratedToolInput('p1_employee', { ...base, condition })).toEqual({
+        ok: true,
+      });
+    }
+    for (const condition of [
+      { type: 'time', duration: 30 },
+      { type: 'task_completed' },
+      { type: 'task_completed', task_id: 'prerequisite', unsupported: true },
+      { type: 'resource_available', resource_key: '' },
+    ]) {
+      expect(validateGeneratedToolInput('p1_employee', { ...base, condition }).ok).toBe(false);
+    }
+  });
+
   it.each([
     { background: true, active: false },
     { background: false, active: true },

@@ -85,10 +85,18 @@ const waitForCloudflareViewerPeerConnection = async (
 const isMissingPublisherTrackError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');
   const normalized = message.toLowerCase();
+  const payload =
+    error && typeof error === 'object' && 'payload' in error
+      ? (error as { payload?: unknown }).payload
+      : null;
+  const payloadCode =
+    payload && typeof payload === 'object' && 'error' in payload
+      ? (payload as { error?: unknown }).error
+      : '';
   const code =
     error && typeof error === 'object' && 'code' in error
-      ? String((error as { code?: unknown }).code ?? '')
-      : '';
+      ? String((error as { code?: unknown }).code ?? payloadCode ?? '')
+      : String(payloadCode ?? '');
   return (
     code === 'publisher_not_ready' ||
     code === 'source_track_not_ready' ||
@@ -475,7 +483,15 @@ export class CloudflareRealtimeViewer {
         });
       });
     }
-    const sourcePromise = this.resolveSourceAfterSession();
+    const startedAt = Date.now();
+    const reportStartupPhase = (phase: string): void => {
+      console.info(`[CloudflareRealtimeViewer] startup ${phase}: ${Date.now() - startedAt}ms`);
+    };
+    reportStartupPhase('started');
+    const sourcePromise = this.resolveSourceAfterSession().then(source => {
+      reportStartupPhase('publisher-ready');
+      return source;
+    });
     // Source discovery intentionally overlaps viewer-session creation. If session creation fails,
     // connectInternal exits before awaiting this promise; observe its eventual rejection now so a
     // later close/reparent cannot surface an unhandled cancellation in the UI.
@@ -488,6 +504,7 @@ export class CloudflareRealtimeViewer {
       NEGOTIATION_PHASE_TIMEOUT_MS,
       'create viewer session'
     );
+    reportStartupPhase('session-created');
     this.sessionId = session.sessionId;
     this.options.onSession?.(session.sessionId);
     const peer = this.createPeer({
@@ -512,6 +529,7 @@ export class CloudflareRealtimeViewer {
           },
           { once: true }
         );
+        reportStartupPhase('video-track');
         this.remoteStream = event.streams[0] ?? new MediaStream([event.track]);
         this.options.onStream?.(this.remoteStream);
       }
@@ -530,6 +548,7 @@ export class CloudflareRealtimeViewer {
           NEGOTIATION_PHASE_TIMEOUT_MS,
           'establish viewer data transport'
         );
+        reportStartupPhase('data-transport-ready');
         return true;
       } catch (error) {
         if (peer === this.peer && !this.closed) {
@@ -598,6 +617,7 @@ export class CloudflareRealtimeViewer {
       NEGOTIATION_PHASE_TIMEOUT_MS,
       'apply publisher video offer'
     );
+    reportStartupPhase('video-negotiated');
     this.options.onStateChange?.('connected');
     if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) this.reconnectAttempt = 0;
     if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED && !inputTransportReady) {

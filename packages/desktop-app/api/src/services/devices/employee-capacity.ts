@@ -1,3 +1,4 @@
+import type { P1EmployeeCapacityAvailable } from '@aglit-ai/types/generated/tool-schemas';
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 import type {
@@ -15,13 +16,14 @@ import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
 import { TaskService } from '../task/task-service';
 import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
 import { getAutomaticProviderCapacity } from '../chat/chat-orchestrator-service';
+import { evaluateProviderDispatchResourcePressure } from '../chat/resource-pressure';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 
 /** Called only with a request-object principal installed by consolidated authentication. */
 export async function readEmployeeCapacity(
   scope: EmployeeCapacityScope
-): Promise<Record<string, unknown>> {
+): Promise<P1EmployeeCapacityAvailable> {
   const runs = await container.resolve(DurableTaskRuntimeStore).listCapacityRuns(500);
   const service = container.resolve(TaskService);
   const tasks = [];
@@ -41,7 +43,11 @@ export async function readEmployeeCapacity(
       runs: runs
         .filter(run => run.taskId === id)
         .map(run => ({
+          run_id: run.id,
+          session_id: run.sessionId,
           state: run.state,
+          updated_at: new Date(run.updatedAt).toISOString(),
+          resource_key: run.resourceKey,
           queued_at: new Date(run.enqueuedAt).toISOString(),
           ...(run.waitReason ? { wait_reason: run.waitReason } : {}),
         })),
@@ -50,6 +56,13 @@ export async function readEmployeeCapacity(
   const employeeRuns = tasks.flatMap(task => task.runs);
   const capacity = getAutomaticProviderCapacity('task-scheduler');
   const metrics = await container.resolve(ComputerMetricsService).getFreshMetrics();
+  const pressure = evaluateProviderDispatchResourcePressure(metrics);
+  const measurementsKnown = [
+    metrics.system.cpuPercent,
+    metrics.system.memoryPercent,
+    metrics.system.cpuCoreCount,
+    pressure.saturatedCpuCoreCount,
+  ].every(value => typeof value === 'number' && Number.isFinite(value));
   // Admission needs current workload, not hundreds of historical paused runs.
   // Keep aggregate counts complete while bounding the descriptive task inventory.
   const isActive = (run: { state: string }) =>
@@ -73,20 +86,32 @@ export async function readEmployeeCapacity(
     paused_count: employeeRuns.filter(run => run.state === 'paused').length,
     device: {
       metrics_captured_at: metrics.capturedAt,
-      cpu_percent: metrics.system.cpuPercent,
-      memory_percent: metrics.system.memoryPercent,
-      disk_percent: metrics.system.diskPercent,
+      cpu_percent: metrics.system.cpuPercent ?? null,
+      cpu_core_count: metrics.system.cpuCoreCount ?? null,
+      saturated_cpu_core_count: pressure.saturatedCpuCoreCount,
+      load_status: pressure.pressured ? 'pressured' : measurementsKnown ? 'nominal' : 'unknown',
+      resource_pressure: pressure,
+      sockets_open: metrics.aglit.socketsOpen ?? null,
+      sockets_max: metrics.aglit.socketsMax ?? null,
+      proxy_sockets_open: metrics.aglit.proxySocketsOpen ?? null,
+      proxy_sockets_max: metrics.aglit.proxySocketsMax ?? null,
+      memory_percent: metrics.system.memoryPercent ?? null,
+      disk_percent: metrics.system.diskPercent ?? null,
       disk_free_bytes:
         metrics.system.diskTotalBytes !== null && metrics.system.diskUsedBytes !== null
           ? metrics.system.diskTotalBytes - metrics.system.diskUsedBytes
           : null,
       active_provider_count: capacity.activeCount,
-      max_concurrent_providers: Number.isFinite(capacity.maxConcurrent) ? capacity.maxConcurrent : null,
-      available_provider_slots: Number.isFinite(capacity.availableSlots) ? capacity.availableSlots : null,
+      max_concurrent_providers: Number.isFinite(capacity.maxConcurrent)
+        ? capacity.maxConcurrent
+        : null,
+      available_provider_slots: Number.isFinite(capacity.availableSlots)
+        ? capacity.availableSlots
+        : null,
     },
     tasks: taskSummary,
     advisory:
-      'Read-only snapshot; no capacity is reserved. Task details are a bounded summary; counts include all observed runs. Null or stale measurements and incomplete counts mean unknown, not idle.',
+      'Read-only snapshot; no capacity is reserved. Task details are a bounded summary; counts include all observed runs. Null or stale measurements and incomplete counts mean unknown, not idle. No provider ceiling is configured when slots are null. Nominal measured load is not a health guarantee. Use exact task/run IDs to inspect conflicts and verify a pause before starting replacement work.',
   };
 }
 

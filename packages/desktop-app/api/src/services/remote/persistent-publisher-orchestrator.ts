@@ -1,3 +1,4 @@
+import { normalizePrimaryDesktopStreamId } from '@aglit-ai/types';
 import { readLocalSdkAuthorizationToken } from '../sdk/local-sdk-authorization';
 
 export type PersistentPublisherOrchestrationRequest = {
@@ -27,15 +28,14 @@ export type PersistentPublisherOrchestrationRequest = {
 export const normalizePersistentPublisherOrchestrationRequest = (
   request: PersistentPublisherOrchestrationRequest
 ): PersistentPublisherOrchestrationRequest => {
-  const streamId = request.streamId.trim();
-  if (
-    request.streamType !== 'desktop' ||
-    streamId.toLowerCase() !== 'desktop' ||
-    (request.displayId != null && request.displayId !== 1)
-  ) {
-    return request;
-  }
-  return { ...request, streamId: 'display-1', displayId: request.displayId ?? 1 };
+  const streamId = normalizePrimaryDesktopStreamId(
+    request.streamId,
+    request.streamType,
+    request.displayId
+  );
+  return streamId !== request.streamId
+    ? { ...request, streamId: streamId!, displayId: request.displayId ?? 1 }
+    : request;
 };
 
 const PUBLISHER_REQUEST_KEYS = new Set<keyof PersistentPublisherOrchestrationRequest>([

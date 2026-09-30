@@ -1,7 +1,10 @@
+import {
+  DurablePendingUserMessageStore,
+  DELIVERED_IDEMPOTENCY_TTL_MS,
+  normalizePendingMessage,
+} from './durable-pending-user-message-store';
+export { DurablePendingUserMessageStore } from './durable-pending-user-message-store';
 import crypto from 'crypto';
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
 
 import { singleton } from 'tsyringe';
 import { isInternalQueuedMessageSource } from './hidden-user-message-projection';
@@ -24,289 +27,11 @@ export interface PendingUserMessageEntry {
 }
 
 const DURABLE_POLL_INTERVAL_MS = 100;
-const DURABLE_CLAIM_STALE_MS = 60_000;
-
-const resolveDurableQueueRoot = (): string | null => {
-  const configured = process.env.AGLIT_PENDING_USER_MESSAGE_DIR?.trim();
-  if (configured) return configured;
-  if (process.env.NODE_ENV === 'test') return null;
-  return path.join(os.homedir(), '.aglit-ai', 'runtime', 'pending-user-messages');
-};
-
-const safeReadJson = <T>(filePath: string): T | null => {
-  try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
-  } catch {
-    return null;
-  }
-};
-
-/**
- * Cross-process mailbox for follow-ups. Provider generations overlap during managed deploys, so
- * an in-memory queue alone can strand a user message in the process that received the UI request
- * while the active provider continues executing tools in an older process.
- */
-export class DurablePendingUserMessageStore {
-  readonly rootDir: string | null;
-
-  constructor(rootDir: string | null = resolveDurableQueueRoot()) {
-    this.rootDir = rootDir;
-  }
-
-  get enabled(): boolean {
-    return Boolean(this.rootDir);
-  }
-
-  private sessionDir(sessionId: string): string {
-    const sessionKey = crypto.createHash('sha256').update(sessionId).digest('hex');
-    return path.join(this.rootDir!, sessionKey);
-  }
-
-  private queueDir(sessionId: string): string {
-    return path.join(this.sessionDir(sessionId), 'queue');
-  }
-
-  private deliveredDir(sessionId: string): string {
-    return path.join(this.sessionDir(sessionId), 'delivered');
-  }
-
-  private idempotencyHash(key: string): string {
-    return crypto.createHash('sha256').update(key).digest('hex');
-  }
-
-  private ensureDirs(sessionId: string): void {
-    fs.mkdirSync(this.queueDir(sessionId), { recursive: true });
-    fs.mkdirSync(this.deliveredDir(sessionId), { recursive: true });
-  }
-
-  private deliveredMarkerPath(sessionId: string, idempotencyKey: string): string {
-    return path.join(this.deliveredDir(sessionId), `${this.idempotencyHash(idempotencyKey)}.json`);
-  }
-
-  private hasDeliveredKey(sessionId: string, idempotencyKey?: string): boolean {
-    if (!idempotencyKey || !this.enabled) return false;
-    const markerPath = this.deliveredMarkerPath(sessionId, idempotencyKey);
-    const marker = safeReadJson<{ expiresAt?: number }>(markerPath);
-    if ((marker?.expiresAt ?? 0) > Date.now()) return true;
-    try {
-      fs.unlinkSync(markerPath);
-    } catch {
-      // Missing/contended marker is already clear.
-    }
-    return false;
-  }
-
-  private readQueuedEntries(
-    sessionId: string
-  ): Array<{ filePath: string; entry: PendingUserMessageEntry }> {
-    if (!this.enabled) return [];
-    const queueDir = this.queueDir(sessionId);
-    let names: string[] = [];
-    try {
-      names = fs.readdirSync(queueDir);
-    } catch {
-      return [];
-    }
-    const now = Date.now();
-    for (const name of names) {
-      if (!name.includes('.claim-')) continue;
-      const claimPath = path.join(queueDir, name);
-      try {
-        if (now - fs.statSync(claimPath).mtimeMs < DURABLE_CLAIM_STALE_MS) continue;
-        const originalPath = claimPath.slice(0, claimPath.indexOf('.claim-'));
-        if (!fs.existsSync(originalPath)) fs.renameSync(claimPath, originalPath);
-      } catch {
-        // Another process recovered or consumed the claim.
-      }
-    }
-    try {
-      names = fs.readdirSync(queueDir);
-    } catch {
-      return [];
-    }
-    return names
-      .filter(name => name.endsWith('.json'))
-      .map(name => {
-        const filePath = path.join(queueDir, name);
-        return { filePath, entry: safeReadJson<PendingUserMessageEntry>(filePath) };
-      })
-      .filter((candidate): candidate is { filePath: string; entry: PendingUserMessageEntry } =>
-        Boolean(candidate.entry?.message)
-      )
-      .sort(
-        (left, right) =>
-          (left.entry.queuedAt ?? 0) - (right.entry.queuedAt ?? 0) ||
-          left.filePath.localeCompare(right.filePath)
-      );
-  }
-
-  queue(sessionId: string, entry: PendingUserMessageEntry): boolean {
-    if (!this.enabled || !sessionId || !entry.message.trim()) return false;
-    this.ensureDirs(sessionId);
-    if (this.hasDeliveredKey(sessionId, entry.idempotencyKey)) return false;
-    const normalizedMessage = normalizePendingMessage(entry.message);
-    const duplicate = this.readQueuedEntries(sessionId).some(candidate => {
-      if (entry.idempotencyKey || candidate.entry.idempotencyKey) {
-        return candidate.entry.idempotencyKey === entry.idempotencyKey;
-      }
-      return (
-        normalizePendingMessage(candidate.entry.message) === normalizedMessage &&
-        (candidate.entry.source ?? '') === (entry.source ?? '') &&
-        (candidate.entry.displayMessage ?? '') === (entry.displayMessage ?? '') &&
-        Boolean(candidate.entry.hiddenFromConversation) === Boolean(entry.hiddenFromConversation)
-      );
-    });
-    if (duplicate) return false;
-    const fileName = entry.idempotencyKey
-      ? `key-${this.idempotencyHash(entry.idempotencyKey)}.json`
-      : `${String(entry.queuedAt ?? Date.now()).padStart(13, '0')}-${process.pid}-${crypto.randomUUID()}.json`;
-    const targetPath = path.join(this.queueDir(sessionId), fileName);
-    const tempPath = `${targetPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
-    try {
-      fs.writeFileSync(tempPath, JSON.stringify(entry), { encoding: 'utf8', flag: 'wx' });
-      if (entry.idempotencyKey && fs.existsSync(targetPath)) {
-        fs.unlinkSync(tempPath);
-        return false;
-      }
-      fs.renameSync(tempPath, targetPath);
-      return true;
-    } catch (error) {
-      try {
-        fs.unlinkSync(tempPath);
-      } catch {
-        // Best-effort temp cleanup.
-      }
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
-      console.warn('[PendingUserMessageStore] Failed to persist follow-up:', error);
-      return false;
-    }
-  }
-
-  setNativeUserInput(sessionId: string, enabled: boolean): void {
-    if (!this.enabled) return;
-    this.ensureDirs(sessionId);
-    const marker = path.join(this.sessionDir(sessionId), 'native-user-input.json');
-    if (enabled) fs.writeFileSync(marker, JSON.stringify({ enabled: true }), 'utf8');
-    else fs.rmSync(marker, { force: true });
-  }
-
-  usesNativeUserInput(sessionId: string): boolean {
-    return (
-      this.enabled &&
-      safeReadJson<{ enabled: boolean }>(
-        path.join(this.sessionDir(sessionId), 'native-user-input.json')
-      )?.enabled === true
-    );
-  }
-
-  /** The native provider owns human input; tools may inspect availability but never consume it. */
-  peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[] {
-    return this.readQueuedEntries(sessionId)
-      .map(candidate => candidate.entry)
-      .filter(entry => !isInternalQueuedMessageSource(entry.source));
-  }
-
-  /** Called only after the provider confirms the exact user item in its conversation. */
-  acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void {
-    const candidate = this.readQueuedEntries(sessionId).find(
-      candidate => candidate.entry.idempotencyKey === key
-    );
-    if (!candidate) return;
-    if (candidate.entry.message !== message)
-      throw new Error('Native user-message content mismatch');
-    const markerPath = this.deliveredMarkerPath(sessionId, key);
-    const temporary = markerPath + '.tmp-' + crypto.randomUUID();
-    fs.writeFileSync(
-      temporary,
-      JSON.stringify({
-        expiresAt: Date.now() + DELIVERED_IDEMPOTENCY_TTL_MS,
-      }),
-      'utf8'
-    );
-    fs.renameSync(temporary, markerPath);
-    fs.unlinkSync(candidate.filePath);
-  }
-
-  consumePendingEntry(sessionId: string): PendingUserMessageEntry | null {
-    for (const candidate of this.readQueuedEntries(sessionId)) {
-      if (
-        this.usesNativeUserInput(sessionId) &&
-        !isInternalQueuedMessageSource(candidate.entry.source)
-      )
-        continue;
-      const claimPath = `${candidate.filePath}.claim-${process.pid}-${crypto.randomUUID()}`;
-      try {
-        fs.renameSync(candidate.filePath, claimPath);
-      } catch {
-        continue;
-      }
-      const entry = safeReadJson<PendingUserMessageEntry>(claimPath);
-      if (entry?.idempotencyKey) {
-        this.ensureDirs(sessionId);
-        const markerPath = this.deliveredMarkerPath(sessionId, entry.idempotencyKey);
-        const tempMarker = `${markerPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
-        try {
-          fs.writeFileSync(
-            tempMarker,
-            JSON.stringify({ expiresAt: Date.now() + DELIVERED_IDEMPOTENCY_TTL_MS }),
-            'utf8'
-          );
-          fs.renameSync(tempMarker, markerPath);
-        } catch {
-          try {
-            fs.unlinkSync(tempMarker);
-          } catch {
-            // Best-effort marker cleanup.
-          }
-        }
-      }
-      try {
-        fs.unlinkSync(claimPath);
-      } catch {
-        // A stale claim is ignored after the entry has been read.
-      }
-      if (entry?.message) return entry;
-    }
-    return null;
-  }
-
-  /** Return an unaccepted provider batch to the mailbox, preserving its identity and order. */
-  restoreEntries(sessionId: string, entries: PendingUserMessageEntry[]): void {
-    if (!this.enabled) return;
-    for (const entry of entries) {
-      if (entry.idempotencyKey) {
-        try {
-          fs.unlinkSync(this.deliveredMarkerPath(sessionId, entry.idempotencyKey));
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        }
-      }
-      this.queue(sessionId, entry);
-    }
-  }
-
-  consumeAll(sessionId: string): PendingUserMessageEntry[] {
-    const entries: PendingUserMessageEntry[] = [];
-    let entry: PendingUserMessageEntry | null;
-    while ((entry = this.consumePendingEntry(sessionId))) entries.push(entry);
-    return entries;
-  }
-
-  hasPending(sessionId: string): boolean {
-    return this.readQueuedEntries(sessionId).length > 0;
-  }
-
-  clear(sessionId: string): void {
-    if (!this.enabled) return;
-    fs.rmSync(this.sessionDir(sessionId), { recursive: true, force: true });
-  }
-
-  clearAll(): void {
-    if (!this.enabled) return;
-    fs.rmSync(this.rootDir!, { recursive: true, force: true });
-  }
-}
-
+const NATIVE_INPUT_NOTICE = 'A user message is awaiting native conversation delivery.';
+const nativeInputNoticeEntry = (): PendingUserMessageEntry => ({
+  message: NATIVE_INPUT_NOTICE,
+  source: 'native_user_input_pending',
+});
 interface PendingUserMessageOptions {
   displayMessage?: string;
   hiddenFromConversation?: boolean;
@@ -350,7 +75,6 @@ const hmrState = globalAny[HMR_STATE_KEY];
 hmrState.nativeUserInputSessions ??= new Set<string>();
 hmrState.deliveredIdempotencyKeys ??= new Map<string, Map<string, number>>();
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
-const DELIVERED_IDEMPOTENCY_TTL_MS = 10 * 60_000;
 
 const INTERNAL_FOLLOW_UP_PREFIXES = [
   '[INSTRUCTIONS] A pending tool request was declined.',
@@ -366,7 +90,7 @@ const INTERNAL_FOLLOW_UP_PREFIXES = [
 export const unwrapInternalFollowUpEnvelope = (message: string): string => {
   const trimmed = message;
   if (!INTERNAL_FOLLOW_UP_PREFIXES.some(prefix => trimmed.startsWith(prefix))) {
-    return trimmed;
+    return message;
   }
   const userMessageMarker = '\n\n[USER MESSAGE] ';
   const markerIndex = trimmed.indexOf(userMessageMarker);
@@ -375,8 +99,6 @@ export const unwrapInternalFollowUpEnvelope = (message: string): string => {
   }
   return trimmed.slice(markerIndex + userMessageMarker.length).trim();
 };
-
-const normalizePendingMessage = (message: string): string => message.replace(/\s+/g, ' ').trim();
 
 const summarizeMessage = (message: string): string => {
   const normalized = message.replace(/\s+/g, ' ').trim();
@@ -389,9 +111,9 @@ const summarizeMessage = (message: string): string => {
 /**
  * Service for storing pending user messages per session.
  *
- * These messages are injected into the next tool call response as `x_aglit_user_msg`
- * and then cleared. This allows users to send messages that the AI will see
- * in the context of the next tool response.
+ * Native providers deliver human entries through their conversation protocol and acknowledge
+ * complete persisted user items. Legacy providers receive protected runtime control messages
+ * in MCP results. Tool consumers never dequeue human entries owned by a native provider.
  */
 @singleton()
 export class PendingUserMessageService {
@@ -562,9 +284,7 @@ export class PendingUserMessageService {
     }
     if (this.usesNativeUserInput(sessionId) && waiters?.size) {
       this.pendingWaiters.delete(sessionId);
-      waiters.forEach(resolve =>
-        resolve('A user message is awaiting native conversation delivery.')
-      );
+      waiters.forEach(resolve => resolve(NATIVE_INPUT_NOTICE, nativeInputNoticeEntry()));
     }
     console.log(
       `⏱️ [PendingUserMessage] Queued session=${sessionId} messageChars=${trimmed.length}`
@@ -801,6 +521,7 @@ export class PendingUserMessageService {
    */
   clearAll(): void {
     this.durableStore.clearAll();
+    hmrState.nativeUserInputSessions.clear();
     this.pendingMessages.clear();
     this.pendingWaiters.clear();
     this.lastQueuedAt.clear();
@@ -817,13 +538,15 @@ export class PendingUserMessageService {
    */
   cancelWaiters(sessionId: string): void {
     const waiters = this.pendingWaiters.get(sessionId);
-    if (!this.usesNativeUserInput(sessionId) && waiters && waiters.size > 0) {
+    if (waiters && waiters.size > 0) {
       this.pendingWaiters.delete(sessionId);
       // Resolve all waiters with empty string to signal cancellation
       waiters.forEach(resolve => resolve(''));
     }
-    this.pendingMessages.delete(sessionId);
-    this.durableStore.clear(sessionId);
+    if (!this.usesNativeUserInput(sessionId)) {
+      this.pendingMessages.delete(sessionId);
+      this.durableStore.clear(sessionId);
+    }
     this.lastQueuedAt.delete(sessionId);
     this.lastDeliveredAt.delete(sessionId);
     this.lastDeliveredMessageChars.delete(sessionId);
@@ -910,8 +633,9 @@ export class PendingUserMessageService {
     if (!sessionId || options?.signal?.aborted) {
       return null;
     }
-    const nativeNotice = 'A user message is awaiting native conversation delivery.';
+    const nativeNotice = NATIVE_INPUT_NOTICE;
     if (this.usesNativeUserInput(sessionId) && this.peekNativeUserEntries(sessionId).length) {
+      options?.onEntry?.(nativeInputNoticeEntry());
       return nativeNotice;
     }
     const existing = this.consumePendingEntry(sessionId);
@@ -968,7 +692,7 @@ export class PendingUserMessageService {
       if (this.durableStore.enabled) {
         pollHandle = setInterval(() => {
           if (this.usesNativeUserInput(sessionId) && this.peekNativeUserEntries(sessionId).length) {
-            resolver(nativeNotice);
+            resolver(nativeNotice, nativeInputNoticeEntry());
             return;
           }
           const pending = this.consumePendingEntry(sessionId);

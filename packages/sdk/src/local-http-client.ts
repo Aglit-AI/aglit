@@ -65,6 +65,17 @@ const LONG_LIVED_LOCAL_HTTP_DISPATCHER = new Agent({
   headersTimeout: 0,
   bodyTimeout: 0,
 });
+export class LocalSdkHttpResponseError extends Error {
+  readonly httpResponseReceived = true;
+  constructor(
+    readonly httpStatus: number,
+    message: string
+  ) {
+    super(message);
+    this.name = 'LocalSdkHttpResponseError';
+  }
+}
+
 const SDK_HTTP_AUTH_HEADER = 'x-aglit-sdk-authorization';
 const IDEMPOTENT_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const READ_ONLY_BROWSER_TOOL_ACTIONS = new Set([
@@ -340,14 +351,25 @@ export async function callLocalSdkHttp(
         };
         const response = await fetchImpl(`${baseUrl}${request.path}`, requestInit);
         const text = await response.text();
-        const parsed = text ? JSON.parse(text) : null;
+        const parsed = text
+          ? (() => {
+              try {
+                return JSON.parse(text);
+              } catch (error) {
+                // Gateways may return HTML/plain text. Preserve their HTTP status
+                // instead of misreporting a JSON parser failure.
+                if (response.ok) throw error;
+                return null;
+              }
+            })()
+          : null;
         if (!response.ok) {
-          const responseError = new Error(
+          const responseError = new LocalSdkHttpResponseError(
+            response.status,
             `Local SDK HTTP transport failed with HTTP ${response.status}: ${
               typeof parsed?.message === 'string' ? parsed.message : text
             }`
           );
-          Object.assign(responseError, { httpResponseReceived: true });
           // Authentication rejection, BaseRouter's route-level 404, and the agent resolver's
           // JSON-RPC -32001 are definitive proof the tool handler did not execute. Trying the
           // next local credential/runtime is therefore safe even for POST requests. The agent

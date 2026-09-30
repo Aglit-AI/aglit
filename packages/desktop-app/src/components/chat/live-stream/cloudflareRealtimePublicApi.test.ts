@@ -118,7 +118,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]).toEqual(
       expect.objectContaining({
-        body: { participantRole: 'viewer', streamId: 'stream-1' },
+        body: { agentId: 'agent-1', participantRole: 'viewer', streamId: 'stream-1' },
         method: 'POST',
         url: 'https://console.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
       })
@@ -233,7 +233,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
     }
   });
 
-  it('verifies a restored CSRF cookie before creating a realtime viewer', async () => {
+  it('repairs a restored stale CSRF cookie only after the create route rejects it', async () => {
     const originalFetch = globalThis.fetch;
     const requests: Array<{ csrf: string | null; method?: string; url: string }> = [];
     document.cookie = 'aglit_csrf_token=restored-stale; path=/';
@@ -248,6 +248,12 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
         document.cookie = 'aglit_csrf_token=verified-fresh; path=/';
         return new Response(JSON.stringify({ user: { email: 'allen@aglit.ai' } }), {
           status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (new Headers(init?.headers).get('X-AGLIT-CSRF') !== 'verified-fresh') {
+        return new Response(JSON.stringify({ error: 'csrf_invalid' }), {
+          status: 403,
           headers: { 'Content-Type': 'application/json' },
         });
       }
@@ -275,8 +281,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
         workspaceId: 'workspace-1',
       },
       undefined,
-      undefined,
-      { verifyPublicAuthBeforeCreate: true }
+      undefined
     );
 
     try {
@@ -284,7 +289,12 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
         bindings.api.createSession({ correlationId: 'corr-verified', role: 'viewer' })
       ).resolves.toEqual({ iceServers: undefined, sessionId: 'viewer-session-verified' });
       expect(requests.map(request => [request.method, request.url, request.csrf])).toEqual([
-        ['GET', 'http://localhost/api/users/me', null],
+        [
+          'POST',
+          'https://console.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'restored-stale',
+        ],
+        ['GET', 'https://console.aglit.ai/api/users/me', null],
         [
           'POST',
           'https://console.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
@@ -531,10 +541,6 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
         bindings.api.createSession({ correlationId: 'corr-1', role: 'viewer' })
       ).resolves.toEqual({ iceServers: undefined, sessionId: 'viewer-session' });
       expect(requests).toEqual([
-        {
-          method: 'GET',
-          url: 'http://localhost/api/users/me',
-        },
         {
           method: 'POST',
           url: 'http://localhost:49117/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',

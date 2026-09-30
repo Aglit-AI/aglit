@@ -76,7 +76,16 @@ describe('ToolIcon', () => {
         <ToolIcon
           presentation={{
             rawToolName: 'p1_system',
-            execution: { arguments: { action } } as ToolExecutionRecord,
+            execution: {
+              id: 'system-action',
+              toolName: 'p1_system',
+              arguments: { action },
+              result: null,
+              isError: false,
+              timestamp: new Date(0),
+              filePath: '',
+              presentation: { resolvedToolId: 'p1_system', displayName: 'System' },
+            } satisfies ToolExecutionRecord,
             glyph: null,
             icon: '/icons/system.svg',
           }}

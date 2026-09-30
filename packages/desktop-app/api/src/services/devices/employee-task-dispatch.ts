@@ -1,15 +1,28 @@
-import { fetchEmployeeCapacity } from './employee-capacity';
 import {
-  resolveEmployeeDeviceInventory,
-  selectEmployeeDirectoryAssignments,
-} from './registered-device-service';
+  listOutboundReceipts,
+  readEmployeeTaskReference,
+  saveEmployeeTaskReference,
+  resolveEmployeeTaskReceiptId,
+  isEmployeeTaskReceiptId,
+  safeEmployeeReferenceId as safeId,
+  type EmployeeTaskReference,
+} from './employee-task-receipts';
+export {
+  readEmployeeTaskReference,
+  saveEmployeeTaskReference,
+  resolveEmployeeTaskReceiptId,
+  isEmployeeTaskReceiptId,
+  employeeTaskIdFromResolvedTask,
+  type EmployeeTaskReference,
+} from './employee-task-receipts';
+import { resolveEmployeeActor } from './employee-directory';
+export { listManagedEmployees, getManagedEmployeeComputerLoad } from './employee-directory';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveEmployeeHandoffState } from './employee-task-handoff-state';
 import {
   needsCreationIdentityReconciliation,
   reconcileCreationIdentity,
 } from './employee-task-creation-reconciliation';
-import type { EmployeeTaskHandoffMetadata } from '@aglit-ai/types/tool-types';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
@@ -55,38 +68,6 @@ import {
   referenceStatus,
 } from './employee-task-reference-matching';
 
-export interface EmployeeTaskReference {
-  delegation: EmployeeTaskDelegation;
-  /** Legacy manager task parent. New manager inbox delegations are top-level tasks. */
-  parentTaskId?: string;
-  projectTaskId?: string | null;
-  employeeDisplayName: string;
-  /** Immutable creation evidence; absent on older receipts. */
-  createdAt?: string | null;
-  creationIntent?: { arguments: Record<string, unknown>; confirmedAt?: string };
-  creationIdentityRecovery?: {
-    reconciledAt: string;
-    readRequestId: string;
-    originalConfirmedAt: string;
-    originalResult: Record<string, unknown>;
-  };
-  latestResult?: Record<string, unknown>;
-  lastKnownStatus?: { status: string; observedAt: string };
-  handoff?: EmployeeTaskHandoffMetadata;
-  /** Teammate follow-up; not a manager outbound receipt. */
-  peerCoordination?: boolean;
-  /** Successful signed manager continuation that may authorize proof return to an unticketed inbox. */
-  managerContinuation?: {
-    version: 1;
-    managerSessionId: string;
-    employeeRunId: string;
-    employeeSessionId: string;
-    requestId: string;
-    recordedAt: string;
-  };
-  updatedAt: string;
-}
-
 const allowedActions = new Set([
   'create',
   'run',
@@ -94,6 +75,7 @@ const allowedActions = new Set([
   'get_run',
   'list_runs',
   'update',
+  'cancel',
   'resume',
   'pause_until',
   'continue',
@@ -114,36 +96,6 @@ const creationInput = (args: Record<string, unknown>, parentTaskId?: string) => 
   ),
   ...(parentTaskId ? { parentTaskId } : {}),
 });
-const safeId = (value: unknown): value is string =>
-  typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value);
-
-type ManagedWorkspaceDeviceAssignment = Awaited<
-  ReturnType<typeof getManagedWorkspaceDeviceAssignments>
->[number];
-
-function resolveEmployeeActor(
-  assignments: ManagedWorkspaceDeviceAssignment[],
-  agentId: string,
-  sourceDeviceId: string
-): ManagedWorkspaceDeviceAssignment | undefined {
-  const exact = assignments.filter(
-    entry => entry.agentId === agentId && entry.primaryLaptopDeviceId === sourceDeviceId
-  );
-  if (exact.length === 1) return exact[0];
-
-  const agentAssignments = assignments.filter(entry => entry.agentId === agentId);
-  if (agentAssignments.length !== 1) return undefined;
-  const actor = agentAssignments[0];
-  const localEmployee = assignments.find(entry => entry.primaryLaptopDeviceId === sourceDeviceId);
-  // A manager chat may be routed through a direct report's signed laptop. In that case the
-  // device owner, not the remote agent persona, is the authorized sender. This preserves the
-  // device-bound audit identity and lets same-team peers coordinate without impersonating the
-  // manager's laptop.
-  return localEmployee?.managerEmployeeId === actor.employeeId ? localEmployee : undefined;
-}
-
-const EMPLOYEE_TASK_ID_RE = /^et-[a-f0-9]{40}$/;
-
 function adoptEmployeeCreatedTicket(
   result: CallToolResult,
   reference: EmployeeTaskReference
@@ -172,136 +124,6 @@ function adoptEmployeeCreatedTicket(
     canonicalTicketId: ticketId,
     canonicalTicketNumber: Number(ticketNumber),
   };
-}
-
-export const isEmployeeTaskReceiptId = (value: unknown): value is string =>
-  typeof value === 'string' && EMPLOYEE_TASK_ID_RE.test(value);
-
-export function employeeTaskIdFromResolvedTask(
-  requestedId: string,
-  task:
-    | {
-        id?: string;
-        ticketId?: string;
-        delegatedExecution?: { taskId?: string } | null;
-      }
-    | null
-    | undefined
-): string | null {
-  if (isEmployeeTaskReceiptId(requestedId)) {
-    return requestedId;
-  }
-  const delegatedId = task?.delegatedExecution?.taskId;
-  if (isEmployeeTaskReceiptId(delegatedId)) {
-    return delegatedId;
-  }
-  if (isEmployeeTaskReceiptId(task?.id)) {
-    return task.id;
-  }
-  return null;
-}
-
-function receiptMatchesLookup(
-  reference: EmployeeTaskReference,
-  requestedId: string,
-  resolvedTaskId?: string | null,
-  resolvedTicketId?: string | null,
-  employeeId?: string
-): boolean {
-  if (employeeId && reference.delegation.employeeId !== employeeId) {
-    return false;
-  }
-  return (
-    reference.delegation.employeeTaskId === requestedId ||
-    reference.parentTaskId === requestedId ||
-    reference.parentTaskId === resolvedTaskId ||
-    reference.handoff?.task_id === requestedId ||
-    reference.delegation.canonicalTicketId === requestedId ||
-    (resolvedTicketId != null && reference.delegation.canonicalTicketId === resolvedTicketId)
-  );
-}
-
-async function listOutboundReceipts(
-  storage: FileStorageManager,
-  managerAgentId: string
-): Promise<EmployeeTaskReference[]> {
-  const directory = path.dirname(referencePath(storage, managerAgentId, `et-${'0'.repeat(40)}`));
-  let filenames: string[] = [];
-  try {
-    filenames = await fs.readdir(directory);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return [];
-  }
-  const references: EmployeeTaskReference[] = [];
-  for (const filename of filenames.filter(name => EMPLOYEE_TASK_ID_RE.test(name.slice(0, -5)))) {
-    try {
-      references.push(
-        await readEmployeeTaskReference(storage, managerAgentId, filename.slice(0, -5))
-      );
-    } catch {
-      // Skip unreadable receipts; continue must still resolve the valid ones.
-    }
-  }
-  return references;
-}
-
-export async function resolveEmployeeTaskReceiptId(
-  storage: FileStorageManager,
-  managerAgentId: string,
-  taskId: string,
-  employeeId?: string
-): Promise<string> {
-  const requestedId = taskId.trim();
-  if (isEmployeeTaskReceiptId(requestedId)) {
-    return requestedId;
-  }
-  const resolved = await container.resolve(TaskService).getTaskForExecution(requestedId);
-  const fromTask =
-    !employeeId || resolved?.delegatedExecution?.employeeId === employeeId
-      ? employeeTaskIdFromResolvedTask(requestedId, resolved)
-      : null;
-  if (fromTask) {
-    return fromTask;
-  }
-  const matches = (await listOutboundReceipts(storage, managerAgentId)).filter(reference =>
-    receiptMatchesLookup(
-      reference,
-      requestedId,
-      resolved?.id ?? null,
-      resolved?.ticketId ?? null,
-      employeeId
-    )
-  );
-  const uniqueIds = [...new Set(matches.map(reference => reference.delegation.employeeTaskId))];
-  if (uniqueIds.length === 1) {
-    return uniqueIds[0];
-  }
-  throw new Error(
-    `Invalid employee task reference: ${requestedId}. Delegated continue/run needs the et- task id, or an AGLI ticket that maps to one outbound receipt.`
-  );
-}
-
-function referencePath(storage: FileStorageManager, agentId: string, taskId: string): string {
-  if (!safeId(agentId) || !isEmployeeTaskReceiptId(taskId))
-    throw new Error('Invalid employee task reference');
-  return path.join(
-    storage.userDataPath,
-    'employee-task-delegation',
-    'outbound',
-    agentId,
-    `${taskId}.json`
-  );
-}
-
-export async function readEmployeeTaskReference(
-  storage: FileStorageManager,
-  managerAgentId: string,
-  employeeTaskId: string
-): Promise<EmployeeTaskReference> {
-  return JSON.parse(
-    await fs.readFile(referencePath(storage, managerAgentId, employeeTaskId), 'utf8')
-  );
 }
 
 /** Migrate pre-intent receipts only from the exact audited originating execution. */
@@ -390,255 +212,6 @@ export async function authorizeEmployeeTaskControl(
   ) {
     throw new Error('Only the assigned manager may control this delegated employee task');
   }
-}
-
-export async function saveEmployeeTaskReference(
-  storage: FileStorageManager,
-  agentId: string,
-  reference: EmployeeTaskReference
-) {
-  const filename = referencePath(storage, agentId, reference.delegation.employeeTaskId);
-  await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
-  try {
-    const current = JSON.parse(await fs.readFile(filename, 'utf8')) as EmployeeTaskReference;
-    reference.createdAt =
-      current.createdAt ??
-      (current.latestResult?.task as { createdAt?: string } | undefined)?.createdAt ??
-      null;
-    if (current.creationIntent?.confirmedAt && !reference.creationIntent?.confirmedAt) {
-      reference.creationIntent = current.creationIntent;
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    reference.createdAt =
-      (reference.latestResult?.task as { createdAt?: string } | undefined)?.createdAt ??
-      (reference.handoff?.admission_status === 'created' ? reference.updatedAt : null);
-  }
-  const temporary = `${filename}.${randomUUID()}.pending`;
-  try {
-    await fs.writeFile(temporary, JSON.stringify(reference), { mode: 0o600, flag: 'wx' });
-    await fs.rename(temporary, filename);
-  } finally {
-    await fs.unlink(temporary).catch(() => undefined);
-  }
-}
-
-/** Discovery is code-owned; live capacity reads require explicit opt-in. */
-export async function listManagedEmployees(
-  context?: ToolExecutionContext,
-  workspaceId?: string,
-  includeCapacity = false
-): Promise<Record<string, unknown>> {
-  if (!context?.agentId) throw new Error('Employee discovery requires an agent session');
-  const storage = container.resolve(FileStorageManager);
-  const workspace = await resolveWorkspaceScope(storage, { workspaceId }, context);
-  if (!workspace.workspaceId) throw new Error('Employee discovery requires a company pack');
-  if (workspace.workspaceIdSource !== 'explicit' && workspace.workspaceIdSource !== 'session') {
-    throw new Error('Employee discovery requires an explicit or session company pack');
-  }
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
-  if (assignments.length === 0)
-    return { success: true, action: 'list', self: null, employees: [], teammates: [] };
-  const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
-  if (!self) throw new Error('The current agent is not assigned to this employee laptop');
-  const reports = assignments.filter(entry => entry.managerEmployeeId === self.employeeId);
-  const teammates = assignments.filter(
-    entry =>
-      Boolean(self.managerEmployeeId) &&
-      entry.managerEmployeeId === self.managerEmployeeId &&
-      entry.employeeId !== self.employeeId
-  );
-  const directoryAssignments = selectEmployeeDirectoryAssignments(
-    assignments,
-    [self, ...reports, ...teammates].map(entry => entry.employeeId)
-  );
-  const describe = async (employee: typeof self) => {
-    const profile = await getManagedWorkspaceAgent(
-      storage,
-      workspace.workspaceId!,
-      employee.agentId
-    );
-    if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
-    return {
-      employee_id: employee.employeeId,
-      name: profile.name,
-      description: profile.description ?? profile.shortDescription ?? '',
-      agent_id: employee.agentId,
-      device_id: employee.primaryLaptopDeviceId,
-      registered_devices: resolveEmployeeDeviceInventory(registeredDevices, directoryAssignments, {
-        workspaceId: workspace.workspaceId!,
-        agentId: employee.agentId,
-        primaryLaptopDeviceId: employee.primaryLaptopDeviceId,
-      }).devices,
-      ...(employee.managerEmployeeId ? { manager_employee_id: employee.managerEmployeeId } : {}),
-    };
-  };
-  const references: EmployeeTaskReference[] = [];
-  const directory = path.dirname(referencePath(storage, self.agentId, 'et-' + '0'.repeat(40)));
-  let filenames: string[] = [];
-  // Fresh capacity is authoritative for current work; do not also load historical receipts.
-  if (!includeCapacity) {
-    try {
-      filenames = await fs.readdir(directory);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
-  for (const filename of filenames.filter(name => /^et-[a-f0-9]{40}\.json$/.test(name))) {
-    try {
-      const reference = await readEmployeeTaskReference(
-        storage,
-        self.agentId,
-        filename.slice(0, -5)
-      );
-      if (
-        reference.delegation.workspaceId !== workspace.workspaceId ||
-        reference.delegation.managerEmployeeId !== self.employeeId ||
-        reference.delegation.sourceDeviceId !== sourceDeviceId
-      )
-        continue;
-      const assigned = reports.find(
-        report =>
-          report.employeeId === reference.delegation.employeeId &&
-          report.agentId === reference.delegation.agentId &&
-          report.primaryLaptopDeviceId === reference.delegation.targetDeviceId
-      );
-      if (!assigned) continue;
-      references.push(reference);
-    } catch (error) {
-      // A malformed or dangling receipt cannot hide unrelated assigned employees.
-      console.warn('[EmployeeTaskDispatch] Skipping invalid directory receipt', {
-        taskId: filename.slice(0, -5),
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-  // One bounded fan-out, never a recurring UI poll or a provider launch.
-  const capacities = includeCapacity
-    ? await Promise.all(
-        reports.map(report =>
-          fetchEmployeeCapacity(
-            workspace.workspaceId!,
-            self.agentId,
-            sourceDeviceId,
-            report.employeeId,
-            context
-          )
-        )
-      )
-    : [];
-  const teammateCapacities = includeCapacity
-    ? await Promise.all(
-        teammates.map(teammate =>
-          fetchEmployeeCapacity(
-            workspace.workspaceId!,
-            self.agentId,
-            sourceDeviceId,
-            teammate.employeeId,
-            context
-          )
-        )
-      )
-    : [];
-  const employees = [];
-  for (const [index, report] of reports.entries()) {
-    employees.push({
-      ...(await describe(report)),
-      ...(includeCapacity
-        ? { capacity: capacities[index] }
-        : {
-            delegated_tasks: references
-              .filter(
-                reference =>
-                  reference.delegation.employeeId === report.employeeId &&
-                  reference.delegation.workspaceId === workspace.workspaceId &&
-                  reference.delegation.managerEmployeeId === self.employeeId
-              )
-              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-              .slice(0, 20)
-              .map(reference => {
-                const task = reference.latestResult?.task as Record<string, unknown> | undefined;
-                return {
-                  task_id: reference.delegation.employeeTaskId,
-                  name: task?.name ?? reference.handoff?.task_name,
-                  status:
-                    reference.lastKnownStatus?.status ??
-                    task?.status ??
-                    reference.latestResult?.status ??
-                    'unknown',
-                  ...(reference.lastKnownStatus
-                    ? { status_updated_at: reference.lastKnownStatus.observedAt }
-                    : {}),
-                  updated_at: reference.updatedAt,
-                };
-              }),
-          }),
-    });
-  }
-  const teammateEntries = [];
-  for (const [index, teammate] of teammates.entries()) {
-    teammateEntries.push({
-      ...(await describe(teammate)),
-      ...(includeCapacity ? { capacity: teammateCapacities[index] } : {}),
-    });
-  }
-  const manager = assignments.find(entry => entry.employeeId === self.managerEmployeeId);
-  return {
-    success: true,
-    action: 'list',
-    self: await describe(self),
-    ...(manager ? { manager: await describe(manager) } : {}),
-    employees,
-    teammates: teammateEntries,
-  };
-}
-
-/** One authenticated, read-only employee load snapshot for allocation decisions. */
-export async function getManagedEmployeeComputerLoad(
-  employeeId: string,
-  context?: ToolExecutionContext,
-  workspaceId?: string
-): Promise<Record<string, unknown>> {
-  if (!context?.agentId || !safeId(employeeId))
-    throw new Error('Employee load requires a manager agent session and employee_id');
-  const storage = container.resolve(FileStorageManager);
-  const workspace = await resolveWorkspaceScope(storage, { workspaceId }, context);
-  if (!workspace.workspaceId) throw new Error('Employee load requires a company pack');
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
-  const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
-  if (!self) throw new Error('The current agent is not assigned to this employee laptop');
-  const employee = assignments.find(
-    entry => entry.employeeId === employeeId && entry.managerEmployeeId === self.employeeId
-  );
-  if (!employee) throw new Error('The requested employee is not a direct report');
-  const profile = await getManagedWorkspaceAgent(storage, workspace.workspaceId, employee.agentId);
-  if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
-  const capacity = await fetchEmployeeCapacity(
-    workspace.workspaceId,
-    self.agentId,
-    sourceDeviceId,
-    employee.employeeId,
-    context
-  );
-  return {
-    success: true,
-    action: 'computer_load',
-    employee: {
-      employee_id: employee.employeeId,
-      name: profile.name,
-      agent_id: employee.agentId,
-      device_id: employee.primaryLaptopDeviceId,
-    },
-    capacity,
-  };
 }
 
 /** The target retains its real task/run state; the manager stores only a linked receipt. */
@@ -857,10 +430,9 @@ export async function executeEmployeeTaskOperation(
     if (requestedProjectId !== undefined) {
       if (peerCoordination || args.parentTaskId !== undefined || !safeId(requestedProjectId))
         throw new Error('Invalid Project creation scope');
-      const project = await container.resolve(TaskService).getTaskForLifecycle(
-        requestedProjectId,
-        workspace.workspaceId
-      );
+      const project = await container
+        .resolve(TaskService)
+        .getTaskForLifecycle(requestedProjectId, workspace.workspaceId);
       if (
         !project ||
         project.kind !== 'project' ||
@@ -1153,28 +725,31 @@ export async function executeEmployeeTaskOperation(
       ? creationFields
       : args.action === 'run'
         ? ['taskId', 'focus', 'message']
-        : args.action === 'update'
-          ? ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId']
-          : args.action === 'resume'
-            ? ['task_id', 'run_id']
-            : args.action === 'pause_until'
-              ? ['task_id', 'run_id', 'session_id', 'reason', 'condition', 'resource']
-              : args.action === 'continue'
-                ? [
-                    'task_id',
-                    'run_id',
-                    'session_id',
-                    'objective',
-                    'message',
-                    'user_summary',
-                    'employee_instructions',
-                    'focus',
-                    'send_follow_up',
-                  ]
-                : ['taskId', 'runId', 'limit'];
+        : args.action === 'cancel'
+          ? ['taskId']
+          : args.action === 'update'
+            ? ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId']
+            : args.action === 'resume'
+              ? ['task_id', 'run_id']
+              : args.action === 'pause_until'
+                ? ['task_id', 'run_id', 'session_id', 'reason', 'condition', 'resource']
+                : args.action === 'continue'
+                  ? [
+                      'task_id',
+                      'run_id',
+                      'session_id',
+                      'objective',
+                      'message',
+                      'user_summary',
+                      'employee_instructions',
+                      'focus',
+                      'send_follow_up',
+                    ]
+                  : ['taskId', 'runId', 'limit'];
   const input = Object.fromEntries(
     permitted.filter(key => args[key] !== undefined).map(key => [key, args[key]])
   );
+  if (args.action === 'cancel') input.x_aglit_ai_tool_reason = args.reason;
   if (args.action === 'create' && reference.projectTaskId)
     input.parentTaskId = reference.projectTaskId;
   else if (args.action === 'create' && reference.parentTaskId)
@@ -1239,8 +814,11 @@ export async function executeEmployeeTaskOperation(
     );
   } catch (error) {
     context.abortSignal?.throwIfAborted();
-    if (!['create', 'run', 'update'].includes(String(args.action)) ||
-      (args.action === 'update' && args.parentTaskId === undefined)) throw error;
+    if (
+      !['create', 'run', 'update'].includes(String(args.action)) ||
+      (args.action === 'update' && args.parentTaskId === undefined)
+    )
+      throw error;
     // Never repeat a mutation. Read the preallocated task after an ambiguous response.
     try {
       result = await invoke('get', { taskId: reference.delegation.employeeTaskId });
@@ -1262,13 +840,17 @@ export async function executeEmployeeTaskOperation(
     adoptEmployeeCreatedTicket(result, reference);
     reference.creationIntent.confirmedAt = new Date().toISOString();
   }
-  if (args.action === 'create' && reference.projectTaskId && !result.isError &&
+  if (
+    args.action === 'create' &&
+    reference.projectTaskId &&
+    !result.isError &&
     !confirmsEmployeeProjectAssociation(result, {
       taskId: reference.delegation.employeeTaskId,
       workspaceId: workspace.workspaceId,
       parentTaskId: reference.projectTaskId,
       action: recovered ? 'get' : 'run',
-    })) {
+    })
+  ) {
     throw new Error('Employee did not confirm the exact Project association on creation');
   }
   if (outcome && typeof outcome === 'object' && !Array.isArray(outcome)) {
@@ -1301,12 +883,14 @@ export async function executeEmployeeTaskOperation(
     }
   }
   if (args.action === 'update' && args.parentTaskId !== undefined) {
-    if (!confirmsEmployeeProjectAssociation(result, {
-      taskId: reference.delegation.employeeTaskId,
-      workspaceId: workspace.workspaceId,
-      parentTaskId: args.parentTaskId === null ? null : String(args.parentTaskId),
-      action: recovered ? 'get' : 'update',
-    })) {
+    if (
+      !confirmsEmployeeProjectAssociation(result, {
+        taskId: reference.delegation.employeeTaskId,
+        workspaceId: workspace.workspaceId,
+        parentTaskId: args.parentTaskId === null ? null : String(args.parentTaskId),
+        action: recovered ? 'get' : 'update',
+      })
+    ) {
       throw new Error('Employee did not confirm the exact Project association on its task');
     }
     const projectTaskId = args.parentTaskId === null ? undefined : String(args.parentTaskId);

@@ -25,12 +25,12 @@ import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
 import { closeMiniChat, expandMiniChat } from './components/chat/multi-chat/miniChatNavigation';
+import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
-import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
 import { getApiBaseUrl } from './config/api';
 import {
   isBrowserHostedAppContext,
@@ -2838,7 +2838,14 @@ function AppShell({
     ) {
       setCurrentView('new-chat');
     }
-  }, [effectiveView, remoteScoped, setCurrentView, storeIsAuthResolved, storeIsAuthenticated, user?.email]);
+  }, [
+    effectiveView,
+    remoteScoped,
+    setCurrentView,
+    storeIsAuthResolved,
+    storeIsAuthenticated,
+    user?.email,
+  ]);
 
   useEffect(() => {
     if (

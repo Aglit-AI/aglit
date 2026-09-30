@@ -54,9 +54,8 @@ export function UnmanagedEmployeeSetup({
   onChooseSharedFolders,
   submitting = false,
 }: UnmanagedEmployeeSetupProps) {
-  const [executionTarget, setExecutionTarget] = useState<UnmanagedEmployeeDeviceChoice>(
-    initialExecutionTarget
-  );
+  const [executionTarget, setExecutionTarget] =
+    useState<UnmanagedEmployeeDeviceChoice>(initialExecutionTarget);
   const [employeeDisplayName, setEmployeeDisplayName] = useState('');
   const [invitedEmails, setInvitedEmails] = useState('');
   const [providerAccountIds, setProviderAccountIds] = useState<string[]>(initialProviderAccountIds);
@@ -204,12 +203,11 @@ export function UnmanagedEmployeeSetup({
               />
               <span>
                 <span className="block text-sm font-semibold">
-                  On Device{' '}
-                  <span className="font-normal text-neutral-500">(not isolated)</span>
+                  On Device <span className="font-normal text-neutral-500">(not isolated)</span>
                 </span>
                 <span className="mt-1 block text-xs text-neutral-600">
-                  Run the same employee configuration with the existing agent on this computer.
-                  This does not provide guest isolation.
+                  Run the same employee configuration with the existing agent on this computer. This
+                  does not provide guest isolation.
                 </span>
               </span>
             </label>
@@ -236,9 +234,9 @@ export function UnmanagedEmployeeSetup({
                 role="status"
                 className="rounded-lg border border-black/20 bg-neutral-100 px-4 py-3 text-xs font-medium text-black"
               >
-                On Device is not isolated. Only choose this when you intend to run the agent on
-                this computer; setup never falls back to it automatically. The host's existing
-                Anywhere Access setting is not changed.
+                On Device is not isolated. Only choose this when you intend to run the agent on this
+                computer; setup never falls back to it automatically. The host's existing Anywhere
+                Access setting is not changed.
               </p>
             )}
             {executionTarget === 'host' && !onDeviceAvailable && (
@@ -252,8 +250,8 @@ export function UnmanagedEmployeeSetup({
             <section className="space-y-4 border-t border-neutral-200 pt-6">
               <h2 className="text-lg font-semibold">Connect your existing devices</h2>
               <p className="text-sm text-neutral-600">
-                Sign in with your Aglit account to use devices you already own. This choice does
-                not create or start a local guest, change this computer's agent, or enable Anywhere
+                Sign in with your Aglit account to use devices you already own. This choice does not
+                create or start a local guest, change this computer's agent, or enable Anywhere
                 Access.
               </p>
               <button
@@ -267,237 +265,248 @@ export function UnmanagedEmployeeSetup({
               {!onConnectExistingDevices && (
                 <p className="text-xs text-neutral-600">Sign-in is unavailable in this host.</p>
               )}
-              {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-            </section>
-          ) : (
-          <>
-          <section className="grid gap-4 sm:grid-cols-2">
-            <label className="block text-sm font-medium">
-              Employee name
-              <input
-                required
-                value={employeeDisplayName}
-                onChange={event => setEmployeeDisplayName(event.target.value)}
-                placeholder="e.g. Research assistant"
-                className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
-              />
-            </label>
-            <div className="text-sm font-medium">
-              Computer name
-              <div className="mt-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 font-normal text-neutral-600">
-                {hardwareDisplayName}
-              </div>
-              <p className="mt-1 text-xs font-normal text-neutral-500">
-                The device name remains separate from the employee name.
-              </p>
-            </div>
-          </section>
-          <section className="space-y-4 border-t border-neutral-200 pt-6">
-            <h2 className="font-semibold">People</h2>
-            <label className="block text-sm font-medium">
-              Owner / requester email
-              <input
-                readOnly
-                value={ownerEmail}
-                className="mt-2 w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-sm text-neutral-600"
-              />
-            </label>
-            <label className="block text-sm font-medium">
-              Additional email addresses{' '}
-              <span className="font-normal text-neutral-500">(optional)</span>
-              <textarea
-                value={invitedEmails}
-                onChange={event => setInvitedEmails(event.target.value)}
-                rows={2}
-                placeholder="person@example.com, teammate@example.com"
-                className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
-              />
-            </label>
-            <p className="text-xs text-neutral-600">
-              These addresses are setup intent only. Adding them does not grant access or send
-              invitations.
-            </p>
-          </section>
-          <section className="space-y-4 border-t border-neutral-200 pt-6">
-            <h2 className="font-semibold">Agent configuration</h2>
-            <div className="space-y-3 rounded-xl border border-neutral-200 p-4">
-              <h3 className="text-sm font-semibold">Owner-bound provider accounts</h3>
-              <p className="text-xs text-neutral-600">
-                Select protected vault entries for this setup. Credentials never enter this form.
-                Codex uses the authenticated Aglit local gateway; direct provider sign-in is not
-                used.
-              </p>
-              {selectedAccounts.map(account => (
-                <div key={account.id} className="flex items-center justify-between gap-3 text-sm">
-                  <span>
-                    {account.provider === 'codex' ? 'Codex' : 'Grok'} · {account.label}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProviderAccountIds(ids => ids.filter(id => id !== account.id));
-                      setModelOverride('');
-                    }}
-                    className="rounded-lg border border-neutral-300 px-3 py-1.5 hover:bg-neutral-50"
-                    aria-label={`Remove ${account.label} from setup`}
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-              <div className="flex flex-wrap gap-2">
-                <select
-                  aria-label="Owner vault account"
-                  value={accountToAdd}
-                  onChange={event => setAccountToAdd(event.target.value)}
-                  className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">Choose an existing vault account</option>
-                  {ownerAccounts
-                    .filter(account => !providerAccountIds.includes(account.id))
-                    .map(account => (
-                      <option key={account.id} value={account.id}>
-                        {account.provider === 'codex' ? 'Codex' : 'Grok'} · {account.label}
-                      </option>
-                    ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={!accountToAdd || !configurationAvailable}
-                  onClick={() => {
-                    if (ownerAccounts.some(account => account.id === accountToAdd)) {
-                      setProviderAccountIds(ids => [...ids, accountToAdd]);
-                      setAccountToAdd('');
-                      setModelOverride('');
-                    }
-                  }}
-                  className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium disabled:opacity-50"
-                >
-                  Add account
-                </button>
-              </div>
-              {!configurationAvailable && (
-                <p role="status" className="text-xs text-amber-800">
-                  Protected owner vault binding and local configuration are not available yet. Setup
-                  is disabled.
+              {error && (
+                <p role="alert" className="text-sm text-red-700">
+                  {error}
                 </p>
               )}
-            </div>
-            <label className="block text-sm font-medium">
-              Model
-              <select
-                value={
-                  modelOverride &&
-                  chosenModel &&
-                  `${chosenModel.provider}:${chosenModel.model}` === modelOverride
-                    ? modelOverride
-                    : ''
-                }
-                onChange={event => setModelOverride(event.target.value)}
-                disabled={!modelOptions.length}
-                className="mt-2 w-full rounded-lg border border-black/15 bg-white px-3 py-2.5 text-sm disabled:opacity-50"
-              >
-                <option value="">
-                  {defaultModel
-                    ? `Default · ${defaultModel.model}`
-                    : 'Add a registered provider account'}
-                </option>
-                {modelOptions.map(option => (
-                  <option
-                    key={`${option.provider}:${option.model}`}
-                    value={`${option.provider}:${option.model}`}
+            </section>
+          ) : (
+            <>
+              <section className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-sm font-medium">
+                  Employee name
+                  <input
+                    required
+                    value={employeeDisplayName}
+                    onChange={event => setEmployeeDisplayName(event.target.value)}
+                    placeholder="e.g. Research assistant"
+                    className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
+                  />
+                </label>
+                <div className="text-sm font-medium">
+                  Computer name
+                  <div className="mt-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 font-normal text-neutral-600">
+                    {hardwareDisplayName}
+                  </div>
+                  <p className="mt-1 text-xs font-normal text-neutral-500">
+                    The device name remains separate from the employee name.
+                  </p>
+                </div>
+              </section>
+              <section className="space-y-4 border-t border-neutral-200 pt-6">
+                <h2 className="font-semibold">People</h2>
+                <label className="block text-sm font-medium">
+                  Owner / requester email
+                  <input
+                    readOnly
+                    value={ownerEmail}
+                    className="mt-2 w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-sm text-neutral-600"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Additional email addresses{' '}
+                  <span className="font-normal text-neutral-500">(optional)</span>
+                  <textarea
+                    value={invitedEmails}
+                    onChange={event => setInvitedEmails(event.target.value)}
+                    rows={2}
+                    placeholder="person@example.com, teammate@example.com"
+                    className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
+                  />
+                </label>
+                <p className="text-xs text-neutral-600">
+                  These addresses are setup intent only. Adding them does not grant access or send
+                  invitations.
+                </p>
+              </section>
+              <section className="space-y-4 border-t border-neutral-200 pt-6">
+                <h2 className="font-semibold">Agent configuration</h2>
+                <div className="space-y-3 rounded-xl border border-neutral-200 p-4">
+                  <h3 className="text-sm font-semibold">Owner-bound provider accounts</h3>
+                  <p className="text-xs text-neutral-600">
+                    Select protected vault entries for this setup. Credentials never enter this
+                    form. Codex uses the authenticated Aglit local gateway; direct provider sign-in
+                    is not used.
+                  </p>
+                  {selectedAccounts.map(account => (
+                    <div
+                      key={account.id}
+                      className="flex items-center justify-between gap-3 text-sm"
+                    >
+                      <span>
+                        {account.provider === 'codex' ? 'Codex' : 'Grok'} · {account.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProviderAccountIds(ids => ids.filter(id => id !== account.id));
+                          setModelOverride('');
+                        }}
+                        className="rounded-lg border border-neutral-300 px-3 py-1.5 hover:bg-neutral-50"
+                        aria-label={`Remove ${account.label} from setup`}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex flex-wrap gap-2">
+                    <select
+                      aria-label="Owner vault account"
+                      value={accountToAdd}
+                      onChange={event => setAccountToAdd(event.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="">Choose an existing vault account</option>
+                      {ownerAccounts
+                        .filter(account => !providerAccountIds.includes(account.id))
+                        .map(account => (
+                          <option key={account.id} value={account.id}>
+                            {account.provider === 'codex' ? 'Codex' : 'Grok'} · {account.label}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!accountToAdd || !configurationAvailable}
+                      onClick={() => {
+                        if (ownerAccounts.some(account => account.id === accountToAdd)) {
+                          setProviderAccountIds(ids => [...ids, accountToAdd]);
+                          setAccountToAdd('');
+                          setModelOverride('');
+                        }
+                      }}
+                      className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium disabled:opacity-50"
+                    >
+                      Add account
+                    </button>
+                  </div>
+                  {!configurationAvailable && (
+                    <p role="status" className="text-xs text-amber-800">
+                      Protected owner vault binding and local configuration are not available yet.
+                      Setup is disabled.
+                    </p>
+                  )}
+                </div>
+                <label className="block text-sm font-medium">
+                  Model
+                  <select
+                    value={
+                      modelOverride &&
+                      chosenModel &&
+                      `${chosenModel.provider}:${chosenModel.model}` === modelOverride
+                        ? modelOverride
+                        : ''
+                    }
+                    onChange={event => setModelOverride(event.target.value)}
+                    disabled={!modelOptions.length}
+                    className="mt-2 w-full rounded-lg border border-black/15 bg-white px-3 py-2.5 text-sm disabled:opacity-50"
                   >
-                    {option.label} · {option.model}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm font-medium">
-              Agent system prompt <span className="font-normal text-neutral-500">(optional)</span>
-              <textarea
-                value={systemPrompt}
-                onChange={event => setSystemPrompt(event.target.value)}
-                rows={5}
-                placeholder="Describe what this employee should do…"
-                className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
-              />
-            </label>
-            <label className="block text-sm font-medium">
-              Import skills <span className="font-normal text-neutral-500">(optional)</span>
-              <input
-                type="file"
-                multiple
-                accept=".md,.zip"
-                onChange={event => setSkillFiles(Array.from(event.target.files ?? []))}
-                className="mt-2 block w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm file:mr-3 file:border-0 file:bg-transparent file:font-medium"
-              />
-              <span className="mt-1 block text-xs font-normal text-neutral-500">
-                Choose skill files to import during local setup.
-              </span>
-            </label>
-            <fieldset
-              disabled
-              className="rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-600"
-            >
-              <legend className="px-1 font-medium text-neutral-800">Existing credentials</legend>
-              <p>
-                Credential sharing is unavailable until the host supports an authenticated,
-                per-entry vault grant. No passwords are copied or granted during setup.
-              </p>
-            </fieldset>
-            {onChooseSharedFolders && (
-              <div className="space-y-2 text-sm">
-                <p className="font-medium">
-                  Shared folders <span className="font-normal text-neutral-500">(optional)</span>
+                    <option value="">
+                      {defaultModel
+                        ? `Default · ${defaultModel.model}`
+                        : 'Add a registered provider account'}
+                    </option>
+                    {modelOptions.map(option => (
+                      <option
+                        key={`${option.provider}:${option.model}`}
+                        value={`${option.provider}:${option.model}`}
+                      >
+                        {option.label} · {option.model}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm font-medium">
+                  Agent system prompt{' '}
+                  <span className="font-normal text-neutral-500">(optional)</span>
+                  <textarea
+                    value={systemPrompt}
+                    onChange={event => setSystemPrompt(event.target.value)}
+                    rows={5}
+                    placeholder="Describe what this employee should do…"
+                    className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Import skills <span className="font-normal text-neutral-500">(optional)</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept=".md,.zip"
+                    onChange={event => setSkillFiles(Array.from(event.target.files ?? []))}
+                    className="mt-2 block w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm file:mr-3 file:border-0 file:bg-transparent file:font-medium"
+                  />
+                  <span className="mt-1 block text-xs font-normal text-neutral-500">
+                    Choose skill files to import during local setup.
+                  </span>
+                </label>
+                <fieldset
+                  disabled
+                  className="rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-600"
+                >
+                  <legend className="px-1 font-medium text-neutral-800">
+                    Existing credentials
+                  </legend>
+                  <p>
+                    Credential sharing is unavailable until the host supports an authenticated,
+                    per-entry vault grant. No passwords are copied or granted during setup.
+                  </p>
+                </fieldset>
+                {onChooseSharedFolders && (
+                  <div className="space-y-2 text-sm">
+                    <p className="font-medium">
+                      Shared folders{' '}
+                      <span className="font-normal text-neutral-500">(optional)</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onChooseSharedFolders()
+                          .then(setSharedFolders)
+                          .catch(cause =>
+                            setError(
+                              cause instanceof Error ? cause.message : 'Could not choose folders.'
+                            )
+                          )
+                      }
+                      className="rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 bg-white px-3 py-2.5 font-medium hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
+                    >
+                      Choose folders
+                    </button>
+                    <p className="text-neutral-600">
+                      {sharedFolders.length
+                        ? `${sharedFolders.length} folder(s) selected`
+                        : 'No folders selected'}
+                    </p>
+                  </div>
+                )}
+              </section>
+              <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 pt-6">
+                <p className="max-w-md text-xs text-neutral-600">
+                  This creates a local employee only. Remote access and publishing require a
+                  separate, explicit action.
                 </p>
                 <button
-                  type="button"
-                  onClick={() =>
-                    void onChooseSharedFolders()
-                      .then(setSharedFolders)
-                      .catch(cause =>
-                        setError(
-                          cause instanceof Error ? cause.message : 'Could not choose folders.'
-                        )
-                      )
+                  type="submit"
+                  disabled={
+                    submitting ||
+                    !configurationAvailable ||
+                    !selectedAccounts.length ||
+                    !chosenModel ||
+                    (executionTarget === 'host' && !onDeviceAvailable)
                   }
-                  className="rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 bg-white px-3 py-2.5 font-medium hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
+                  className="rounded-lg bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 disabled:opacity-50"
                 >
-                  Choose folders
+                  {submitting ? 'Setting up…' : 'Set up locally'}
                 </button>
-                <p className="text-neutral-600">
-                  {sharedFolders.length
-                    ? `${sharedFolders.length} folder(s) selected`
-                    : 'No folders selected'}
+              </footer>
+              {error && (
+                <p role="alert" className="text-sm text-red-700">
+                  {error}
                 </p>
-              </div>
-            )}
-          </section>
-          <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 pt-6">
-            <p className="max-w-md text-xs text-neutral-600">
-              This creates a local employee only. Remote access and publishing require a separate,
-              explicit action.
-            </p>
-            <button
-              type="submit"
-              disabled={
-                submitting ||
-                !configurationAvailable ||
-                !selectedAccounts.length ||
-                !chosenModel ||
-                (executionTarget === 'host' && !onDeviceAvailable)
-              }
-              className="rounded-lg bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 disabled:opacity-50"
-            >
-              {submitting ? 'Setting up…' : 'Set up locally'}
-            </button>
-          </footer>
-          {error && (
-            <p role="alert" className="text-sm text-red-700">
-              {error}
-            </p>
-          )}
-          </>
+              )}
+            </>
           )}
         </form>
       </div>

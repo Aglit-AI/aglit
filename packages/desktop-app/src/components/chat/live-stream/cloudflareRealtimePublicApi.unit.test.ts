@@ -35,7 +35,7 @@ import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealt
 Object.defineProperty(globalThis, 'Response', { configurable: true, value: NodeFetchResponse });
 
 describe('createDefaultCloudflareRealtimeViewerBindings auth startup', () => {
-  it('verifies the authenticated public session before creating a viewer session', async () => {
+  it('creates a viewer through the authorized mutation without an extra auth round trip', async () => {
     const originalFetch = globalThis.fetch;
     const requests: Array<{ method: string; url: string }> = [];
 
@@ -68,7 +68,6 @@ describe('createDefaultCloudflareRealtimeViewerBindings auth startup', () => {
         bindings.api.createSession({ correlationId: 'corr-1', role: 'viewer' })
       ).resolves.toEqual({ iceServers: undefined, sessionId: 'viewer-session' });
       expect(requests).toEqual([
-        { method: 'GET', url: 'http://localhost/api/users/me' },
         {
           method: 'POST',
           url: 'https://console.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',

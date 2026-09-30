@@ -13,6 +13,7 @@ export const MANAGER_ROUTED_TASK_ACTIONS = new Set([
   'get_run',
   'list_runs',
   'update',
+  'cancel',
 ]);
 const DELEGATED_ACTIONS = new Set(['create', ...MANAGER_ROUTED_TASK_ACTIONS]);
 

@@ -1,3 +1,5 @@
+import { normalizePrimaryDesktopStreamId } from '../shared/remote-desktop-stream-identity';
+
 export type PersistentDesktopPublisherRelease = {
   appPath: string;
   fingerprint: string;
@@ -236,6 +238,16 @@ export class PersistentDesktopPublisherLifecycle {
   }
 
   orchestrate(request: PersistentDesktopPublisherOrchestration): Promise<void> {
+    // The managed supervisor dispatches directly to this lifecycle. Canonicalize here too,
+    // so legacy primary-display aliases cannot tear down a shared live source.
+    const streamId = normalizePrimaryDesktopStreamId(
+      request.streamId,
+      request.streamType,
+      request.displayId
+    );
+    if (streamId !== request.streamId) {
+      request = { ...request, streamId: streamId!, displayId: request.displayId ?? 1 };
+    }
     const scopeKey = this.orchestrationScopeKey(request);
     const revision = (this.orchestrationRevisions.get(scopeKey) ?? 0) + 1;
     this.orchestrationRevisions.set(scopeKey, revision);

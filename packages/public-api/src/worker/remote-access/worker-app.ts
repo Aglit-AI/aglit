@@ -8724,7 +8724,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         return new Response(null, { status: 304, headers });
       }
 
-      if (!response.ok) {
+      // Manual tunnel fetches retain redirects. Preserve their Location through the
+      // normal response/security path instead of rendering a redirect body as an error.
+      const isUpstreamRedirect =
+        [301, 302, 303, 307, 308].includes(response.status) && response.headers.has('location');
+      if (!response.ok && !isUpstreamRedirect) {
         const bodyText = await response.text().catch(() => '');
         const normalizedBody = bodyText.toLowerCase();
         const isApiProxyRequest = isRemoteRuntimeApiPath(forwardedPath);
@@ -8922,7 +8926,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               bodyText ||
               `The remote agent responded with ${response.status} ${response.statusText}.`,
             hint: 'Check the desktop app logs for details, then reload this page.',
-            actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+            actions: [{ label: 'Retry', href: `${url.pathname}${url.search}`, primary: true }],
           },
           nonce
         );

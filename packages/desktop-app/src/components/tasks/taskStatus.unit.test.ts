@@ -33,8 +33,34 @@ const makeSummary = (overrides: TaskSummaryOverrides = {}): P1ChatConversationSu
   }) as P1ChatConversationSummary;
 
 describe('getTaskStatusBucket', () => {
-  it('treats an active task definition as in progress on the first status update', () => {
-    expect(getTaskStatusBucket(makeSummary())).toBe('active');
+  it('keeps an enabled task without an execution in backlog', () => {
+    expect(getTaskStatusBucket(makeSummary())).toBe('draft');
+  });
+
+  it('does not count a queued execution as running work', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          sessionContext: {
+            recentPreviewLatestKind: 'task_definition',
+            task: { id: 'task-1', status: 'active', latestRunStatus: 'pending' },
+          },
+        })
+      )
+    ).toBe('draft');
+  });
+
+  it('preserves an explicit pause even without an execution', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          sessionContext: {
+            recentPreviewLatestKind: 'task_definition',
+            task: { id: 'task-1', status: 'paused' },
+          },
+        })
+      )
+    ).toBe('paused');
   });
 
   it('treats a failed task graph node as blocked even when the task is active', () => {
@@ -62,7 +88,7 @@ describe('getTaskStatusBucket', () => {
     ).toBe('paused');
   });
 
-  it('keeps a task with unresolved todos in progress even after a final user response preview', () => {
+  it('does not classify unresolved todos alone as execution', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -90,10 +116,10 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('active');
+    ).toBe('draft');
   });
 
-  it('keeps a started draft task out of backlog even when the run status is missing', () => {
+  it('does not treat a historical run as currently in progress', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -107,7 +133,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('active');
+    ).toBe('draft');
   });
 
   it('uses latest running task run status before draft task metadata', () => {
@@ -127,7 +153,7 @@ describe('getTaskStatusBucket', () => {
     ).toBe('active');
   });
 
-  it('keeps a task with incomplete total todo count in progress even when pending counts are missing', () => {
+  it('does not classify incomplete todo counts alone as execution', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -150,10 +176,10 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('active');
+    ).toBe('draft');
   });
 
-  it('uses loaded conversation todos over stale completed summary metadata', () => {
+  it('does not classify loaded conversation todos alone as execution', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -177,7 +203,7 @@ describe('getTaskStatusBucket', () => {
           },
         }
       )
-    ).toBe('active');
+    ).toBe('draft');
   });
 
   it('treats a resolved final user handoff as completed despite stale active lifecycle metadata', () => {
@@ -211,7 +237,7 @@ describe('getTaskStatusBucket', () => {
     ).toBe('completed');
   });
 
-  it('keeps an active task in progress even if stale completion metadata is present', () => {
+  it('does not classify an enabled task with stale completion metadata as execution', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -241,7 +267,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('active');
+    ).toBe('draft');
   });
 
   it('trusts completed task lifecycle metadata even when preview enrichment is stale', () => {
@@ -306,7 +332,7 @@ describe('getTaskStatusBucket', () => {
     ).toBe('completed');
   });
 
-  it('keeps a clarification request in progress even when todos are resolved', () => {
+  it('does not treat clarification metadata as an active execution', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -334,7 +360,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('active');
+    ).toBe('draft');
   });
 
   it('keeps draft task definitions in not started', () => {
@@ -427,11 +453,12 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('active');
+    ).toBe('draft');
 
     expect(
       getTaskStatusBucket(
         makeSummary({
+          hasErrors: true,
           sessionContext: {
             recentPreviewLatestKind: 'tool',
             recentPreviewLatestMessage: 'Provider quota exceeded; limit resets tomorrow.',
@@ -446,6 +473,7 @@ describe('getTaskStatusBucket', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
+          hasErrors: true,
           sessionContext: {
             recentPreviewFirstMessage: 'Validate the stream input path',
             recentPreviewLatestKind: 'tool',

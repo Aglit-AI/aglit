@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { PROVIDER_MODELS } from '@aglit-ai/types';
+
 import { UnmanagedEmployeeSetup } from '../../../../shared-ui/src/components/UnmanagedEmployeeSetup';
 import { getApiBaseUrl } from '../../config/api';
 import { readLocalModelAccountMetadata } from './localModelAccountMetadata';

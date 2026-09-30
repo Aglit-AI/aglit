@@ -7,6 +7,8 @@ import type { WebRtcHostCursorMessage } from './webRtcLiveStreamShared';
 
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
+export { normalizePrimaryDesktopStreamId as normalizePrimaryDesktopViewerStreamId } from '../../../../shared/remote-desktop-stream-identity';
+
 /** A canceled deferred start must remain eligible on the next effect pass. */
 export const scheduleWebRtcViewerStart = (
   attemptKey: string | null,

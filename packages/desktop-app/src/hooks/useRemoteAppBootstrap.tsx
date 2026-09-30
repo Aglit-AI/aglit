@@ -1093,7 +1093,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
         return {
           deviceId,
           deviceName,
-          desktopLabel: readTrimmedString(device.desktopLabel),
+          desktopLabel: readTrimmedString(device.desktopLabel) ?? undefined,
           ...(device.isDemoComputer === true ? { isDemoComputer: true } : {}),
           ...(device.employeeTeam ? { employeeTeam: device.employeeTeam } : {}),
           ...(device.attachedDevices ? { attachedDevices: device.attachedDevices } : {}),

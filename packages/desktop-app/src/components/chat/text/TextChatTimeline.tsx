@@ -19,15 +19,7 @@ import type {
 } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import {
-  AlertCircle,
-  ChevronLeft,
-  ChevronRight,
-  ListChecks,
-  Loader2,
-  MessageCircle,
-  X,
-} from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -76,6 +68,7 @@ import {
 } from '../utils/ttsTextUtils';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageItem } from './TextMessageItem';
+import { TurnActivityCard } from './TurnActivityCard';
 import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
 import {
   resolveCompletedTodoProofItem,
@@ -513,6 +506,13 @@ export function buildTimelineItems(
     return argsAction || metaAction || '';
   };
   const resolveSpeakText = (tool: ToolExecutionRecord): string | null => {
+    if (
+      tool.isError === true ||
+      tool.status === 'error' ||
+      tool.toolExecutionContext?.status === 'error' ||
+      tool.metadata?.status === 'error'
+    )
+      return null;
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
     const action = resolveToolAction(tool).toLowerCase();
     const isSpeakTool = normalizedToolId === 'p1_system' && action === 'speak';
@@ -4332,6 +4332,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : (
             renderedItems
           )}
+          {isAssistantTurnActive &&
+          !effectiveIsAwaitingUserMessage &&
+          !shouldShowPendingApprovalBanner &&
+          !streamingPreviewVisible &&
+          lastUserIndex > lastAssistantIndex ? (
+            <TurnActivityCard tools={stableToolExecutions} onToolClick={handleToolBadgeClick} />
+          ) : null}
           {streamingTextElement}
           {pendingApprovalBannerElement}
         </div>

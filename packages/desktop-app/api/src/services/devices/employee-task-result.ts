@@ -23,7 +23,10 @@ export function scopeEmployeeTaskResult(
   const scope = reference.delegation;
   if (
     managerTask.id !== scope.employeeTaskId ||
-    (managerTask.parentTaskId ?? undefined) !== reference.parentTaskId ||
+    (managerTask.parentTaskId ?? undefined) !==
+      (reference.projectTaskId === undefined
+        ? reference.parentTaskId
+        : (reference.projectTaskId ?? undefined)) ||
     managerTask.workspaceId !== scope.workspaceId ||
     managerTask.delegatedExecution?.role !== 'manager'
   ) {
@@ -71,14 +74,24 @@ export function scopeEmployeeTaskResult(
       toolName: 'p1_employee',
       task: manager,
       employeeTask: { ...reference, manager, employee },
-      result: {
-        success: !result.isError && employeeResult.success !== false,
-        action: employeeResult.action,
-        taskId: managerTask.id,
-        task: managerTask,
-        managerTask: manager,
-        employeeTask: employee,
-      },
+      result:
+        employeeResult.action === 'cancel'
+          ? {
+              success: !result.isError && employeeResult.success !== false,
+              action: 'cancel',
+              taskId: managerTask.id,
+              ...(typeof employeeResult.cancelled === 'boolean'
+                ? { cancelled: employeeResult.cancelled }
+                : {}),
+            }
+          : {
+              success: !result.isError && employeeResult.success !== false,
+              action: employeeResult.action,
+              taskId: managerTask.id,
+              task: managerTask,
+              managerTask: manager,
+              employeeTask: employee,
+            },
     },
   };
 }

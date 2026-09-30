@@ -105,6 +105,60 @@ test('mismatched manager task and workspace fail closed', () => {
   }
 });
 
+test('reassigned Project is the expected canonical parent without changing delegation ownership', () => {
+  const reassignedReference = { ...reference, projectTaskId: 'project-task' };
+  const reassignedManager = { ...manager, parentTaskId: 'project-task' };
+  assert.doesNotThrow(() =>
+    scopeEmployeeTaskResult(
+      { content: [] },
+      reassignedReference,
+      reassignedManager,
+      'manager-agent'
+    )
+  );
+  assert.throws(
+    () => scopeEmployeeTaskResult({ content: [] }, reassignedReference, manager, 'manager-agent'),
+    /persisted delegation/
+  );
+  assert.throws(
+    () =>
+      scopeEmployeeTaskResult(
+        { content: [] },
+        reassignedReference,
+        {
+          ...reassignedManager,
+          delegatedExecution: { role: 'employee' },
+        } as Task,
+        'manager-agent'
+      ),
+    /persisted delegation/
+  );
+});
+
+test('explicit Project removal expects no parent while legacy receipts retain their original parent', () => {
+  assert.doesNotThrow(() =>
+    scopeEmployeeTaskResult(
+      { content: [] },
+      { ...reference, projectTaskId: null },
+      { ...manager, parentTaskId: undefined },
+      'manager-agent'
+    )
+  );
+  assert.throws(
+    () =>
+      scopeEmployeeTaskResult(
+        { content: [] },
+        { ...reference, projectTaskId: null },
+        manager,
+        'manager-agent'
+      ),
+    /persisted delegation/
+  );
+  assert.doesNotThrow(() =>
+    scopeEmployeeTaskResult({ content: [] }, reference, manager, 'manager-agent')
+  );
+});
+
 test('employee errors retain failure and handoff receipt without ambient employee identity', () => {
   const output = scopeEmployeeTaskResult(
     { isError: true, content: [], _meta: { error: 'Failed', task: { taskId: 'et-child' } } },
@@ -146,4 +200,20 @@ test('queued delegation has no guessed conversation link', () => {
   assert.equal((output._meta!.result as any).employeeTask.chatPath, undefined);
   assert.equal((output._meta!.employeeTask as any).employee.sessionId, undefined);
   assert.deepEqual(output.content, []);
+});
+
+test('cancellation preserves the employee receipt without implying completion or termination', () => {
+  for (const cancelled of [true, false]) {
+    const outcome = { success: true, action: 'cancel', taskId: 'et-child', cancelled };
+    const output = scopeEmployeeTaskResult(
+      { content: [], _meta: { result: outcome, sessionId: 'untrusted' } },
+      reference,
+      manager,
+      'manager-agent'
+    );
+    assert.deepEqual(output._meta!.result, outcome);
+    assert.equal((output._meta!.employeeTask as any).employee.result, outcome);
+    assert.equal(output._meta!.sessionId, undefined);
+    assert.equal(manager.status, undefined);
+  }
 });

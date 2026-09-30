@@ -1,3 +1,4 @@
+import type { TaskContinuationSender } from '../chat/task-continuation-sender';
 import { createHash, randomUUID } from 'crypto';
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { execFile } from 'child_process';
@@ -4085,6 +4086,7 @@ export class TaskSchedulerService {
       runId?: string;
       focus?: boolean;
       author?: TaskContinuationAuthor;
+      userMetadata?: TaskContinuationSender['userMetadata'];
     }
   ): Promise<{ runId: string; sessionId: string; agentId: string } | null> {
     const sessionId = input.sessionId.trim();
@@ -4252,6 +4254,7 @@ export class TaskSchedulerService {
               taskRunId: activeRun.id,
               ...(queuedForCapacity ? {} : { taskRunOwnerId: activeRun.ownerId }),
               explicitTaskContinuation: true,
+              ...(input.userMetadata ?? {}),
             },
           },
           input.author

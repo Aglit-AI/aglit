@@ -235,3 +235,34 @@ it('returns one read-only employee computer load snapshot without creating a tas
   });
   expect(executeEmployeeTaskOperation).not.toHaveBeenCalled();
 });
+
+it('cancels the existing employee task once and returns its scoped receipt without launching work', async () => {
+  const execute = executeEmployeeTaskOperation as jest.Mock;
+  const result = {
+    content: [],
+    _meta: {
+      employeeTask: reference,
+      result: { success: true, action: 'cancel', taskId: 'et-task', cancelled: true },
+    },
+  };
+  execute.mockResolvedValue(result);
+  jest.spyOn(container, 'resolve').mockReturnValue({
+    getDelegatedTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
+  } as any);
+  const args = {
+    action: 'cancel',
+    employee_id: 'agle',
+    taskId: 'et-task',
+    reason: 'Superseded by urgent work',
+  };
+  const context = { id: 'cancel-execution', agentId: 'manager', sessionId: 'manager-chat' } as any;
+  await new EmployeeTool().execute(args, context);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledWith(args, context);
+  expect(scopeEmployeeTaskResult).toHaveBeenCalledWith(
+    result,
+    reference,
+    { id: 'et-task' },
+    'manager'
+  );
+});

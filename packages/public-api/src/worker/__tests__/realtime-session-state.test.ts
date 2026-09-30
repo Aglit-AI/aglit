@@ -69,6 +69,57 @@ describe('Consistent Realtime session storage', () => {
     expect(reader.USER_SESSIONS.get).not.toHaveBeenCalled();
   });
 
+  it('negotiates from committed viewer state while legacy indexes are pending', async () => {
+    const USER_SESSIONS = createInMemoryKV();
+    const REALTIME_SESSION_STATE = createNamespace();
+    const env = { USER_SESSIONS, REALTIME_SESSION_STATE };
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let blockMirrors = true;
+    const put = USER_SESSIONS.put.bind(USER_SESSIONS);
+    jest.spyOn(USER_SESSIONS, 'put').mockImplementation(async (...args) => {
+      if (blockMirrors) await blocked;
+      return put(...args);
+    });
+    const background: Promise<void>[] = [];
+    const options = {
+      waitUntil: (work: Promise<void>) => {
+        background.push(work);
+      },
+    };
+    try {
+      await createCloudflareRealtimeSession(env, record, options);
+      const updated = {
+        ...record,
+        dataChannels: [{ location: 'local', dataChannelName: 'input', id: 7 }],
+      };
+      await storeCloudflareRealtimeSession(env, updated, options);
+      await expect(loadCloudflareRealtimeSession(env, record.realtimeSessionId)).resolves.toEqual(
+        updated
+      );
+      expect(background).toHaveLength(2);
+      blockMirrors = false;
+      await deleteCloudflareRealtimeSession(env, record.realtimeSessionId);
+    } finally {
+      release();
+      await Promise.all(background);
+    }
+    // Late legacy writes must not revive a viewer closed during startup.
+    await expect(loadCloudflareRealtimeSession(env, record.realtimeSessionId)).resolves.toBeNull();
+  });
+
+  it('retains awaited indexes when consistent storage is unavailable', async () => {
+    const USER_SESSIONS = createInMemoryKV();
+    const waitUntil = jest.fn();
+    await createCloudflareRealtimeSession({ USER_SESSIONS }, record, { waitUntil });
+    expect(waitUntil).not.toHaveBeenCalled();
+    await expect(
+      loadCloudflareRealtimeSession({ USER_SESSIONS }, record.realtimeSessionId)
+    ).resolves.toEqual(record);
+  });
+
   it('reads current channel state instead of a stale KV record after an update', async () => {
     const USER_SESSIONS = createInMemoryKV();
     const REALTIME_SESSION_STATE = createNamespace();

@@ -31,7 +31,6 @@ $defs:
             type: string
             minLength: 1
       condition:
-        type: object
-        additionalProperties: true
+        $ref: ../task/pause_until.yaml#/$defs/P1TaskPauseCondition
   P1EmployeePauseUntilOutput:
     $ref: ../task/pause_until.yaml#/$defs/P1TaskPauseUntilOutput

@@ -620,6 +620,53 @@ describe('cross-generation task process discovery', () => {
     }
   );
 
+  it('carries authenticated human continuation metadata without replacing run ownership', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-human-continuation',
+      priority: 'p0',
+      sequence: { tool: { config: { agentId: 'receiving-agent' } } },
+    } as any;
+    const run = {
+      id: 'same-run',
+      taskId: task.id,
+      sessionId: 'same-chat',
+      state: 'waiting',
+      providerPid: null,
+    };
+    service.taskService.listTaskRuns.mockResolvedValue([
+      { id: run.id, taskId: task.id, chatSessionId: run.sessionId, status: 'running' },
+    ]);
+    service.readPersistedProviderInvocationPid = jest.fn(() => null);
+    service.durableRuntime = { get: jest.fn(async () => run), claim: jest.fn() };
+    jest.spyOn(chatOrchestratorModule, 'reserveAutomaticProviderStart').mockReturnValue({
+      accepted: false,
+      reason: 'capacity',
+      activeCount: 2,
+    } as any);
+    service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
+    service.tick = jest.fn();
+    const result = await service.continueTaskRun(task, {
+      sessionId: run.sessionId,
+      runId: run.id,
+      message: 'My real follow-up',
+      userMetadata: { userInitiated: true, remoteAuth: { userEmail: 'allen@aglit.ai' } },
+    });
+    expect(result).toEqual({ runId: run.id, sessionId: run.sessionId, agentId: 'receiving-agent' });
+    const context = service.toolsProviderService.executeTool.mock.calls.at(-1)[2];
+    expect(context.agentId).toBe('receiving-agent');
+    expect(context.sessionId).toBe('same-chat');
+    expect(context.metadata).toEqual({
+      taskId: task.id,
+      taskRunId: run.id,
+      explicitTaskContinuation: true,
+      userInitiated: true,
+      remoteAuth: { userEmail: 'allen@aglit.ai' },
+    });
+    const { getTaskContinuationAuthor } = await import('../chat/task-continuation-author');
+    expect(getTaskContinuationAuthor(context)).toBeUndefined();
+  });
+
   it.each(['claim', 'dispatch'])(
     'releases continuation capacity after a %s failure',
     async failure => {

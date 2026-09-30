@@ -1,6 +1,11 @@
 export const isInternalQueuedMessageSource = (source: unknown): boolean =>
   typeof source === 'string' &&
-  ['agent_coordination', 'hidden_queued_user_message', 'task_provider_recovery'].includes(source);
+  [
+    'agent_coordination',
+    'hidden_queued_user_message',
+    'task_provider_recovery',
+    'native_user_input_pending',
+  ].includes(source);
 
 export function isOriginalBackgroundTaskRequest(entry: {
   role?: string;

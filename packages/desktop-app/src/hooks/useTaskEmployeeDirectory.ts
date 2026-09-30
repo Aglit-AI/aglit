@@ -6,6 +6,7 @@ import type {
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { executeTool } from './useToolsAPI';
+import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 
 export type TaskCollectionScope = { deviceId: string; workspaceId: string; agentId: string };
 export type TaskDirectoryEmployee = {
@@ -48,13 +49,18 @@ async function loadDirectory(scope: TaskCollectionScope) {
 
 /** Directory reads resolve ownership; only the resolved manager lists tasks. */
 export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: boolean) {
+  const identity = useTaskQueryIdentity();
   const remoteAuthReady = useRemoteScopeStore(state => state.authReady);
   const runtime = getRemoteRuntime();
   const authReady = !hasRemoteWorkspaceContext(runtime) || remoteAuthReady || runtime.authReady;
   const ready =
-    enabled && authReady && Boolean(scope.deviceId && scope.workspaceId && scope.agentId);
+    enabled &&
+    identity.ready &&
+    authReady &&
+    Boolean(scope.deviceId && scope.workspaceId && scope.agentId);
   const directoryKey = (target: TaskCollectionScope) => [
     'task-employees',
+    identity.key,
     target.deviceId,
     target.workspaceId,
     target.agentId,
@@ -86,6 +92,8 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
     employees: directory ? [...(owner ? [owner] : []), ...directory.employees] : [],
     sourceEmployee: source.data?.self,
     ready: !enabled || Boolean(ready && directory && !error),
+    tasksReady: !enabled || ready,
+    sourceScope: scope,
     error,
     refetch: async () => {
       await source.refetch();

@@ -270,6 +270,126 @@ const baseProps = () => ({
 });
 
 describe('ChatTimeline', () => {
+  it.each([
+    { isError: true },
+    { status: 'error' },
+    { toolExecutionContext: { status: 'error' } },
+    { metadata: { status: 'error' } },
+  ])('does not present a skipped speak call as an acknowledgment (%s)', async failure => {
+    const tool = {
+      id: 'skipped-speak',
+      toolName: 'p1_system',
+      arguments: { action: 'speak', text: 'This acknowledgment never executed' },
+      timestamp: new Date(3000),
+      ...failure,
+    };
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      startTime: new Date(1000),
+      lastActivity: new Date(3000),
+      sessionContext: {},
+      toolExecutions: [tool],
+      messages: [{ role: 'user', content: 'New direction', timestamp: new Date(2000) }],
+    };
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} isChatActiveOverride />
+    );
+    try {
+      expect(host.textContent).not.toContain('This acknowledgment never executed');
+      expect(host.querySelector('[data-turn-activity]')?.textContent).toContain(
+        'Waiting for response'
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([false, true])(
+    'shows follow-up activity without provider text (conversationOnly=%s)',
+    async conversationOnly => {
+      const session = {
+        id: 'session-1',
+        agentId: 'test-agent',
+        agentName: 'Test Agent',
+        startTime: new Date(1000),
+        lastActivity: new Date(4000),
+        sessionContext: {},
+        toolExecutions: [],
+        messages: [
+          { role: 'user', content: 'Original request', timestamp: new Date(1000) },
+          { role: 'assistant', content: 'Working on it', timestamp: new Date(2000) },
+          { role: 'user', content: 'New direction', timestamp: new Date(4000) },
+        ],
+      };
+      const props = { ...baseProps(), conversationOnly, isChatActiveOverride: true };
+      const { host, rerender, cleanup } = await renderTimeline(
+        <ChatTimeline {...props} sessionProp={session as any} />
+      );
+      try {
+        expect(host.querySelector('[data-turn-activity]')?.textContent).toContain(
+          'Waiting for response'
+        );
+        const running = {
+          id: 'running-before-follow-up',
+          toolName: 'p1_employee',
+          timestamp: new Date(3000),
+          metadata: { isExecuting: true },
+        };
+        await rerender(
+          <ChatTimeline {...props} sessionProp={{ ...session, toolExecutions: [running] } as any} />
+        );
+        const activity = host.querySelector('[data-turn-activity]');
+        expect(activity?.textContent).toContain('Tool in progress');
+        expect(activity?.textContent).toContain('p1_employee');
+        await rerender(
+          <ChatTimeline
+            {...props}
+            sessionProp={
+              {
+                ...session,
+                toolExecutions: [running],
+                messages: [
+                  ...session.messages,
+                  {
+                    role: 'assistant',
+                    content: 'I received the new direction',
+                    timestamp: new Date(5000),
+                  },
+                ],
+              } as any
+            }
+          />
+        );
+        expect(host.querySelector('[data-turn-activity]')).toBeNull();
+      } finally {
+        await cleanup();
+      }
+    }
+  );
+
+  it('does not show follow-up activity for an inactive session', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      startTime: new Date(1000),
+      lastActivity: new Date(2000),
+      sessionContext: {},
+      toolExecutions: [],
+      messages: [{ role: 'user', content: 'New direction', timestamp: new Date(2000) }],
+    };
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} isChatActiveOverride={false} />
+    );
+    try {
+      expect(host.querySelector('[data-turn-activity]')).toBeNull();
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('collapses reasoning into a worked-time link once another card follows', async () => {
     const session = {
       id: 'session-1',

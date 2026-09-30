@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+import type { CodexNativeGuard } from './codex-native-hooks';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
@@ -37,12 +40,15 @@ export class CodexNativeConversation {
   private sending = false;
   private submitted = new Map<string, string>();
   private finalMessage: string | null = null;
+  private usage: Record<string, number> | undefined;
   private stopped = false;
   private poll: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly options: {
       sessionId: string;
+      cwd?: string;
+      guard?: CodexNativeGuard;
       input: CodexNativeInput;
       mailbox: NativeUserMailbox;
       write: (message: RpcMessage) => void;
@@ -77,6 +83,7 @@ export class CodexNativeConversation {
         capabilities: { experimentalApi: true },
       });
       this.options.write({ method: 'initialized', params: {} });
+      await this.prepareGuard();
       const resumed = Boolean(this.options.input.resumeSessionId);
       const response = await this.request(
         resumed ? 'thread/resume' : 'thread/start',
@@ -100,6 +107,52 @@ export class CodexNativeConversation {
       await this.deliverFollowUps();
     } catch (error) {
       this.fail(error);
+    }
+  }
+
+  private async prepareGuard(): Promise<void> {
+    const guard = this.options.guard;
+    if (!guard) return;
+    const sourcePath = fs.realpathSync(guard.manifestPath);
+    const inspect = async () => {
+      const inventory = await this.request('hooks/list', { cwds: [this.options.cwd] });
+      const layer = inventory.data?.[0];
+      if (!layer || layer.errors?.length) throw new Error('Cannot load the Codex command guard');
+      const hooks = (layer.hooks ?? []).filter((hook: any) => hook.sourcePath === sourcePath);
+      const hook = hooks[0];
+      if (
+        hooks.length !== 1 ||
+        hook.eventName !== 'preToolUse' ||
+        hook.handlerType !== 'command' ||
+        hook.command !== guard.command ||
+        hook.matcher !== guard.matcher ||
+        !hook.enabled ||
+        hook.async ||
+        Number(hook.timeoutSec) !== 5 ||
+        typeof hook.key !== 'string' ||
+        !/^sha256:[a-f0-9]{64}$/.test(hook.currentHash)
+      ) {
+        throw new Error('Codex command guard differs from the runtime-owned policy');
+      }
+      return hook;
+    };
+    const hook = await inspect();
+    // Trust only this exact, runtime-generated guard, never every discovered hook.
+    if (hook.trustStatus !== 'trusted' && hook.trustStatus !== 'managed') {
+      const written = await this.request('config/value/write', {
+        keyPath: 'hooks.state.' + JSON.stringify(hook.key) + '.trusted_hash',
+        value: hook.currentHash,
+        mergeStrategy: 'replace',
+        filePath: path.join(path.dirname(guard.manifestPath), 'config.toml'),
+      });
+      if (written.status !== 'ok') throw new Error('Cannot trust the Codex command guard');
+    }
+    const confirmed = await inspect();
+    if (
+      confirmed.currentHash !== hook.currentHash ||
+      !['trusted', 'managed'].includes(confirmed.trustStatus)
+    ) {
+      throw new Error('Codex command guard trust was not confirmed');
     }
   }
 
@@ -216,6 +269,28 @@ export class CodexNativeConversation {
               exit_code: item.exitCode,
             },
           });
+        } else if (item?.type === 'imageView') {
+          this.options.emit({
+            type: 'item.completed',
+            item: {
+              id: item.id,
+              type: 'mcp_tool_execution',
+              tool_name: 'view_image',
+              arguments: { path: item.path },
+            },
+          });
+        } else if (item?.type === 'fileChange') {
+          this.options.emit({
+            type: 'item.completed',
+            item: {
+              ...item,
+              type: 'file_change',
+              changes: (item.changes ?? []).map((change: any) => ({
+                ...change,
+                kind: change.kind?.type,
+              })),
+            },
+          });
         } else if (item?.type === 'reasoning') {
           this.options.emit({
             type: 'item.completed',
@@ -226,6 +301,14 @@ export class CodexNativeConversation {
             },
           });
         }
+      } else if (message.method === 'thread/tokenUsage/updated') {
+        const last = params.tokenUsage?.last;
+        if (last)
+          this.usage = {
+            input_tokens: last.inputTokens,
+            output_tokens: last.outputTokens,
+            cached_input_tokens: last.cachedInputTokens,
+          };
       } else if (message.method === 'turn/completed') {
         this.turnId = null;
         if (params.turn.status === 'failed' || params.turn.status === 'interrupted') {
@@ -255,7 +338,7 @@ export class CodexNativeConversation {
             },
           });
         }
-        this.options.emit({ type: 'turn.completed', usage: params.usage });
+        this.options.emit({ type: 'turn.completed', usage: this.usage });
         this.stop();
         this.options.finish(false);
       } else if (message.method === 'error' && !params.willRetry) {
@@ -297,6 +380,7 @@ export const spawnCodexNativeInvocation = (options: {
   cwd: string;
   sessionId: string;
   input: CodexNativeInput;
+  guard: CodexNativeGuard;
   mailbox: NativeUserMailbox;
   displayCommand: string;
   cleanupFn: () => Promise<void>;
@@ -341,6 +425,14 @@ export const spawnCodexNativeInvocation = (options: {
       detached: process.platform !== 'win32',
     })
   );
+  const nativeStdin = child.stdin;
+  const nativeStdout = child.stdout;
+  const nativeStderr = child.stderr;
+  if (!nativeStdin || !nativeStdout || !nativeStderr) {
+    child.kill('SIGTERM');
+    void cleanup();
+    throw new Error('Codex native protocol requires piped stdio');
+  }
   const terminate = (signal: NodeJS.Signals = 'SIGTERM') => {
     if (process.platform !== 'win32' && child.pid) {
       try {
@@ -352,22 +444,24 @@ export const spawnCodexNativeInvocation = (options: {
   };
   const conversation = new CodexNativeConversation({
     sessionId: options.sessionId,
+    cwd: options.cwd,
+    guard: options.guard,
     input: options.input,
     mailbox: options.mailbox,
     write: message => {
-      if (child.stdin.destroyed) throw new Error('Codex native stdin is closed');
-      child.stdin.write(JSON.stringify(message) + '\n');
+      if (nativeStdin.destroyed) throw new Error('Codex native stdin is closed');
+      nativeStdin.write(JSON.stringify(message) + '\n');
     },
     emit,
     finish: isFailed => {
       failed ||= isFailed;
       if (isFailed) terminate();
-      else child.stdin.end();
+      else nativeStdin.end();
     },
   });
   let buffer = '';
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', chunk => {
+  nativeStdout.setEncoding('utf8');
+  nativeStdout.on('data', chunk => {
     buffer += chunk;
     let index: number;
     while ((index = buffer.indexOf('\n')) !== -1) {
@@ -383,8 +477,8 @@ export const spawnCodexNativeInvocation = (options: {
       }
     }
   });
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', chunk => stderr.emit('data', chunk));
+  nativeStderr.setEncoding('utf8');
+  nativeStderr.on('data', chunk => stderr.emit('data', chunk));
   child.on('error', error => {
     conversation.stop();
     exits.emit('error', error);
