@@ -5,8 +5,8 @@ Use the relevant repo skill below when its topic arises. Apply these rules on ev
 - Auth is deny by default; IDs and claimed roles never grant access. Preserve explicit, metadata-free public exceptions.
 - Treat backend metadata and generated OpenAPI contracts as authoritative. Change schemas first and reject unknown tool inputs before side effects.
 - Build shared web/mobile behavior first; desktop bridges local apps and devices.
-- Work on shared `master`; preserve others' edits. No new branch/worktree, stash, force-push, or rebase of shared history. Coordinate overlap.
-- Use bounded diagnosis and the smallest serial, focused validation on the VM. Do not scan user data, caches, generated output, or the whole repo, and do not leave dev/test processes running.
+- Use one isolated task branch/worktree per coding owner. Keep master as the integration/release checkout; preserve existing dirty and staged work. Give overlapping files one owner, integrate reviewed commits, and isolate generated/build outputs. Never stash others' edits, force-push, or rebase shared/published history.
+- Use bounded diagnosis and the smallest serial behavioral/component tests and modular checks on the VM. E2E is not a default coding or completion gate; use targeted product/device checks when the changed boundary requires them. Do not scan user data, caches, generated output, or the whole repo, and do not leave dev/test processes running.
 - Do not deploy, publish, promote, roll back, or change production/canary traffic without an explicit request in this conversation. For authorized releases, state target and focused validation first.
 - Keep custom-tool actions auditable and prove visible outcomes on the actual product surface.
 

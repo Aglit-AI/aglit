@@ -8,6 +8,9 @@ import {
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useVoiceServiceStore } from '../stores/voiceServiceStore';
 
+// Stop the previous microphone synchronously before opening another chat's call.
+let stopActiveBrowserVoice: (() => void) | null = null;
+
 /** Retains chat controls while replacing its Cartesia/PCM path with OAuth WebRTC. */
 export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoiceServiceResult & {
   speakText: (text: string) => void;
@@ -31,6 +34,7 @@ export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoice
   const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const stop = useCallback(() => {
     const ownedScope = scope.current;
+    if (stopActiveBrowserVoice === stop) stopActiveBrowserVoice = null;
     call.current?.stop();
     call.current = null;
     scope.current = null;
@@ -47,6 +51,8 @@ export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoice
       const sessionId = overrideSessionId ?? callbacks.current.sessionId;
       if (!sessionId || !callbacks.current.agentId)
         throw new Error('Select a chat before starting voice.');
+      stopActiveBrowserVoice?.();
+      stopActiveBrowserVoice = stop;
       setError(null);
       setRecordingState('connecting');
       scope.current = `${callbacks.current.agentId}:${sessionId}`;
