@@ -8,6 +8,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
+import type { P1TaskInput } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteDeviceId } from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
@@ -575,6 +576,28 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
   });
 }
 
+export function useOpenProjectChat(scope?: TaskActionScope, ready = true) {
+  const queryClient = useQueryClient();
+  const requireMutationScope = useTaskMutationScope(scope, ready);
+  return useMutation({
+    mutationFn: async (taskId: string): Promise<Task> => {
+      const result = await executeTool({
+        toolName: 'p1_task',
+        args: { action: 'open_project_chat', taskId },
+        ...requireMutationScope(),
+        x_aglit_ai_tool_reason: 'UI: Open Project chat',
+        x_aglit_ai_risk_score: 40,
+      });
+      const task = (result.data as { task?: Task } | undefined)?.task;
+      if (!result.success || !task?.chatSessionId || task.id !== taskId) {
+        throw new Error(result.error || 'Project chat could not be opened');
+      }
+      return task;
+    },
+    onSuccess: task => syncTaskListCaches(queryClient, task),
+  });
+}
+
 export function useUpdateTask(scope?: TaskActionScope, ready = true) {
   const queryClient = useQueryClient();
   const requireMutationScope = useTaskMutationScope(scope, ready);
@@ -618,7 +641,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
           ...(nextRunAt !== undefined
             ? { nextRunAt: nextRunAt === null ? (null as unknown as string) : nextRunAt }
             : {}),
-        },
+        } as P1TaskInput,
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Update task',
         x_aglit_ai_risk_score: 40,

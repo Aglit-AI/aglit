@@ -292,6 +292,8 @@ describe('TaskService email trigger runtime state', () => {
       project.chatSessionId!, 'session-config.json'))).toBe(true);
     expect((await taskService.updateTask(task.id, { description: 'Retain chat' })).chatSessionId)
       .toBe(project.chatSessionId);
+    expect((await taskService.openProjectChat(project.id)).chatSessionId).toBe(project.chatSessionId);
+    await expect(taskService.openProjectChat('not-a-project')).rejects.toThrow('Project not found');
   });
 
   it('accepts only a signed external project assertion for an employee-owned task', async () => {
@@ -315,6 +317,24 @@ describe('TaskService email trigger runtime state', () => {
       { ...trustedProject, workspaceId: 'ws_other' })).rejects.toThrow('Parent task not found');
     expect((await taskService.updateTask(delegated.id, { parentTaskId: trustedProject.id }, trustedProject))
       .parentTaskId).toBe(trustedProject.id);
+  });
+
+  it('invalidates a cached next run when a schedule changes', async () => {
+    const firstTrigger = [{ type: 'time', frequency: 'daily', startDate: '2026-10-01',
+      timeOfDay: '09:00', timezone: 'America/Los_Angeles' }];
+    const task = await taskService.createTask({ name: 'Daily audit', trigger: firstTrigger } as any);
+    const cached = await taskService.updateTask(task.id, {
+      nextRunAt: '2026-10-02T16:00:00.000Z',
+    });
+    expect(cached.nextRunAt).toBe('2026-10-02T16:00:00.000Z');
+    const changed = await taskService.updateTask(task.id, {
+      trigger: [{ ...firstTrigger[0], timeOfDay: '10:00' }],
+    } as any);
+    expect(changed.nextRunAt).toBeUndefined();
+    const unchanged = await taskService.updateTask(task.id, {
+      nextRunAt: '2026-10-02T17:00:00.000Z', trigger: changed.trigger,
+    });
+    expect(unchanged.nextRunAt).toBe('2026-10-02T17:00:00.000Z');
   });
 
   it('creates and resolves delegated identities without hydrating managed task snapshots', async () => {

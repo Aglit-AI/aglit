@@ -244,6 +244,7 @@ p1_task:
       - $ref: ./continue.yaml#/$defs/P1TaskContinueInput
       - $ref: ./list.yaml#/$defs/P1TaskListInput
       - $ref: ./get.yaml#/$defs/P1TaskGetInput
+      - $ref: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatInput
       - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
       - $ref: ./run.yaml#/$defs/P1TaskRunInput
       - $ref: ./pause_until.yaml#/$defs/P1TaskPauseUntilInput
@@ -272,6 +273,7 @@ p1_task:
         continue: ./continue.yaml#/$defs/P1TaskContinueInput
         list: ./list.yaml#/$defs/P1TaskListInput
         get: ./get.yaml#/$defs/P1TaskGetInput
+        open_project_chat: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatInput
         get_active_count: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
         run: ./run.yaml#/$defs/P1TaskRunInput
         pause_until: ./pause_until.yaml#/$defs/P1TaskPauseUntilInput
@@ -454,6 +456,7 @@ p1_task:
       - $ref: ./continue.yaml#/$defs/P1TaskContinueOutput
       - $ref: ./list.yaml#/$defs/P1TaskListOutput
       - $ref: ./get.yaml#/$defs/P1TaskGetOutput
+      - $ref: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatOutput
       - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountOutput
       - $ref: ./run.yaml#/$defs/P1TaskRunOutput
       - $ref: ./pause_until.yaml#/$defs/P1TaskPauseUntilOutput

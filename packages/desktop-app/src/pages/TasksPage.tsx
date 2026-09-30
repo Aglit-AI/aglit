@@ -63,6 +63,7 @@ import {
   type Task as UITask,
   useCancelTask,
   useCreateTask,
+  useOpenProjectChat,
   useRunTask,
   useTasks,
   useUpdateTask,
@@ -1043,6 +1044,7 @@ const buildNewTaskSequence = (
 type NewTaskDialogProps = {
   open: boolean;
   creating: boolean;
+  projects: UITask[];
   agentName: string;
   workspaceName: string;
   currentUserEmail?: string | null;
@@ -1065,6 +1067,7 @@ const NewTaskFieldLabel = ({ children }: { children: React.ReactNode }): React.R
 const NewTaskDialog = React.memo(function NewTaskDialog({
   open,
   creating,
+  projects,
   agentName,
   workspaceName,
   currentUserEmail,
@@ -1565,17 +1568,21 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 </label>
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                    Parent
+                    Project
                   </span>
-                  <input
+                  <select
                     value={draft.parentTaskId}
                     onChange={event =>
                       setDraft(current => ({ ...current, parentTaskId: event.target.value }))
                     }
-                    placeholder="TASK-12 or task id"
                     className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
                     disabled={creating}
-                  />
+                  >
+                    <option value="">No project</option>
+                    {projects.map(project => (
+                      <option key={project.id} value={project.id}>{project.name}</option>
+                    ))}
+                  </select>
                 </label>
               </div>
               <label className="mt-4 block">
@@ -1768,6 +1775,7 @@ const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): Task
 
 type TaskSettingsDialogProps = {
   summary: P1ChatConversationSummary | null;
+  projects: UITask[];
   issueKey?: string;
   busyAction: 'save' | 'cancel' | 'duplicate' | null;
   onClose: () => void;
@@ -1778,6 +1786,7 @@ type TaskSettingsDialogProps = {
 
 const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   summary,
+  projects,
   issueKey,
   busyAction,
   onClose,
@@ -2009,18 +2018,25 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     />
                   </label>
                   <label className="block">
-                    <NewTaskFieldLabel>Parent task</NewTaskFieldLabel>
-                    <input
+                    <NewTaskFieldLabel>Project</NewTaskFieldLabel>
+                    <select
                       value={draft.parentTaskId}
                       onChange={event =>
                         setDraft(current =>
                           current ? { ...current, parentTaskId: event.target.value } : current
                         )
                       }
-                      placeholder="Task or ticket ID"
                       className={NEW_TASK_INPUT_CLASS}
                       disabled={isBusy}
-                    />
+                    >
+                      <option value="">No project</option>
+                      {draft.parentTaskId && !projects.some(project => project.id === draft.parentTaskId) ? (
+                        <option value={draft.parentTaskId}>Existing project ({draft.parentTaskId})</option>
+                      ) : null}
+                      {projects.map(project => (
+                        <option key={project.id} value={project.id}>{project.name}</option>
+                      ))}
+                    </select>
                   </label>
                   <label className="block">
                     <NewTaskFieldLabel>Blocked by</NewTaskFieldLabel>
@@ -2197,6 +2213,9 @@ export const TasksPage = React.memo(function TasksPage() {
   };
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
+  const [selectedProjectId, setSelectedProjectId] = React.useState('all');
+  const [newProjectName, setNewProjectName] = React.useState('');
+  const [projectFormOpen, setProjectFormOpen] = React.useState(false);
   const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
@@ -2229,6 +2248,7 @@ export const TasksPage = React.memo(function TasksPage() {
       }
     : undefined;
   const createTaskMutation = useCreateTask(taskMutationScope, employeeDirectory.ready);
+  const openProjectChatMutation = useOpenProjectChat(taskMutationScope, employeeDirectory.ready);
   const updateTaskMutation = useUpdateTask(taskMutationScope, employeeDirectory.ready);
   const cancelTaskMutation = useCancelTask(taskMutationScope, employeeDirectory.ready);
   const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.ready);
@@ -2466,6 +2486,26 @@ export const TasksPage = React.memo(function TasksPage() {
     scopes: taskEmployeeScopes,
     dateField: 'activity',
   });
+  const projects = React.useMemo(() => {
+    const unique = new Map<string, UITask>();
+    for (const task of tasksQuery.data ?? []) {
+      if (task.kind === 'project' && !unique.has(task.id)) unique.set(task.id, task);
+    }
+    return [...unique.values()].sort((first, second) => first.name.localeCompare(second.name));
+  }, [tasksQuery.data]);
+  const projectProgress = React.useMemo(() => {
+    const byProject = new Map<string, { total: number; done: number }>();
+    const seen = new Set<string>();
+    for (const task of tasksQuery.data ?? []) {
+      if (task.kind === 'project' || !task.parentTaskId || seen.has(task.id)) continue;
+      seen.add(task.id);
+      const progress = byProject.get(task.parentTaskId) ?? { total: 0, done: 0 };
+      progress.total += 1;
+      if (TASK_DONE_STATUSES.has(getTaskEffectiveStatus(task).toLowerCase())) progress.done += 1;
+      byProject.set(task.parentTaskId, progress);
+    }
+    return byProject;
+  }, [tasksQuery.data]);
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
   const agents = useAgentStore(state => state.agents);
   const taskStreamingRefreshKey = useSessionStreamingStore(state => {
@@ -2924,7 +2964,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   description: draft.description,
                   status: draft.status,
                   categories,
-                  parentTaskId: draft.parentTaskId,
+                  parentTaskId: draft.parentTaskId || null,
                   blockedByTaskIds,
                   ...(typeof taskRecord.complexity === 'string'
                     ? { complexity: draft.complexity }
@@ -3118,6 +3158,31 @@ export const TasksPage = React.memo(function TasksPage() {
       taskAgentId,
     ]
   );
+  const handleCreateProject = React.useCallback(async (event: React.FormEvent) => {
+    event.preventDefault();
+    const name = newProjectName.trim();
+    if (!name || creatingTask) return;
+    setCreatingTask(true);
+    try {
+      const workspaceId = selectedWorkspaceTaskScopeId?.trim();
+      const project = await createTaskMutation.mutateAsync({
+        name,
+        kind: 'project',
+        projectColor: '#6366f1',
+        status: 'draft',
+        ...(workspaceId ? { workspaceId, defaultWorkspaceId: workspaceId, source: `workspace:${workspaceId}` } : {}),
+      });
+      setSelectedProjectId(project.id);
+      setNewProjectName('');
+      setProjectFormOpen(false);
+      await handleTasksChanged();
+      showSuccess('Project created');
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Failed to create Project.');
+    } finally {
+      setCreatingTask(false);
+    }
+  }, [createTaskMutation, creatingTask, handleTasksChanged, newProjectName, selectedWorkspaceTaskScopeId, showError, showSuccess]);
   const tasksBoardHref = React.useMemo(() => {
     const deviceId = taskDeviceId?.trim();
     const workspaceId = selectedWorkspaceTaskScopeId?.trim();
@@ -3137,8 +3202,21 @@ export const TasksPage = React.memo(function TasksPage() {
     [tasksBoardHref]
   );
   const filteredTaskSummaries = React.useMemo(
-    () => visibleTaskSummaries.filter(summary => summaryMatchesSearch(summary, taskSearch)),
-    [taskSearch, visibleTaskSummaries]
+    () => {
+      const source = selectedProjectId === 'all'
+        ? visibleTaskSummaries
+        : (tasksQuery.data ?? [])
+            .filter(task => task.kind !== 'project')
+            .filter(task => selectedProjectId === 'unassigned'
+              ? !task.parentTaskId
+              : task.parentTaskId === selectedProjectId)
+            .map(task => taskToSummary(task, {
+              fallbackAgentId: taskAgentId,
+              fallbackAgentName: tasksAgentName,
+            }));
+      return source.filter(summary => summaryMatchesSearch(summary, taskSearch));
+    },
+    [selectedProjectId, taskAgentId, taskSearch, tasksAgentName, tasksQuery.data, visibleTaskSummaries]
   );
   const visibleTaskColumnIds = React.useMemo(
     () => TASK_STATUS_COLUMN_OPTIONS.map(option => option.id),
@@ -3451,6 +3529,71 @@ export const TasksPage = React.memo(function TasksPage() {
               </a>
             </div>
           </div>
+          <div className="mb-3 flex flex-wrap items-center gap-2" aria-label="Project controls">
+            <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
+              Project
+              <select aria-label="Filter tasks by Project" value={selectedProjectId}
+                onChange={event => setSelectedProjectId(event.target.value)}
+                className="h-9 max-w-52 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900">
+                <option value="all">All tasks</option>
+                <option value="unassigned">No project</option>
+                {projects.map(project => (
+                  <option key={project.id} value={project.id}>{project.name}</option>
+                ))}
+              </select>
+            </label>
+            <button type="button" onClick={() => setProjectFormOpen(open => !open)}
+              className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold">
+              New Project
+            </button>
+            {projects.some(project => project.id === selectedProjectId) ? (
+              <button type="button" disabled={openProjectChatMutation.isPending} onClick={() => {
+                const project = projects.find(entry => entry.id === selectedProjectId);
+                if (!project) return;
+                void openProjectChatMutation.mutateAsync(project.id).then(readyProject => {
+                  handleTaskClick(taskToSummary(readyProject, {
+                    fallbackAgentId: taskAgentId,
+                    fallbackAgentName: tasksAgentName,
+                  }));
+                }).catch(error => showError(error instanceof Error ? error.message : 'Project chat unavailable'));
+              }} className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold">
+                Open Project chat
+              </button>
+            ) : null}
+            {projectFormOpen ? (
+              <form onSubmit={handleCreateProject} className="flex min-w-0 gap-2">
+                <input aria-label="Project name" required maxLength={120} value={newProjectName}
+                  onChange={event => setNewProjectName(event.target.value)}
+                  placeholder="Project name" className="h-9 min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-sm" />
+                <button type="submit" disabled={creatingTask} className="h-9 rounded-lg bg-neutral-950 px-3 text-sm font-semibold text-white disabled:opacity-50">Create</button>
+              </form>
+            ) : null}
+          </div>
+          {projects.length > 0 ? (
+            <section aria-label="Projects" className="mb-3 flex shrink-0 gap-2 overflow-x-auto pb-1">
+              {projects.map(project => {
+                const progress = projectProgress.get(project.id) ?? { total: 0, done: 0 };
+                const color = /^#[0-9A-Fa-f]{6}$/.test(project.projectColor ?? '')
+                  ? project.projectColor : '#6366f1';
+                return (
+                  <button key={project.id} type="button"
+                    onClick={() => setSelectedProjectId(project.id)}
+                    aria-pressed={selectedProjectId === project.id}
+                    className={`min-w-40 max-w-60 shrink-0 rounded-xl border bg-white p-3 text-left shadow-sm transition hover:border-neutral-400 ${selectedProjectId === project.id ? 'border-neutral-950' : 'border-neutral-200'}`}>
+                    <span className="flex items-center gap-2">
+                      <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                      <span className="truncate text-sm font-semibold text-neutral-950">{project.name}</span>
+                    </span>
+                    <span className="mt-2 block text-xs text-neutral-600">{progress.done} of {progress.total} tasks complete</span>
+                    <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-neutral-100">
+                      <span className="block h-full rounded-full" style={{ backgroundColor: color,
+                        width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
+                    </span>
+                  </button>
+                );
+              })}
+            </section>
+          ) : null}
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (
               <TaskBoardPanel
@@ -3489,6 +3632,7 @@ export const TasksPage = React.memo(function TasksPage() {
       </div>
       <NewTaskDialog
         open={newTaskDialogOpen}
+        projects={projects}
         creating={creatingTask}
         agentName={tasksAgentName}
         workspaceName={selectedWorkspace.label || 'this workspace'}
@@ -3501,6 +3645,7 @@ export const TasksPage = React.memo(function TasksPage() {
       />
       <TaskSettingsDialog
         summary={taskSettingsSummary}
+        projects={projects}
         issueKey={
           taskSettingsSummary
             ? (issueKeyBySummaryId.get(taskSettingsSummary.id) ?? taskSettingsSummary.id)
