@@ -2403,7 +2403,24 @@ async function submitAppStoreVersionForReview(params) {
     );
     return { submissionId: null, state: targetState, alreadyComplete: true };
   }
-  const existingTargetSubmission = reconciliation.targetSubmission;
+  let existingTargetSubmission = reconciliation.targetSubmission;
+  if (existingTargetSubmission?.attributes?.state === 'UNRESOLVED_ISSUES') {
+    // Apple rejects resubmission of this review record even after a new build
+    // is attached. Cancel it so the corrected version gets a fresh submission.
+    log('Canceling unresolved App Store review submission before resubmission...');
+    await ascRequest(token, `/reviewSubmissions/${existingTargetSubmission.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: {
+          type: 'reviewSubmissions',
+          id: existingTargetSubmission.id,
+          attributes: { canceled: true },
+        },
+      }),
+    });
+    await waitForReviewSubmissionCancellation(token, config.appId);
+    existingTargetSubmission = null;
+  }
   const existingTargetState = existingTargetSubmission?.attributes?.state;
   if (existingTargetSubmission && existingTargetState !== 'READY_FOR_REVIEW') {
     success(
