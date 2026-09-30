@@ -853,6 +853,24 @@ export async function executeEmployeeTaskOperation(
       updatedAt: new Date().toISOString(),
     };
   } else if (args.action === 'create') {
+    let requestedProjectId = args.project_id;
+    if (requestedProjectId !== undefined) {
+      if (peerCoordination || args.parentTaskId !== undefined || !safeId(requestedProjectId))
+        throw new Error('Invalid Project creation scope');
+      const project = await container.resolve(TaskService).getTaskForLifecycle(
+        requestedProjectId,
+        workspace.workspaceId
+      );
+      if (
+        !project ||
+        project.kind !== 'project' ||
+        project.workspaceId !== workspace.workspaceId ||
+        getTaskDefinitionAgentId(project) !== context.agentId
+      ) {
+        throw new Error('Manager-owned project not found in the assigned workspace');
+      }
+      requestedProjectId = project.id;
+    }
     const callerSessionPath = path.join(
       storage.userDataPath,
       'agents',
@@ -889,6 +907,9 @@ export async function executeEmployeeTaskOperation(
       }
     );
     if (duplicate) {
+      if ((duplicate.projectTaskId ?? undefined) !== requestedProjectId) {
+        throw new Error('Existing delegation has a different Project association');
+      }
       return {
         content: [
           {
@@ -949,7 +970,8 @@ export async function executeEmployeeTaskOperation(
       },
       employeeDisplayName: employeeProfile.name,
       ...(peerCoordination ? { peerCoordination: true } : {}),
-      creationIntent: { arguments: creationInput(args) },
+      ...(typeof requestedProjectId === 'string' ? { projectTaskId: requestedProjectId } : {}),
+      creationIntent: { arguments: creationInput(args, requestedProjectId as string | undefined) },
       handoff: {
         employee_id: employee.employeeId,
         employee_name: employeeProfile.name,
@@ -1099,7 +1121,7 @@ export async function executeEmployeeTaskOperation(
         delegation: {
           ...reference.delegation,
           requestId: deliveryRequestId,
-          ...(action === 'update' && typeof input.parentTaskId === 'string'
+          ...((action === 'update' || action === 'create') && typeof input.parentTaskId === 'string'
             ? { projectParentTaskId: input.parentTaskId }
             : {}),
           ...(options.creationRequestId ? { creationRequestId: options.creationRequestId } : {}),
@@ -1153,7 +1175,9 @@ export async function executeEmployeeTaskOperation(
   const input = Object.fromEntries(
     permitted.filter(key => args[key] !== undefined).map(key => [key, args[key]])
   );
-  if (args.action === 'create' && reference.parentTaskId)
+  if (args.action === 'create' && reference.projectTaskId)
+    input.parentTaskId = reference.projectTaskId;
+  else if (args.action === 'create' && reference.parentTaskId)
     input.parentTaskId = reference.parentTaskId;
   if (args.action === 'run' && needsCreationIdentityReconciliation(reference)) {
     const readRequestId = randomUUID();
@@ -1237,6 +1261,15 @@ export async function executeEmployeeTaskOperation(
     assertEmployeeTaskCreationIdentity(result, reference.delegation.employeeTaskId);
     adoptEmployeeCreatedTicket(result, reference);
     reference.creationIntent.confirmedAt = new Date().toISOString();
+  }
+  if (args.action === 'create' && reference.projectTaskId && !result.isError &&
+    !confirmsEmployeeProjectAssociation(result, {
+      taskId: reference.delegation.employeeTaskId,
+      workspaceId: workspace.workspaceId,
+      parentTaskId: reference.projectTaskId,
+      action: recovered ? 'get' : 'run',
+    })) {
+    throw new Error('Employee did not confirm the exact Project association on creation');
   }
   if (outcome && typeof outcome === 'object' && !Array.isArray(outcome)) {
     reference.latestResult = outcome as Record<string, unknown>;

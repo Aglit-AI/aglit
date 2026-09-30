@@ -2,7 +2,7 @@ import type { CallToolResult } from '@aglit-ai/types';
 
 export function confirmsEmployeeProjectAssociation(
   result: CallToolResult,
-  expected: { taskId: string; workspaceId: string; parentTaskId: string | null; action: 'get' | 'update' }
+  expected: { taskId: string; workspaceId: string; parentTaskId: string | null; action: 'get' | 'update' | 'run' }
 ): boolean {
   if (result.isError) return false;
   const outcome = result._meta?.result;

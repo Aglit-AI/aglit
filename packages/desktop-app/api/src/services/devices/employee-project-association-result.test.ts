@@ -31,4 +31,15 @@ describe('employee Project association acknowledgement', () => {
       task: { ...success.task, parentTaskId: undefined } }),
       { ...expected, action: 'get', parentTaskId: null })).toBe(true);
   });
+
+  it('requires the employee run to confirm its persisted Project on creation', () => {
+    const created = { ...success, action: 'run' };
+    expect(confirmsEmployeeProjectAssociation(response(created),
+      { ...expected, action: 'run' })).toBe(true);
+    expect(confirmsEmployeeProjectAssociation(response({ ...created,
+      task: { ...success.task, parentTaskId: undefined } }),
+      { ...expected, action: 'run' })).toBe(false);
+    expect(confirmsEmployeeProjectAssociation(response({ ...created, action: 'create' }),
+      { ...expected, action: 'run' })).toBe(false);
+  });
 });
