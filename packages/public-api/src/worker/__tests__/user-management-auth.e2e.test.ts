@@ -1706,6 +1706,21 @@ describe('User management auth routes', () => {
     'authenticates fixed review account %s with the intended device inventory',
     async (email, hasDevices) => {
       const env = { ...createEnv(), ENVIRONMENT: 'production' };
+      await env.SCOPED_REMOTE_DEVICES.put(
+        'workspace-device:index:scope:company:aglit.ai:devices',
+        JSON.stringify({
+          devices: [
+            {
+              deviceId: 'shared-company-device',
+              deviceName: 'Company shared device',
+              enabled: true,
+              scopeType: 'company',
+              scopeId: 'aglit.ai',
+              companyId: 'aglit.ai',
+            },
+          ],
+        })
+      );
       const request = await app.request(
         '/auth/email/request-code',
         {

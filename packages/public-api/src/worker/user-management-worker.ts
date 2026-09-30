@@ -9,7 +9,11 @@ import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import { isManagedDeviceViewerAuthorized } from './remote-access/managed-device-viewer-access';
-import { isFixedReviewLoginCode, isFixedReviewLoginEmail } from './review-login-accounts';
+import {
+  isFixedReviewLoginCode,
+  isFixedReviewLoginEmail,
+  NO_DEVICE_REVIEW_LOGIN_EMAIL,
+} from './review-login-accounts';
 
 import {
   type APNsEnvironment,
@@ -1749,6 +1753,10 @@ const withImplicitCompanyMembership = async (
   authenticatedUser: AuthenticatedContextUser,
   memberships: CompanyMembershipScopeRecord[]
 ): Promise<CompanyMembershipScopeRecord[]> => {
+  // Keep the empty-account review identity out of domain-wide shared device access.
+  if (authenticatedUser.email?.trim().toLowerCase() === NO_DEVICE_REVIEW_LOGIN_EMAIL) {
+    return memberships;
+  }
   const companyId = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));
   if (!companyId || !(await isCompanyDomainRegistered(env, companyId))) {
     return memberships;
