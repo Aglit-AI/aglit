@@ -4,6 +4,7 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { CircleDot, FolderKanban, ListChecks } from 'lucide-react';
 
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
+import { getTaskDisplayCategories } from './taskDisplayCategories';
 
 type ProjectLabel = { name: string; color: string };
 export type ParentTaskLabel = { name: string; color?: string };
@@ -124,11 +125,7 @@ export function TaskCompactMetadata({
     typeof context.task === 'object'
       ? (context.task as Record<string, unknown>)
       : null;
-  const categories = Array.isArray(task?.categories)
-    ? task.categories.filter(
-        (value): value is string => typeof value === 'string' && !!value.trim()
-      )
-    : [];
+  const categories = getTaskDisplayCategories(task?.categories);
   const parentId = typeof task?.parentTaskId === 'string' ? task.parentTaskId : '';
   const requester =
     requesterEmail ??

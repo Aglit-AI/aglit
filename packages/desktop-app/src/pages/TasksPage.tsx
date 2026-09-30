@@ -38,7 +38,6 @@ import {
   sanitizeTaskPresentationText,
 } from '../components/tasks/taskPresentation';
 import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
-import { hasRecurringTimeTrigger } from '../components/tasks/taskRecurrence';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
@@ -3455,17 +3454,6 @@ export const TasksPage = React.memo(function TasksPage() {
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
   }, [filteredTaskSummaries, tasksView]);
-  const recurringTaskSummaries = React.useMemo(
-    () =>
-      statusFilteredTaskSummaries.filter(summary =>
-        hasRecurringTimeTrigger(getTaskSettingsRecord(summary).trigger)
-      ),
-    [statusFilteredTaskSummaries]
-  );
-  const nonRecurringTaskSummaries = React.useMemo(() => {
-    const recurringIds = new Set(recurringTaskSummaries.map(summary => summary.id));
-    return statusFilteredTaskSummaries.filter(summary => !recurringIds.has(summary.id));
-  }, [recurringTaskSummaries, statusFilteredTaskSummaries]);
   const boardProjectGroups = React.useMemo(() => {
     const groups = new Map<
       string,
@@ -3481,7 +3469,7 @@ export const TasksPage = React.memo(function TasksPage() {
         summaries: [],
       });
     }
-    for (const summary of nonRecurringTaskSummaries) {
+    for (const summary of statusFilteredTaskSummaries) {
       const parentId = readTrimmedString(getTaskSettingsRecord(summary).parentTaskId);
       const groupId = parentId ?? 'unassigned';
       if (!groups.has(groupId)) {
@@ -3501,7 +3489,7 @@ export const TasksPage = React.memo(function TasksPage() {
       });
     }
     return [...groups.entries()];
-  }, [projects, selectedProjectId, nonRecurringTaskSummaries]);
+  }, [projects, selectedProjectId, statusFilteredTaskSummaries]);
   const timelineGroups = React.useMemo(() => {
     const dated = new Map<string, P1ChatConversationSummary[]>();
     const undated: P1ChatConversationSummary[] = [];
@@ -3873,14 +3861,14 @@ export const TasksPage = React.memo(function TasksPage() {
                   </select>
                 </label>
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-                  Cycle
+                  Sprint
                   <select
                     aria-label="Filter tasks by cycle"
                     value={selectedCycleStartDate}
                     onChange={event => setSelectedCycleStartDate(event.target.value)}
                     className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
                   >
-                    <option value="all">All cycles</option>
+                    <option value="all">All sprints</option>
                     <option value="backlog">Backlog</option>
                     <option value="current">Current week</option>
                     {selectedCycleStartDate !== 'all' &&
@@ -4014,29 +4002,6 @@ export const TasksPage = React.memo(function TasksPage() {
               </nav>
             </div>
           </div>
-          {tasksView !== 'list' && recurringTaskSummaries.length > 0 ? (
-            <section
-              aria-label="Recurring Tasks"
-              className="mb-3 max-h-56 shrink-0 overflow-y-auto rounded-lg border border-neutral-200 bg-white"
-            >
-              <h2 className="sticky top-0 z-10 border-b border-neutral-100 bg-white px-4 py-2 text-xs font-bold uppercase tracking-wide text-neutral-600">
-                Recurring Tasks{' '}
-                <span className="ml-1 text-neutral-400">{recurringTaskSummaries.length}</span>
-              </h2>
-              <TaskListPanel
-                summaries={recurringTaskSummaries}
-                issuePrefix={taskIssuePrefix}
-                issueKeyBySummaryId={issueKeyBySummaryId}
-                projectLabels={projectLabels}
-                assigneeNames={assigneeNames}
-                onOpenParentTask={handleOpenParentTask}
-                parentTaskLabels={parentTaskLabels}
-                onTaskClick={handleTaskClick}
-                onTaskSettings={handleOpenTaskSettings}
-                compactRows
-              />
-            </section>
-          ) : null}
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (
               <div className="h-full overflow-y-auto" aria-label="Project Board">
@@ -4070,6 +4035,7 @@ export const TasksPage = React.memo(function TasksPage() {
                         summaries={group.summaries}
                         dependencySummaries={combinedTaskSummaries}
                         visibleColumnIds={visibleTaskColumnIds}
+                        includeRecurringColumn
                         loading={tasksLoading}
                         compactCards
                         projectLabel={{ name: group.name, color: group.color }}
@@ -4116,7 +4082,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   <div className="mb-5" aria-label="Selected planning cycle">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-sm font-semibold text-neutral-700">
-                        Planning cycle · {timelineDays[0]} – {timelineDays[timelineDays.length - 1]}
+                        Sprint · {timelineDays[0]} – {timelineDays[timelineDays.length - 1]}
                       </h2>
                       <div className="flex gap-2 text-xs">
                         <button

@@ -24,6 +24,7 @@ import {
   MoreHorizontal,
   Play,
   Plus,
+  Repeat,
   Search,
   Settings2,
   ShieldCheck,
@@ -49,6 +50,7 @@ import {
   getTaskAssigneeName,
 } from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
+import { partitionRecurringTaskSummaries } from './taskRecurrence';
 import {
   type TaskPriority,
   getTaskPriority,
@@ -78,6 +80,7 @@ type TaskBoardPanelProps = {
   dependencySummaries?: P1ChatConversationSummary[];
   issueKeyBySummaryId?: Map<string, string>;
   visibleColumnIds?: TaskStatusBucket[];
+  includeRecurringColumn?: boolean;
   compactCards?: boolean;
   projectLabel?: { name: string; color: string };
   parentTaskLabels?: Map<string, ParentTaskLabel>;
@@ -96,15 +99,16 @@ type TaskBoardPanelProps = {
   runningTaskId?: string | null;
 };
 
+type TaskBoardColumnId = TaskStatusBucket | 'recurring';
+
 type TaskBoardColumn = {
-  id: TaskStatusBucket;
+  id: TaskBoardColumnId;
   title: string;
   icon: React.ReactNode;
   items: P1ChatConversationSummary[];
 };
 
 const TASK_BOARD_RICH_CONVERSATION_LIMIT = 12;
-const ADD_TASK_COLUMN_IDS = new Set<TaskStatusBucket>(['draft']);
 
 type TaskColumnSortMode = 'updated-desc' | 'updated-asc' | 'title-asc';
 
@@ -686,16 +690,20 @@ const buildColumns = (
   summaries: P1ChatConversationSummary[],
   issueKeyBySummaryId: Map<string, string>,
   dependencySummaries: P1ChatConversationSummary[] = summaries,
-  sortModes: Partial<Record<TaskStatusBucket, TaskColumnSortMode>> = {},
-  conversations: Record<string, SessionConversation> = {}
+  sortModes: Partial<Record<TaskBoardColumnId, TaskColumnSortMode>> = {},
+  conversations: Record<string, SessionConversation> = {},
+  includeRecurringColumn = false
 ): TaskBoardColumn[] => {
   const sorted = [...summaries].sort((a, b) => getLastActivityMs(b) - getLastActivityMs(a));
   const notStarted: P1ChatConversationSummary[] = [];
   const inProgress: P1ChatConversationSummary[] = [];
   const blocked: P1ChatConversationSummary[] = [];
   const done: P1ChatConversationSummary[] = [];
+  const { recurring, statusTasks } = includeRecurringColumn
+    ? partitionRecurringTaskSummaries(sorted)
+    : { recurring: [], statusTasks: sorted };
 
-  for (const summary of sorted) {
+  for (const summary of statusTasks) {
     const conversation = conversations[getChatSessionId(summary)] ?? conversations[summary.id];
     const statusBucket = getTaskStatusBucket(summary, {
       summaries: dependencySummaries,
@@ -721,7 +729,7 @@ const buildColumns = (
 
   const sortItems = (
     items: P1ChatConversationSummary[],
-    columnId: TaskStatusBucket
+    columnId: TaskBoardColumnId
   ): P1ChatConversationSummary[] => {
     const mode = sortModes[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
     return [...items].sort((a, b) => {
@@ -737,7 +745,7 @@ const buildColumns = (
     });
   };
 
-  return [
+  const columns: TaskBoardColumn[] = [
     {
       id: 'draft',
       title: 'Not Started',
@@ -763,6 +771,15 @@ const buildColumns = (
       items: sortItems(done, 'completed'),
     },
   ];
+  if (includeRecurringColumn) {
+    columns.push({
+      id: 'recurring',
+      title: 'Recurring',
+      icon: <Repeat className="h-4 w-4" />,
+      items: sortItems(recurring, 'recurring'),
+    });
+  }
+  return columns;
 };
 
 export function TaskBoardPanel({
@@ -775,6 +792,7 @@ export function TaskBoardPanel({
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   visibleColumnIds,
+  includeRecurringColumn = false,
   compactCards = false,
   projectLabel,
   parentTaskLabels,
@@ -798,12 +816,12 @@ export function TaskBoardPanel({
   const clearPausedAction = useSessionStreamingStore(state => state.clearPausedAction);
   const { success: showSuccess, error: showError } = useToast();
   const [approvingId, setApprovingId] = React.useState<string | null>(null);
-  const [openColumnMenuId, setOpenColumnMenuId] = React.useState<TaskStatusBucket | null>(null);
+  const [openColumnMenuId, setOpenColumnMenuId] = React.useState<TaskBoardColumnId | null>(null);
   const [columnSortModes, setColumnSortModes] = React.useState<
-    Partial<Record<TaskStatusBucket, TaskColumnSortMode>>
+    Partial<Record<TaskBoardColumnId, TaskColumnSortMode>>
   >({});
   const [columnActionState, setColumnActionState] = React.useState<{
-    columnId: TaskStatusBucket;
+    columnId: TaskBoardColumnId;
     action: 'approve' | 'stop' | 'delete';
   } | null>(null);
   const summaries = React.useMemo(() => {
@@ -844,7 +862,8 @@ export function TaskBoardPanel({
     issueKeyBySummaryId,
     dependencySummaries,
     columnSortModes,
-    conversations
+    conversations,
+    includeRecurringColumn
   );
   const showRefreshStatus = loading;
   const refreshStatusLabel = 'Loading tasks';
@@ -853,11 +872,11 @@ export function TaskBoardPanel({
     [visibleColumnIds]
   );
   const visibleColumns = React.useMemo(
-    () => columns.filter(column => !visibleColumnIdSet || visibleColumnIdSet.has(column.id)),
+    () => columns.filter(column => column.id === 'recurring' || !visibleColumnIdSet || visibleColumnIdSet.has(column.id)),
     [columns, visibleColumnIdSet]
   );
   const [activeMobileColumnId, setActiveMobileColumnId] =
-    React.useState<TaskStatusBucket>('active');
+    React.useState<TaskBoardColumnId>('active');
   React.useEffect(() => {
     if (visibleColumns.some(column => column.id === activeMobileColumnId)) {
       return;
@@ -872,7 +891,7 @@ export function TaskBoardPanel({
     void loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, { force: true });
   }, [loadRecentConversations]);
 
-  const cycleColumnSortMode = React.useCallback((columnId: TaskStatusBucket) => {
+  const cycleColumnSortMode = React.useCallback((columnId: TaskBoardColumnId) => {
     setColumnSortModes(current => {
       const currentMode = current[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
       const currentIndex = SORT_MODE_SEQUENCE.indexOf(currentMode);
@@ -1603,11 +1622,11 @@ export function TaskBoardPanel({
                   })
                 )}
               </div>
-              {onNewTask && ADD_TASK_COLUMN_IDS.has(column.id) ? (
+              {onNewTask && column.id === 'draft' ? (
                 <div className="border-t border-neutral-200 bg-neutral-50/80 p-3">
                   <button
                     type="button"
-                    onClick={() => onNewTask(column.id)}
+                    onClick={() => onNewTask('draft')}
                     className="flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-neutral-950 bg-neutral-950 text-xs font-semibold text-white shadow-sm transition hover:border-neutral-800 hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
                     aria-label={`Add task to ${column.title}`}
                   >
