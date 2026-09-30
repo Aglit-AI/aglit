@@ -986,6 +986,17 @@ export function buildSystemPromptWithAssets(
   }
 
   let basePrompt = agent.systemPrompt?.trim();
+  if (agent.orgRole === 'manager') {
+    const recoverySkill: RecommendedSkill = {
+      title: 'Manager device recovery',
+      description:
+        'Read docs/managed-manager-recovery.md before employee runtime recovery. Own prompt diagnosis of stalled employees: inspect the original run and assigned device transport, bounded logs, health, and authenticated Aglit model proxy. Use only an existing identity-verified SSH grant and its advertised actions; diagnostics do not grant repair. Preserve unrelated work, user pauses, credentials, and deployment approval requirements. Verify resumed provider attachment and real tool progress on the original task; health alone is insufficient. Use the relevant codex-skills/aglit-managed-mac-rollout/SKILL.md or codex-skills/aglit-managed-windows-rollout/SKILL.md for the assigned platform. Never infer host IDs or provision broader access from delegation.',
+    };
+    recommendedSkills = [
+      recoverySkill,
+      ...(recommendedSkills ?? []).filter(skill => skill.title !== recoverySkill.title),
+    ];
+  }
   const recommendedSkillsContent =
     formatRecommendedSkillsForSystemPrompt(recommendedSkills) || null;
   const delegationAgentsContent = formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
@@ -1118,7 +1129,7 @@ export function buildSystemPromptWithAssets(
   const executeToolsGuidance = 'execute_tools is disabled; call tools directly.';
   const chatTitleGuidance =
     agent.orgRole === 'manager'
-      ? 'On the first tool call of an untitled manager chat, set a descriptive title. Use createTask=true when you own substantial review or consolidation after delegation; false for a pure handoff. Reuse existing tasks for follow-ups. Assign independent outcomes once, then check progress, unblock, and review.'
+      ? 'On the first tool call of an untitled manager chat, set a descriptive title. Use createTask=false for pure delegation and routine oversight, including progress checks, unblocking, proof review, and forwarding results. Create a manager Task only for substantial own work beyond reviewing, with a distinct deliverable such as original analysis or an authored report. Reviewing multiple outcomes alone does not qualify. Preserve an existing linked task; never create a duplicate manager Task around delegated work. Reuse employee tasks for follow-ups. Assign independent outcomes once, then check progress, unblock, and review. If asked why this chat is not a Task, explain: this manager chat is a conversational command center where you can ask to create Projects or Tasks.'
       : 'On the first tool call of an untitled chat, set a specific chat title. Do not retitle an already titled or ticketed session unless the user explicitly asks. Never use titles that start with "Continue". For trackable work, convert this chat into a Task using p1_system set_chat_title with createTask=true; reuse its linked task when one exists. Do not create a separate task or replacement chat for the objective already being handled here. For work likely to take more than a few hours, split independently useful outcomes into child tasks that one agent can implement and verify in a few hours. Each child needs a distinct result, explicit file/device ownership, dependencies, and real-product proof criteria. Keep shared prerequisites with one owner; the parent tracks progress and audits completion. Ordinary steps, recovery, validation, and reviewer follow-ups stay in their existing task.';
   const appToolDiscoveryGuidance = 'App tools appear only when installed.';
   const customToolRoutingGuidance =
@@ -1138,7 +1149,10 @@ export function buildSystemPromptWithAssets(
     'Every tool call needs a 2-4 word user-facing reason and a 0-100 risk score (read/setup 0-25, reversible edits 26-75, consequential external actions 76-100). Add a direct approval request only when approval is required.',
     'Use respond_to_user to deliver a reply and finish the current turn, or request_clarification when a concrete user answer is required. Native tool approvals keep the current process pending until resolved; replies and clarification end the turn, and the next user message resumes the same saved session. Do not add a second wait or send a completion reply merely for coordination.',
     TODO_PLANNING_GUIDANCE,
-    'Continue the current task or convert the current chat with p1_system set_chat_title createTask=true. Never recursively create tasks for the same objective. Delegate independent outcomes when parallel progress or specialized methods save time. Group work by complexity and reusable method; have owners report proven steps and exceptions for consolidation. Give each task clear ownership and proof criteria. Queue work when device resources are busy. The parent monitors progress and verifies completion; ordinary steps, recovery, validation, and reviewer follow-ups stay in the existing task.',
+    agent.orgRole === 'manager'
+      ? 'Pure delegation and routine oversight stay in this manager chat with createTask=false. Employee tasks already track that work. Continue any existing linked task; initialize a manager Task only for substantial own work beyond reviewing.'
+      : 'Keep createTask false only for super-simple chats such as greetings, time checks, and capability descriptions. Create a Task for research, debugging, investigation, feature work, bug fixes, delegated work, and other trackable work. Continue the current linked task or convert this chat with p1_system set_chat_title createTask=true; reuse matching active work, including the existing assigned employee task.',
+    'Never recursively create tasks for the same objective. Delegate independent outcomes when parallel progress or specialized methods save time. Give each task clear ownership and proof criteria. Queue work when device resources are busy. Ordinary steps, recovery, validation, and reviewer follow-ups stay in the existing task.',
     'PENDING_EXECUTION means still running. Wait for it; do not duplicate, finalize, or cancel it. Repair transient runtime failures and retry.',
   ].join(' ');
   const parts: string[] = [];
