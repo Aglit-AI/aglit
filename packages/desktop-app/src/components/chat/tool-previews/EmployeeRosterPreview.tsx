@@ -130,23 +130,23 @@ function EmployeeCard({
       ? `${Math.round(value)}%`
       : 'unknown';
   return (
-    <article className="min-w-0 border-b border-border py-1.5 last:border-b-0 text-[10px] leading-4">
+    <article className="min-w-0 rounded-md border border-border px-2 py-1.5 text-[10px] leading-4">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <ChatParticipantAvatar name={name} compact />
         <h4 className="min-w-0 break-words text-[11px] font-semibold text-foreground">{name}</h4>
         <span className="text-muted-foreground">{relationship}</span>
-        <div className="ml-auto flex flex-wrap gap-x-2 gap-y-1" aria-label="Workload summary">
-          <span className="font-medium text-foreground">
-            {workload.active !== null ? `${workload.active} active` : 'Workload unknown'}
-          </span>
-          {workload.queued !== null && (
-            <span className="text-muted-foreground">{workload.queued} queued</span>
-          )}
-          <span className="text-muted-foreground">CPU {percent(device?.cpu_percent)}</span>
-          <span className="text-muted-foreground">Memory {percent(device?.memory_percent)}</span>
-        </div>
       </div>
-      <details className="mt-1 pl-6">
+      <div className="mt-1 flex min-w-0 flex-wrap gap-x-2 gap-y-1" aria-label="Workload summary">
+        <span className="font-medium text-foreground">
+          {workload.active !== null ? `${workload.active} active` : 'Workload unknown'}
+        </span>
+        {workload.queued !== null && (
+          <span className="text-muted-foreground">{workload.queued} queued</span>
+        )}
+        <span className="text-muted-foreground">CPU {percent(device?.cpu_percent)}</span>
+        <span className="text-muted-foreground">Memory {percent(device?.memory_percent)}</span>
+      </div>
+      <details className="mt-1 min-w-0">
         <summary className="cursor-pointer text-muted-foreground">
           Role, devices and tasks
           <span className="ml-2" title={timestamp ?? undefined}>
@@ -244,7 +244,7 @@ export function EmployeeRosterPreview({
     <section aria-label="Employee roster" className="w-full min-w-0 space-y-1">
       <h3 className="text-[11px] font-semibold text-foreground">Employee roster</h3>
       {entries.length ? (
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-1">
           {entries.map(({ employee, relationship }, index) => (
             <EmployeeCard key={index} employee={employee} relationship={relationship} />
           ))}
