@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  getEmployeeDesktopLabel,
   getEmployeeRegisteredDevices,
   validateEmployeeDeviceRegistrations,
   normalizeRegisteredDeviceCatalog,
   type EmployeeDeviceAssignment,
   type RegisteredDeviceDescriptor,
 } from './device-registration';
+
+test('desktop stream presentation follows canonical employee and platform metadata', () => {
+  assert.equal(getEmployeeDesktopLabel('Mike', 'mac'), 'Mike’s Mac');
+  assert.equal(getEmployeeDesktopLabel('Eglit', 'win'), 'Eglit’s Windows PC');
+  assert.equal(getEmployeeDesktopLabel('Agent', undefined), 'Agent’s computer');
+});
 
 const devices: RegisteredDeviceDescriptor[] = [
   {

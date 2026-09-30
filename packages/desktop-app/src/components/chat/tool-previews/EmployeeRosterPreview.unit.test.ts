@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import { projectEmployeeRosterPresentation } from '../../../../api/src/services/chat/employee-roster-presentation';
 const { renderToStaticMarkup } =
   require('react-dom/server.node') as typeof import('react-dom/server');
 import {
@@ -8,6 +9,47 @@ import {
 } from './EmployeeRosterPreview';
 
 describe('EmployeeRosterPreview', () => {
+  it('renders audited metrics after backend presentation projection', () => {
+    const metadata = projectEmployeeRosterPresentation({
+      result: {
+        action: 'list',
+        success: true,
+        employees: [
+          {
+            name: 'Agle',
+            employee_id: 'private-routing-id',
+            registered_devices: [
+              { kind: 'laptop', platform: 'mac', displayName: 'MacBook' },
+              { kind: 'phone', platform: 'ios', displayName: 'iPhone' },
+              { kind: 'phone', platform: 'android', displayName: 'Pixel XL' },
+            ],
+            capacity: {
+              status: 'available',
+              incomplete: false,
+              observed_at: '2026-09-30T10:02:23.942Z',
+              active_count: 3,
+              queued_count: 0,
+              paused_count: 93,
+              device: { cpu_percent: 10.3, memory_percent: 56.7, disk_free_bytes: 92754837504 },
+            },
+          },
+        ],
+      },
+    });
+    const html = renderToStaticMarkup(
+      createElement(EmployeeRosterPreview, {
+        response: true,
+        metadata,
+      })
+    );
+    expect(html).toContain('3 running tasks');
+    expect(html).toContain('has laptop, iPhone and Android');
+    expect(html).toContain('CPU 10%');
+    expect(html).toContain('memory 57%');
+    expect(JSON.stringify(metadata)).not.toContain('private-routing-id');
+    expect(JSON.stringify(metadata)).not.toContain('disk_free_bytes');
+  });
+
   it('shows measured task counts and device load in compact rows', () => {
     const html = renderToStaticMarkup(
       createElement(EmployeeRosterPreview, {
@@ -30,11 +72,10 @@ describe('EmployeeRosterPreview', () => {
         },
       })
     );
-    expect(html).toContain('2 active');
-    expect(html).toContain('0 queued');
+    expect(html).toContain('2 running tasks');
     expect(html).toContain('CPU 23%');
-    expect(html).toContain('Memory 56%');
-    expect(html).toContain('<details');
+    expect(html).toContain('memory 56%');
+    expect(html).not.toContain('<details');
     expect(html).not.toContain('text-sm');
   });
 
@@ -58,7 +99,7 @@ describe('EmployeeRosterPreview', () => {
         },
       })
     );
-    expect(html).toContain('Workload unknown');
+    expect(html).toContain('workload unknown');
     expect(html).toContain('CPU unknown');
     expect(html).not.toContain('0 active');
   });

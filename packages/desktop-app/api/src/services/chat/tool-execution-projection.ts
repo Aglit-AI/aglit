@@ -7,6 +7,34 @@ const MAX_PROJECTION_STRING_LENGTH = 8_000;
 
 type ProjectionState = { truncated: boolean };
 
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const hasAuditedBody = (value: unknown): boolean => {
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) return value.some(hasAuditedBody);
+  const record = asRecord(value);
+  return Boolean(
+    record &&
+    Object.entries(record).some(
+      ([key, entry]) =>
+        !['success', 'action', 'isError', 'toolReason', '_meta'].includes(key) &&
+        hasAuditedBody(entry)
+    )
+  );
+};
+
+export const resolveAuditedToolPreviewResult = (execution: ToolExecutionRecord): unknown => {
+  const fullData = asRecord(
+    (execution as ToolExecutionRecord & { fullToolData?: unknown }).fullToolData
+  );
+  const response = asRecord(fullData?.response);
+  const candidates = [execution.result, asRecord(response?._meta)?.result];
+  return candidates.find(hasAuditedBody);
+};
+
 const projectValue = (value: unknown, state: ProjectionState, depth = 0): unknown => {
   if (typeof value === 'string') {
     if (value.length <= MAX_PROJECTION_STRING_LENGTH) {

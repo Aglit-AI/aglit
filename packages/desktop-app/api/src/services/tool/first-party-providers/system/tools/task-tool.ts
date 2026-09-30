@@ -2017,7 +2017,7 @@ export class TaskTool extends BaseTool {
         await durableRuntime.setPriority(activeRun.id, task.priority);
       }
     }
-    if (existingTask.status === 'paused' && task.status === 'active') {
+    if (updateRequest.status === 'active' && existingTask.status === 'paused' && task.status === 'active') {
       const scheduler = container.resolve(TaskSchedulerService);
       await scheduler.prepareTaskForContinuation(task, {
         sessionId:
@@ -2026,6 +2026,7 @@ export class TaskTool extends BaseTool {
       });
     }
     if (
+      (requestsTerminalState || updateRequest.status === 'paused') &&
       task.delegatedExecution?.role !== 'manager' &&
       (task.status === 'completed' || task.status === 'paused')
     ) {

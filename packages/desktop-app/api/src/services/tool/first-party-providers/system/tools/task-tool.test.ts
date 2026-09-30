@@ -252,8 +252,7 @@ describe('TaskTool', () => {
       getTask: jest.fn().mockResolvedValue(existingTask),
       updateTask: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
     };
-    const verifyTaskCompleted = jest.fn().mockResolvedValue(undefined);
-    const tool = new TaskTool(taskService as any, {} as any, undefined, verifyTaskCompleted);
+    const tool = new TaskTool(taskService as any, {} as any);
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,
@@ -265,15 +264,56 @@ describe('TaskTool', () => {
       expect.objectContaining({ id: existingTask.id, status: 'completed' }),
       { callerSessionId: undefined }
     );
-    expect(verifyTaskCompleted).toHaveBeenCalledWith({
-      task: expect.objectContaining({ id: existingTask.id, status: 'completed' }),
-      agentId: 'root-agent',
-      sessionId: undefined,
-      proofImageAssetUri: undefined,
-    });
-    expect(stopTaskForTerminalStatus.mock.invocationCallOrder[0]).toBeLessThan(
-      verifyTaskCompleted.mock.invocationCallOrder[0]
+    expect(taskService.updateTask).toHaveBeenCalledWith(
+      existingTask.id,
+      expect.objectContaining({ status: 'completed' }),
+      undefined
     );
+    expect(taskService.updateTask.mock.invocationCallOrder[0]).toBeLessThan(
+      stopTaskForTerminalStatus.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('does not finalize an existing paused run when promoting Project metadata', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'workspace-agent-home',
+      defaultWorkspaceId: 'workspace-agent-home',
+    });
+    const stopTaskForTerminalStatus = jest.fn();
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      if (token?.name === 'TaskSchedulerService') return { stopTaskForTerminalStatus };
+      return {};
+    });
+    const existingTask = {
+      id: 'paused-project-promotion',
+      name: 'Original work',
+      status: 'paused',
+      latestRunStatus: 'running',
+      latestRunChatSessionId: 'existing-chat',
+      workspaceId: 'workspace-agent-home',
+      trigger: [],
+    };
+    const promotedTask = { ...existingTask, kind: 'project' };
+    const taskService = {
+      getTaskForExecution: jest.fn().mockResolvedValue(existingTask),
+      getTask: jest.fn().mockResolvedValue(existingTask),
+      updateTask: jest.fn().mockResolvedValue(promotedTask),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const result = await tool.execute(
+      { action: 'update', taskId: existingTask.id, kind: 'project' } as any,
+      { agentId: 'root-agent', workspaceId: 'workspace-agent-home' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(taskService.updateTask).toHaveBeenCalledWith(existingTask.id,
+      expect.objectContaining({ kind: 'project' }), undefined);
+    expect(promotedTask.latestRunStatus).toBe('running');
+    expect(promotedTask.latestRunChatSessionId).toBe('existing-chat');
+    expect(stopTaskForTerminalStatus).not.toHaveBeenCalled();
   });
 
   it('preserves terminal cleanup when the post-completion reviewer fails to run', async () => {
@@ -303,7 +343,7 @@ describe('TaskTool', () => {
     const verifyTaskCompleted = jest
       .fn()
       .mockRejectedValue(new Error('A screen recording is required for this workflow.'));
-    const tool = new TaskTool(taskService as any, {} as any, undefined, verifyTaskCompleted);
+    const tool = new (TaskTool as any)(taskService as any, {} as any, undefined, verifyTaskCompleted);
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,

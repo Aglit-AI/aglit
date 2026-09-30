@@ -246,11 +246,9 @@ it('cancels the existing employee task once and returns its scoped receipt witho
     },
   };
   execute.mockResolvedValue(result);
-  jest
-    .spyOn(container, 'resolve')
-    .mockReturnValue({
-      getDelegatedTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
-    } as any);
+  jest.spyOn(container, 'resolve').mockReturnValue({
+    getDelegatedTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
+  } as any);
   const args = {
     action: 'cancel',
     employee_id: 'agle',

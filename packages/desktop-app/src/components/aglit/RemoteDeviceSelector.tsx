@@ -10,6 +10,7 @@ export interface RemoteHeaderDeviceOption {
   employeeTeam?: components['schemas']['PublicApiRemoteDesktopDevice']['employeeTeam'];
   attachedDevices?: components['schemas']['PublicApiRemoteDesktopDevice']['attachedDevices'];
   deviceName: string;
+  desktopLabel?: components['schemas']['PublicApiRemoteDesktopDevice']['desktopLabel'];
   isDemoComputer?: boolean;
   agentEmailBoxes?: Array<{
     agentId?: string;

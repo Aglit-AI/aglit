@@ -843,7 +843,8 @@ export const MessageItem = memo(function MessageItem({
           return (
             typeof candidate === 'string' &&
             (completionProofAssetIdentities.has(getSessionMediaIdentity(candidate)) ||
-              inlineMessageMediaIdentities.has(getSessionMediaIdentity(candidate)))
+              ((candidate === attachment.url || candidate === attachment.sessionAssetUri) &&
+                inlineMessageMediaIdentities.has(getSessionMediaIdentity(candidate))))
           );
         });
       }),

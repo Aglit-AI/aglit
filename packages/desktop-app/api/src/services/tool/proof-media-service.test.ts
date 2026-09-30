@@ -156,6 +156,48 @@ describe('resolveProofMedia', () => {
     expect(metadata).toMatchObject({ width: 780, format: 'png' });
   }, 30_000);
 
+  it('previews the actual patch content even when its attachment MIME is opaque', async () => {
+    const patchPath = path.join(sessionPath, 'proofs', 'files', 'review.patch');
+    await fs.promises.mkdir(path.dirname(patchPath), { recursive: true });
+    await fs.promises.writeFile(
+      patchPath,
+      'diff --git a/original.ts b/original.ts\n+const auditedPatch = true;\n'
+    );
+
+    const result = await resolveProofMedia({
+      agentId,
+      sessionId,
+      agentSessionPath: sessionPath,
+      assetUri: `/session-assets/${agentId}/${sessionId}/proofs/files/review.patch`,
+      mimeType: 'application/octet-stream',
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.proof).toEqual(
+      expect.objectContaining({
+        kind: 'file',
+        assetPath: patchPath,
+        thumbnailAssetUri: expect.stringContaining('/proofs/file-preview-'),
+      })
+    );
+    expect((await sharp(result.proof!.thumbnailPath).metadata()).format).toBe('png');
+    console.info('Inspected patch proof image:', result.proof!.thumbnailPath);
+  }, 30_000);
+
+  it('keeps opaque attachments without inventing a thumbnail', async () => {
+    const filePath = path.join(sessionPath, 'files', 'payload.bin');
+    await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.promises.writeFile(filePath, Buffer.from([0, 1, 2]));
+    const result = await resolveProofMedia({
+      agentId,
+      sessionId,
+      agentSessionPath: sessionPath,
+      assetUri: `/session-assets/${agentId}/${sessionId}/files/payload.bin`,
+    });
+    expect(result.proof?.assetPath).toBe(filePath);
+    expect(result.proof?.thumbnailAssetUri).toBeUndefined();
+  });
+
   it('captures a wrapped Files preview for an inspected log proof', async () => {
     const proofPath = process.env.AGLIT_FILE_PROOF_DIR ?? sessionPath;
     const sourceLog = process.env.AGLIT_REAL_NOTIFICATION_LOG;

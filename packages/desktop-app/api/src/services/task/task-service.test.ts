@@ -297,24 +297,20 @@ describe('TaskService email trigger runtime state', () => {
   });
 
   it('reuses one chat allocation for concurrent legacy Project opens', async () => {
-    const project = await taskService.createTask({ name: 'Legacy Project', workspaceId: 'ws_one' } as any);
-    const legacyProject = { ...project, kind: 'project' as const, chatSessionId: undefined };
-    const lifecycle = jest.spyOn(taskService as any, 'getTaskForLifecycle').mockResolvedValue(legacyProject);
-    const update = jest.spyOn(taskService, 'updateTask').mockImplementation(async () => {
-      await new Promise(resolve => setTimeout(resolve, 10));
-      return { ...legacyProject, chatSessionId: 'shared-project-chat' };
+    const task = await taskService.createTask({ name: 'Legacy Project', workspaceId: 'ws_one' } as any);
+    await storageManager.put('tasks', `task:${task.id}`, {
+      ...task, kind: 'project', chatSessionId: undefined,
     });
-    try {
-      const [first, second] = await Promise.all([
-        taskService.openProjectChat(project.id), taskService.openProjectChat(project.id),
-      ]);
-      expect(first.chatSessionId).toBe('shared-project-chat');
-      expect(second.chatSessionId).toBe(first.chatSessionId);
-      expect(update).toHaveBeenCalledTimes(1);
-    } finally {
-      lifecycle.mockRestore();
-      update.mockRestore();
-    }
+
+    const [first, second] = await Promise.all([
+      taskService.openProjectChat(task.id), taskService.openProjectChat(task.id),
+    ]);
+    expect(first.chatSessionId).toBeTruthy();
+    expect(second.chatSessionId).toBe(first.chatSessionId);
+    expect((await taskService.getTaskForExecution(task.id))?.chatSessionId).toBe(first.chatSessionId);
+    expect((await taskService.openProjectChat(task.id)).chatSessionId).toBe(first.chatSessionId);
+    expect(fs.existsSync(path.join(tempRoot, 'agents', 'root-agent', 'sessions',
+      first.chatSessionId!, 'session-config.json'))).toBe(true);
   });
 
   it('accepts only a signed external project assertion for an employee-owned task', async () => {

@@ -5,6 +5,18 @@ import type {
 
 export type { EmployeeDeviceAssignment, RegisteredDeviceDescriptor };
 
+/** Canonical backend presentation for an assigned employee's desktop stream. */
+export function getEmployeeDesktopLabel(name: string, platform?: string): string {
+  const deviceTypes: Record<string, string> = {
+    mac: 'Mac',
+    win: 'Windows PC',
+    linux: 'Linux PC',
+    ios: 'iPhone',
+    android: 'Android device',
+  };
+  return `${name}’s ${deviceTypes[platform ?? ''] ?? 'computer'}`;
+}
+
 /** Reporting lines are code-owned authorization scope, never model supplied. */
 export function validateEmployeeManagement(assignments: readonly EmployeeDeviceAssignment[]): void {
   const byId = new Map(assignments.map(assignment => [assignment.employeeId, assignment]));

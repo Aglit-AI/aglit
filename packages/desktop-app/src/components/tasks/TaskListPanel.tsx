@@ -6,6 +6,7 @@ import {
   RecentConversationsPanel,
 } from '../RecentConversationsPanel';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
+import { TaskAssigneeAvatar, TaskCompactMetadata } from './TaskCompactMetadata';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { isTaskSummaryFocused } from './taskFocus';
 import { isTaskRunActive } from './taskMetadata';
@@ -21,6 +22,9 @@ type TaskListPanelProps = {
   summaries?: P1ChatConversationSummary[];
   issuePrefix?: string;
   issueKeyBySummaryId?: Map<string, string>;
+  projectLabels?: Map<string, { name: string; color: string }>;
+  assigneeNames?: Map<string, string>;
+  compactRows?: boolean;
   loading?: boolean;
 };
 
@@ -170,6 +174,9 @@ export function TaskListPanel({
   summaries,
   issuePrefix = 'TASK',
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
+  projectLabels,
+  assigneeNames,
+  compactRows = false,
   loading = false,
 }: TaskListPanelProps) {
   if (!summaries) {
@@ -189,19 +196,19 @@ export function TaskListPanel({
   const issueKeyBySummaryId = providedIssueKeyBySummaryId ?? fallbackIssueKeyBySummaryId;
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto overflow-x-hidden rounded-lg border border-neutral-200 bg-white/86 text-neutral-950 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]">
+    <div className={`${compactRows ? 'overflow-visible' : 'h-full min-h-0 overflow-y-auto overflow-x-hidden'} rounded-lg border border-neutral-200 bg-white/86 text-neutral-950 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]`}>
       {loading ? (
         <div className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-neutral-100 bg-white/95 px-4 text-xs font-semibold text-neutral-500 shadow-sm backdrop-blur">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           <span>Refreshing tasks</span>
         </div>
       ) : null}
-      <div className="hidden grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] border-b border-neutral-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-400 md:grid">
+      {!compactRows ? <div className="hidden grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] border-b border-neutral-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-400 md:grid">
         <div>Task</div>
         <div>Latest update</div>
         <div>Agent</div>
         <div>Activity</div>
-      </div>
+      </div> : null}
       {loading && summaries.length === 0 ? (
         <div className="flex h-32 items-center justify-center gap-2 text-sm text-neutral-400">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -224,6 +231,10 @@ export function TaskListPanel({
             const isRunningTask =
               isTaskRunActive(summary) || Boolean(taskActionId && runningTaskId === taskActionId);
             const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
+            const context = summary.sessionContext as Record<string, unknown> | undefined;
+            const task = context?.task as Record<string, unknown> | undefined;
+            const parentId = pickString(task?.parentTaskId, context?.parentTaskId);
+            const project = parentId ? projectLabels?.get(parentId) : undefined;
             const blockedByTaskIds = getTaskDependencyIds(summary).map(
               taskId => issueKeyBySummaryId.get(taskId) ?? taskId
             );
@@ -249,19 +260,20 @@ export function TaskListPanel({
                     });
                   }
                 }}
-                className={`grid w-full grid-cols-1 gap-3 px-4 py-4 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 md:grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] md:gap-4 ${
+                className={`grid w-full grid-cols-1 gap-3 px-4 ${compactRows ? 'py-2.5' : 'py-4'} text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${compactRows ? '' : 'md:grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] md:gap-4'} ${
                   focused ? 'bg-cyan-50/70' : 'bg-transparent'
                 }`}
               >
                 <div className="min-w-0">
                   <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400 md:hidden">
                     <span>{issueKey}</span>
-                    <span>{formatTaskListDate(summary.lastActivity) || 'No activity'}</span>
+                    {!compactRows ? <span>{formatTaskListDate(summary.lastActivity) || 'No activity'}</span> : null}
                   </div>
                   <div className="flex min-w-0 items-center gap-2">
-                    <div className="min-w-0 flex-1 truncate text-sm font-semibold text-neutral-950">
+                    <div className={`min-w-0 flex-1 text-sm font-semibold text-neutral-950 ${compactRows ? 'line-clamp-2' : 'truncate'}`}>
                       {summary.title || summary.id}
                     </div>
+                    {compactRows ? <TaskAssigneeAvatar name={assigneeNames?.get(summary.agentId)} /> : null}
                     {canRunTask ? (
                       <button
                         type="button"
@@ -300,7 +312,19 @@ export function TaskListPanel({
                   <div className="mt-1 hidden truncate text-xs font-medium text-neutral-400 md:block">
                     {issueKey}
                   </div>
-                  {isRunningTask || triggerTags.length > 0 ? (
+                  {!compactRows && project ? (
+                    <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: project.color }} />
+                      <span className="truncate">{project.name}</span>
+                    </span>
+                  ) : null}
+                  {compactRows && typeof task?.description === 'string' ? (
+                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
+                      {String(task.description)}
+                    </p>
+                  ) : null}
+                  {compactRows ? <TaskCompactMetadata summary={summary} project={project} /> : null}
+                  {!compactRows && (isRunningTask || triggerTags.length > 0) ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {isRunningTask ? (
                         <span className="inline-flex h-5 items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-cyan-700">
@@ -318,15 +342,15 @@ export function TaskListPanel({
                       ))}
                     </div>
                   ) : null}
-                  {blockedByTaskIds.length > 0 ? (
+                  {!compactRows && blockedByTaskIds.length > 0 ? (
                     <div className="mt-2 truncate text-xs font-medium text-red-600">
                       Waiting on {blockedByTaskIds.join(', ')}
                     </div>
                   ) : null}
                 </div>
-                <div className="min-w-0">
+                {!compactRows ? <div className="min-w-0">
                   <div className="flex min-w-0 gap-3">
-                    {previewFrameSrc ? (
+                    {!compactRows && previewFrameSrc ? (
                       <div className="h-16 w-24 shrink-0 overflow-hidden rounded-md border border-neutral-200 bg-neutral-100">
                         <SecureImage
                           src={previewFrameSrc}
@@ -344,13 +368,13 @@ export function TaskListPanel({
                       </span>
                     </div>
                   </div>
-                </div>
-                <div className="truncate text-sm font-medium text-neutral-600">
+                </div> : null}
+                {!compactRows ? <div className="truncate text-sm font-medium text-neutral-600">
                   {requesterEmail ? `Requested by ${requesterEmail}` : null}
-                </div>
-                <div className="hidden truncate text-sm font-medium text-neutral-500 md:block">
+                </div> : null}
+                {!compactRows ? <div className="hidden truncate text-sm font-medium text-neutral-500 md:block">
                   {formatTaskListDate(summary.lastActivity) || 'No activity'}
-                </div>
+                </div> : null}
               </div>
             );
           })}
