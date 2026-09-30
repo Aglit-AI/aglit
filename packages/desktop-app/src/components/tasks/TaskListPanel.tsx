@@ -6,8 +6,12 @@ import {
   RecentConversationsPanel,
 } from '../RecentConversationsPanel';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
-import { TaskAssigneeAvatar, TaskCompactMetadata, getTaskAssigneeName } from './TaskCompactMetadata';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
+import {
+  TaskAssigneeAvatar,
+  TaskCompactMetadata,
+  getTaskAssigneeName,
+} from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
 import { isTaskRunActive } from './taskMetadata';
 import { resolveTaskRecordProofPath } from './taskProofPreview';
@@ -198,19 +202,23 @@ export function TaskListPanel({
   const issueKeyBySummaryId = providedIssueKeyBySummaryId ?? fallbackIssueKeyBySummaryId;
 
   return (
-    <div className={`${compactRows ? 'overflow-visible' : 'h-full min-h-0 overflow-y-auto overflow-x-hidden'} rounded-lg border border-neutral-200 bg-white/86 text-neutral-950 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]`}>
+    <div
+      className={`${compactRows ? 'overflow-visible' : 'h-full min-h-0 overflow-y-auto overflow-x-hidden'} rounded-lg border border-neutral-200 bg-white/86 text-neutral-950 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]`}
+    >
       {loading ? (
         <div className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-neutral-100 bg-white/95 px-4 text-xs font-semibold text-neutral-500 shadow-sm backdrop-blur">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           <span>Refreshing tasks</span>
         </div>
       ) : null}
-      {!compactRows ? <div className="hidden grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] border-b border-neutral-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-400 md:grid">
-        <div>Task</div>
-        <div>Latest update</div>
-        <div>Agent</div>
-        <div>Activity</div>
-      </div> : null}
+      {!compactRows ? (
+        <div className="hidden grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] border-b border-neutral-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-400 md:grid">
+          <div>Task</div>
+          <div>Latest update</div>
+          <div>Agent</div>
+          <div>Activity</div>
+        </div>
+      ) : null}
       {loading && summaries.length === 0 ? (
         <div className="flex h-32 items-center justify-center gap-2 text-sm text-neutral-400">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -269,13 +277,19 @@ export function TaskListPanel({
                 <div className="min-w-0">
                   <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400 md:hidden">
                     <span>{issueKey}</span>
-                    {!compactRows ? <span>{formatTaskListDate(summary.lastActivity) || 'No activity'}</span> : null}
+                    {!compactRows ? (
+                      <span>{formatTaskListDate(summary.lastActivity) || 'No activity'}</span>
+                    ) : null}
                   </div>
                   <div className="flex min-w-0 items-center gap-2">
-                    <div className={`min-w-0 flex-1 text-sm font-semibold text-neutral-950 ${compactRows ? 'line-clamp-2' : 'truncate'}`}>
+                    <div
+                      className={`min-w-0 flex-1 text-sm font-semibold text-neutral-950 ${compactRows ? 'line-clamp-2' : 'truncate'}`}
+                    >
                       {summary.title || summary.id}
                     </div>
-                    {compactRows ? <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} /> : null}
+                    {compactRows ? (
+                      <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} />
+                    ) : null}
                     {canRunTask ? (
                       <button
                         type="button"
@@ -316,16 +330,20 @@ export function TaskListPanel({
                   </div>
                   {!compactRows && project ? (
                     <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
-                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: project.color }} />
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: project.color }}
+                      />
                       <span className="truncate">{project.name}</span>
                     </span>
                   ) : null}
-                  {compactRows && typeof task?.description === 'string' ? (
-                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
-                      {String(task.description)}
-                    </p>
+                  {compactRows ? (
+                    <TaskCompactMetadata
+                      summary={summary}
+                      project={project}
+                      onOpenParentTask={onOpenParentTask}
+                    />
                   ) : null}
-                  {compactRows ? <TaskCompactMetadata summary={summary} project={project} onOpenParentTask={onOpenParentTask} /> : null}
                   {!compactRows && (isRunningTask || triggerTags.length > 0) ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {isRunningTask ? (
@@ -350,33 +368,39 @@ export function TaskListPanel({
                     </div>
                   ) : null}
                 </div>
-                {!compactRows ? <div className="min-w-0">
-                  <div className="flex min-w-0 gap-3">
-                    {!compactRows && previewFrameSrc ? (
-                      <div className="h-16 w-24 shrink-0 overflow-hidden rounded-md border border-neutral-200 bg-neutral-100">
-                        <SecureImage
-                          src={previewFrameSrc}
-                          alt={`${issueKey} latest frame`}
-                          className="h-full w-full object-cover object-center"
-                          loading="lazy"
-                          decoding="async"
-                        />
+                {!compactRows ? (
+                  <div className="min-w-0">
+                    <div className="flex min-w-0 gap-3">
+                      {!compactRows && previewFrameSrc ? (
+                        <div className="h-16 w-24 shrink-0 overflow-hidden rounded-md border border-neutral-200 bg-neutral-100">
+                          <SecureImage
+                            src={previewFrameSrc}
+                            alt={`${issueKey} latest frame`}
+                            className="h-full w-full object-cover object-center"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        </div>
+                      ) : null}
+                      <div className="flex min-w-0 items-start gap-1.5 text-sm leading-5 text-neutral-600">
+                        <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                        <span className="min-w-0 line-clamp-3 md:line-clamp-2">
+                          {preview || 'No update yet'}
+                        </span>
                       </div>
-                    ) : null}
-                    <div className="flex min-w-0 items-start gap-1.5 text-sm leading-5 text-neutral-600">
-                      <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                      <span className="min-w-0 line-clamp-3 md:line-clamp-2">
-                        {preview || 'No update yet'}
-                      </span>
                     </div>
                   </div>
-                </div> : null}
-                {!compactRows ? <div className="truncate text-sm font-medium text-neutral-600">
-                  {requesterEmail ? `Requested by ${requesterEmail}` : null}
-                </div> : null}
-                {!compactRows ? <div className="hidden truncate text-sm font-medium text-neutral-500 md:block">
-                  {formatTaskListDate(summary.lastActivity) || 'No activity'}
-                </div> : null}
+                ) : null}
+                {!compactRows ? (
+                  <div className="truncate text-sm font-medium text-neutral-600">
+                    {requesterEmail ? `Requested by ${requesterEmail}` : null}
+                  </div>
+                ) : null}
+                {!compactRows ? (
+                  <div className="hidden truncate text-sm font-medium text-neutral-500 md:block">
+                    {formatTaskListDate(summary.lastActivity) || 'No activity'}
+                  </div>
+                ) : null}
               </div>
             );
           })}
