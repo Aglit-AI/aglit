@@ -780,7 +780,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
   const resolvedVoiceInputMode = CHAT_VOICE_MODE_ENABLED
-    ? (voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation'))
+    ? (voiceInputModeOverride ?? (mode === 'voice' || windowed ? 'voice' : 'dictation'))
     : 'dictation';
   const resolvedAllowAppCapture = allowAppCapture ?? true;
   const resolvedAllowCameraCapture = allowCameraCapture ?? true;
