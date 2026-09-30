@@ -111,11 +111,12 @@ function preparePackage(
 
 function loadCredentials(root = ROOT, env = process.env) {
   const result = { ...env };
-  const file = path.join(root, '.chrome-webstore-credentials');
-  if (fs.existsSync(file)) {
+  for (const name of ['.chrome-webstore-credentials', '.env.local']) {
+    const file = path.join(root, name);
+    if (!fs.existsSync(file)) continue;
     // Parse the setup script's simple env format; never execute a credentials file as shell code.
     for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-      const match = line.match(/^(?:export\s+)?(CHROME_[A-Z_]+)=(.*)$/);
+      const match = line.match(/^(?:export\s+)?(CHROME_[A-Z0-9_]+)=(.*)$/);
       if (!match || result[match[1]]) continue;
       let value = match[2].trim();
       if (
@@ -175,9 +176,51 @@ class StoreClient {
   async authenticate() {
     if (this.token) return;
     const c = this.credentials;
+    if (c.CHROME_SERVICE_ACCOUNT_JSON_BASE64) {
+      let assertion;
+      try {
+        const account = JSON.parse(
+          Buffer.from(c.CHROME_SERVICE_ACCOUNT_JSON_BASE64, 'base64').toString('utf8')
+        );
+        if (
+          account.type !== 'service_account' ||
+          !/^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(account.client_email) ||
+          account.token_uri !== 'https://oauth2.googleapis.com/token'
+        )
+          throw new Error('Invalid service account');
+        const issuedAt = Math.floor(Date.now() / 1000);
+        const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+        const unsigned = `${encode({ alg: 'RS256', typ: 'JWT', kid: account.private_key_id })}.${encode(
+          {
+            iss: account.client_email,
+            scope: 'https://www.googleapis.com/auth/chromewebstore',
+            aud: 'https://oauth2.googleapis.com/token',
+            iat: issuedAt,
+            exp: issuedAt + 3600,
+          }
+        )}`;
+        const key = crypto.createPrivateKey(account.private_key);
+        if (key.asymmetricKeyType !== 'rsa') throw new Error('Expected RSA key');
+        assertion = `${unsigned}.${crypto.sign('RSA-SHA256', Buffer.from(unsigned), key).toString('base64url')}`;
+      } catch {
+        // Never include credential JSON, key material, or the assertion in errors.
+        throw new Error('Invalid Chrome Web Store service-account credentials.');
+      }
+      const response = await this.request('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          assertion,
+        }),
+      });
+      if (!response.access_token)
+        throw new Error('OAuth response did not contain an access token.');
+      this.token = response.access_token;
+      return;
+    }
     if (!c.CHROME_CLIENT_ID || !c.CHROME_CLIENT_SECRET || !c.CHROME_REFRESH_TOKEN) {
       throw new Error(
-        'Chrome Web Store credentials missing. Configure .chrome-webstore-credentials with scripts/deploy/setup-chrome-webstore-api.sh, or provide CHROME_ACCESS_TOKEN.'
+        'Chrome Web Store credentials missing. Set CHROME_SERVICE_ACCOUNT_JSON_BASE64 in .env.local, configure .chrome-webstore-credentials with scripts/deploy/setup-chrome-webstore-api.sh, or provide CHROME_ACCESS_TOKEN.'
       );
     }
     const response = await this.request('https://oauth2.googleapis.com/token', {

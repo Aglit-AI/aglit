@@ -910,6 +910,7 @@ const normalizeRemoteHeaderDevices = (
       return {
         deviceId,
         deviceName,
+        desktopLabel: readTrimmedString((entry as { desktopLabel?: unknown }).desktopLabel),
         ...((entry as { isDemoComputer?: unknown }).isDemoComputer === true
           ? { isDemoComputer: true }
           : {}),
@@ -1092,6 +1093,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
         return {
           deviceId,
           deviceName,
+          desktopLabel: readTrimmedString(device.desktopLabel),
           ...(device.isDemoComputer === true ? { isDemoComputer: true } : {}),
           ...(device.employeeTeam ? { employeeTeam: device.employeeTeam } : {}),
           ...(device.attachedDevices ? { attachedDevices: device.attachedDevices } : {}),
@@ -1372,6 +1374,7 @@ const areRemoteHeaderDeviceListsEquivalent = (
     return (
       device.deviceId === other.deviceId &&
       device.deviceName === other.deviceName &&
+      device.desktopLabel === other.desktopLabel &&
       device.lastDesktopFrameUrl === other.lastDesktopFrameUrl &&
       device.lastDesktopFrameUpdatedAt === other.lastDesktopFrameUpdatedAt &&
       device.isHealthy === other.isHealthy &&

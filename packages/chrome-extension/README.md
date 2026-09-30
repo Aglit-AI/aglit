@@ -34,7 +34,16 @@ settings. A successful submission can still be **pending review**; the command r
 actual state rather than claiming the update is live. Repeating an already submitted/published
 version is a no-op. A different pending revision blocks release without cancelling it.
 
-Configure the Store owner's OAuth client ID, client secret, and refresh token using
+For unattended releases, link a dedicated service account to the publisher in the
+Chrome Web Store dashboard. Store its JSON credential as a single base64-encoded value in
+`CHROME_SERVICE_ACCOUNT_JSON_BASE64` in the ignored, owner-readable root `.env.local` secrets
+file, or set the same variable in the release runner's secret environment. The command reads
+the secrets file directly without shell execution and obtains a fresh OAuth token scoped to
+Chrome Web Store on each invocation. No browser or Google Cloud CLI login is needed to deploy.
+The service account requires no Google Cloud project roles; the Store dashboard grants its
+publisher access. See [Google's service-account setup](https://developer.chrome.com/docs/webstore/service-accounts).
+
+Alternatively, configure the Store owner's OAuth client ID, client secret, and refresh token using
 `scripts/deploy/setup-chrome-webstore-api.sh`. The ignored, owner-readable
 `.chrome-webstore-credentials` lives at the repository root. Alternatively set
 `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET`, and `CHROME_REFRESH_TOKEN` in the release

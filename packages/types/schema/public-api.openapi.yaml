@@ -2878,6 +2878,9 @@ components:
           type: string
         deviceName:
           type: string
+        desktopLabel:
+          type: string
+          description: Backend desktop stream label, shared with chat stream thumbnails. Presentation only; does not grant device access.
         isDemoComputer:
           type: boolean
           description: True when the selected managed device is designated for demos.

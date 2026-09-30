@@ -58,6 +58,7 @@ import {
 } from '../services/company-scope-access-service';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
+import { getEmployeeDesktopLabel } from '@aglit-ai/types/device-registration';
 import {
   employeeTeamForDevice,
   employeeProfileForWorkspace,
@@ -7160,6 +7161,9 @@ app.get('/me/devices', requireAuth, async c => {
           platform: device.platform,
         })),
         deviceName: d.deviceName,
+        desktopLabel: employeeTeamForDevice(d.deviceId)
+          ? getEmployeeDesktopLabel(d.deviceName, d.platform)
+          : d.deviceName,
         isDemoComputer: (() => {
           const entry = MANAGED_DEVICE_REGISTRY.find(device => device.deviceId === d.deviceId);
           return entry?.sourceAccess === 'demo-only' || entry?.tags?.includes('demo') === true;
