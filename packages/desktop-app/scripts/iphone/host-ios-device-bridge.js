@@ -3575,7 +3575,7 @@ async function controlPage(res, url) {
         frameSequence += 1;
         screen.src = streamUrl + '&frame=' + frameSequence;
       };
-      screen.addEventListener('load', () => setStatus('Streaming'));
+      screen.addEventListener('load', () => { if (frameSequence === 0) setStatus('Streaming'); });
       screen.addEventListener('error', () => setStatus('Screen unavailable; retrying...'));
       window.setInterval(refreshScreen, ${Math.max(125, Math.round(1000 / fps))});
       screen.addEventListener('click', async event => {
