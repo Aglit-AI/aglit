@@ -259,6 +259,87 @@ describe('TodoTool', () => {
     }
   });
 
+  it.each(['get', 'get_run'])(
+    'accepts a read-only task %s execution as source proof',
+    async action => {
+      const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-task-read-proof-'));
+      const capture = jest
+        .spyOn(approvalPreview, 'captureToolPreviewImage')
+        .mockImplementation(async (_input, outputPath) => {
+          fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+          await sharp({ create: { width: 390, height: 120, channels: 3, background: '#ffffff' } })
+            .png()
+            .toFile(outputPath);
+          return true;
+        });
+      const item = {
+        id: 'todo-task-read',
+        content: 'Review the task result',
+        status: 'pending',
+        type: 'todo',
+        createdAt: new Date(Date.now() - 10_000),
+      };
+      const todoService = {
+        getSessionPath: jest.fn().mockReturnValue(sessionPath),
+        getItem: jest.fn().mockResolvedValue(item),
+        list: jest.fn().mockResolvedValue([]),
+        getSummary: jest.fn().mockResolvedValue({ total: 1, pending: 0, completed: 1 }),
+        markTodoDone: jest.fn().mockImplementation(async (_agent, _session, _id, proof) => ({
+          ...item,
+          status: 'completed',
+          proof,
+        })),
+      };
+      const history = {
+        getConversationById: jest.fn().mockResolvedValue({
+          toolExecutions: [
+            {
+              id: 'task-read-execution',
+              toolName: 'p1_task',
+              timestamp: new Date(),
+              arguments: { action, taskId: 'task-1' },
+              isError: false,
+              result: { task: { name: 'Reviewed task', status: 'active' } },
+              toolExecutionContext: { status: 'completed' },
+            },
+          ],
+        }),
+      };
+      const reviewer = jest
+        .fn()
+        .mockResolvedValue({ verdict: 'pass', reason: 'Observed task state' });
+      const notify = jest.fn();
+      try {
+        const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
+        const result = await tool.execute(
+          {
+            action: 'mark_done',
+            todoId: item.id,
+            completionSummary: 'Inspected the task result.',
+            proof: { toolExecutionId: 'task-read-execution' },
+          } as any,
+          { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
+        );
+        expect(result.isError).not.toBe(true);
+        expect(todoService.markTodoDone.mock.calls[0][3]).toMatchObject({
+          id: 'task-read-execution',
+          toolName: 'p1_task',
+        });
+        expect(capture).toHaveBeenCalledWith(
+          expect.objectContaining({
+            execution: expect.objectContaining({
+              result: { task: { name: 'Reviewed task', status: 'active' } },
+            }),
+          }),
+          expect.any(String)
+        );
+      } finally {
+        capture.mockRestore();
+        fs.rmSync(sessionPath, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('renders a nonvisual tool execution as the todo notification image', async () => {
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-preview-proof-'));
     const capture = jest
@@ -670,6 +751,24 @@ describe('TodoTool', () => {
                 ],
         }),
       };
+      const captureText = image
+        ? undefined
+        : jest
+            .spyOn(approvalPreview, 'captureFileTextProofImage')
+            .mockImplementation(async input => {
+              expect(fs.readFileSync(input.sourcePath, 'utf8')).toContain(
+                'Verified attachment retries: one message, one file.'
+              );
+              fs.mkdirSync(path.dirname(input.outputPath), { recursive: true });
+              await sharp(
+                Buffer.from(
+                  '<svg xmlns="http://www.w3.org/2000/svg" width="780" height="120"><rect width="780" height="120" fill="white"/><text x="24" y="70" font-size="20">Verified attachment retries: one message, one file.</text></svg>'
+                )
+              )
+                .png()
+                .toFile(input.outputPath);
+              return true;
+            });
       const reviewer = jest.fn();
       const notify = jest.fn();
       const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
@@ -719,6 +818,7 @@ describe('TodoTool', () => {
         fs.writeFileSync(source, 'Changed after attachment');
         expect(fs.readFileSync(localAsset)).toEqual(originalBytes);
       } finally {
+        captureText?.mockRestore();
         fs.rmSync(root, { recursive: true, force: true });
       }
     }
