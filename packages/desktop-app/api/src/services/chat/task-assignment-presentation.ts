@@ -51,8 +51,10 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     employee.agentId &&
     employee.deviceId &&
     employee.workspaceId &&
-    employee.chatPath ===
-      `/devices/${encodeURIComponent(employee.deviceId)}/workspaces/${encodeURIComponent(employee.workspaceId)}/chats/${encodeURIComponent(employee.sessionId)}`
+    (employee.chatPath ===
+      `/devices/${encodeURIComponent(employee.deviceId)}/workspaces/${encodeURIComponent(employee.workspaceId)}/chats/${encodeURIComponent(employee.sessionId)}` ||
+      employee.chatPath ===
+        `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(employee.sessionId)}`)
       ? {
           kind: 'chat' as const,
           path: employee.chatPath,

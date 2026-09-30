@@ -77,6 +77,26 @@ it('shows the task identity and new state for status-only updates', () => {
   );
   expect(screen.getByText('Mike updated AGLI-21: Check metrics: paused')).toBeVisible();
 });
+it('opens a canonical employee chat path from an update card', () => {
+  render(
+    <TaskAssignmentPreview
+      args={{ action: 'update' }}
+      result={{}}
+      _meta={{
+        ...meta,
+        navigation: {
+          ...meta.navigation,
+          path: '/employees/device/chats/chat',
+        },
+      }}
+      response
+    />
+  );
+  expect(screen.getByRole('link', { name: /Mike updated/ })).toHaveAttribute(
+    'href',
+    '/employees/device/chats/chat'
+  );
+});
 it('inserts one assignment before the later speak even when the task creation is retried', () => {
   const tool = {
     id: 'create',

@@ -27,6 +27,17 @@ it('retains explicit employee navigation scope and repairs only matching legacy 
     },
   });
   expect(
+    projectTaskAssignmentPresentation({
+      employeeTask: {
+        ...source.employeeTask,
+        employee: {
+          ...employee,
+          chatPath: '/employees/device/chats/session',
+        },
+      },
+    }).navigation
+  ).toMatchObject({ kind: 'chat', path: '/employees/device/chats/session' });
+  expect(
     (
       projectTaskAssignmentPresentation({
         employeeTask: {

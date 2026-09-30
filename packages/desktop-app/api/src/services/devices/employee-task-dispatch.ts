@@ -13,7 +13,7 @@ import type { EmployeeTaskHandoffMetadata } from '@aglit-ai/types/tool-types';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
-import type { CallToolResult } from '@aglit-ai/types';
+import type { CallToolResult, Task } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import {
   employeeTaskCreationRequestId,
@@ -1259,15 +1259,28 @@ export async function executeEmployeeTaskOperation(
     };
   }
   reference.updatedAt = new Date().toISOString();
+  let canonicalManagerTask: Task | undefined;
   if (!peerCoordination || args.action === 'create') {
     await saveEmployeeTaskReference(storage, context.agentId, reference);
     if (!peerCoordination && !result.isError)
-      await syncCanonicalManagerTaskResult(
+      canonicalManagerTask = await syncCanonicalManagerTaskResult(
         container.resolve(TaskService),
         reference,
         context.agentId
       );
   }
+  const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId;
+  const navigation =
+    !result.isError && employeeSessionId
+      ? {
+          kind: 'chat' as const,
+          path: `/employees/${encodeURIComponent(reference.delegation.targetDeviceId)}/chats/${encodeURIComponent(employeeSessionId)}`,
+          sessionId: employeeSessionId,
+          agentId: reference.delegation.agentId,
+          deviceId: reference.delegation.targetDeviceId,
+          workspaceId: reference.delegation.workspaceId,
+        }
+      : undefined;
   return {
     ...result,
     content: [
@@ -1277,7 +1290,7 @@ export async function executeEmployeeTaskOperation(
       },
       ...(Array.isArray(result.content) ? result.content : []),
     ],
-    _meta: { ...result._meta, employeeTask: reference },
+    _meta: { ...result._meta, employeeTask: reference, ...(navigation ? { navigation } : {}) },
   };
 }
 

@@ -23,8 +23,9 @@ export function resolveToolPreviewNavigation(value: unknown): ToolPreviewNavigat
     !agentId ||
     !deviceId ||
     !workspaceId ||
-    path !==
-      `/devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(workspaceId)}/chats/${encodeURIComponent(sessionId)}`
+    (path !==
+      `/devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(workspaceId)}/chats/${encodeURIComponent(sessionId)}` &&
+      path !== `/employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}`)
   ) {
     return null;
   }
