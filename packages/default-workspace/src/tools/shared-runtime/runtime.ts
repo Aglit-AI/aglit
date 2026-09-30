@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { resolveToolInput } from './generated/args.js';
+import { boundedPreviewPayload } from './compact-preview.js';
 
 // Minimal Local SDK IPC client for action-tools.
 // We intentionally keep this dependency-free (no @aglit-ai/sdk import) because action-tools are
@@ -1515,16 +1516,8 @@ const toCompactToolOutput = (
 
   // Explicit presentation survives response compaction. Without it the caller
   // guesses from url and may render a Sheet link as a generic file attachment.
-  const previewPayload = normalized.previewPayload;
-  if (previewPayload && typeof previewPayload === 'object' && !Array.isArray(previewPayload)) {
-    try {
-      if (JSON.stringify(previewPayload).length <= 16_384) {
-        compact.previewPayload = previewPayload;
-      }
-    } catch {
-      // Keep the full output artifact; omit only an unserializable inline preview.
-    }
-  }
+  const previewPayload = boundedPreviewPayload(normalized.previewPayload);
+  if (previewPayload) compact.previewPayload = previewPayload;
 
   if (Array.isArray(normalized.childToolErrors)) {
     compact.childToolErrors = (normalized.childToolErrors as unknown[]).slice(-3);

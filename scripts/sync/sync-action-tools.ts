@@ -539,7 +539,7 @@ const transpileToolSupportTsFiles = (toolDir: string) => {
   }
 };
 
-const SOURCE_SHARED_RUNTIME_FILES = ['args.ts', 'runtime.ts'] as const;
+const SOURCE_SHARED_RUNTIME_FILES = ['args.ts', 'compact-preview.ts', 'runtime.ts'] as const;
 const SOURCE_SHARED_LEGACY_FILES = [
   'action-tool-types.js',
   'app-tool.js',
