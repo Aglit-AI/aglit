@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { verifyManagedBundleIsolation } = require('./deploy');
+const { verifyManagedBundleIsolation, pruneCommittedSourcePayloads } = require('./deploy');
 
 test('local deploy gate rejects raw workspace source until staged stripping preserves runtime', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'managed-source-isolation-'));
@@ -22,6 +22,30 @@ test('local deploy gate rejects raw workspace source until staged stripping pres
     assert.equal(verifyManagedBundleIsolation(app).bundleIsolationVerified, true);
     assert.equal(fs.readFileSync(runtime, 'utf8'), 'module.exports = { ready: true };');
     assert.equal(fs.existsSync(raw), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('cache pruning preserves a concurrent rollout source and archive until its stage unlocks', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'managed-active-source-'));
+  try {
+    const active = path.join(root, 'cache-concurrent');
+    const unused = path.join(root, 'cache-unused');
+    for (const stage of [active, unused]) {
+      fs.mkdirSync(path.join(stage, 'source'), { recursive: true });
+      fs.writeFileSync(path.join(stage, 'source', 'build-input.js'), 'needed for build');
+      fs.writeFileSync(path.join(stage, 'source.tar'), 'archive');
+    }
+    fs.mkdirSync(`${active}.lock`);
+    pruneCommittedSourcePayloads(root, 'cache-current');
+    assert.ok(fs.existsSync(path.join(active, 'source', 'build-input.js')));
+    assert.ok(fs.existsSync(path.join(active, 'source.tar')));
+    assert.equal(fs.existsSync(path.join(unused, 'source')), false);
+    fs.rmSync(`${active}.lock`, { recursive: true });
+    pruneCommittedSourcePayloads(root, 'cache-current');
+    assert.equal(fs.existsSync(path.join(active, 'source')), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

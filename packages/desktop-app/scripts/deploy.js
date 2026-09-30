@@ -10386,6 +10386,11 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   }
   const detachedRemovalPaths = [];
   for (const { entry, stageRoot } of stages) {
+    // Public and desktop rollouts can build concurrently. The per-stage lock stays
+    // held throughout install/build/deploy, so never detach another active source.
+    if (fs.existsSync(`${stageRoot}.lock`)) {
+      continue;
+    }
     if (!retainedSources.has(entry.name)) {
       const sourceRoot = path.join(stageRoot, 'source');
       if (fs.existsSync(sourceRoot)) {
@@ -11705,6 +11710,7 @@ module.exports = {
   computeManagedFastBuildSignature,
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,
+  pruneCommittedSourcePayloads,
   copyManagedMacUnpackedRootNodeModules,
   validateManagedMacUnpackedRootNodeModules,
   stageManagedMacSdkRuntime,
