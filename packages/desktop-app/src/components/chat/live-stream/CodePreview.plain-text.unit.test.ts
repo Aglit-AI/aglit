@@ -7,6 +7,6 @@ describe('CodePreview plain text contrast', () => {
   it('does not auto-highlight terminal text with unreadable token colors', () => {
     expect(source).toContain('isPlainTextLanguage');
     expect(source).toContain('return escapeHtml(safeValue)');
-    expect(source).toContain('!text-slate-100');
+    expect(source).toContain('!text-neutral-900');
   });
 });
