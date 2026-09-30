@@ -1,7 +1,3 @@
-import { participantDisplayName } from '@aglit-ai/types';
-
-const CURRENT_USER = 'You';
-const UNKNOWN_USER_SOURCES = new Set(['tool_rejection_reason', 'manager_task_follow_up']);
 const LOCAL_OPTIMISTIC_USER_SOURCES = new Set([
   'local_optimistic_text_send',
   'remote_new_chat_handoff',
@@ -56,7 +52,6 @@ export const resolveMessageSenderLabel = ({
   message,
   isAssistantMessage,
   agentName,
-  requesterEmail,
 }: {
   message: {
     id?: string;
@@ -82,11 +77,7 @@ export const resolveMessageSenderLabel = ({
   if (LOCAL_OPTIMISTIC_USER_SOURCES.has(source) || isLocalOptimisticEcho) {
     return 'You';
   }
-  if (UNKNOWN_USER_SOURCES.has(source)) {
-    return CURRENT_USER;
-  }
-  if (requesterEmail) {
-    return participantDisplayName(requesterEmail);
-  }
-  return CURRENT_USER;
+  // A task requester is the audience, not evidence of who sent this message.
+  // Legacy coordination without persisted provenance must not impersonate them.
+  return 'Unknown sender';
 };
