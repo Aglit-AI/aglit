@@ -5,7 +5,7 @@ import { describe, expect, it } from '@jest/globals';
 import { InitializeTaskResponse } from './InitializeTaskResponse';
 
 describe('InitializeTaskResponse', () => {
-  it('renders the task title and links the public task ID', () => {
+  it('renders the task title and public ID without inventing a chat target', () => {
     const markup = renderToStaticMarkup(
       <InitializeTaskResponse
         args={{ action: 'set_chat_title', title: 'Keep desktop stream connected' }}
@@ -24,7 +24,7 @@ describe('InitializeTaskResponse', () => {
     expect(markup).toContain('Task Title:');
     expect(markup).toContain('Keep desktop stream connected');
     expect(markup).toContain('AGLE-42');
-    expect(markup).toContain('href="/tasks/807a5191-ac2e-401f-b813-274cc98c298b"');
-    expect(markup).toContain('>AGLE-42</a>');
+    expect(markup).not.toContain('href=');
+    expect(markup).toContain('>AGLE-42</span>');
   });
 });

@@ -7,6 +7,7 @@ import {
   CreateOrUpdateTaskResponse,
   ExecuteToolsResponse,
   InspectTaskRunsResponse,
+  ListTasksResponse,
   ViewTaskResponse,
 } from './index';
 
@@ -46,7 +47,7 @@ describe('Task response previews', () => {
     mockBuildExecuteToolsChildren.mockReturnValue([]);
   });
 
-  it('shows the human task ID as an anchor link to the task page', () => {
+  it('links the human task ID to the explicit existing task chat', () => {
     const markup = renderResponse(
       <CreateOrUpdateTaskResponse
         args={{ action: 'create', name: 'Fix task preview' }}
@@ -60,13 +61,14 @@ describe('Task response previews', () => {
             name: 'Fix task preview',
             status: 'active',
             ticketId: 'AGLE-8',
+            chatTarget: { deviceId: 'device', sessionId: 'session', workspaceId: 'workspace' },
           },
         }}
       />
     );
 
     expect(markup).toContain('AGLE-8');
-    expect(markup).toContain('href="/tasks/807a5191-ac2e-401f-b813-274cc98c298b"');
+    expect(markup).toContain('href="/employees/device/chats/session?workspaceId=workspace"');
     expect(markup).not.toContain('>807a5191-ac2e-401f-b813-274cc98c298b</span>');
   });
 
@@ -246,8 +248,31 @@ it('shows the public task ID in task details without showing the linked session 
     />
   );
   expect(markup).toContain('Task details');
-  expect(markup).toContain('>AGLE-42</a>');
+  expect(markup).toContain('>AGLE-42</span>');
   expect(markup).not.toContain('internal-session');
+});
+
+it('renders a completed MCP task list from structured content with existing-chat links', () => {
+  const markup = renderResponse(
+    <ListTasksResponse
+      args={{ action: 'list' }}
+      result={{
+        structuredContent: {
+          success: true,
+          tasks: Array.from({ length: 4 }, (_, index) => ({
+            id: `task-${index}`,
+            name: `Returned task ${index}`,
+            ticketId: `AGLI-${index}`,
+            chatTarget: { deviceId: 'device', sessionId: `session-${index}` },
+          })),
+        },
+      }}
+    />
+  );
+  expect(markup).toContain('Returned task 3');
+  expect(markup).toContain('href="/employees/device/chats/session-3"');
+  expect(markup).not.toContain('Loading tasks');
+  expect(markup).not.toContain('href="/tasks/');
 });
 
 it('does not invent a public ticket ID or display an internal UUID when metadata is absent', () => {

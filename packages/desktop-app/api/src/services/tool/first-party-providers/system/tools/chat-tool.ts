@@ -711,14 +711,18 @@ export class ChatTool extends ChatInvocationTool {
         // Human composer follow-ups supersede a pending approval. Treat any message other than an
         // explicit approval as rejection so the unresolved tool result releases immediately and
         // the provider can handle the new direction. Passive agent coordination remains excluded.
-        const waitingReply = passiveCoordination
-          ? undefined
-          : await this.agentService.resolvePendingApprovalFromUserMessage?.({
-              sessionId,
-              message,
-              unknownIntentBehavior: 'reject',
-              explicitIntentOnly: false,
-            });
+        const waitingReply =
+          passiveCoordination ||
+          !userInitiated ||
+          continuationAuthor ||
+          isEmployeeReportContext(context)
+            ? undefined
+            : await this.agentService.resolvePendingApprovalFromUserMessage?.({
+                sessionId,
+                message,
+                unknownIntentBehavior: 'reject',
+                explicitIntentOnly: false,
+              });
         if (waitingReply?.action === 'reply' && waitingReply.success) {
           if (waitingReply.handled) {
             deliveredToWaitingClarification = true;

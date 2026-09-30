@@ -1,5 +1,6 @@
 // Additional system response components - inline for efficiency
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { TaskChatLink } from '@/components/tasks/TaskChatLink';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
@@ -225,18 +226,25 @@ const resolveTaskDisplayId = (task: Record<string, unknown> | null): string | un
   readStringField(task, 'issueKey') ||
   readStringField(task, 'displayId');
 
-const TaskIdAnchorLink = ({ taskId, displayId }: { taskId?: string; displayId?: string }) => {
+const TaskIdAnchorLink = ({
+  taskId,
+  displayId,
+  task,
+}: {
+  taskId?: string;
+  displayId?: string;
+  task: Record<string, unknown>;
+}) => {
   if (!taskId || !displayId) {
     return null;
   }
   return (
-    <a
-      href={`/tasks/${encodeURIComponent(taskId)}`}
+    <TaskChatLink
+      task={task}
       className="font-mono text-[10px] text-muted-foreground underline hover:text-foreground"
-      title={`Open task ${displayId}`}
     >
       {displayId}
-    </a>
+    </TaskChatLink>
   );
 };
 
@@ -294,7 +302,9 @@ const TaskCard = ({
     <div
       className={`flex min-w-0 w-full flex-col gap-1 rounded border px-2 py-1.5 text-foreground ${accentClasses}`}
     >
-      <div className="break-words text-[11px] font-medium leading-[14px]">{name}</div>
+      <div className="break-words text-[11px] font-medium leading-[14px]">
+        <TaskChatLink task={task}>{name}</TaskChatLink>
+      </div>
       {description ? (
         <div className="line-clamp-3 break-words text-[10px] leading-[14px] text-muted-foreground">
           {description}
@@ -302,7 +312,9 @@ const TaskCard = ({
       ) : null}
       {(showId && taskId && taskDisplayId) || status ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          {showId ? <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} /> : null}
+          {showId ? (
+            <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} task={task} />
+          ) : null}
           {status ? (
             <span className="break-words text-[10px] leading-[14px] text-muted-foreground">
               {status}
@@ -3116,7 +3128,6 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
   const typedResult = extractTypedOutput<{ tasks?: unknown[]; success?: boolean }>(result, _meta);
   const hasLoadedTasks = Array.isArray(typedResult?.tasks);
   const tasks = hasLoadedTasks ? typedResult.tasks! : [];
-  const count = tasks.length;
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-1.5">
@@ -3137,17 +3148,12 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
         <div className="text-[10px] text-muted-foreground">Loading tasks…</div>
       ) : null}
       {tasks.length > 0 && (
-        <div className="flex min-w-0 w-full flex-col gap-1.5">
-          {tasks.slice(0, 3).map((task, index) => {
+        <div className="flex max-h-36 min-w-0 w-full flex-col gap-1.5 overflow-y-auto">
+          {tasks.map((task, index) => {
             const record = toTaskRecord(task);
             if (!record) return null;
             return <TaskCard key={(record.id as string | undefined) || index} task={record} />;
           })}
-          {count > 3 && (
-            <div className="text-[10px] text-muted-foreground">
-              {t('toolResponse.moreTasksCount', { count: count - 3 })}
-            </div>
-          )}
         </div>
       )}
       {!hasError && hasLoadedTasks && tasks.length === 0 ? (

@@ -18,6 +18,7 @@ import * as path from 'path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import { employeeReportContext } from '../../../../chat/employee-report-context';
+import { withTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
 
 (globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
 (globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
@@ -3547,7 +3548,11 @@ describe('ChatTool', () => {
           message: 'Use the WIP base.',
           resume_inactive_session: true,
         } as any,
-        { agentId: 'test-agent', sessionId: 'test-session-123' }
+        {
+          agentId: 'test-agent',
+          sessionId: 'test-session-123',
+          metadata: { userInitiated: true },
+        }
       );
 
       expect(result.isError).toBe(false);
@@ -3648,7 +3653,7 @@ describe('ChatTool', () => {
           session_id: 'test-session-123',
           message: 'Continue the existing recovery. Restore the authorized credential session.',
         } as any,
-        { agentId: 'test-agent', sessionId: 'test-session-123' }
+        { agentId: 'test-agent', sessionId: 'test-session-123', metadata: { userInitiated: true } }
       );
 
       expect(result.isError).toBe(false);
@@ -3669,6 +3674,63 @@ describe('ChatTool', () => {
         }
       );
     });
+
+    it.each(['scheduled', 'manager'])(
+      'preserves a pending approval when queueing a %s follow-up',
+      async source => {
+        jest.spyOn(chatTool as any, 'resolveExistingSession').mockReturnValue({
+          agentId: 'test-agent',
+          sessionPath: TEST_SESSION_PATH,
+        });
+        const context = {
+          id: 'internal-follow-up',
+          agentId: 'test-agent',
+          sessionId: 'test-session-123',
+        };
+        const authoredContext =
+          source === 'manager'
+            ? withTaskContinuationAuthor(
+                { ...context, metadata: { userInitiated: true } },
+                { kind: 'agent', id: 'manager-agent', displayName: 'Mike', role: 'manager' }
+              )
+            : context;
+        const message = 'Keep the current approval pending.\nThis is an internal progress update.';
+        const result = await chatTool.execute(
+          {
+            action: 'queue_message',
+            agent_id: 'test-agent',
+            session_id: 'test-session-123',
+            message,
+            resume_inactive_session: false,
+          } as any,
+          authoredContext
+        );
+        expect(result.isError).toBe(false);
+        expect(mockAgentService.resolvePendingApprovalFromUserMessage).not.toHaveBeenCalled();
+        expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+          'test-session-123',
+          expect.stringContaining(message),
+          expect.objectContaining({ displayMessage: message })
+        );
+        if (source === 'manager') {
+          expect(mockLogUserMessage).toHaveBeenCalledWith(
+            'test-session-123',
+            'test-agent',
+            expect.objectContaining({
+              content: message,
+              metadata: expect.objectContaining({
+                author: {
+                  kind: 'agent',
+                  id: 'manager-agent',
+                  displayName: 'Mike',
+                  role: 'manager',
+                },
+              }),
+            })
+          );
+        }
+      }
+    );
 
     it('should require session_id for queue_message', async () => {
       const result: CallToolResult = await chatTool.execute(

@@ -1,7 +1,8 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { GitBranch } from 'lucide-react';
 
-import { navigateToRemoteScopedChatSession } from '../../../../../utils/remoteScopedNavigation';
+import { navigateEmployeeChatLink } from '../../../../employeeChatLinkNavigation';
+import { resolveTaskChatHref } from '../../../../tasks/TaskChatLink';
 import { normalizeToolIdentifier } from '../../../toolIdentifiers';
 import { resolveToolPreviewMetadata } from '../../../utils/toolPreview';
 import type { ToolResponseProps } from '../../shared';
@@ -105,16 +106,8 @@ export function TaskAssignmentPreview({
       : undefined) ??
     text(stateContent);
   const updateIdentity = [ticket, title === 'Task' ? undefined : title].filter(Boolean).join(': ');
-  const chatPath = text(record(reference.employee).chatPath);
   const employeeScope = record(reference.employee);
-  const sessionId = text(employeeScope.sessionId);
-  const agentId = text(employeeScope.agentId);
-  const deviceId = text(employeeScope.deviceId);
-  const workspaceId = text(employeeScope.workspaceId);
-  const safeChatPath =
-    chatPath && /^\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/[^/?#]+$/.test(chatPath)
-      ? chatPath
-      : undefined;
+  const safeChatPath = resolveTaskChatHref({ chatTarget: employeeScope });
   return (
     <div
       className="flex items-start gap-1.5 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground"
@@ -151,27 +144,7 @@ export function TaskAssignmentPreview({
             href={safeChatPath}
             onClick={event => {
               event.stopPropagation();
-              if (
-                event.defaultPrevented ||
-                event.button !== 0 ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey ||
-                !sessionId ||
-                !agentId ||
-                !deviceId ||
-                !workspaceId
-              ) {
-                return;
-              }
-              event.preventDefault();
-              navigateToRemoteScopedChatSession(sessionId, {
-                agentId,
-                deviceId,
-                workspaceId,
-                mode: 'text',
-              });
+              navigateEmployeeChatLink(safeChatPath, event);
             }}
             className="ml-1.5 font-medium underline underline-offset-2"
           >

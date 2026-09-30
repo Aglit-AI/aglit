@@ -1,4 +1,26 @@
-import { extractToolFramePath, normalizeTerminalOutput } from './shared';
+import { extractToolFramePath, extractTypedOutput, normalizeTerminalOutput } from './shared';
+
+describe('extractTypedOutput', () => {
+  it('reads completed MCP task output ahead of presentation metadata', () => {
+    const output = { success: true, tasks: [{ id: 'task', name: 'Review release' }] };
+    expect(
+      extractTypedOutput(
+        { structuredContent: output, _meta: { action: 'list', executionId: 'execution' } },
+        { action: 'list', displayName: 'Task', sessionId: 'session' }
+      )
+    ).toEqual(output);
+  });
+
+  it('reads the same canonical output from a persisted JSON envelope', () => {
+    const output = { success: true, task: { id: 'task', name: 'Review release' } };
+    expect(extractTypedOutput(JSON.stringify({ structuredContent: output }))).toEqual(output);
+  });
+
+  it('preserves legacy business output carried by execution metadata', () => {
+    const output = { success: true, tasks: [] };
+    expect(extractTypedOutput(null, { result: output })).toEqual(output);
+  });
+});
 
 describe('extractToolFramePath', () => {
   it('reads the direct latestFramePath emitted by browser tools', () => {
