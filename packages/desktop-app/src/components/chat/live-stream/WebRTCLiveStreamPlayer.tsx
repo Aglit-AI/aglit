@@ -36,7 +36,6 @@ import {
 import {
   DEMO_DEVICE_HIRE_TEAM_CTA_LABEL,
   resolvePrimaryDesktopStreamBanner,
-  shouldShowRemoteDesktopControlBanner,
 } from './remoteDesktopInputControl';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
@@ -1674,18 +1673,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         : hideWindowChrome || isFullscreen || isFullscreenOverride
           ? 'rounded-none'
           : 'rounded-[24px]';
-  const showDesktopControlBanner = shouldShowRemoteDesktopControlBanner({
-    warning: desktopControlBanner.warning,
-    demoWarning: desktopControlBanner.demoWarning,
-    mobileClient,
-    isFullscreenLike,
-  });
+  const showDesktopControlWarning = Boolean(
+    desktopControlBanner.warning &&
+    (isFullscreenLike || (!mobileClient && (viewportSize?.width ?? 640) >= 640))
+  );
   const showDesktopControlStatusRow = Boolean(
-    (desktopControlBanner.warning && (!mobileClient || isFullscreenLike)) ||
+    showDesktopControlWarning ||
     (desktopControlBanner.showTakeControl &&
       onTakeDesktopControl &&
       (!mobileClient || isFullscreenLike))
   );
+  const showDesktopControlBanner =
+    Boolean(desktopControlBanner.demoWarning) || showDesktopControlStatusRow;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
       ? {
@@ -1978,9 +1977,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               ) : null}
               {showDesktopControlStatusRow ? (
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-white/20 bg-black/80 px-3 py-1.5 shadow-lg backdrop-blur-sm">
-                  {desktopControlBanner.warning && (!mobileClient || isFullscreenLike) ? (
-                    <span>{desktopControlBanner.warning}</span>
-                  ) : null}
+                  {showDesktopControlWarning ? <span>{desktopControlBanner.warning}</span> : null}
                   {desktopControlBanner.showTakeControl &&
                   onTakeDesktopControl &&
                   (!mobileClient || isFullscreenLike) ? (
