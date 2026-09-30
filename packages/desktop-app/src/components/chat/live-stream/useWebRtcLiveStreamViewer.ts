@@ -22,6 +22,7 @@ import {
 import {
   buildWebRtcViewerBindingKey,
   scheduleWebRtcViewerStart,
+  normalizePrimaryDesktopViewerStreamId,
   isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
   shouldBypassWebRtcActiveReconnectCooldown,
@@ -1162,12 +1163,15 @@ export const useWebRtcLiveStreamViewer = ({
         : '/chats/remote-desktop/webrtc/connect';
       const captureSpeakerAudio = speakerAudioEnabled === true;
       const isStreamOnlyDesktopSession = sessionId.trim().startsWith('stream-only-');
-      const normalizedStreamId =
-        isStreamOnlyDesktopSession && (!streamId || streamId === 'remote-desktop')
-          ? 'display-1'
-          : streamId;
       const normalizedStreamType =
         isStreamOnlyDesktopSession && !streamType ? 'desktop' : streamType;
+      const normalizedStreamId = normalizePrimaryDesktopViewerStreamId(
+        isStreamOnlyDesktopSession && (!streamId || streamId === 'remote-desktop')
+          ? 'display-1'
+          : streamId,
+        normalizedStreamType,
+        desktopDisplayId
+      );
       const normalizedAppId = isStreamOnlyDesktopSession && !appId ? 'desktop' : appId;
       const normalizedAppName = isStreamOnlyDesktopSession && !appName ? 'Desktop' : appName;
       const normalizedWindowId = isStreamOnlyDesktopSession && !windowId ? 'display:1' : windowId;
@@ -1431,7 +1435,7 @@ export const useWebRtcLiveStreamViewer = ({
               streamId: normalizedStreamId,
               ...(registeredDeviceId
                 ? {
-                  registeredDeviceId,
+                    registeredDeviceId,
                     deviceId: deviceId ?? undefined,
                   }
                 : {}),

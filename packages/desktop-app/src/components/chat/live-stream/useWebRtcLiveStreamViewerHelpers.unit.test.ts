@@ -1,3 +1,4 @@
+import { normalizePrimaryDesktopViewerStreamId } from './useWebRtcLiveStreamViewerHelpers';
 jest.mock('../../../config/api', () => ({}));
 
 import {
@@ -441,5 +442,19 @@ describe('deferred WebRTC viewer startup', () => {
     jest.runOnlyPendingTimers();
     expect(start).toHaveBeenCalledTimes(1);
     expect(otherStart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('normalizePrimaryDesktopViewerStreamId', () => {
+  it('uses the existing primary publisher for a legacy desktop viewer', () => {
+    expect(normalizePrimaryDesktopViewerStreamId('desktop', 'desktop')).toBe('display-1');
+    expect(normalizePrimaryDesktopViewerStreamId(' Desktop ', 'desktop', 1)).toBe('display-1');
+    expect(normalizePrimaryDesktopViewerStreamId('display-1', 'desktop', 1)).toBe('display-1');
+  });
+  it('preserves distinct displays and non-desktop sources', () => {
+    expect(normalizePrimaryDesktopViewerStreamId('desktop', 'desktop', 2)).toBe('desktop');
+    expect(normalizePrimaryDesktopViewerStreamId('display-2', 'desktop', 2)).toBe('display-2');
+    expect(normalizePrimaryDesktopViewerStreamId('desktop', 'browser')).toBe('desktop');
+    expect(normalizePrimaryDesktopViewerStreamId(null, 'desktop')).toBeNull();
   });
 });

@@ -28,6 +28,37 @@ const makeProcess = (pid: number, events: string[]): PersistentDesktopPublisherP
 };
 
 describe('PersistentDesktopPublisherLifecycle', () => {
+  it('reuses one canonical primary display across direct supervisor alias requests and promotion', async () => {
+    const events: string[] = [];
+    const process = makeProcess(100, events);
+    process.orchestrate = jest.fn(async () => undefined);
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() => process);
+    const request = {
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      streamId: 'desktop',
+      streamType: 'desktop' as const,
+      sessionId: 'chat-1',
+      workspaceId: 'workspace-1',
+    };
+    await lifecycle.reconcile(release('v1'));
+    await lifecycle.orchestrate(request);
+    await lifecycle.orchestrate({ ...request, streamId: 'display-1', sessionId: 'chat-2' });
+    expect(process.orchestrate).toHaveBeenNthCalledWith(1, {
+      ...request,
+      streamId: 'display-1',
+      displayId: 1,
+    });
+    expect(process.orchestrate).toHaveBeenNthCalledWith(2, {
+      ...request,
+      streamId: 'display-1',
+      sessionId: 'chat-2',
+    });
+    await lifecycle.reconcile(release('v1', '/apps/promoted'));
+    expect(events).not.toContain('stop:100');
+    expect(lifecycle.getStatus()).toMatchObject({ pid: 100, alive: true });
+  });
+
   it('keeps the publisher process across ordinary UI/API generation promotion', async () => {
     const events: string[] = [];
     const created: PersistentDesktopPublisherRelease[] = [];
