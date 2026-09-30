@@ -6,7 +6,7 @@ import { FormattedToolRequestAndResponse } from '../FormattedToolRequestAndRespo
 import { TimelineToolPreviewProvider } from '../tool-previews/TimelineToolPreviewContext';
 import { resolveToolExecutionKey } from '../toolIdentifiers';
 
-const TRANSITION_MS = 180;
+const TRANSITION_MS = 320;
 
 /** Keep the outgoing preview mounted during a short, non-interactive crossfade. */
 export function TimelineToolTransition({
@@ -58,7 +58,7 @@ export function TimelineToolTransition({
           { height: `${fromHeight === nextHeight ? previousHeight : fromHeight}px` },
           { height: `${nextHeight}px` },
         ],
-        { duration: TRANSITION_MS, easing: 'ease-out' }
+        { duration: TRANSITION_MS, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
       );
     };
     resize();

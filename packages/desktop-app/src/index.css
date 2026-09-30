@@ -4533,19 +4533,19 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
 /* Timeline motion never hides the live preview while the next tool is prepared. */
 .timeline-tool-transition {
   position: relative;
-  overflow: hidden;
+  overflow: visible;
 }
 .timeline-tool-outgoing {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  animation: timeline-tool-out 180ms ease-out both;
+  animation: timeline-tool-out 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .timeline-tool-incoming {
-  animation: timeline-tool-in 180ms ease-out both;
+  animation: timeline-tool-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .timeline-preview-response-enter {
-  animation: timeline-response-in 140ms ease-out;
+  animation: timeline-response-in 240ms ease-out;
 }
 @keyframes timeline-tool-out {
   to {
@@ -4555,7 +4555,7 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
 @keyframes timeline-tool-in {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;

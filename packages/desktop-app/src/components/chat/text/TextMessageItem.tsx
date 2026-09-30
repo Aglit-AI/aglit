@@ -854,7 +854,7 @@ export const MessageItem = memo(function MessageItem({
     isThought && isLatestAssistant && isSessionActive && !wasSessionManuallyStopped
   );
   const showAssistantThinkingStyle = Boolean(isThought && !isActiveThinkingAssistant);
-  const thoughtClampClass = isThought ? 'line-clamp-3' : '';
+  const thoughtClampClass = '';
   const assistantMessageTextClass = compactSpacing ? 'text-sm leading-relaxed' : 'text-sm';
   const userMessageTextClass = compactSpacing
     ? 'chat-message-user-text text-sm leading-relaxed'
@@ -1116,7 +1116,7 @@ export const MessageItem = memo(function MessageItem({
       return;
     }
     const hasNewTool = toolPillEntries.length > previousToolCountRef.current;
-    if (hasNewTool && wasToolScrollAtEndRef.current) {
+    if (hasNewTool) {
       requestAnimationFrame(() => {
         container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
       });
@@ -1133,8 +1133,8 @@ export const MessageItem = memo(function MessageItem({
       return;
     }
     if (wasToolScrollAtEndRef.current) {
-      container.scrollLeft = container.scrollWidth;
-      lastToolScrollLeftRef.current = container.scrollLeft;
+      container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
+      lastToolScrollLeftRef.current = container.scrollWidth;
       return;
     }
     if (lastToolScrollLeftRef.current > 0 && container.scrollLeft === 0) {
@@ -1486,7 +1486,7 @@ export const MessageItem = memo(function MessageItem({
                   <div
                     data-prevent-assistant-dialog
                     data-timeline-tool-preview-card
-                    className={`relative mt-3 w-full max-w-[56rem] overflow-hidden text-neutral-900 ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
+                    className={`relative mt-3 w-full max-w-[56rem] overflow-x-hidden overflow-y-auto text-neutral-900 ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
                   >
                     <TimelineToolTransition
                       execution={formattedPreviewTool}
