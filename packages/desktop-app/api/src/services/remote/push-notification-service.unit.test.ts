@@ -1193,7 +1193,15 @@ describe('PushNotificationService session completed notifications', () => {
     }
 
     expect(sendRequestBody?.perDevicePayloads).toHaveLength(1);
+    expect(sendRequestBody?.encryptedAssets).toHaveLength(1);
+    expect(sendRequestBody.encryptedAssets[0].blob).toMatchObject({
+      _aglitEncryptedBlob: true,
+      mimeType: 'image/png',
+    });
     const nativePayload = sendRequestBody.perDevicePayloads[0].payload;
+    const stagedAsset = sendRequestBody.encryptedAssets[0];
+    expect(nativePayload.imageUrl).toContain(stagedAsset.assetId);
+    expect(nativePayload.imageUrl).toContain(stagedAsset.token);
     expect(nativePayload.imageUrl).toMatch(
       /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
     );

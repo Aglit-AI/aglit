@@ -409,7 +409,7 @@ export async function createApprovalNotificationPreview(input: {
   }
 }
 
-export async function createTodoNotificationPreview(input: {
+export type TodoNotificationPreviewInput = {
   agentId: string;
   sessionId: string;
   sessionPath: string;
@@ -417,7 +417,11 @@ export async function createTodoNotificationPreview(input: {
   todoContent: string;
   completionSummary: string;
   sourceImageAssetUri?: string | null;
-}): Promise<string | null> {
+};
+
+export async function createTodoNotificationPreview(
+  input: TodoNotificationPreviewInput
+): Promise<string | null> {
   try {
     const sourcePath = resolveScopedAssetPath({
       imageAssetUri: input.sourceImageAssetUri,
@@ -464,4 +468,37 @@ export async function createTodoNotificationPreview(input: {
     );
     return null;
   }
+}
+
+/** A capture can finish writing its PNG while Chromium teardown is still pending. */
+export async function captureTodoNotificationPreviewWithDeadline(
+  input: TodoNotificationPreviewInput,
+  timeoutMs = APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS,
+  capture: (
+    value: TodoNotificationPreviewInput
+  ) => Promise<string | null> = createTodoNotificationPreview
+): Promise<string | null> {
+  const startedAt = Date.now();
+  const result = await captureApprovalNotificationWithDeadline(() => capture(input), timeoutMs);
+  if (result) return result;
+
+  const name = `todo-${input.todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}-notification.png`;
+  const outputPath = path.join(input.sessionPath, 'todo-notifications', name);
+  const deadline = Date.now() + 5_000;
+  do {
+    try {
+      const stat = await fs.promises.stat(outputPath);
+      if (stat.mtimeMs >= startedAt - 1_000 && stat.size > 0) {
+        // A concurrent screenshot write may have created the path without
+        // finishing the PNG. Decode it completely before returning its URL.
+        await sharp(outputPath).raw().toBuffer();
+        console.info('[tool-preview-capture] Recovered completed todo preview after deadline');
+        return `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(name)}`;
+      }
+    } catch {
+      // The capture may still be finishing; poll for a bounded interval.
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  } while (Date.now() < deadline);
+  return null;
 }

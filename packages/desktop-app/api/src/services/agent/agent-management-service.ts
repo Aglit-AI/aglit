@@ -140,7 +140,7 @@ import {
 import {
   captureApprovalNotificationWithDeadline,
   createApprovalNotificationPreview,
-  createTodoNotificationPreview,
+  captureTodoNotificationPreviewWithDeadline,
 } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
@@ -10356,17 +10356,15 @@ export class AgentManagementService {
         agentId,
         sessionId,
       });
-      const notificationPreview = await captureApprovalNotificationWithDeadline(() =>
-        createTodoNotificationPreview({
-          agentId,
-          sessionId,
-          sessionPath,
-          todoId,
-          todoContent,
-          completionSummary,
-          sourceImageAssetUri: imageUrl,
-        })
-      );
+      const notificationPreview = await captureTodoNotificationPreviewWithDeadline({
+        agentId,
+        sessionId,
+        sessionPath,
+        todoId,
+        todoContent,
+        completionSummary,
+        sourceImageAssetUri: imageUrl,
+      });
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
         notificationAgentId,

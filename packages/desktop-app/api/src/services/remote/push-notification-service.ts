@@ -28,8 +28,11 @@ const getNotificationCapabilityBaseUrl = (): string =>
 const NOTIFICATION_DEDUPE_NAMESPACE = 'push-notification-dedupe';
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM' as const;
 const AES_GCM_NONCE_LENGTH = 12;
-const ENCRYPTED_NOTIFICATION_ASSET_TTL_MS = 15 * 60 * 1000;
+// APNs may deliver later when a phone reconnects; keep encrypted media available.
+const ENCRYPTED_NOTIFICATION_ASSET_TTL_MS = 24 * 60 * 60 * 1000;
 const ENCRYPTED_NOTIFICATION_ASSET_MAX_BYTES = 8 * 1024 * 1024;
+const ENCRYPTED_NOTIFICATION_RELAY_ASSET_MAX_BYTES = 4 * 1024 * 1024;
+const ENCRYPTED_NOTIFICATION_RELAY_REQUEST_MAX_BYTES = 8 * 1024 * 1024;
 const CLARIFICATION_NOTIFICATION_COOLDOWN_MS = 30 * 60 * 1000;
 const APPROVAL_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const TASK_CREATED_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1446,6 +1449,12 @@ export class PushNotificationService {
       let perDevicePayloads:
         | Array<{ deviceId: string; payload: PushNotificationPayload }>
         | undefined;
+      const relayEncryptedAssets: Array<{
+        assetId: string;
+        token: string;
+        blob: EncryptedBlobPayload;
+      }> = [];
+      let relayEncryptedAssetsBytes = 0;
 
       if (sensitivePayload) {
         const devicesResponse = await fetch(devicesUrl.toString(), {
@@ -1552,6 +1561,29 @@ export class PushNotificationService {
                   resolvedLocalImageSource
                 );
                 if (encryptedImageUrl) {
+                  const assetId = new URL(encryptedImageUrl).pathname.split('/').pop();
+                  const storedAsset = assetId
+                    ? this.encryptedNotificationAssets.get(assetId)
+                    : undefined;
+                  if (storedAsset) {
+                    const blobBytes = Buffer.byteLength(JSON.stringify(storedAsset.payload));
+                    if (
+                      blobBytes <= ENCRYPTED_NOTIFICATION_RELAY_ASSET_MAX_BYTES &&
+                      relayEncryptedAssetsBytes + blobBytes <=
+                        ENCRYPTED_NOTIFICATION_RELAY_REQUEST_MAX_BYTES
+                    ) {
+                      relayEncryptedAssets.push({
+                        assetId: storedAsset.assetId,
+                        token: storedAsset.token,
+                        blob: storedAsset.payload,
+                      });
+                      relayEncryptedAssetsBytes += blobBytes;
+                    } else {
+                      console.warn(
+                        '[PushNotificationService] Encrypted image exceeds relay size budget; using device capability'
+                      );
+                    }
+                  }
                   deviceSensitivePayload = {
                     ...sensitivePayload,
                     ...(originalImageUrl ? { proofImageUrl: originalImageUrl } : {}),
@@ -1619,6 +1651,7 @@ export class PushNotificationService {
 
       const sendBody = JSON.stringify({
         ...(perDevicePayloads ? { perDevicePayloads } : { payload }),
+        ...(relayEncryptedAssets.length > 0 ? { encryptedAssets: relayEncryptedAssets } : {}),
         ...(recipientEmails.length > 0 ? { recipientEmails } : {}),
       });
       const response = await fetch(sendUrl, {

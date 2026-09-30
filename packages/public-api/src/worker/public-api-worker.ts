@@ -31,7 +31,11 @@ import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import { publicSubdomainManagementApp } from './subdomain-management-worker';
 import pushNotificationApp from './push-notification-worker';
-import { createPushNotificationManagementWorker } from './push-notification-management-worker';
+import {
+  createPushNotificationManagementWorker,
+  hashPushEncryptedAssetToken,
+  PUSH_ENCRYPTED_ASSET_PREFIX,
+} from './push-notification-management-worker';
 import { createDesktopReleaseWorker } from './desktop-release-worker';
 import { createModelsWorker } from './models-worker';
 import {
@@ -64,6 +68,7 @@ import { authenticateEmployeeRequest } from './remote-access/employee-task-deleg
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  PUSH_DEVICES: KVNamespace;
   ASSETS?: Fetcher;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   AGLIT_ARTIFACTS?: R2Bucket;
@@ -635,9 +640,30 @@ app.use('*', async (c, next) => {
 app.all('/remote-access/api/notification-actions', c =>
   c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw)
 );
-app.all('/remote-access/api/notification-assets/*', c =>
-  c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw)
-);
+app.all('/remote-access/api/notification-assets/*', async c => {
+  const assetId = c.req.path.split('/').pop();
+  const token = c.req.query('token');
+  if (assetId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(assetId)) {
+    let stored: string | null = null;
+    try {
+      stored = await c.env.PUSH_DEVICES.get(`${PUSH_ENCRYPTED_ASSET_PREFIX}${assetId}`);
+    } catch (error) {
+      console.warn('[Push] Encrypted image lookup failed; using desktop fallback:', error);
+    }
+    if (stored) {
+      const entry = JSON.parse(stored) as { tokenHash?: string; blob?: unknown };
+      if (!token || entry.tokenHash !== (await hashPushEncryptedAssetToken(token)) || !entry.blob) {
+        return c.json({ error: 'Not Found' }, 404);
+      }
+      c.header('Cache-Control', 'private, no-store');
+      c.header('X-Aglit-Encrypted-Blob', '1');
+      if (c.req.method === 'HEAD') return c.body(null, 200);
+      return c.json(entry.blob);
+    }
+  }
+  // Older notifications still use the desktop capability service.
+  return c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw);
+});
 
 applyRemoteAccessApiRoutes(app);
 
