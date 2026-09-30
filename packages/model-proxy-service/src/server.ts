@@ -4729,7 +4729,9 @@ const handleCodexResponsesRequest = async (
     '-c',
     `model_reasoning_effort=${JSON.stringify(summarizeModelRequestBody(body).reasoningEffort ?? 'low')}`,
     '-c',
-    'service_tier=default',
+    `service_tier=${config.codexDisableFastPriorityServiceTier ? 'default' : 'fast'}`,
+    '-c',
+    `features.fast_mode=${!config.codexDisableFastPriorityServiceTier}`,
     ...codexCliModelArgument(model),
     prompt,
   ];
@@ -5543,7 +5545,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     10
   );
   const fastPriorityDisableFlag =
-    env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER?.trim().toLowerCase() ?? 'true';
+    env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER?.trim().toLowerCase() ?? 'false';
   const responsesStatefulRewriteFlag =
     env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE?.trim().toLowerCase();
   const codexForceReasoningEffortFlag =
