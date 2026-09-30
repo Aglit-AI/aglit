@@ -25,14 +25,16 @@ import { Loader2, X } from 'lucide-react';
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { buildRemoteAccessViewPath, getRemoteRouteState } from '../../../config/api';
+import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
+import { useOAuthRealtimeVoice } from '../../../hooks/useOAuthRealtimeVoice';
+import { useOAuthVoiceTimeline } from '../../../hooks/useOAuthVoiceTimeline';
 import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
-import { useVoiceService } from '../../../hooks/useVoiceService';
 import { useWorkspaceThemeStyle } from '../../../hooks/useWorkspaceBranding';
 import { useTypedTranslation } from '../../../i18n';
 import { RemoteFileEditorPage } from '../../../pages/RemoteFileEditorPage';
@@ -241,10 +243,9 @@ const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 
 const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
-const VOICE_INTRO_PLAYED_SESSION_IDS = new Set<string>();
 const INLINE_VOICE_MODE_ENABLED = true;
-// Temporary product switch: keep microphone input as text dictation and never enter spoken mode.
-const CHAT_VOICE_MODE_ENABLED: boolean = false;
+// Browser and mobile voice use OAuth WebRTC; preserve the local desktop dictation entry.
+const CHAT_VOICE_MODE_ENABLED: boolean = !isElectronDesktopContext();
 
 const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
   try {
@@ -594,7 +595,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     onChatDeleted,
     examplePhraseTagFilter = null,
     skipAutoOverlay = false,
-    skipIntroPhrase = false,
     summonMessage,
     summonedViaWakeWord = false,
     wakeWords: wakeWordsProp,
@@ -4125,10 +4125,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [queueTTSAudioAndWait]
   );
 
-  const voiceServerLoopEnabled = ENABLE_VOICE_SERVER_LOOP;
+  const voiceServerLoopEnabled = isElectronDesktopContext() && ENABLE_VOICE_SERVER_LOOP;
 
   const {
     recordingState,
+    speakText: speakOAuthText,
     audioLevel: micAudioLevel,
     startRecording,
     stopRecording,
@@ -4141,7 +4142,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     connectWebSocket,
     disconnectWebSocket,
     sendTextMessage: sendTextMessageViaWs, // Send text through voice websocket for TTS
-  } = useVoiceService({
+  } = useOAuthRealtimeVoice({
     sessionId: sessionIdForStreams ?? '',
     agentId, // Required prop - validation is done before starting voice mode
     agentName: resolvedAgentName, // For intent classification context
@@ -5164,6 +5165,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionForTimeline.toolExecutions?.length,
     sessionId,
   ]);
+  useOAuthVoiceTimeline({
+    enabled: isVoiceMode && isWebSocketConnected,
+    scope: `${agentId}:${sessionIdForStreams ?? ''}`,
+    messages: sessionForTimeline.messages ?? [],
+    tools: sessionForTimeline.toolExecutions ?? [],
+    approval:
+      effectivePendingApproval?.status === 'pending'
+        ? {
+            id: effectivePendingApproval.id,
+            text:
+              resolvePendingApprovalRequest(effectivePendingApproval) ??
+              resolvePendingToolReason(effectivePendingApproval) ??
+              'Please review the pending action.',
+          }
+        : null,
+    speak: speakOAuthText,
+  });
   const hasAssistantMessageInTimeline = useMemo(
     () => hasAnyAssistantMessage(sessionForTimeline.messages),
     [sessionForTimeline.messages]
@@ -5174,86 +5192,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       (sessionForTimeline.messages ?? []).some(message => message.hidden !== true),
     [localOptimisticTextMessages.length, sessionForTimeline.messages]
   );
-  useEffect(() => {
-    if (!isVoiceMode || mode !== 'voice') {
-      return;
-    }
-    if (
-      !agentId ||
-      !sessionIdForStreams ||
-      skipIntroPhrase ||
-      summonedViaWakeWord ||
-      summonMessage
-    ) {
-      return;
-    }
-    const hasVisibleMessages = (sessionForTimeline.messages ?? []).some(
-      message =>
-        message.hidden !== true && typeof message.content === 'string' && message.content.trim()
-    );
-    if (hasVisibleMessages || loading || localSendPending) {
-      return;
-    }
-    const introKey = `${agentId}:${sessionIdForStreams}`;
-    if (VOICE_INTRO_PLAYED_SESSION_IDS.has(introKey)) {
-      return;
-    }
-    const configuredPhrases = Array.isArray(agent?.introductionPhrases)
-      ? agent.introductionPhrases.filter(phrase => typeof phrase === 'string' && phrase.trim())
-      : [];
-    const phrase =
-      configuredPhrases.length > 0
-        ? configuredPhrases[Math.floor(Math.random() * configuredPhrases.length)]?.trim()
-        : 'Hi. What can I help you with?';
-    if (!phrase) {
-      return;
-    }
 
-    VOICE_INTRO_PLAYED_SESSION_IDS.add(introKey);
-    appendSpokenAssistantToTimeline(sessionIdForStreams, phrase, {
-      source: 'voice_intro',
-    });
-    void (async () => {
-      try {
-        const result = await executeTool({
-          toolName: 'p1_system',
-          args: {
-            action: 'speak',
-            text: phrase,
-            use_cached: true,
-            force_file: true,
-          },
-          x_aglit_ai_tool_reason: 'UI: Speak intro phrase',
-          agentId,
-          sessionId: sessionIdForStreams,
-        });
-        const data = result.success
-          ? (result.data as { audioPath?: string; streamed?: boolean } | undefined)
-          : undefined;
-        const audioPath = data?.audioPath;
-        if (audioPath && audioPath !== 'streamed' && data?.streamed !== true) {
-          await playTTSAudioFromUrl(audioPath);
-        }
-      } catch (error) {
-        console.warn('[ChatDialog] Failed to play voice intro phrase:', error);
-        VOICE_INTRO_PLAYED_SESSION_IDS.delete(introKey);
-      }
-    })();
-  }, [
-    agent?.introductionPhrases,
-    agentId,
-    appendSpokenAssistantToTimeline,
-    isVoiceMode,
-    loading,
-    localSendPending,
-    mode,
-    playTTSAudioFromUrl,
-    sessionForTimeline.messages,
-    sessionIdForStreams,
-    skipIntroPhrase,
-    summonMessage,
-    summonedViaWakeWord,
-  ]);
   const timelineStreamingText =
     rawTimelineStreamingTextIsSyntheticFiller && hasAssistantMessageInTimeline
       ? ''

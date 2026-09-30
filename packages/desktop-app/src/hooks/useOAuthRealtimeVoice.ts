@@ -1,0 +1,148 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { OAuthRealtimeVoice } from '../utils/oauthRealtimeVoice';
+import {
+  useVoiceService,
+  type UseVoiceServiceOptions,
+  type UseVoiceServiceResult,
+} from './useVoiceService';
+import { isElectronDesktopContext } from '../config/app-execution-context';
+import { useVoiceServiceStore } from '../stores/voiceServiceStore';
+
+/** Retains chat controls while replacing its Cartesia/PCM path with OAuth WebRTC. */
+export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoiceServiceResult & {
+  speakText: (text: string) => void;
+} {
+  const isLocalDesktop = isElectronDesktopContext();
+  const desktopVoice = useVoiceService({
+    ...options,
+    disabled: !isLocalDesktop || options.disabled,
+  });
+  const callbacks = useRef(options);
+  callbacks.current = options;
+  const call = useRef<OAuthRealtimeVoice | null>(null);
+  const [recordingState, setRecordingState] =
+    useState<UseVoiceServiceResult['recordingState']>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [transcription, setTranscription] = useState<string | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+  const scope = useRef<string | null>(null);
+  const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
+  const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
+  const stop = useCallback(() => {
+    const ownedScope = scope.current;
+    call.current?.stop();
+    call.current = null;
+    scope.current = null;
+    const store = useVoiceServiceStore.getState();
+    if (ownedScope && ownedScope === `${store.activeAgentId}:${store.activeSessionId}`)
+      store.clearActiveAgent();
+    setRecordingState('idle');
+    setAudioLevel(0);
+    setSpeaking(false);
+  }, []);
+  const startRecording = useCallback(
+    async (overrideSessionId?: string) => {
+      if (callbacks.current.disabled || call.current) return;
+      const sessionId = overrideSessionId ?? callbacks.current.sessionId;
+      if (!sessionId || !callbacks.current.agentId)
+        throw new Error('Select a chat before starting voice.');
+      setError(null);
+      setRecordingState('connecting');
+      scope.current = `${callbacks.current.agentId}:${sessionId}`;
+      useVoiceServiceStore.getState().setActiveAgent(callbacks.current.agentId, sessionId);
+      const next = new OAuthRealtimeVoice(event => {
+        if (call.current !== next) return;
+        switch (event.type) {
+          case 'ready':
+            setRecordingState('recording');
+            break;
+          case 'level':
+            setAudioLevel(event.value);
+            break;
+          case 'speaking':
+            setSpeaking(event.active);
+            break;
+          case 'partial':
+            setTranscription(event.text);
+            // Realtime endpointing is authoritative; avoid the old partial-text early dispatch.
+            break;
+          case 'request':
+            setTranscription(event.text);
+            callbacks.current.onTranscription?.(event.text);
+            break;
+          case 'error':
+            stop();
+            setError(event.message);
+            setRecordingState('error');
+            break;
+        }
+      });
+      call.current = next;
+      try {
+        await next.start(callbacks.current.deviceId);
+      } catch (cause) {
+        if (call.current === next) {
+          stop();
+          setError(cause instanceof Error ? cause.message : 'Unable to start voice.');
+          setRecordingState('error');
+        }
+        throw cause;
+      }
+    },
+    [stop]
+  );
+  useEffect(() => {
+    const endWhenHidden = () => {
+      if (document.visibilityState === 'hidden') stop();
+    };
+    window.addEventListener('pagehide', stop);
+    document.addEventListener('visibilitychange', endWhenHidden);
+    return () => {
+      window.removeEventListener('pagehide', stop);
+      document.removeEventListener('visibilitychange', endWhenHidden);
+      stop();
+    };
+  }, [stop]);
+  useEffect(() => {
+    if (
+      options.disabled ||
+      (scope.current &&
+        options.sessionId &&
+        scope.current !== `${options.agentId}:${options.sessionId}`)
+    )
+      stop();
+  }, [options.agentId, options.sessionId, options.disabled, stop]);
+  useEffect(() => {
+    if (scope.current && scope.current !== `${activeAgentId}:${activeSessionId}`) stop();
+  }, [activeAgentId, activeSessionId, stop]);
+  const speakText = useCallback((text: string) => call.current?.speak(text), []);
+  if (isLocalDesktop) return { ...desktopVoice, speakText: () => {} };
+  return {
+    recordingState,
+    audioLevel,
+    startRecording,
+    stopRecording: async () => {
+      stop();
+      return null;
+    },
+    cancelRecording: stop,
+    setProcessing: () => {},
+    setIdle: () => {
+      if (!call.current) setRecordingState('idle');
+    },
+    error,
+    isSpeaking: audioLevel > 0.08,
+    lastSpeakingDurationMs: 0,
+    transcription,
+    speakerSegments: [],
+    llmResponse: null,
+    isWebSocketConnected: recordingState === 'recording',
+    isWebSocketTTSPlaying: speaking,
+    connectWebSocket: async () => {},
+    disconnectWebSocket: stop,
+    // Text requests still use the canonical chat send handler; never submit them to a parallel agent.
+    sendTextMessage: text => callbacks.current.onTranscription?.(text),
+    speakText,
+  };
+}

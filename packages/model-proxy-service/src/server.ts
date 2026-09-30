@@ -5600,7 +5600,11 @@ const handleProxyRequest = async (
     }
   }
 
-  if (config.backend === 'codex' && isNativeCodexRelayPath(requestPathname)) {
+  if (
+    config.backend === 'codex' &&
+    (isNativeCodexRelayPath(requestPathname) ||
+      (req.method === 'POST' && requestPathname === '/backend-api/wham/realtime/calls'))
+  ) {
     await handleNativeCodexBackendRelayRequest(
       req,
       res,

@@ -45,6 +45,14 @@ export interface GeneratedPublicApiRoutes {
 } & components['schemas']['GenericObject'];
     output: components['schemas']['GenericObject'];
   };
+  '/models/voice/realtime': {
+    input: {
+  "sdp": string;
+};
+    output: {
+  "sdp": string;
+};
+  };
   '/subdomains/register-device': {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
     output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
@@ -495,6 +503,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/models/voice/realtime': {
+    pathTemplate: '/models/voice/realtime',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["sdp"],
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',

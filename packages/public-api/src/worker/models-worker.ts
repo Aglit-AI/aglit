@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { CODEX_REALTIME_PATH, createRealtimeCallBody } from './realtime-call';
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
@@ -527,7 +528,11 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     return allowlist;
   }
 
-  const proxyPath = resolveProxyPath(c.req.url, c.req.method);
+  const isRealtimeCall =
+    c.req.method === 'POST' && new URL(c.req.url).pathname === '/api/models/voice/realtime';
+  const proxyPath = isRealtimeCall
+    ? CODEX_REALTIME_PATH
+    : resolveProxyPath(c.req.url, c.req.method);
   // Quota-free authenticated POST used by managed device installers to prove
   // that the public origin dispatches model routes to Worker code instead of
   // letting the SPA asset layer answer GET with HTML and reject POST with 405.
@@ -551,13 +556,28 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   // delegated/background turns to hang after the model selects it. Aglit uses the audited
   // p1_system request_clarification flow instead, so remove only this unsupported native tool
   // before hashing, signing, and forwarding the exact sanitized body.
-  const requestBody = removeUnsupportedInteractiveModelTools(rawRequestBody, proxyPath);
+  let requestBody = removeUnsupportedInteractiveModelTools(rawRequestBody, proxyPath);
+  if (isRealtimeCall) {
+    try {
+      requestBody = createRealtimeCallBody(
+        JSON.parse(new TextDecoder().decode(rawRequestBody ?? new ArrayBuffer(0)))
+      );
+    } catch {
+      return proxyError(400, 'invalid_voice_offer', 'A valid audio WebRTC offer is required.');
+    }
+  }
   const bodySha256 = await sha256Hex(requestBody ?? '');
   const timestamp = new Date().toISOString();
   const nonce = crypto.randomUUID();
   const workerId = 'mike';
 
   const headers = stripHopByHopHeaders(c.req.raw.headers);
+  if (isRealtimeCall) {
+    headers.set('Content-Type', 'application/json');
+    headers.set('OpenAI-Alpha', 'quicksilver=v2');
+    headers.set('Thread-Id', crypto.randomUUID());
+    headers.set('originator', 'Codex Desktop');
+  }
   headers.set('x-aglit-worker-id', workerId);
   headers.set('x-aglit-dispatch-id', dispatchId);
   headers.set('x-aglit-request-timestamp', timestamp);
@@ -724,6 +744,26 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
           : String(lastFetchError),
     });
     return proxyError(503, 'model_worker_unreachable', 'Aglit model worker is unreachable.');
+  }
+
+  if (isRealtimeCall) {
+    if (!upstream.ok) {
+      await upstream.body?.cancel();
+      return proxyError(
+        upstream.status === 429 ? 429 : 503,
+        'voice_call_unavailable',
+        'Voice could not connect. Please try again.'
+      );
+    }
+    const sdp = await upstream.text();
+    if (!sdp.startsWith('v=0')) {
+      return proxyError(
+        503,
+        'invalid_voice_answer',
+        'Voice returned an invalid connection answer.'
+      );
+    }
+    return c.json({ sdp }, 200, { 'Cache-Control': 'no-store' });
   }
 
   const responseHeaders = new Headers(upstream.headers);

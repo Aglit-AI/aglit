@@ -3513,6 +3513,10 @@ async function controlPage(res, url) {
     const udid = ${escapedUdid};
     const streamUrl = ${escapedStreamUrl};
     const screen = document.getElementById('screen');
+    // Refreshing an img temporarily resets naturalWidth/naturalHeight to zero.
+    // Keep the last loaded frame dimensions for input coordinates during that gap.
+    let loadedScreenWidth = 0;
+    let loadedScreenHeight = 0;
     const statusEl = document.getElementById('status');
     function setStatus(message) { statusEl.textContent = message; }
     async function mobileAction(payload) {
@@ -3530,13 +3534,16 @@ async function controlPage(res, url) {
     }
     function pointFromEvent(event) {
       const rect = screen.getBoundingClientRect();
-      const scaleX = screen.naturalWidth / rect.width;
-      const scaleY = screen.naturalHeight / rect.height;
+      const width = screen.naturalWidth || loadedScreenWidth;
+      const height = screen.naturalHeight || loadedScreenHeight;
+      if (!(width > 0 && height > 0)) throw new Error("Wait for the first phone frame before tapping.");
+      const scaleX = width / rect.width;
+      const scaleY = height / rect.height;
       return {
         x: Math.round((event.clientX - rect.left) * scaleX),
         y: Math.round((event.clientY - rect.top) * scaleY),
-        coordinateSpaceWidth: screen.naturalWidth,
-        coordinateSpaceHeight: screen.naturalHeight,
+        coordinateSpaceWidth: width,
+        coordinateSpaceHeight: height,
       };
     }
     document.querySelectorAll('button[data-action]').forEach(button => {
@@ -3575,7 +3582,13 @@ async function controlPage(res, url) {
         frameSequence += 1;
         screen.src = streamUrl + '&frame=' + frameSequence;
       };
-      screen.addEventListener('load', () => { if (frameSequence === 0) setStatus('Streaming'); });
+      screen.addEventListener('load', () => {
+        if (screen.naturalWidth > 0 && screen.naturalHeight > 0) {
+          loadedScreenWidth = screen.naturalWidth;
+          loadedScreenHeight = screen.naturalHeight;
+        }
+        if (frameSequence === 0) setStatus('Streaming');
+      });
       screen.addEventListener('error', () => setStatus('Screen unavailable; retrying...'));
       window.setInterval(refreshScreen, ${Math.max(125, Math.round(1000 / fps))});
       screen.addEventListener('click', async event => {
