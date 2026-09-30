@@ -167,6 +167,49 @@ describe('TodoTool', () => {
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
+  it('rejects a header-only execution instead of turning it into proof', async () => {
+    const item = {
+      id: 'todo-empty-result',
+      content: 'Inspect the audit result',
+      status: 'pending',
+      type: 'todo',
+      createdAt: new Date(Date.now() - 10_000),
+    };
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(os.tmpdir()),
+      getItem: jest.fn().mockResolvedValue(item),
+      markTodoDone: jest.fn(),
+    };
+    const history = {
+      getConversationById: jest.fn().mockResolvedValue({
+        toolExecutions: [
+          {
+            id: 'empty-execution',
+            toolName: 'p1_employee',
+            timestamp: new Date(),
+            isError: false,
+            result: null,
+            metadata: { toolReason: 'Verify provider progress' },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    };
+    const tool = new TodoTool(todoService as any, history as any);
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId: item.id,
+        completionSummary: 'Reviewed.',
+        proof: { toolExecutionId: 'empty-execution' },
+      } as any,
+      { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
+    );
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain('no result to preview');
+    expect(todoService.markTodoDone).not.toHaveBeenCalled();
+  });
+
   it('renders a nonvisual tool execution as the todo notification image', async () => {
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-preview-proof-'));
     const capture = jest
@@ -205,7 +248,8 @@ describe('TodoTool', () => {
             timestamp: new Date(),
             isError: false,
             arguments: { action: 'type', text: 'pnpm test' },
-            result: { output: 'PASS focused checks' },
+            result: null,
+            fullToolData: { response: { _meta: { result: { output: 'PASS focused checks' } } } },
             toolExecutionContext: { status: 'completed' },
           },
         ],
@@ -242,7 +286,10 @@ describe('TodoTool', () => {
       expect(capture).toHaveBeenCalledWith(
         expect.objectContaining({
           phase: 'response',
-          execution: expect.objectContaining({ id: 'test-execution' }),
+          execution: expect.objectContaining({
+            id: 'test-execution',
+            result: { output: 'PASS focused checks' },
+          }),
         }),
         imagePath
       );

@@ -1,5 +1,9 @@
 ## Remote Web and Mobile Debugging Notes
 
+### Todo notification evidence
+
+Todo completion push images come from the resolved session-scoped proof thumbnail, not a picture of the completion card. Recognized text attachments (including source, `.patch`, and `.diff`) render a bounded preview of their actual contents; opaque files and completions without meaningful media send text-only notifications. An audited tool execution can provide a rendered response only when its persisted result contains meaningful output. Completion receipts must not be recycled as source evidence. The todo timeline retains the underlying proof attachment independently of the push thumbnail.
+
 - Do not surface `agentId` in scoped web URLs. Agent identity should travel through explicit API/tool parameters and typed route/runtime inputs, not query-param inference.
 - Do not branch remote web/mobile behavior between local dev and prod. Local dev and prod must execute the same application/auth/stream/chat code paths. The only acceptable local-dev deviations are the local-only tunnel/host proxy, local KV/storage, and Vite proxies required to serve local bundles/HMR. If a discrepancy appears, consolidate the shared production path instead of adding environment-specific behavior.
 - For scoped remote chat, treat `deviceId`, `workspaceId`, `sessionId`, and `agentId` as required explicit inputs at API boundaries. Avoid fallback inference from the browser URL when a caller can pass the value directly.

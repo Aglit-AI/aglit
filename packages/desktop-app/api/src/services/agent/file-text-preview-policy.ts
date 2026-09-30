@@ -12,6 +12,10 @@ const TEXT_PROOF_EXTENSIONS = new Set([
   '.html',
   '.js',
   '.ts',
+  '.tsx',
+  '.jsx',
+  '.patch',
+  '.diff',
   '.py',
   '.sh',
 ]);

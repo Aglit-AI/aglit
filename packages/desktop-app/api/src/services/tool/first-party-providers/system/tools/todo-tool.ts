@@ -128,6 +128,31 @@ const pickFirstNonEmptyString = (...values: unknown[]): string | undefined => {
   return undefined;
 };
 
+const meaningfulExecutionResult = (value: unknown): boolean => {
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) return value.some(meaningfulExecutionResult);
+  const record = asRecord(value);
+  return Boolean(
+    record &&
+    Object.entries(record).some(
+      ([key, entry]) =>
+        !['success', 'action', 'isError', 'toolReason', '_meta'].includes(key) &&
+        meaningfulExecutionResult(entry)
+    )
+  );
+};
+
+const auditedExecutionResult = (execution: ToolExecutionRecord): unknown => {
+  const fullToolData = asRecord((execution as unknown as Record<string, unknown>).fullToolData);
+  const response = asRecord(fullToolData?.response);
+  const candidates = [
+    execution.result,
+    asRecord(response?._meta)?.result,
+    execution.metadata?.result,
+  ];
+  return candidates.find(meaningfulExecutionResult);
+};
+
 const normalizeTodoAddItem = (item: unknown): string | null => {
   if (typeof item !== 'string') return null;
   const trimmed = item.trim();
@@ -1268,6 +1293,14 @@ export class TodoTool extends BaseTool {
           'A sensitive tool execution cannot be used in a todo notification. Attach a redacted proof instead.',
       };
     }
+    const action = asRecord(execution.arguments)?.action;
+    if (
+      execution.toolName === 'p1_todo' ||
+      (execution.toolName === 'p1_system' && action === 'respond_to_user') ||
+      (execution.toolName === 'p1_task' && action === 'complete')
+    ) {
+      return { proof: null, error: 'Completion receipts and task status are not source evidence.' };
+    }
 
     const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
     const scope = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/`;
@@ -1335,10 +1368,22 @@ export class TodoTool extends BaseTool {
           'This visual todo needs an image or video from the referenced execution. Capture the finished product and attach it, or reference that proof-producing tool execution.',
       };
     }
+    const result = auditedExecutionResult(execution);
+    if (!meaningfulExecutionResult(result)) {
+      return {
+        proof: null,
+        error: 'The referenced execution has no result to preview as evidence.',
+      };
+    }
     const name = `todo-${todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}-${executionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
     const relative = path.join('proofs', 'tool-executions', name);
     const imagePath = path.join(sessionPath, relative);
-    if (!(await captureToolPreviewImage({ execution, phase: 'response' }, imagePath))) {
+    if (
+      !(await captureToolPreviewImage(
+        { execution: { ...execution, result }, phase: 'response' },
+        imagePath
+      ))
+    ) {
       return { proof: null, error: 'Could not render the referenced tool execution as proof.' };
     }
     return this.resolveProof(
