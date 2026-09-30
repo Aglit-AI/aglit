@@ -41,9 +41,10 @@ export function TaskCompactMetadata({
   const requester = typeof task?.requestedByEmail === 'string' ? task.requestedByEmail.trim() : '';
   const taskStatus = typeof task?.status === 'string' ? task.status : '';
   const runStatus = typeof task?.latestRunStatus === 'string' ? task.latestRunStatus : '';
-  const status = taskStatus === 'active'
-    ? runStatus === 'running' ? 'In Progress' : runStatus === 'pending' ? 'Queued' : 'Ready'
-    : taskStatus === 'draft' ? 'Not Started' : taskStatus;
+  const status = taskStatus === 'paused' ? 'Paused'
+    : taskStatus === 'completed' ? 'Completed'
+      : runStatus === 'running' ? 'In Progress'
+        : runStatus === 'pending' ? 'Queued' : 'Not Started';
 
   return (
     <div className="mt-2 flex min-w-0 items-center gap-1.5 text-[10px] font-medium text-neutral-500">

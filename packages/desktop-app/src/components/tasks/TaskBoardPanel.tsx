@@ -696,12 +696,7 @@ const buildColumns = (
       issueKeyBySummaryId,
       conversationContext: asRecord(conversation?.sessionContext),
     });
-    const todoProgress = getTaskTodoProgress(summary, conversation);
-    const resolvedBucket =
-      statusBucket !== 'paused' && todoProgress && todoProgress.completed < todoProgress.total
-        ? 'active'
-        : statusBucket;
-    switch (resolvedBucket) {
+    switch (statusBucket) {
       case 'draft':
         notStarted.push(summary);
         break;
