@@ -3734,19 +3734,30 @@ export const TasksPage = React.memo(function TasksPage() {
                 ))}
               </div>
             ) : tasksView === 'list' ? (
-              <TaskListPanel
-                focusedTaskId={focusedTaskId}
-                onTaskClick={handleTaskClick}
-                onTaskSettings={handleOpenTaskSettings}
-                onRunTask={handleRunTask}
-                runningTaskId={runningTaskId}
-                summaries={statusFilteredTaskSummaries}
-                issuePrefix={taskIssuePrefix}
-                issueKeyBySummaryId={issueKeyBySummaryId}
-                projectLabels={projectLabels}
-                compactRows
-                loading={tasksLoading}
-              />
+              <div className="h-full overflow-y-auto" aria-label="Project List">
+                {boardProjectGroups.map(([projectId, group]) => (
+                  <section key={projectId} className="mb-5 min-w-0" aria-label={`${group.name} tasks`}>
+                    <div className="mb-2 flex items-center gap-2">
+                      <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: group.color }} />
+                      <h2 className="min-w-0 truncate text-sm font-bold text-neutral-900">{group.name}</h2>
+                      <span className="text-xs text-neutral-500">{group.summaries.length}</span>
+                    </div>
+                    <TaskListPanel
+                      focusedTaskId={focusedTaskId}
+                      onTaskClick={handleTaskClick}
+                      onTaskSettings={handleOpenTaskSettings}
+                      onRunTask={handleRunTask}
+                      runningTaskId={runningTaskId}
+                      summaries={group.summaries}
+                      issuePrefix={taskIssuePrefix}
+                      issueKeyBySummaryId={issueKeyBySummaryId}
+                      projectLabels={projectLabels}
+                      compactRows
+                      loading={tasksLoading}
+                    />
+                  </section>
+                ))}
+              </div>
             ) : (
               <div className="h-full overflow-y-auto rounded-xl border border-neutral-200 bg-white p-3 sm:p-5" aria-label="Task timeline">
                 {timelineGroups.length === 0 ? <p className="text-sm text-neutral-500">No tasks to display.</p> : null}

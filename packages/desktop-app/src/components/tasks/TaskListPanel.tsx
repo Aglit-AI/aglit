@@ -193,7 +193,7 @@ export function TaskListPanel({
   const issueKeyBySummaryId = providedIssueKeyBySummaryId ?? fallbackIssueKeyBySummaryId;
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto overflow-x-hidden rounded-lg border border-neutral-200 bg-white/86 text-neutral-950 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]">
+    <div className={`${compactRows ? 'overflow-visible' : 'h-full min-h-0 overflow-y-auto overflow-x-hidden'} rounded-lg border border-neutral-200 bg-white/86 text-neutral-950 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]`}>
       {loading ? (
         <div className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-neutral-100 bg-white/95 px-4 text-xs font-semibold text-neutral-500 shadow-sm backdrop-blur">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
