@@ -39,6 +39,7 @@ import { Dialog } from '../../Dialog';
 import { SecureImage } from '../../shared/SecureMedia';
 import { TaskProjectSettingsCard } from '../TaskProjectSettingsCard';
 import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
+import { openStreamAuditTarget } from './streamAuditNavigation';
 
 type Props = {
   chat: MiniChatDescriptor;
@@ -484,7 +485,18 @@ export function MiniChatSettingsPopover({
                         <button
                           key={stream.streamId}
                           type="button"
-                          onClick={() => setHistoryOpen(true)}
+                          onClick={() =>
+                            void openStreamAuditTarget({
+                              stream,
+                              agentId: chat.agentId,
+                              sessionId: chat.sessionId,
+                              workspaceId: chat.workspaceId,
+                              deviceId: chat.deviceId,
+                              onFocused: () => setOpen(false),
+                              onOpenHistory: () => setHistoryOpen(true),
+                              onError: message => setNotice(message),
+                            })
+                          }
                           className="overflow-hidden rounded-xl border bg-neutral-50 text-left"
                         >
                           <div className="flex aspect-video items-center justify-center overflow-hidden bg-neutral-100">
