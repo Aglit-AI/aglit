@@ -6,7 +6,7 @@ import {
   RecentConversationsPanel,
 } from '../RecentConversationsPanel';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
-import { TaskAssigneeAvatar, TaskCompactMetadata } from './TaskCompactMetadata';
+import { TaskAssigneeAvatar, TaskCompactMetadata, getTaskAssigneeName } from './TaskCompactMetadata';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { isTaskSummaryFocused } from './taskFocus';
 import { isTaskRunActive } from './taskMetadata';
@@ -24,6 +24,7 @@ type TaskListPanelProps = {
   issueKeyBySummaryId?: Map<string, string>;
   projectLabels?: Map<string, { name: string; color: string }>;
   assigneeNames?: Map<string, string>;
+  onOpenParentTask?: (parentId: string) => void;
   compactRows?: boolean;
   loading?: boolean;
 };
@@ -176,6 +177,7 @@ export function TaskListPanel({
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   projectLabels,
   assigneeNames,
+  onOpenParentTask,
   compactRows = false,
   loading = false,
 }: TaskListPanelProps) {
@@ -273,7 +275,7 @@ export function TaskListPanel({
                     <div className={`min-w-0 flex-1 text-sm font-semibold text-neutral-950 ${compactRows ? 'line-clamp-2' : 'truncate'}`}>
                       {summary.title || summary.id}
                     </div>
-                    {compactRows ? <TaskAssigneeAvatar name={assigneeNames?.get(summary.agentId)} /> : null}
+                    {compactRows ? <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} /> : null}
                     {canRunTask ? (
                       <button
                         type="button"
@@ -323,7 +325,7 @@ export function TaskListPanel({
                       {String(task.description)}
                     </p>
                   ) : null}
-                  {compactRows ? <TaskCompactMetadata summary={summary} project={project} /> : null}
+                  {compactRows ? <TaskCompactMetadata summary={summary} project={project} onOpenParentTask={onOpenParentTask} /> : null}
                   {!compactRows && (isRunningTask || triggerTags.length > 0) ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {isRunningTask ? (
