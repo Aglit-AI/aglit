@@ -1207,7 +1207,8 @@ export async function executeEmployeeTaskOperation(
     );
   } catch (error) {
     context.abortSignal?.throwIfAborted();
-    if (!['create', 'run'].includes(String(args.action))) throw error;
+    if (!['create', 'run', 'update'].includes(String(args.action)) ||
+      (args.action === 'update' && args.parentTaskId === undefined)) throw error;
     // Never repeat a mutation. Read the preallocated task after an ambiguous response.
     try {
       result = await invoke('get', { taskId: reference.delegation.employeeTaskId });
@@ -1258,7 +1259,20 @@ export async function executeEmployeeTaskOperation(
       }
     }
   }
-  if (args.action === 'update' && args.parentTaskId !== undefined && !result.isError) {
+  if (args.action === 'update' && args.parentTaskId !== undefined) {
+    const ownerOutcome = result._meta?.result;
+    const ownerResult = ownerOutcome && typeof ownerOutcome === 'object' && !Array.isArray(ownerOutcome)
+      ? ownerOutcome as Record<string, unknown> : null;
+    const ownerTask = ownerResult?.task && typeof ownerResult.task === 'object' && !Array.isArray(ownerResult.task)
+      ? ownerResult.task as Record<string, unknown> : null;
+    const requestedParent = args.parentTaskId === null ? null : args.parentTaskId;
+    if (result.isError || ownerResult?.success !== true ||
+      ownerResult.action !== (recovered ? 'get' : 'update') ||
+      ownerTask?.id !== reference.delegation.employeeTaskId ||
+      ownerTask.workspaceId !== workspace.workspaceId ||
+      (ownerTask.parentTaskId ?? null) !== requestedParent) {
+      throw new Error('Employee did not confirm the exact Project association on its task');
+    }
     const projectTaskId = args.parentTaskId === null ? undefined : String(args.parentTaskId);
     await taskService.updateTask(reference.delegation.employeeTaskId, {
       parentTaskId: projectTaskId ?? null,

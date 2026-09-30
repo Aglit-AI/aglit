@@ -3516,6 +3516,20 @@ export class TaskService {
     ensureSessionTimeline(sessionPath);
   }
 
+  async openProjectChat(taskId: string): Promise<Task> {
+    const task = await this.getTaskForLifecycle(taskId);
+    if (!task || task.id !== taskId || task.kind !== 'project') {
+      throw new Error('Project not found');
+    }
+    if (task.chatSessionId) return task;
+    if (await isManagedTaskId(this.storageManager, taskId)) {
+      const updated = await this.updateTask(taskId, { chatSessionId: randomUUID() });
+      await this.ensureProjectChatSession(updated);
+      return updated;
+    }
+    return this.updateTask(taskId, { kind: 'project' });
+  }
+
   /** Internal authenticated delegation path only; public updates cannot change ownership. */
   async linkDelegatedTaskExecution(
     taskId: string,
@@ -3926,8 +3940,8 @@ export class TaskService {
       updateRecord.parentTaskId === undefined
         ? toOptionalTaskId((existing as Record<string, unknown>).parentTaskId)
         : toOptionalTaskId(updateRecord.parentTaskId);
-    const kind = updateRecord.kind === undefined ? (existing.kind ?? 'task') : updateRecord.kind;
-    if (!['task', 'project'].includes(kind)) throw new Error('Invalid task kind');
+    const kind = String(updateRecord.kind === undefined ? (existing.kind ?? 'task') : updateRecord.kind);
+    if (kind !== 'task' && kind !== 'project') throw new Error('Invalid task kind');
     const requestedProjectColor = toTrimmedString(updateRecord.projectColor === undefined
       ? existing.projectColor : updateRecord.projectColor);
     if (requestedProjectColor && !/^#[0-9A-Fa-f]{6}$/.test(requestedProjectColor)) {
@@ -4010,7 +4024,13 @@ export class TaskService {
       projectColor: kind === 'project' ? requestedProjectColor ?? '#6366F1' : undefined,
       // nextRunAt is allowed to be explicitly cleared with null
       nextRunAt:
-        updates.nextRunAt === undefined ? existing.nextRunAt : (updates.nextRunAt ?? undefined),
+        updates.nextRunAt !== undefined
+          ? (updates.nextRunAt ?? undefined)
+          : updates.trigger !== undefined &&
+              JSON.stringify(normalizeTaskTriggers(updates.trigger)) !==
+                JSON.stringify(normalizeTaskTriggers(existing.trigger))
+            ? undefined
+            : existing.nextRunAt,
       categories:
         updates.categories === undefined
           ? normalizeTaskCategories(existing.categories)

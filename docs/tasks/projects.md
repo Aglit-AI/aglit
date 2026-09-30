@@ -8,4 +8,8 @@ Task association uses `parentTaskId` set to the canonical Project task ID. Clear
 
 For delegated tasks, `p1_employee update` accepts `parentTaskId` or `null`. The assigned manager validates an existing Project in the delegated workspace, then sends a signed assertion for the exact parent ID to the employee owner. The employee rejects mismatched or unsigned associations, persists the same parent ID on its task, and the manager updates its canonical task copy only after a successful owner response. The assertion is request-scoped, not immutable task ownership; a legacy parent remains unchanged until explicitly reassigned. Project associations do not duplicate the Project on the employee device.
 
+The shared Tasks board lists Projects independently of the selected week. Selecting a Project filters its child tasks across weeks; “No project” shows unassigned tasks. Create and settings dialogs select canonical Project IDs rather than accepting arbitrary parent text. `p1_task open_project_chat` checks the authenticated task/workspace scope, rejects non-Projects, returns the existing chat, or persists one for older code-owned Projects without starting a task run.
+
+The manager requires an exact successful owner task response bound to the delegated task ID, workspace, and requested parent before mirroring an update. An ambiguous transport response uses a read of that same owner task, never a repeated mutation.
+
 Thrshld AI's six accounting and tax-certificate on-demand templates retain their IDs and reference the code-owned `thrshld-ai-accounting-tax-operations-project` parent in the same workspace.

@@ -1018,6 +1018,8 @@ export class TaskTool extends BaseTool {
           return await this.listTasks(scopedArgs);
         case 'get':
           return await this.getTask(scopedArgs);
+        case 'open_project_chat':
+          return await this.openProjectChat(scopedArgs);
         case 'get_active_count':
           return await this.getActiveTaskCount(scopedArgs, context);
         case 'run':
@@ -2764,6 +2766,19 @@ export class TaskTool extends BaseTool {
     return this.createSuccessResult(
       { success: true, action: 'get', task: materializeTaskForOutput(task) },
       this.formatTaskSummary(task)
+    );
+  }
+
+  private async openProjectChat(args: TaskToolArgs): Promise<CallToolResult> {
+    if (!args.taskId) return this.createErrorResult('taskId is required');
+    const task = await this.resolveAccessibleTask(args.taskId, args, { requireExecutable: true });
+    if (!task || task.kind !== 'project' || task.id !== args.taskId) {
+      return this.createErrorResult('Project not found in this workspace');
+    }
+    const project = await this.taskService.openProjectChat(task.id);
+    return this.createSuccessResult(
+      { success: true, action: 'open_project_chat', task: materializeTaskForOutput(project) },
+      `Project chat ready: ${project.name}`
     );
   }
 
