@@ -2,16 +2,26 @@
 
 Static code-owned configuration for Aglit's managed-device agent.
 
-The package deliberately contains only:
+The package contains:
 
 - stable workspace/company identity needed for routing and branding;
-- one stable base agent record;
-- the shared base system prompt.
+- code-owned manager and employee agent records and prompts;
+- task templates for the workspace, including manager cadence tasks.
 
 The managed-device registry owns device identity, platform, routing, access, rollout, and public-key
 metadata. A managed device's user-facing agent name is always its device name. Runtime stream
-startup, dev-process orchestration, tasks, widgets, custom tools, and custom profiles do not belong
-in this workspace package.
+startup and dev-process orchestration do not belong in this workspace package. Task templates are
+registered here; the local task runtime owns their active records, schedules, and run history.
+
+The template catalog defines a Daily Standup at 09:00 every day and a Weekly Retro at
+16:00 Friday in their configured IANA timezone (currently `America/Los_Angeles` for both). The
+templates have stable IDs for reconciliation. Provisioning must check each manager's existing
+active records and preserve matching schedules and run history instead of creating duplicates.
+Standups review actual owner progress and evidence, plan realistic dates, and close only
+evidence-backed work. Retros
+review the Monday–Sunday cycle and turn verified recurring methods or issues into reusable skills
+or bounded bug-fix tasks. Weekly planning and worked-cycle history are independent of the time
+triggers; a scheduled task does not prove that the cadence fired or a report was persisted.
 
 Email allowlists, mailbox aliases, and `emailTaskTriggers` remain in the managed-device registry.
 They feed the runtime's built-in email-task router and are intentionally independent of workspace

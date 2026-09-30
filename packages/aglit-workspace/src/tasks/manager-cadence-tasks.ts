@@ -1,0 +1,85 @@
+import type { P1ChatInput } from '@aglit-ai/types';
+import type { AglitTaskTemplate } from '../template-types';
+
+type ChatArguments = Omit<
+  Extract<P1ChatInput, { action: 'send_message'; message: string }>,
+  'agent_id'
+>;
+
+type ManagerCadence = {
+  teamId: string;
+  agentId: string;
+  timezone: string;
+};
+
+// Time zones must match each manager's local schedule when provisioned on that manager's device.
+const MANAGERS: readonly ManagerCadence[] = [
+  { teamId: 'aglit-squad', agentId: 'aglit-mike-agent', timezone: 'America/Los_Angeles' },
+  { teamId: 'demo-team', agentId: 'aglit-milly-agent', timezone: 'America/Los_Angeles' },
+];
+
+const DAILY_STANDUP = `Run the manager's Daily Standup for the authorized team. Use the canonical task board and persisted task/run/todo evidence from yesterday through now, including each actual owner, blockers, proof, and latest employee updates. Keep the original task and its history.
+
+Clean the board conservatively: distinguish execution triggers from weekly planning. All tasks actually started or resumed must retain their worked-cycle history; use the manager's local Monday–Sunday week for this cycle. Leave unstarted, unplanned work in Backlog, and never force excess work into the current week. Plan realistic completion dates from owner evidence and capacity. Close a task only with evidence of completion, a verified duplicate, or an explicit sunset decision; preserve the resolution and history. Never infer completion from a title or active status, run a paused task, or revive a retired feature. Report changes, owner-by-owner progress, blockers, planned dates, and evidence. Do not deploy, send external messages, or expand access without authorization.`;
+
+const WEEKLY_RETRO = `Run the manager's Weekly Retro for the authorized team and current manager-local Monday–Sunday cycle. Review actual persisted task runs, employee updates, issues, and proof from this week. Distinguish observed outcomes from pending or blocked work, and preserve all worked-cycle history.
+
+Identify recurring issue patterns and their causes. Update a safe reusable skill only when a method was actually verified on distinct inputs, and record its proof and recovery conditions. Create or continue a bounded existing bug-fix task when evidence supports it; avoid duplicates and retain owner/history. Report what worked, what failed, unresolved risks, concrete next-week improvements, and links to the canonical records. Do not deploy, send external messages, or expand access without authorization.`;
+
+function createCadenceTask(
+  manager: ManagerCadence,
+  kind: 'daily-standup' | 'weekly-retro'
+): AglitTaskTemplate {
+  const daily = kind === 'daily-standup';
+  const id = `${manager.teamId}-${kind}`;
+  const argumentsValue = {
+    action: 'send_message',
+    message: daily ? DAILY_STANDUP : WEEKLY_RETRO,
+    create_session_id: '{{workflow.sessionId}}',
+    await_final_message: true,
+    enable_agent_mode: true,
+  } satisfies ChatArguments;
+
+  return {
+    id,
+    runMode: 'scheduled',
+    task: {
+      name: daily ? 'Daily Standup' : 'Weekly Retro',
+      description: daily
+        ? 'Review yesterday-to-now progress, clean the board, and plan realistic completion.'
+        : 'Review this week, capture verified learning, and scope recurring fixes.',
+      status: 'active',
+      categories: [manager.teamId, 'manager-cadence', kind],
+      trigger: [
+        {
+          type: 'time',
+          frequency: daily ? 'daily' : 'weekly',
+          startDate: daily ? '2026-09-30' : '2026-10-02',
+          timeOfDay: daily ? '09:00' : '16:00',
+          timezone: manager.timezone,
+          ...(daily ? {} : { daysOfWeek: [5] }),
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: {
+        tool: {
+          id: `task-node-${id}`,
+          type: 'call-tool',
+          label: daily ? 'Run standup' : 'Run retro',
+          description: `Run the ${daily ? 'daily standup' : 'weekly retro'} with the configured manager.`,
+          config: {
+            toolId: 'p1_chat',
+            agentId: manager.agentId,
+            arguments: argumentsValue,
+            metadata: { taskExecution: { autoApproveTools: false } },
+          },
+        },
+      },
+    },
+  };
+}
+
+export const MANAGER_CADENCE_TASKS: AglitTaskTemplate[] = MANAGERS.flatMap(manager => [
+  createCadenceTask(manager, 'daily-standup'),
+  createCadenceTask(manager, 'weekly-retro'),
+]);

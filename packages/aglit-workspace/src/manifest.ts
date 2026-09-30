@@ -8,6 +8,7 @@ import {
   AGLIT_BASE_AGENT_ID,
 } from './agents/aglit-agle-agent';
 import { DEMO_TEAM_ACCOUNTING_TASKS } from './tasks/demo-team-accounting-tasks';
+import { MANAGER_CADENCE_TASKS } from './tasks/manager-cadence-tasks';
 import { SPREADSHEET_REPORT_SKILL } from './skills/spreadsheet-report';
 
 /**
@@ -114,7 +115,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
     ],
     agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS],
-    tasks: DEMO_TEAM_ACCOUNTING_TASKS,
+    tasks: [...DEMO_TEAM_ACCOUNTING_TASKS, ...MANAGER_CADENCE_TASKS],
     customTools: [],
     skills: [
       {
