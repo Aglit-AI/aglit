@@ -3578,11 +3578,16 @@ async function controlPage(res, url) {
     });
     if (screen) {
       let frameSequence = 0;
+      // A slow capture must finish before a new URL replaces it.
+      let frameLoading = !screen.complete || screen.naturalWidth === 0;
       const refreshScreen = () => {
+        if (frameLoading) return;
+        frameLoading = true;
         frameSequence += 1;
         screen.src = streamUrl + '&frame=' + frameSequence;
       };
       screen.addEventListener('load', () => {
+        frameLoading = false;
         if (screen.naturalWidth > 0 && screen.naturalHeight > 0) {
           loadedScreenWidth = screen.naturalWidth;
           loadedScreenHeight = screen.naturalHeight;
@@ -3590,9 +3595,12 @@ async function controlPage(res, url) {
           screen.width = loadedScreenWidth;
           screen.height = loadedScreenHeight;
         }
-        if (frameSequence === 0) setStatus('Streaming');
+        setStatus('Streaming');
       });
-      screen.addEventListener('error', () => setStatus('Screen unavailable; retrying...'));
+      screen.addEventListener('error', () => {
+        frameLoading = false;
+        setStatus('Screen unavailable; retrying...');
+      });
       window.setInterval(refreshScreen, ${Math.max(125, Math.round(1000 / fps))});
       screen.addEventListener('click', async event => {
         try {
