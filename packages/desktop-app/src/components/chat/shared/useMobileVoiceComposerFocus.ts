@@ -12,6 +12,19 @@ export function useMobileVoiceComposerFocus(
       }
     ).ReactNativeWebView;
     if (!active || !bridge?.postMessage) return;
+    const root = document.documentElement;
+    const viewport = window.visualViewport;
+    const updateViewport = () => {
+      if (!viewport) return;
+      root.dataset.aglitMobileVoiceViewport = 'true';
+      root.style.setProperty(
+        '--aglit-mobile-voice-viewport-height',
+        `${Math.round(viewport.height)}px`
+      );
+    };
+    updateViewport();
+    viewport?.addEventListener('resize', updateViewport);
+    viewport?.addEventListener('scroll', updateViewport);
     let lastRequest = 0;
     const focus = () => {
       const input = inputRef.current;
@@ -42,6 +55,10 @@ export function useMobileVoiceComposerFocus(
     inputRef.current?.addEventListener('blur', focus);
     return () => {
       retries.forEach(window.clearTimeout);
+      viewport?.removeEventListener('resize', updateViewport);
+      viewport?.removeEventListener('scroll', updateViewport);
+      delete root.dataset.aglitMobileVoiceViewport;
+      root.style.removeProperty('--aglit-mobile-voice-viewport-height');
       inputRef.current?.removeEventListener('blur', focus);
     };
   }, [active, inputRef]);
