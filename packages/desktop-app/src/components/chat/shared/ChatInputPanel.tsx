@@ -785,7 +785,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 audioLevel={audioLevel}
                 size={isInlineLayout ? 34 : 32}
                 isVoiceMode={isVoiceActive}
-                label={isVoiceActive ? 'Stop voice' : 'Voice'}
+                ariaLabel={isVoiceActive ? 'Stop voice' : 'Start voice'}
               />
             )}
             {/* Stop button or Send button */}
@@ -834,7 +834,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     audioLevel={audioLevel}
                     size={isInlineLayout ? 34 : 32}
                     isVoiceMode={isVoiceActive}
-                    label={isVoiceActive ? 'Stop voice' : 'Voice'}
+                    ariaLabel={isVoiceActive ? 'Stop voice' : 'Start voice'}
                   />
                 ) : (
                   <button
