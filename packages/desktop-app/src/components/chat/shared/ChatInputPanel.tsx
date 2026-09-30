@@ -42,6 +42,7 @@ import {
   resolveChatInputPlaceholderHints,
 } from './chatInputPlaceholder';
 import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
+import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
 
 type MobileChatLaunchIntentPayload = {
   type?: unknown;
@@ -183,6 +184,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const [submissionVersion, setSubmissionVersion] = useState(0);
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
+  useMobileVoiceComposerFocus(composerRef, isVoiceActive);
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
   // Hydration/loading alone is not an executing task. The parent's onAbort handles
   // the immediate pending-send interval before authoritative run state arrives.
