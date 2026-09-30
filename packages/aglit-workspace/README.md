@@ -11,6 +11,22 @@ Email allowlists, mailbox aliases, and `emailTaskTriggers` remain in the managed
 They feed the runtime's built-in email-task router and are intentionally independent of workspace
 task templates.
 
+## Manager cadence
+
+`resources.tasks` combines the accounting templates with `MANAGER_CADENCE_TASKS`. The existing
+`aglit-squad-daily-standup` and `demo-team-daily-standup` IDs run Hourly Standup in the manager's
+local time zone; the weekly retro IDs retain Friday at 16:00. Every cadence template keeps tool
+auto-approval disabled. Preserve the rest of the workspace resources when provisioning these
+templates, and reconcile existing task IDs instead of creating duplicate timers.
+
+Hourly Standup reviews accessible unfinished tasks and todos, including the manager's own, against
+original proof and owner updates. It preserves pauses and history, reserves Needs attention for real
+approval/input/actionable blockers, groups evidence-backed multi-day outcomes as Projects, and leaves
+inactive unplanned work cycleless unless explicitly planned. Selected-cycle views include that work
+only when Show tasks without a cycle is enabled or the cycle filter is cleared. Source templates do
+not prove activation: inspect canonical schedule readbacks and one real manual run with before/after
+task records and a persisted report; manual execution does not prove timer delivery.
+
 ```mermaid
 flowchart LR
   Agent[Agent configuration + demo guidance] --> Bootstrap[Small generated bootstrap summary]
