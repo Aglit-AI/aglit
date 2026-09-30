@@ -87,7 +87,15 @@ describe('local model account enrollment', () => {
 
   it('rejects missing local authorization and missing OAuth without touching storage', async () => {
     expect((await request(baseUrl, undefined, 'Bearer oauth-test-key', '')).status).toBe(401);
+    expect((await request(baseUrl, undefined, 'Bearer oauth-test-key', 'wrong-local-key')).status).toBe(401);
     expect((await request(baseUrl, undefined, '', 'local-test-key')).status).toBe(401);
+    expect(vaultList).not.toHaveBeenCalled();
+  });
+
+  it('rejects expired OAuth even with a valid local SDK key', async () => {
+    const storage = await dependencies.storageManager.get<any>('oauth', 'sessions');
+    storage.userSessions['test-oauth-session'].tokens.expiresAt = new Date(Date.now() - 60_000).toISOString();
+    expect((await request(baseUrl)).status).toBe(401);
     expect(vaultList).not.toHaveBeenCalled();
   });
 
@@ -112,6 +120,12 @@ describe('local model account enrollment', () => {
   });
 
   it('passes only the verified owner to a one-time login and encrypted vault', async () => {
+    vaultEnroll.mockReturnValueOnce({
+      id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      provider: 'codex',
+      models: ['gpt-6-astra'],
+      credential: 'must-never-leak',
+    });
     const response = await request(baseUrl, { provider: 'codex', loginSessionId });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
@@ -122,6 +136,24 @@ describe('local model account enrollment', () => {
     expect(consumeLogin).toHaveBeenCalledWith('verified-owner', 'codex', loginSessionId);
     expect(vaultEnroll).toHaveBeenCalledWith('verified-owner', 'codex', expect.any(Buffer));
     expect(vaultEnroll.mock.calls[0][2].every((value: number) => value === 0)).toBe(true);
+    expect((await request(baseUrl, { provider: 'codex', loginSessionId })).status).toBe(403);
+    expect(consumeLogin).toHaveBeenCalledTimes(1);
+  });
+
+  it('projects listed accounts without vault-only fields', async () => {
+    vaultList.mockReturnValueOnce([{
+      id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      provider: 'codex',
+      models: ['gpt-6-astra'],
+      credential: 'must-never-leak',
+    }]);
+    const response = await request(baseUrl);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ accounts: [{
+      id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      provider: 'codex',
+      models: ['gpt-6-astra'],
+    }] });
   });
 
   it('denies cross-owner login and storage failure without exposing a credential', async () => {
