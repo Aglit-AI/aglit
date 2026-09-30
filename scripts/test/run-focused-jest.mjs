@@ -26,7 +26,7 @@ const projects = [
   {
     name: 'desktop-api',
     prefix: path.join(repoRoot, 'packages', 'desktop-app', 'api') + path.sep,
-    config: path.join(repoRoot, 'packages', 'desktop-app', 'api', 'jest.config.js'),
+    config: path.join(repoRoot, 'packages', 'desktop-app', 'api', 'jest.focused.config.js'),
   },
   {
     name: 'desktop-app',
