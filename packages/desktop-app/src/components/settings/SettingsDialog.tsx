@@ -3592,7 +3592,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         description={selectedSettingsTabMeta.description}
         headerIcon={<selectedSettingsTabMeta.Icon className="h-[18px] w-[18px]" />}
       >
-        <div className="grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
+        <div className="settings-section-shell grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
           <nav
             aria-label="Settings sections"
             className="flex gap-1 overflow-x-auto border-b border-neutral-200 pb-2 sm:flex-col sm:border-b-0 sm:border-r sm:pr-3"
