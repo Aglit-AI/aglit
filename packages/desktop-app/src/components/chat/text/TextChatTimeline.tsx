@@ -68,7 +68,6 @@ import {
 } from '../utils/ttsTextUtils';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageItem } from './TextMessageItem';
-import { TurnActivityCard } from './TurnActivityCard';
 import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
 import {
   resolveCompletedTodoProofItem,
@@ -2648,17 +2647,63 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     preserveReceiptPosition: boolean;
     pending: boolean;
   } | null>(null);
+  const isFinalizationApproval = useMemo(() => {
+    if (!pendingToolApproval?.tool) {
+      return false;
+    }
+    const toolId =
+      (typeof pendingToolApproval.tool.presentation?.resolvedToolId === 'string' &&
+      pendingToolApproval.tool.presentation.resolvedToolId.trim().length > 0
+        ? pendingToolApproval.tool.presentation.resolvedToolId
+        : pendingToolApproval.tool.name) ?? '';
+    const args =
+      pendingToolApproval.tool.arguments && typeof pendingToolApproval.tool.arguments === 'object'
+        ? (pendingToolApproval.tool.arguments as Record<string, unknown>)
+        : null;
+    return isFinalizationSystemTool(toolId, args, null);
+  }, [pendingToolApproval]);
+  const shouldShowPendingApprovalBanner =
+    Boolean(pendingToolApproval) &&
+    pendingToolApproval?.status === 'pending' &&
+    !isFinalizationApproval;
+  const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
+  const hasUserMessage = hasVisibleUserMessage;
+  const hasLocalPendingRequest = effectiveRequestInFlight;
+  const hasInProgressToolExecution = useMemo(
+    () => (session.toolExecutions ?? []).some(isToolExecutionInProgress),
+    [session.toolExecutions]
+  );
+  const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
+  const isAssistantTurnActive =
+    !wasSessionManuallyStopped &&
+    (sessionActivityActive ||
+      hasLocalPendingRequest ||
+      hasInProgressToolExecution ||
+      shouldShowPendingApprovalBanner ||
+      Boolean(effectiveStreamingText.trim().length));
   const displayItems = useMemo(() => {
     const collapsed = getMemoizedCollapsedTimelineItems(
       items,
       stableToolExecutions,
       session?.agentId
     );
-    const visible =
-      conversationOnly && !effectiveShowHiddenMessages
-        ? collapsed.filter(item => getChatCardKind(item.data) !== 'thought')
-        : collapsed;
-    return visible;
+    if (!conversationOnly || effectiveShowHiddenMessages) return collapsed;
+    // Mini-chats use the same current thinking card as full chat. Only older
+    // reasoning is hidden; activity never gets a separate status/footer card.
+    let activeThoughtIndex = -1;
+    if (isAssistantTurnActive && !effectiveIsAwaitingUserMessage) {
+      for (let index = collapsed.length - 1; index >= 0; index--) {
+        const item = collapsed[index];
+        if (item.type === 'message' && item.data.role === 'user') break;
+        if (item.type === 'message' && getChatCardKind(item.data) === 'thought') {
+          activeThoughtIndex = index;
+          break;
+        }
+      }
+    }
+    return collapsed.filter(
+      (item, index) => getChatCardKind(item.data) !== 'thought' || index === activeThoughtIndex
+    );
   }, [
     items,
     stableToolExecutions,
@@ -2666,6 +2711,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     conversationOnly,
     effectiveShowHiddenMessages,
     hidePrewarmGreeting,
+    isAssistantTurnActive,
+    effectiveIsAwaitingUserMessage,
   ]);
   const latestAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i--) {
@@ -2704,26 +2751,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     sessionId,
   ]);
   const shouldVirtualizeTimeline = displayItems.length >= TIMELINE_VIRTUALIZATION_MIN_ITEMS;
-  const isFinalizationApproval = useMemo(() => {
-    if (!pendingToolApproval?.tool) {
-      return false;
-    }
-    const toolId =
-      (typeof pendingToolApproval.tool.presentation?.resolvedToolId === 'string' &&
-      pendingToolApproval.tool.presentation.resolvedToolId.trim().length > 0
-        ? pendingToolApproval.tool.presentation.resolvedToolId
-        : pendingToolApproval.tool.name) ?? '';
-    const args =
-      pendingToolApproval.tool.arguments && typeof pendingToolApproval.tool.arguments === 'object'
-        ? (pendingToolApproval.tool.arguments as Record<string, unknown>)
-        : null;
-    return isFinalizationSystemTool(toolId, args, null);
-  }, [pendingToolApproval]);
-  const shouldShowPendingApprovalBanner =
-    Boolean(pendingToolApproval) &&
-    pendingToolApproval?.status === 'pending' &&
-    !isFinalizationApproval;
-  const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
   useEffect(() => {
     const hasApprovalDebugState =
       Boolean(effectivePendingToolApprovalOverride) ||
@@ -2842,20 +2869,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     typeof session.sessionContext?.prewarmGreeting === 'string'
       ? session.sessionContext.prewarmGreeting.trim()
       : '';
-  const hasUserMessage = hasVisibleUserMessage;
-  const hasLocalPendingRequest = effectiveRequestInFlight;
-  const hasInProgressToolExecution = useMemo(
-    () => (session.toolExecutions ?? []).some(isToolExecutionInProgress),
-    [session.toolExecutions]
-  );
-  const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
-  const isAssistantTurnActive =
-    !wasSessionManuallyStopped &&
-    (sessionActivityActive ||
-      hasLocalPendingRequest ||
-      hasInProgressToolExecution ||
-      shouldShowPendingApprovalBanner ||
-      Boolean(effectiveStreamingText.trim().length));
   const latestActiveThought = useMemo(() => {
     if (!isAssistantTurnActive) return null;
     for (let index = displayItems.length - 1; index >= 0; index--) {
@@ -4240,29 +4253,28 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }
   // Streaming text element - styled to match regular assistant messages
   // Keep the latest streamed message readable as its content grows.
-  const streamingTextElement =
-    streamingPreviewVisible && (!conversationOnly || effectiveShowHiddenMessages) ? (
-      <div className="pb-2 last:pb-0">
-        <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-          <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
-            <div className="relative z-10">
-              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
-                <ChatParticipantAvatar name={derivedAgentName} compact />
-                <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
-                <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
-              </div>
-              <div className="relative break-words">
-                <div
-                  className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100`}
-                >
-                  {cleanStreamingText}
-                </div>
+  const streamingTextElement = streamingPreviewVisible ? (
+    <div className="pb-2 last:pb-0">
+      <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
+        <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
+          <div className="relative z-10">
+            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+              <ChatParticipantAvatar name={derivedAgentName} compact />
+              <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
+              <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
+            </div>
+            <div className="relative break-words">
+              <div
+                className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100`}
+              >
+                {cleanStreamingText}
               </div>
             </div>
-          </ChatCard>
-        </div>
+          </div>
+        </ChatCard>
       </div>
-    ) : null;
+    </div>
+  ) : null;
 
   return (
     <Fragment>
@@ -4332,13 +4344,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : (
             renderedItems
           )}
-          {isAssistantTurnActive &&
-          !effectiveIsAwaitingUserMessage &&
-          !shouldShowPendingApprovalBanner &&
-          !streamingPreviewVisible &&
-          lastUserIndex > lastAssistantIndex ? (
-            <TurnActivityCard tools={stableToolExecutions} onToolClick={handleToolBadgeClick} />
-          ) : null}
           {streamingTextElement}
           {pendingApprovalBannerElement}
         </div>
