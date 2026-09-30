@@ -17,8 +17,9 @@ The template catalog defines an Hourly Standup starting at 09:00 and a Weekly Re
 16:00 Friday in their configured IANA timezone (currently `America/Los_Angeles` for both). The
 templates have stable IDs for reconciliation. Provisioning must check each manager's existing
 active records and preserve matching schedules and run history instead of creating duplicates.
-Standups review actual owner and provider progress since the prior check, address bounded device
-and task blockers through existing authorized paths, plan realistic dates, and close only
+Standups review actual owner and provider progress since the prior check, inspect authorized
+employee-device screens, address visible dialogs and bounded device or task blockers through
+existing authorized paths, plan realistic dates, and close only
 evidence-backed work. Retros
 review the Monday–Sunday cycle and turn verified recurring methods or issues into reusable skills
 or bounded bug-fix tasks. Weekly planning and worked-cycle history are independent of the time
