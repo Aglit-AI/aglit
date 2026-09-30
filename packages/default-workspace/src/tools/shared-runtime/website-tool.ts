@@ -143,7 +143,7 @@ export async function runWebsiteTool(config: WebsiteToolConfig): Promise<void> {
     await sleep(input.waitMs);
   }
 
-  let pageInfo: { title?: string; [key: string]: unknown } | null = null;
+  let pageInfo: Record<string, unknown> | null = null;
   if (!input.skipInspect) {
     const inspectResponse = await runTool({
       toolName: 'p1_browser',
@@ -157,7 +157,11 @@ export async function runWebsiteTool(config: WebsiteToolConfig): Promise<void> {
     });
 
     const inspectResult = unwrapToolResult(inspectResponse);
-    pageInfo = inspectResult?.result ?? inspectResult;
+    const inspected = inspectResult?.returnValue ?? inspectResult?.result ?? inspectResult;
+    pageInfo =
+      inspected !== null && typeof inspected === 'object' && !Array.isArray(inspected)
+        ? (inspected as Record<string, unknown>)
+        : null;
   }
 
   const output = {

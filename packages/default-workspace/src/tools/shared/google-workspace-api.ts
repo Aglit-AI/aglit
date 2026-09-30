@@ -609,7 +609,10 @@ export const buildScopeMissingResult = async (params: {
   tokenScopes: string[];
   preferredEmail?: string;
 }): Promise<GoogleWorkspaceActionResult> => {
-  const oauthLookup = await fetchGoogleOauthUrl(params.requiredScopes, params.preferredEmail);
+  // A scope upgrade must retain this account's existing grant. Otherwise adding
+  // Sheets access replaces Drive access and the next upload asks for OAuth again.
+  const requestedScopes = dedupe([...params.tokenScopes, ...params.requiredScopes]);
+  const oauthLookup = await fetchGoogleOauthUrl(requestedScopes, params.preferredEmail);
   if (!oauthLookup.authUrl) {
     return {
       success: false,

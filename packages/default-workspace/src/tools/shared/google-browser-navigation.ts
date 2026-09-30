@@ -36,10 +36,12 @@ export function parseGoogleBrowserNavigateResponse(value: unknown): GoogleBrowse
   const outer = record(value) ?? {};
   const payload =
     record(outer.returnValue) ??
+    record(outer.structuredContent) ??
     record(record(outer.structuredResponse)?.result) ??
     record(outer.result) ??
     outer;
-  const target = record(payload.target) ?? {};
+  const target = record(payload.target) ?? record(outer.target) ?? {};
+  const details = record(payload.result) ?? payload;
   const error =
     typeof payload.error === 'string'
       ? payload.error
@@ -47,16 +49,18 @@ export function parseGoogleBrowserNavigateResponse(value: unknown): GoogleBrowse
         ? outer.error
         : undefined;
   return {
-    success: outer.success !== false && payload.success !== false && !error,
-    tabId: identifier(payload.tabId) ?? identifier(target.tabId),
+    success:
+      outer.isError !== true && outer.success !== false && payload.success !== false && !error,
+    tabId: identifier(payload.tabId) ?? identifier(target.tabId) ?? identifier(outer.tabId),
     targetTabId: identifier(payload.targetTabId),
-    windowId: identifier(payload.windowId) ?? identifier(target.windowId),
-    ...(typeof payload.url === 'string' ? { url: payload.url } : {}),
-    ...(typeof payload.title === 'string' ? { title: payload.title } : {}),
-    ...(typeof payload.appId === 'string' ? { appId: payload.appId } : {}),
-    ...(typeof payload.capturePath === 'string' ? { capturePath: payload.capturePath } : {}),
-    ...(typeof payload.screenshotPath === 'string'
-      ? { screenshotPath: payload.screenshotPath }
+    windowId:
+      identifier(payload.windowId) ?? identifier(target.windowId) ?? identifier(outer.windowId),
+    ...(typeof details.url === 'string' ? { url: details.url } : {}),
+    ...(typeof details.title === 'string' ? { title: details.title } : {}),
+    ...(typeof details.appId === 'string' ? { appId: details.appId } : {}),
+    ...(typeof details.capturePath === 'string' ? { capturePath: details.capturePath } : {}),
+    ...(typeof details.screenshotPath === 'string'
+      ? { screenshotPath: details.screenshotPath }
       : {}),
     ...(error ? { error } : {}),
   };

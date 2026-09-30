@@ -84,7 +84,7 @@ describe('google-workspace-api', () => {
     });
   });
 
-  it('provides a scoped OAuth URL for a workbook import that needs Drive access', async () => {
+  it('retains existing Sheets access when adding Drive access for a workbook import', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=test' }),
@@ -112,7 +112,7 @@ describe('google-workspace-api', () => {
     const requestUrl = new URL((global.fetch as jest.Mock).mock.calls[0][0]);
     expect(requestUrl.searchParams.get('email')).toBe('b@example.com');
     expect(requestUrl.searchParams.get('scopes')).toBe(
-      'https://www.googleapis.com/auth/drive.file'
+      'https://www.googleapis.com/auth/spreadsheets,https://www.googleapis.com/auth/drive.file'
     );
   });
 
@@ -308,11 +308,8 @@ describe('google-workspace-api', () => {
           action: 'docs.documents.create',
           httpMethod: 'POST',
           pathTemplate: 'documents',
-          scopes: [
-            'https://www.googleapis.com/auth/documents',
-            'https://www.googleapis.com/auth/drive',
-            'https://www.googleapis.com/auth/drive.file',
-          ],
+          // This fallback requires a method that does not accept Drive as an alternative.
+          scopes: ['https://www.googleapis.com/auth/documents'],
           parameters: {
             path: { properties: {}, required: [] },
             query: { properties: {}, required: [] },
@@ -456,7 +453,9 @@ describe('Google custom action token failures', () => {
     });
     const url = new URL((global.fetch as jest.Mock).mock.calls[0][0]);
     expect(url.searchParams.get('email')).toBe('test@example.com');
-    expect(url.searchParams.get('scopes')).toBe('https://www.googleapis.com/auth/drive.file');
+    expect(url.searchParams.get('scopes')).toBe(
+      'https://www.googleapis.com/auth/spreadsheets,https://www.googleapis.com/auth/drive.file'
+    );
   });
   it('identifies unavailable recovery infrastructure without asking the user to log in', async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: false }) as typeof fetch;

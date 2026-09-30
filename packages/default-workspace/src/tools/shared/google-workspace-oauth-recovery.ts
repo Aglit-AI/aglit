@@ -296,7 +296,9 @@ export const recoverGoogleWorkspaceOauth = async (params: {
     credentialSource: credential.source || null,
   };
 
-  if (!credential.password || oauthTabId === undefined) {
+  // An existing browser session may need only account selection or consent.
+  // The sign-in helper requests a password only if Google actually shows that field.
+  if (oauthTabId === undefined) {
     return {
       apiResult: params.initialResult,
       attempted: true,
@@ -307,7 +309,7 @@ export const recoverGoogleWorkspaceOauth = async (params: {
       retries: 0,
       login: {
         ...loginMetadata,
-        reason: credential.password ? 'google_oauth_tab_missing' : 'google_password_required',
+        reason: 'google_oauth_tab_missing',
       },
     };
   }

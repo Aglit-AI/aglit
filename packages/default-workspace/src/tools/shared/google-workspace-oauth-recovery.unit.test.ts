@@ -115,6 +115,58 @@ describe('recoverGoogleWorkspaceOauth', () => {
     expect(retryApiAction).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])(
+    'uses browser authorization without stored credentials; password field=%s',
+    async passwordField => {
+      const { runtime, calls } = createRuntime();
+      const original = runtime.runTool.getMockImplementation()!;
+      runtime.runTool.mockImplementation(async (request: any) => {
+        if (request.toolName === 'p1_passwords') {
+          return { content: [{ type: 'text', text: JSON.stringify({ success: false }) }] };
+        }
+        if (passwordField && request.args.action === 'execute_javascript') {
+          return {
+            returnValue: {
+              host: 'accounts.google.com',
+              url: oauthUrl,
+              hasChooserOptions: false,
+              hasEmailInput: false,
+              hasPasswordInput: true,
+              challengeDetected: false,
+              authSuccessDetected: false,
+            },
+          };
+        }
+        return original(request);
+      });
+      const retryApiAction = jest.fn(async () => ({
+        success: true,
+        appId: 'google_sheets',
+        action: 'import_workbook',
+      }));
+      const result = await recoverGoogleWorkspaceOauth({
+        input: { userEmail: 'allen@aglit.ai' },
+        runtime,
+        target: {},
+        navOverrides: {},
+        reasonPrefix: 'custom_web_google_sheets:import_workbook',
+        initialResult: {
+          success: false,
+          appId: 'google_sheets',
+          action: 'import_workbook',
+          needsUserAction: true,
+          reason: 'google_oauth_required',
+          data: { oauthUrl },
+        },
+        retryApiAction,
+      });
+      expect(result.recovered).toBe(!passwordField);
+      expect(retryApiAction).toHaveBeenCalledTimes(passwordField ? 0 : 1);
+      if (passwordField) expect(result.login?.reason).toBe('google_password_required');
+      expect(calls.some(call => call.args.action === 'type')).toBe(false);
+    }
+  );
+
   it('respects an explicit OAuth browser override', async () => {
     const { runtime, calls } = createRuntime();
 

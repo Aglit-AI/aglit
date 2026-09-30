@@ -6,7 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { resolveToolInput } from './generated/args.js';
-import { boundedPreviewPayload } from './compact-preview.js';
+import { boundedPreviewPayload } from './compact-preview';
 
 // Minimal Local SDK IPC client for action-tools.
 // We intentionally keep this dependency-free (no @aglit-ai/sdk import) because action-tools are
@@ -2198,28 +2198,35 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   }
 }
 
-export function unwrapToolResult(response: any): any | null {
-  const result = response?.data?.result ?? response?.result ?? null;
+const toolResultRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+/** Keep the complete MCP envelope while exposing its authoritative structured payload. */
+export function unwrapToolResult(response: unknown): Record<string, unknown> | null {
+  const envelope = toolResultRecord(response);
+  const result = toolResultRecord(toolResultRecord(envelope?.data)?.result ?? envelope?.result);
   if (!result) return null;
-  if (result._meta && typeof result._meta === 'object') {
-    const merged: any = { ...result };
-    for (const [key, value] of Object.entries(result._meta)) {
-      if (merged[key] === undefined) {
-        merged[key] = value;
-      }
+  const merged: Record<string, unknown> = { ...result };
+  const meta = toolResultRecord(result._meta);
+  const structured = toolResultRecord(result.structuredContent);
+  // Native browser output lives in structuredContent. Metadata remains a legacy fallback;
+  // content, hints, previews, and barge-in messages remain intact on the envelope.
+  for (const source of [structured, meta, toolResultRecord(meta?.result)]) {
+    if (!source) continue;
+    for (const [key, value] of Object.entries(source)) {
+      if (merged[key] === undefined) merged[key] = value;
     }
-    // Some tools stash the structured output under `_meta.result` to avoid polluting the
-    // top-level meta namespace. Surface it here for action-tools to consume consistently.
-    if (result._meta.result && typeof result._meta.result === 'object') {
-      for (const [key, value] of Object.entries(result._meta.result as Record<string, unknown>)) {
-        if (merged[key] === undefined) {
-          merged[key] = value;
-        }
-      }
-    }
-    return merged;
   }
-  return result;
+  if (structured?.success === false) merged.success = false;
+  if (structured?.action === 'execute_javascript') {
+    const execution = toolResultRecord(structured.result);
+    if (execution && Object.prototype.hasOwnProperty.call(execution, 'result')) {
+      merged.returnValue = execution.result;
+    }
+  }
+  return merged;
 }
 
 export const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));

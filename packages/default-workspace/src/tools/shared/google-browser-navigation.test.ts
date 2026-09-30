@@ -59,3 +59,43 @@ test('browser view proof retains session-scoped assets and rejects failed captur
   });
   assert.deepEqual(readGoogleBrowserProof({ content: [] }), {});
 });
+
+test('Google navigation reads native structured targets and nested page details', () => {
+  assert.deepEqual(
+    parseGoogleBrowserNavigateResponse({
+      content: [{ type: 'text', text: 'Navigation completed' }],
+      structuredContent: {
+        action: 'navigate',
+        success: true,
+        target: { tabId: 123, windowId: 456 },
+        result: { url: 'https://accounts.google.com/', title: 'Choose an account' },
+      },
+    }),
+    {
+      success: true,
+      tabId: 123,
+      targetTabId: undefined,
+      windowId: 456,
+      url: 'https://accounts.google.com/',
+      title: 'Choose an account',
+    }
+  );
+  assert.equal(
+    parseGoogleBrowserNavigateResponse({
+      structuredContent: { success: false, target: { tabId: 123 } },
+    }).success,
+    false
+  );
+});
+
+test('Google navigation retains targets promoted from a native envelope', () => {
+  assert.equal(
+    parseGoogleBrowserNavigateResponse({
+      success: true,
+      tabId: 123,
+      target: { tabId: 123 },
+      result: { url: 'https://accounts.google.com/' },
+    }).tabId,
+    123
+  );
+});
