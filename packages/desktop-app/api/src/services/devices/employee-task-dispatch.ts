@@ -42,7 +42,7 @@ import {
   syncCanonicalManagerTaskResult,
 } from './canonical-employee-task';
 import { assertEmployeeTaskCreationIdentity } from './employee-task-result';
-import { confirmsEmployeeProjectAssociation } from './employee-project-association-result';
+import { confirmsEmployeeProjectAssociation, employeeProjectAssociationFailure } from './employee-project-association-result';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { requireOutboundEmployeeTaskReference } from './employee-task-outbound-receipt';
 import { patchSessionConfigFile } from '../chat/session-config-utils';
@@ -1301,13 +1301,14 @@ export async function executeEmployeeTaskOperation(
     }
   }
   if (args.action === 'update' && args.parentTaskId !== undefined) {
-    if (!confirmsEmployeeProjectAssociation(result, {
+    const associationFailure = employeeProjectAssociationFailure(result, {
       taskId: reference.delegation.employeeTaskId,
       workspaceId: workspace.workspaceId,
       parentTaskId: args.parentTaskId === null ? null : String(args.parentTaskId),
       action: recovered ? 'get' : 'update',
-    })) {
-      throw new Error('Employee did not confirm the exact Project association on its task');
+    });
+    if (associationFailure) {
+      throw new Error(`Employee did not confirm the exact Project association on its task (${associationFailure})`);
     }
     const projectTaskId = args.parentTaskId === null ? undefined : String(args.parentTaskId);
     await taskService.updateTask(reference.delegation.employeeTaskId, {
