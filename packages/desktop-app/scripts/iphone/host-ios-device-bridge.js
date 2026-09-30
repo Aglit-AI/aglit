@@ -3506,6 +3506,8 @@ async function controlPage(res, url) {
   <footer>
     <input id="text" placeholder="Text to type" autocomplete="off">
     <button id="typeText">Type</button>
+    <input id="selector" placeholder="Accessibility ID to replace" autocomplete="off">
+    <button id="replaceText">Replace</button>
   </footer>
   <script>
     const udid = ${escapedUdid};
@@ -3556,6 +3558,13 @@ async function controlPage(res, url) {
     document.getElementById('typeText').addEventListener('click', async () => {
       try {
         await mobileAction({ action: 'type', text: document.getElementById('text').value });
+      } catch (error) {
+        setStatus(error.message || String(error));
+      }
+    });
+    document.getElementById('replaceText').addEventListener('click', async () => {
+      try {
+        await mobileAction({ action: 'set-value', selector: document.getElementById('selector').value, using: 'accessibility id', text: document.getElementById('text').value });
       } catch (error) {
         setStatus(error.message || String(error));
       }
