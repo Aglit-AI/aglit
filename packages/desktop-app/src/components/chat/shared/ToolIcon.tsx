@@ -11,7 +11,7 @@ import { ToolPillIcon } from './ToolPillIcon';
 type ToolIconProps = {
   presentation?:
     | (Pick<ToolPresentationModel, 'glyph' | 'icon'> &
-        Partial<Pick<ToolPresentationModel, 'rawToolName'>>)
+        Partial<Pick<ToolPresentationModel, 'rawToolName' | 'execution'>>)
     | null;
   toolPresentation?: Pick<ToolPresentation, 'resolvedToolId' | 'appIcon'> | null;
   src?: string | null;
@@ -49,8 +49,16 @@ export const ToolIcon = memo(function ToolIcon({
   );
   const toolId = presentation?.rawToolName ?? toolPresentation?.resolvedToolId;
   const normalizedToolId = normalizeToolIdentifier(toolId);
-  if (normalizedToolId === 'p1_wait' || normalizedToolId === 'p1_system_wait') {
-    return <>{applyTone(resolveCoreToolPillGlyph(toolId, glyphClassName), tone)}</>;
+  const action = presentation?.execution?.arguments?.action;
+  const normalizedAction = typeof action === 'string' ? action.trim().toLowerCase() : null;
+  if (
+    normalizedToolId === 'p1_wait' ||
+    normalizedToolId === 'p1_system_wait' ||
+    (normalizedToolId === 'p1_system' && normalizedAction === 'wait')
+  ) {
+    return (
+      <>{applyTone(resolveCoreToolPillGlyph(toolId, glyphClassName, normalizedAction), tone)}</>
+    );
   }
   const iconSrc = src ?? presentation?.icon ?? toolPresentation?.appIcon ?? null;
   if (iconSrc) {

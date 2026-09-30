@@ -1,3 +1,4 @@
+import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { render } from '@testing-library/react';
 
 import { ToolIcon } from './ToolIcon';
@@ -67,6 +68,30 @@ describe('ToolIcon', () => {
     expect(container.querySelector('.lucide-hourglass')).not.toBeNull();
     expect(container.querySelector('img')).toBeNull();
   });
+
+  it.each(['wait', 'respond_to_user'])(
+    'uses the canonical system action %s when selecting its icon',
+    action => {
+      const { container } = render(
+        <ToolIcon
+          presentation={{
+            rawToolName: 'p1_system',
+            execution: { arguments: { action } } as ToolExecutionRecord,
+            glyph: null,
+            icon: '/icons/system.svg',
+          }}
+          tone="dark"
+        />
+      );
+      if (action === 'wait') {
+        expect(container.querySelector('.lucide-hourglass')).toHaveStyle({ color: '#0a0a0a' });
+        expect(container.querySelector('img')).toBeNull();
+      } else {
+        expect(container.querySelector('.lucide-hourglass')).toBeNull();
+        expect(container.querySelector('img')).not.toBeNull();
+      }
+    }
+  );
 
   it('enforces a dark semantic glyph with an inline color contract', () => {
     const { container } = render(
