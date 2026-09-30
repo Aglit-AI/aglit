@@ -94,7 +94,7 @@ const COORDINATION_OUTCOME_PATTERN =
 const OPERATIONAL_OUTCOME_PATTERN =
   /\b(tool|extension|api|endpoint|transport|workload|capacity|socket|provider)\b/i;
 const EXPLICIT_RENDERED_OUTCOME_PATTERN =
-  /\b(ui|user interface|visual|screenshot|layout|styling|dialog|modal|widget|thumbnail|preview|image|frame|flicker)\b/i;
+  /\b(full[ -]?screen|ui|user interface|visual|screen|screenshot|stream|page|form|window|layout|styling|dialog|modal|widget|thumbnail|preview|image|frame|flicker)\b/i;
 
 export const requiresRenderedProductProof = (todoContent: string): boolean => {
   const outcome = todoContent.trim();

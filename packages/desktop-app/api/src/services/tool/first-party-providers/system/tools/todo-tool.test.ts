@@ -512,6 +512,8 @@ describe('TodoTool', () => {
     'Fix browser extension thumbnail previews',
     'Verify the desktop tool dialog layout',
     'Inspect the provider UI screenshot',
+    'Verify browser tool screen recording',
+    'Verify provider stream reconnects',
   ])('preserves rendered proof for actual visible operational outcomes: %s', content => {
     expect(requiresRenderedProductProof(content)).toBe(true);
   });
