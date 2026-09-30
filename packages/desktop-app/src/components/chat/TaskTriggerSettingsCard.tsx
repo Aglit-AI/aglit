@@ -78,9 +78,11 @@ export function TaskTriggerSettingsCard({
       });
       if (!result.success) throw new Error(result.error || 'Unable to read task triggers');
       const task = asRecord(asRecord(result.data).task);
+      const sequenceMessage = asRecord(asRecord(asRecord(asRecord(task.sequence).tool).config).arguments).message;
       return {
         name: typeof task.name === 'string' ? task.name : 'Task',
         status: typeof task.status === 'string' ? task.status : '',
+        sequenceMessage: typeof sequenceMessage === 'string' ? sequenceMessage : null,
         triggers: Array.isArray(task.trigger)
           ? (task.trigger
               .map(asRecord)
@@ -104,20 +106,21 @@ export function TaskTriggerSettingsCard({
         type="button"
         onClick={() => setOpen(true)}
         aria-label="View task triggers"
-        className="flex w-full items-center gap-2 rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2 text-left transition hover:border-sky-500/40 hover:bg-slate-800/70"
+        className="chat-message-agent-bubble chat-message-font flex w-full items-center gap-3 rounded-3xl border px-4 py-3 text-left !border-black !bg-black !text-white"
       >
-        <CalendarClock className="h-4 w-4 shrink-0 text-sky-400" aria-hidden />
-        <span className="text-[11px] font-semibold text-slate-200">Triggers</span>
-        <span className="min-w-0 flex-1 truncate text-right text-[11px] text-slate-400">
+        <CalendarClock className="h-4 w-4 shrink-0 text-white" aria-hidden />
+        <span className="text-sm font-semibold text-white">Scheduled task</span>
+        <span className="min-w-0 flex-1 truncate text-right text-xs text-neutral-300">
           {summary}
         </span>
+        <span className="chat-dialog-action-theme rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black">Review</span>
       </button>
       {open && typeof document !== 'undefined'
         ? createPortal(
             <div className="fixed inset-0 z-[100030] flex items-end justify-center p-4 sm:items-center">
               <button
                 type="button"
-                className="absolute inset-0 bg-black/60"
+                className="absolute inset-0 bg-black/35"
                 aria-label="Close task triggers"
                 onClick={() => setOpen(false)}
               />
@@ -125,20 +128,20 @@ export function TaskTriggerSettingsCard({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="task-triggers-title"
-                className="relative z-10 w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-4 text-slate-100 shadow-2xl"
+                className="relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 id="task-triggers-title" className="text-sm font-semibold">
                       Active triggers
                     </h2>
-                    <p className="mt-1 text-xs text-slate-400">{task.name}</p>
+                    <p className="mt-1 text-xs text-neutral-600">{task.name}</p>
                   </div>
                   <button
                     type="button"
                     aria-label="Close"
                     onClick={() => setOpen(false)}
-                    className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                    className="rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950"
                   >
                     <X className="h-4 w-4" aria-hidden />
                   </button>
@@ -147,12 +150,20 @@ export function TaskTriggerSettingsCard({
                   {task.triggers.map((trigger, index) => (
                     <li
                       key={index}
-                      className="rounded-lg border border-slate-700/70 bg-slate-950/60 px-3 py-2 text-xs"
+                      className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs"
                     >
                       {describeTaskTrigger(trigger)}
                     </li>
                   ))}
                 </ul>
+                {task.sequenceMessage ? (
+                  <div className="mt-4 border-t border-neutral-200 pt-3">
+                    <h3 className="text-xs font-semibold">Scheduled message</h3>
+                    <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-neutral-50 p-3 text-xs font-sans text-neutral-700">
+                      {task.sequenceMessage}
+                    </pre>
+                  </div>
+                ) : null}
               </section>
             </div>,
             document.body

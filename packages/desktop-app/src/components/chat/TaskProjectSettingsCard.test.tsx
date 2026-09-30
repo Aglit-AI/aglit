@@ -2,17 +2,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { TaskProjectSettingsCard } from './TaskProjectSettingsCard';
 
-jest.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ invalidateQueries: jest.fn().mockResolvedValue(undefined) }),
-  useQuery: jest.fn(),
+jest.mock('../../hooks/useTasks', () => ({
+  useTasks: jest.fn(),
+  useUpdateTask: jest.fn(),
 }));
 
-jest.mock('../../hooks/useToolsAPI', () => ({
-  executeTool: jest.fn(),
-}));
-
-const useQuery = jest.requireMock('@tanstack/react-query').useQuery as jest.Mock;
-const executeTool = jest.requireMock('../../hooks/useToolsAPI').executeTool as jest.Mock;
+const useTasks = jest.requireMock('../../hooks/useTasks').useTasks as jest.Mock;
+const useUpdateTask = jest.requireMock('../../hooks/useTasks').useUpdateTask as jest.Mock;
+const mutateAsync = jest.fn();
 
 const projects = [{ id: 'project-1', name: 'Operations', projectColor: '#27A6B1' }];
 
@@ -28,27 +25,22 @@ const renderCard = () =>
 
 describe('TaskProjectSettingsCard', () => {
   beforeEach(() => {
-    useQuery.mockReset();
-    executeTool.mockReset();
-    useQuery.mockImplementation(({ queryKey }: { queryKey: string[] }) =>
-      queryKey[0] === 'chat-task-project'
-        ? {
-            data: {
-              id: 'task-1',
-              name: 'Task',
-              kind: 'task',
-              parentTaskId: null,
-              projectColor: null,
-              delegated: false,
-            },
-            isLoading: false,
-          }
-        : { data: projects, isLoading: false }
-    );
+    useTasks.mockReset();
+    useUpdateTask.mockReset();
+    mutateAsync.mockReset().mockResolvedValue(undefined);
+    useUpdateTask.mockReturnValue({ mutateAsync });
+    useTasks.mockReturnValue({
+      data: [
+        { id: 'task-1', name: 'Task', kind: 'task', parentTaskId: null },
+        { ...projects[0], kind: 'project' },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: jest.fn(),
+    });
   });
 
   it('updates local task association using the canonical parent ID', async () => {
-    executeTool.mockResolvedValue({ success: true });
     renderCard();
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Task Project' }), {
@@ -56,54 +48,70 @@ describe('TaskProjectSettingsCard', () => {
     });
 
     await waitFor(() =>
-      expect(executeTool).toHaveBeenCalledWith(
-        expect.objectContaining({
-          toolName: 'p1_task',
-          args: { action: 'update', taskId: 'task-1', parentTaskId: 'project-1' },
-        })
-      )
+      expect(mutateAsync).toHaveBeenCalledWith({
+        taskId: 'task-1', updates: { parentTaskId: 'project-1' },
+      })
     );
   });
 
   it('keeps delegated task association read-only', () => {
-    useQuery.mockImplementation(({ queryKey }: { queryKey: string[] }) =>
-      queryKey[0] === 'chat-task-project'
-        ? {
-            data: {
-              id: 'task-1',
-              name: 'Task',
-              kind: 'task',
-              parentTaskId: 'project-1',
-              projectColor: null,
-              delegated: true,
-            },
-            isLoading: false,
-          }
-        : { data: projects, isLoading: false }
-    );
+    useTasks.mockReturnValue({
+      data: [
+        { id: 'task-1', name: 'Task', kind: 'task', parentTaskId: 'project-1', delegatedExecution: {} },
+        { ...projects[0], kind: 'project' },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: jest.fn(),
+    });
     renderCard();
 
     expect(screen.queryByRole('combobox', { name: 'Task Project' })).not.toBeInTheDocument();
     expect(screen.getByText('Operations')).toBeInTheDocument();
-    expect(executeTool).not.toHaveBeenCalled();
+    expect(mutateAsync).not.toHaveBeenCalled();
   });
 
-  it('reads every Project page using the returned cursor', async () => {
-    executeTool
-      .mockResolvedValueOnce({
-        success: true,
-        data: { tasks: [{ ...projects[0], kind: 'project' }], nextCursor: 'page-2' },
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        data: { tasks: [{ id: 'project-2', kind: 'project', name: 'Research' }] },
-      });
+  it('reads from the shared scoped task query', () => {
     renderCard();
-    const query = useQuery.mock.calls.find(([options]) => options.queryKey[0] === 'chat-project-options')?.[0];
-    expect(await query.queryFn()).toEqual([
-      { id: 'project-1', name: 'Operations', projectColor: '#27A6B1' },
-      { id: 'project-2', name: 'Research', projectColor: null },
-    ]);
-    expect(executeTool.mock.calls[1][0].args.cursor).toBe('page-2');
+    expect(useTasks).toHaveBeenCalledWith({
+      workspaceId: 'workspace-1', deviceId: undefined, agentId: 'agent-1', enabled: true,
+    });
+  });
+
+  it('offers retry when the scoped read fails', () => {
+    const refetch = jest.fn();
+    useTasks.mockReturnValue({ data: [], isLoading: false, error: new Error('Unavailable'), refetch });
+    renderCard();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not label an unknown ordinary parent as a Project', () => {
+    useTasks.mockReturnValue({
+      data: [{ id: 'task-1', name: 'Task', kind: 'task', parentTaskId: 'ordinary-task' }],
+      isLoading: false,
+      error: null,
+      refetch: jest.fn(),
+    });
+    renderCard();
+    expect(screen.getByText('Parent task')).toBeInTheDocument();
+    expect(screen.getByText('Parent task unavailable here')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Task Project' })).not.toBeInTheDocument();
+  });
+
+  it('names a known ordinary parent without presenting Project actions', () => {
+    useTasks.mockReturnValue({
+      data: [
+        { id: 'task-1', name: 'Task', kind: 'task', parentTaskId: 'ordinary-task' },
+        { id: 'ordinary-task', name: 'Parent work', kind: 'task' },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: jest.fn(),
+    });
+    renderCard();
+    expect(screen.getByText('Parent task')).toBeInTheDocument();
+    expect(screen.getByText('Parent work')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Task Project' })).not.toBeInTheDocument();
   });
 });

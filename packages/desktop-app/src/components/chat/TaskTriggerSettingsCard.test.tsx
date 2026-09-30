@@ -24,6 +24,7 @@ describe('TaskTriggerSettingsCard', () => {
       data: {
         name: 'Daily Standup',
         status: 'active',
+        sequenceMessage: 'Review yesterday’s work and preserve each task’s history.',
         triggers: [
           {
             type: 'time',
@@ -46,7 +47,34 @@ describe('TaskTriggerSettingsCard', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View task triggers' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Daily at 09:00 America/Los_Angeles');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Review yesterday’s work and preserve each task’s history.'
+    );
     expect(executeTool).not.toHaveBeenCalled();
+  });
+
+  it('reads the exact scheduled sequence message from the task', async () => {
+    useQuery.mockReturnValue({ data: null });
+    executeTool.mockResolvedValue({
+      success: true,
+      data: {
+        task: {
+          name: 'Daily Standup',
+          status: 'active',
+          trigger: [{ type: 'time', frequency: 'daily' }],
+          sequence: { tool: { config: { arguments: { message: 'Review exact persisted work.' } } } },
+        },
+      },
+    });
+    render(
+      <TaskTriggerSettingsCard
+        taskId="standup-task"
+        sessionId="standup-session"
+        agentId="manager-agent"
+      />
+    );
+    const query = useQuery.mock.calls[0][0];
+    expect((await query.queryFn()).sequenceMessage).toBe('Review exact persisted work.');
   });
 
   it('does not present draft triggers as active', () => {
