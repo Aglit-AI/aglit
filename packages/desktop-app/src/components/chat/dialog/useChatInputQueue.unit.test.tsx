@@ -362,6 +362,17 @@ describe('useChatInputQueue', () => {
     });
 
     expect(runtimeAPI.executeTool).toHaveBeenCalledTimes(6);
+    // A lost acknowledgement must reuse the original idempotency key on every retry.
+    const attempts = jest.mocked(runtimeAPI.executeTool).mock.calls;
+    expect(new Set(attempts.map(([request]) => request.id)).size).toBe(1);
+    expect(
+      new Set(
+        attempts.map(
+          ([request]) =>
+            (request.params.arguments as { client_message_id: string }).client_message_id
+        )
+      ).size
+    ).toBe(1);
     expect(markMessageAsSent).toHaveBeenCalledTimes(1);
     expect(showError).not.toHaveBeenCalled();
     jest.useRealTimers();
