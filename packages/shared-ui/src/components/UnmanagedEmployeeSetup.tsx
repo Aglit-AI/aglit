@@ -1,6 +1,13 @@
 import { type FormEvent, useState } from 'react';
 
-import type { Provider } from '@aglit-ai/types';
+import { DEFAULT_AGLIT_MODEL, PROVIDER_MODELS, type Provider } from '@aglit-ai/types';
+
+export type UnmanagedProviderAccount = {
+  id: string;
+  provider: 'codex' | 'grok';
+  label: string;
+  ownerEmail: string;
+};
 
 export type UnmanagedEmployeeSetupDraft = {
   executionTarget: 'vm' | 'host-test';
@@ -9,6 +16,7 @@ export type UnmanagedEmployeeSetupDraft = {
   invitedEmails: string[];
   provider: Provider;
   model: string;
+  providerAccountIds: string[];
   systemPrompt: string;
   skillFiles: File[];
   sharedFolders: string[];
@@ -20,6 +28,9 @@ export type UnmanagedEmployeeSetupProps = {
   initialExecutionTarget?: UnmanagedEmployeeSetupDraft['executionTarget'];
   hostTestAvailable?: boolean;
   providerOptions: { value: Provider; label: string; models?: string[] }[];
+  availableProviderAccounts?: UnmanagedProviderAccount[];
+  initialProviderAccountIds?: string[];
+  configurationAvailable?: boolean;
   onSubmit: (draft: UnmanagedEmployeeSetupDraft) => Promise<void>;
   onChooseSharedFolders?: () => Promise<string[]>;
   submitting?: boolean;
@@ -31,6 +42,9 @@ export function UnmanagedEmployeeSetup({
   initialExecutionTarget = 'vm',
   hostTestAvailable = false,
   providerOptions,
+  availableProviderAccounts = [],
+  initialProviderAccountIds = [],
+  configurationAvailable = false,
   onSubmit,
   onChooseSharedFolders,
   submitting = false,
@@ -40,19 +54,48 @@ export function UnmanagedEmployeeSetup({
   );
   const [employeeDisplayName, setEmployeeDisplayName] = useState('');
   const [invitedEmails, setInvitedEmails] = useState('');
-  const [provider, setProvider] = useState<Provider>(providerOptions[0]?.value ?? 'aglit');
-  const [model, setModel] = useState('');
+  const [providerAccountIds, setProviderAccountIds] = useState<string[]>(initialProviderAccountIds);
+  const [accountToAdd, setAccountToAdd] = useState('');
+  const [modelOverride, setModelOverride] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
   const [skillFiles, setSkillFiles] = useState<File[]>([]);
   const [sharedFolders, setSharedFolders] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const models = providerOptions.find(option => option.value === provider)?.models ?? [];
+  const supportedProviders = providerOptions.filter(
+    option => option.value === 'codex' || option.value === 'grok'
+  );
+  const ownerAccounts = availableProviderAccounts.filter(
+    account =>
+      account.ownerEmail.toLowerCase() === ownerEmail.toLowerCase() &&
+      supportedProviders.some(option => option.value === account.provider)
+  );
+  const selectedAccounts = ownerAccounts.filter(account => providerAccountIds.includes(account.id));
+  const registeredProviders = supportedProviders.filter(option =>
+    selectedAccounts.some(account => account.provider === option.value)
+  );
+  const modelOptions = registeredProviders.flatMap(option => {
+    const registeredModels = new Set(option.models ?? []);
+    return PROVIDER_MODELS[option.value]
+      .filter(model => registeredModels.has(model.id))
+      .map(model => ({ provider: option.value, model: model.id, label: option.label }));
+  });
+  const defaultModel =
+    modelOptions.find(
+      option => option.provider === 'codex' && option.model === DEFAULT_AGLIT_MODEL
+    ) ?? modelOptions.find(option => option.provider === 'grok' && option.model === 'grok-4.6');
+  const chosenModel =
+    modelOptions.find(option => `${option.provider}:${option.model}` === modelOverride) ??
+    defaultModel;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     if (executionTarget === 'host-test' && !hostTestAvailable) {
       setError('Host test mode requires a verified local runtime with Anywhere Access off.');
+      return;
+    }
+    if (!configurationAvailable || !selectedAccounts.length || !chosenModel) {
+      setError('Owner-bound provider accounts and local configuration must be ready before setup.');
       return;
     }
     const emails = invitedEmails
@@ -69,8 +112,9 @@ export function UnmanagedEmployeeSetup({
         employeeDisplayName: employeeDisplayName.trim(),
         ownerEmail,
         invitedEmails: [...new Set(emails.map(email => email.toLowerCase()))],
-        provider,
-        model: model.trim(),
+        provider: chosenModel.provider,
+        model: chosenModel.model,
+        providerAccountIds: selectedAccounts.map(account => account.id),
         systemPrompt: systemPrompt.trim(),
         skillFiles,
         sharedFolders: onChooseSharedFolders ? sharedFolders : [],
@@ -83,7 +127,7 @@ export function UnmanagedEmployeeSetup({
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-8 text-neutral-900 sm:px-8 sm:py-12">
       <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-8">
-        <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
+        <header className="mb-8">
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-neutral-700">
               Local guest setup
@@ -95,11 +139,6 @@ export function UnmanagedEmployeeSetup({
               Configure the agent on this computer before starting it.
             </p>
           </div>
-          <span className="rounded-full bg-neutral-100 px-3 py-1.5 text-xs font-medium text-neutral-700">
-            {executionTarget === 'vm'
-              ? 'Local only · Anywhere Access off'
-              : 'Host settings unchanged'}
-          </span>
         </header>
         <form onSubmit={handleSubmit} className="space-y-6">
           <fieldset className="space-y-3">
@@ -214,50 +253,98 @@ export function UnmanagedEmployeeSetup({
           </section>
           <section className="space-y-4 border-t border-neutral-200 pt-6">
             <h2 className="font-semibold">Agent configuration</h2>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block text-sm font-medium">
-                Provider
-                <select
-                  required
-                  value={provider}
-                  onChange={event => {
-                    setProvider(event.target.value as Provider);
-                    setModel('');
-                  }}
-                  className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 bg-white px-3 py-2.5 text-sm"
-                >
-                  {providerOptions.map(option => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-sm font-medium">
-                Model <span className="font-normal text-neutral-500">(optional)</span>
-                {models.length ? (
-                  <select
-                    value={model}
-                    onChange={event => setModel(event.target.value)}
-                    className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 bg-white px-3 py-2.5 text-sm"
+            <div className="space-y-3 rounded-xl border border-neutral-200 p-4">
+              <h3 className="text-sm font-semibold">Owner-bound provider accounts</h3>
+              <p className="text-xs text-neutral-600">
+                Select protected vault entries for this setup. Credentials never enter this form.
+                Codex uses the authenticated Aglit local gateway; direct provider sign-in is not
+                used.
+              </p>
+              {selectedAccounts.map(account => (
+                <div key={account.id} className="flex items-center justify-between gap-3 text-sm">
+                  <span>
+                    {account.provider === 'codex' ? 'Codex' : 'Grok'} · {account.label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProviderAccountIds(ids => ids.filter(id => id !== account.id));
+                      setModelOverride('');
+                    }}
+                    className="rounded-lg border border-neutral-300 px-3 py-1.5 hover:bg-neutral-50"
+                    aria-label={`Remove ${account.label} from setup`}
                   >
-                    <option value="">Provider default</option>
-                    {models.map(value => (
-                      <option key={value} value={value}>
-                        {value}
+                    Remove
+                  </button>
+                </div>
+              ))}
+              <div className="flex flex-wrap gap-2">
+                <select
+                  aria-label="Owner vault account"
+                  value={accountToAdd}
+                  onChange={event => setAccountToAdd(event.target.value)}
+                  className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="">Choose an existing vault account</option>
+                  {ownerAccounts
+                    .filter(account => !providerAccountIds.includes(account.id))
+                    .map(account => (
+                      <option key={account.id} value={account.id}>
+                        {account.provider === 'codex' ? 'Codex' : 'Grok'} · {account.label}
                       </option>
                     ))}
-                  </select>
-                ) : (
-                  <input
-                    value={model}
-                    onChange={event => setModel(event.target.value)}
-                    placeholder="Provider default"
-                    className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
-                  />
-                )}
-              </label>
+                </select>
+                <button
+                  type="button"
+                  disabled={!accountToAdd || !configurationAvailable}
+                  onClick={() => {
+                    if (ownerAccounts.some(account => account.id === accountToAdd)) {
+                      setProviderAccountIds(ids => [...ids, accountToAdd]);
+                      setAccountToAdd('');
+                      setModelOverride('');
+                    }
+                  }}
+                  className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium disabled:opacity-50"
+                >
+                  Add account
+                </button>
+              </div>
+              {!configurationAvailable && (
+                <p role="status" className="text-xs text-amber-800">
+                  Protected owner vault binding and local configuration are not available yet. Setup
+                  is disabled.
+                </p>
+              )}
             </div>
+            <label className="block text-sm font-medium">
+              Model
+              <select
+                value={
+                  modelOverride &&
+                  chosenModel &&
+                  `${chosenModel.provider}:${chosenModel.model}` === modelOverride
+                    ? modelOverride
+                    : ''
+                }
+                onChange={event => setModelOverride(event.target.value)}
+                disabled={!modelOptions.length}
+                className="mt-2 w-full rounded-lg border border-black/15 bg-white px-3 py-2.5 text-sm disabled:opacity-50"
+              >
+                <option value="">
+                  {defaultModel
+                    ? `Default · ${defaultModel.model}`
+                    : 'Add a registered provider account'}
+                </option>
+                {modelOptions.map(option => (
+                  <option
+                    key={`${option.provider}:${option.model}`}
+                    value={`${option.provider}:${option.model}`}
+                  >
+                    {option.label} · {option.model}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="block text-sm font-medium">
               Agent system prompt <span className="font-normal text-neutral-500">(optional)</span>
               <textarea
@@ -328,7 +415,9 @@ export function UnmanagedEmployeeSetup({
               type="submit"
               disabled={
                 submitting ||
-                !providerOptions.length ||
+                !configurationAvailable ||
+                !selectedAccounts.length ||
+                !chosenModel ||
                 (executionTarget === 'host-test' && !hostTestAvailable)
               }
               className="rounded-lg bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 disabled:opacity-50"
