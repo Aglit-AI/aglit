@@ -42,6 +42,14 @@ export async function openStreamAuditTarget({
     if (focused) onFocused();
     else onOpenHistory();
   } catch (error) {
-    onError(error instanceof Error ? error.message : 'Could not focus this tab or window.');
+    const message = error instanceof Error ? error.message : 'Could not focus this tab or window.';
+    const unavailable =
+      message.includes('No persisted ownership for the requested browser tab in this session') ||
+      message.includes('Persisted browser target is no longer present');
+    onError(
+      unavailable
+        ? 'That tab is no longer available to this chat. Select View all actions to see its saved activity.'
+        : message
+    );
   }
 }

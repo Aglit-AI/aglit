@@ -65,4 +65,22 @@ describe('stream audit thumbnail navigation', () => {
     expect(props.onFocused).not.toHaveBeenCalled();
     expect(props.onOpenHistory).not.toHaveBeenCalled();
   });
+
+  it.each([
+    'No persisted ownership for the requested browser tab in this session; refusing target adoption',
+    'Persisted browser target is no longer present; refusing replacement tab',
+  ])(
+    'explains unavailable historical targets without adopting or retrying them: %s',
+    async message => {
+      const props = context();
+      focus.mockRejectedValue(new Error(message));
+      await openStreamAuditTarget({ ...props, stream: { type: 'browser' } as LiveStream });
+      expect(props.onError).toHaveBeenCalledWith(
+        'That tab is no longer available to this chat. Select View all actions to see its saved activity.'
+      );
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(props.onFocused).not.toHaveBeenCalled();
+      expect(props.onOpenHistory).not.toHaveBeenCalled();
+    }
+  );
 });
