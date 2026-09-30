@@ -1015,9 +1015,16 @@ export async function executeEmployeeTaskOperation(
     if (peerCoordination) throw new Error('Only the assigned manager may associate a project');
     if (args.parentTaskId !== null) {
       if (typeof args.parentTaskId !== 'string') throw new Error('Invalid project identifier');
-      const project = await taskService.getTaskForLifecycle(args.parentTaskId, workspace.workspaceId);
-      if (!project || project.kind !== 'project' || project.workspaceId !== workspace.workspaceId ||
-        getTaskDefinitionAgentId(project) !== context.agentId) {
+      const project = await taskService.getTaskForLifecycle(
+        args.parentTaskId,
+        workspace.workspaceId
+      );
+      if (
+        !project ||
+        project.kind !== 'project' ||
+        project.workspaceId !== workspace.workspaceId ||
+        getTaskDefinitionAgentId(project) !== context.agentId
+      ) {
         throw new Error('Manager-owned project not found in the assigned workspace');
       }
     }

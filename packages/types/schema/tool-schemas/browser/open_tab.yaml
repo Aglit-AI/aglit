@@ -12,7 +12,9 @@ $defs:
       windowId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
+            pattern: ^[0-9]+$
         description: Existing Chrome window to receive the new tab.
       openInBackground:
         type: boolean

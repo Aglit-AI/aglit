@@ -64,3 +64,11 @@ test('rollout-enabled ARM devices resolve as guest VM targets', () => {
     [{ deviceId: 'arm-device', vmName: 'tahoe-base' }]
   );
 });
+
+test('demo-tagged Mac guests carry the disclaimer flag into deployment', () => {
+  const demo = JSON.parse(runResolver([armDevice({ vmName: 'tahoe-base', tags: ['demo'] })]));
+  assert.equal(demo.guestTargets[0].isDemoComputer, true);
+
+  const regular = JSON.parse(runResolver([armDevice({ vmName: 'tahoe-base' })]));
+  assert.equal(regular.guestTargets[0].isDemoComputer, false);
+});

@@ -1,8 +1,9 @@
 p1_browser:
   displayName: Browser
-  description: Automate browser sessions. If page HTML is captured (index.html), use core file reader tools to inspect layout.
+  description: Automate browser sessions. Use run_sequence to batch proven fill/click/assert/screenshot steps with persistent named tabs and per-step timings; never use it for credentials. If page HTML is captured (index.html), use core file reader tools to inspect layout.
   x_aglit_ai_autoexecute:
     - list
+    - diagnostics
     - list_history
     - list_windows
     - list_tabs
@@ -16,6 +17,8 @@ p1_browser:
     - check_download_progress
   inputSchema:
     oneOf:
+      - $ref: ./diagnostics.yaml#/$defs/P1BrowserDiagnosticsInput
+      - $ref: ./run_sequence.yaml#/$defs/P1BrowserRunSequenceInput
       - $ref: ./navigate.yaml#/$defs/P1BrowserNavigateInput
       - $ref: ./list.yaml#/$defs/P1BrowserListInput
       - $ref: ./view.yaml#/$defs/P1BrowserViewInput
@@ -48,6 +51,8 @@ p1_browser:
     discriminator:
       propertyName: action
       mapping:
+        diagnostics: ./diagnostics.yaml#/$defs/P1BrowserDiagnosticsInput
+        run_sequence: ./run_sequence.yaml#/$defs/P1BrowserRunSequenceInput
         navigate: ./navigate.yaml#/$defs/P1BrowserNavigateInput
         list: ./list.yaml#/$defs/P1BrowserListInput
         view: ./view.yaml#/$defs/P1BrowserViewInput
@@ -79,6 +84,8 @@ p1_browser:
         check_download_progress: ./check_download_progress.yaml#/$defs/P1BrowserCheckDownloadProgressInput
   outputSchema:
     oneOf:
+      - $ref: ./diagnostics.yaml#/$defs/P1BrowserDiagnosticsOutput
+      - $ref: ./run_sequence.yaml#/$defs/P1BrowserRunSequenceOutput
       - $ref: ./navigate.yaml#/$defs/P1BrowserNavigateOutput
       - $ref: ./list.yaml#/$defs/P1BrowserListOutput
       - $ref: ./view.yaml#/$defs/P1BrowserViewOutput

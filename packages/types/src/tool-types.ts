@@ -26,8 +26,8 @@ export interface AglitToolRequestMeta extends RequestMeta {
   agentVersion?: string | number;
   /** Whether this tool execution should be hidden from the conversation UI */
   hiddenFromConversation?: boolean;
-  /** Source of the tool invocation */
-  source?: ToolInvocationSource;
+  /** Invocation source; mcp_stdio identifies the native provider MCP transport. */
+  source?: ToolInvocationSource | 'mcp_stdio';
   /** Tool context containing agent-specific settings */
   toolContext?: AgentToolContext;
   /** Parent custom tool ID for internal child-tool calls emitted by a running custom tool */

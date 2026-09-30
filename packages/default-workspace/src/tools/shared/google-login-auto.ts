@@ -246,7 +246,6 @@ export const clickVisibleGoogleSignInControl = async (
         }
         return { clicked: false };
       })()`,
-      timeout: 8000,
     },
     `${reasonPrefix}: click in-page google sign-in`,
     15000
@@ -312,8 +311,6 @@ const openGoogleAccountChooser = async (
       ...toTargetArgs(target),
       url: chooserUrl,
       openInBackground: true,
-      background: true,
-      active: false,
     },
     `${reasonPrefix}: open google chooser`,
     35000
@@ -343,8 +340,6 @@ const navigateTarget = async (
       ...toTargetArgs(target),
       url,
       openInBackground: true,
-      background: true,
-      active: false,
     },
     `${reasonPrefix}: navigate target`,
     35_000
@@ -453,7 +448,6 @@ const readAuthProbe = async (
           authSuccessDetected
         };
       })()`,
-      timeout: 10000,
     },
     `${reasonPrefix}: read auth probe`,
     15000
@@ -542,7 +536,6 @@ const clickGoogleAccount = async (
         const rect = chosen.node.getBoundingClientRect();
         return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, selectedEmail: chosen.email || '' };
       })()`,
-      timeout: 10000,
     },
     `${reasonPrefix}: click google account`,
     15000
@@ -589,7 +582,6 @@ const verifyGoogleCredentialField = async (
         }
         return { ok: value.trim().toLowerCase() === expectedEmail.trim().toLowerCase(), valueLength: value.length };
       })()`,
-      timeout: 10000,
     },
     `${reasonPrefix}: verify google ${field} field`,
     15000
@@ -644,7 +636,6 @@ const typeGoogleCredentialField = async (
           input.focus?.();
           return { ok: document.activeElement === input || input.contains(document.activeElement) };
         })()`,
-        timeout: 10000,
       },
       `${reasonPrefix}: focus google ${field} before ${attempt.label} type`,
       15000
@@ -706,7 +697,6 @@ const typeGoogleCredentialField = async (
         input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: value.slice(-1) || 'a' }));
         return { ok: String(input.value || '') === value, valueLength: String(input.value || '').length };
       })()`,
-      timeout: 10000,
     },
     `${reasonPrefix}: set google ${field} with javascript fallback`,
     15000
@@ -744,7 +734,6 @@ const fillGoogleEmail = async (
         input.focus?.();
         return { ok: true, selector: 'input#identifierId, input[name="identifier"], input[type="email"]' };
       })()`,
-      timeout: 10000,
     },
     `${reasonPrefix}: focus google email`,
     15000
@@ -791,7 +780,6 @@ const fillGoogleEmail = async (
         }
         return { ok: false };
       })()`,
-      timeout: 10000,
     },
     `${reasonPrefix}: submit google email`,
     15000
@@ -817,7 +805,6 @@ const fillGooglePassword = async (
         input.focus?.();
         return { ok: true, selector: 'input[type="password"], input[name="Passwd"], input#password' };
       })()`,
-      timeout: 10000,
     },
     `${reasonPrefix}: focus google password`,
     15000
@@ -864,7 +851,6 @@ const fillGooglePassword = async (
         }
         return { ok: false };
       })()`,
-      timeout: 10000,
     },
     `${reasonPrefix}: submit google password`,
     15000
@@ -939,7 +925,6 @@ const clickGoogleConsentControl = async (
         }
         return { clicked: false };
       })()`,
-      timeout: 10000,
     },
     `${reasonPrefix}: click google consent control`,
     15000

@@ -850,6 +850,57 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       // Fall through to system_profiler when Electron screen is unavailable.
     }
 
+    // Node-only API processes have no Electron screen module, and virtual Macs can
+    // return an empty system_profiler display inventory. AppKit supplies the actual
+    // logical coordinate space used by native mouse events, including display offsets.
+    try {
+      const { stdout } = await execFileAsync(
+        '/usr/bin/osascript',
+        [
+          '-l',
+          'JavaScript',
+          '-e',
+          `
+        ObjC.import('AppKit');
+        var screens = $.NSScreen.screens, rows = [];
+        var primaryHeight = screens.count ? screens.objectAtIndex(0).frame.size.height : 0;
+        for (var i = 0; i < screens.count; i++) {
+          var screen = screens.objectAtIndex(i), frame = screen.frame;
+          rows.push({id: String(ObjC.unwrap(screen.deviceDescription.objectForKey('NSScreenNumber'))),
+            primary: i === 0, bounds: {x: frame.origin.x,
+              y: primaryHeight - frame.origin.y - frame.size.height,
+              width: frame.size.width, height: frame.size.height}});
+        }
+        JSON.stringify(rows);
+      `,
+        ],
+        { timeout: 5000 }
+      );
+      const nativeDisplays: unknown = JSON.parse(stdout);
+      if (
+        Array.isArray(nativeDisplays) &&
+        nativeDisplays.length > 0 &&
+        nativeDisplays.every(
+          d =>
+            typeof d.id === 'string' &&
+            d.id.length > 0 &&
+            [d.bounds?.x, d.bounds?.y, d.bounds?.width, d.bounds?.height].every(Number.isFinite) &&
+            d.bounds.width > 0 &&
+            d.bounds.height > 0
+        )
+      ) {
+        return nativeDisplays.map(d => ({
+          ...d,
+          resolution: `${d.bounds.width}x${d.bounds.height}`,
+        }));
+      }
+    } catch (error) {
+      console.warn(
+        '[MacOSAutomation] AppKit display discovery unavailable:',
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+
     const { stdout } = await execAsync('system_profiler SPDisplaysDataType -json', {
       timeout: 10000,
     });

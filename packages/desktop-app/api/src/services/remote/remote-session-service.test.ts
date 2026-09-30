@@ -141,7 +141,6 @@ describe('RemoteSessionService.createSessionForAuthenticatedDevice', () => {
   });
 });
 
-
 describe('RemoteSessionService initialization', () => {
   it('shares a pending storage load across concurrent startup requests and retries failure', async () => {
     let reads = 0;
@@ -150,7 +149,10 @@ describe('RemoteSessionService initialization', () => {
     const storage = {
       get: () => {
         reads++;
-        return new Promise((resolve, reject) => { release = resolve; fail = reject; });
+        return new Promise((resolve, reject) => {
+          release = resolve;
+          fail = reject;
+        });
       },
       put: async () => {},
     };
@@ -175,17 +177,26 @@ describe('RemoteSessionService initialization', () => {
     const signing = generateKeyPairSync('ed25519');
     const encryption = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     const result = await original.createSessionForAuthenticatedDevice({
-      userEmail: 'developers@aglit.ai', deviceFingerprint: 'lazy-key-device',
-      deviceLabel: 'test', userAgent: 'jest', ipAddress: '127.0.0.1',
-      signingPublicKey: signing.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+      userEmail: 'developers@aglit.ai',
+      deviceFingerprint: 'lazy-key-device',
+      deviceLabel: 'test',
+      userAgent: 'jest',
+      ipAddress: '127.0.0.1',
+      signingPublicKey: signing.publicKey
+        .export({ format: 'der', type: 'spki' })
+        .toString('base64'),
       signingKeyAlgorithm: 'Ed25519',
-      encryptionPublicKey: encryption.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+      encryptionPublicKey: encryption.publicKey
+        .export({ format: 'der', type: 'spki' })
+        .toString('base64'),
       encryptionKeyAlgorithm: 'ECDH-P256',
     });
     const sessionId = result.session!.sessionId;
     const expected = await original.getEncryptionContext(sessionId);
     const restored = new RemoteSessionService(storage as any);
-    await expect(restored.getServerEncryptionPublicKey(sessionId)).resolves.toBe(result.serverEncryptionPublicKey);
+    await expect(restored.getServerEncryptionPublicKey(sessionId)).resolves.toBe(
+      result.serverEncryptionPublicKey
+    );
     expect((restored as any).encryptionKeyCache.size).toBe(0);
     const actual = await restored.getEncryptionContext(sessionId);
     expect(actual.key.equals(expected.key)).toBe(true);
@@ -198,14 +209,22 @@ describe('RemoteSessionService initialization', () => {
     expect((await migrated.getEncryptionContext(sessionId)).key.equals(expected.key)).toBe(true);
 
     const rotatedServer = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-    snapshot[0].encryptionServerPrivateKey = rotatedServer.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
-    snapshot[0].encryptionServerPublicKey = rotatedServer.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    snapshot[0].encryptionServerPrivateKey = rotatedServer.privateKey
+      .export({ format: 'der', type: 'pkcs8' })
+      .toString('base64');
+    snapshot[0].encryptionServerPublicKey = rotatedServer.publicKey
+      .export({ format: 'der', type: 'spki' })
+      .toString('base64');
     await migrated.importRemoteSessionsForCarryOver(snapshot);
     expect((migrated as any).encryptionKeyCache.size).toBe(0);
-    const rotatedExpected = createHash('sha256').update(diffieHellman({
-      privateKey: encryption.privateKey, publicKey: rotatedServer.publicKey,
-    })).digest();
+    const rotatedExpected = createHash('sha256')
+      .update(
+        diffieHellman({
+          privateKey: encryption.privateKey,
+          publicKey: rotatedServer.publicKey,
+        })
+      )
+      .digest();
     expect((await migrated.getEncryptionContext(sessionId)).key.equals(rotatedExpected)).toBe(true);
-
   });
 });

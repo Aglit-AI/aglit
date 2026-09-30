@@ -3209,6 +3209,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   useEffect(() => {
     handleStreamRef.current = handleStream;
   }, [handleStream, handleStreamRef]);
+  const [localSendPending, setLocalSendPending] = useState(false);
   useEffect(() => {
     if (!isOpen || !props.autoLaunch || autoLaunchTriggeredRef.current) {
       return;
@@ -3223,6 +3224,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     autoLaunchTriggeredRef.current = true;
+    setLocalSendPending(true);
     const launchPromise = sendAutoLaunchMessage(
       {
         message: initial,
@@ -3243,7 +3245,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           clientMessageId: props.initialClientMessageId ?? null,
           error,
         });
-      });
+      })
+      .finally(() => setLocalSendPending(false));
   }, [
     agentId,
     handleStream,
@@ -3383,7 +3386,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
   const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
-  const [localSendPending, setLocalSendPending] = useState(false);
   const localOptimisticTextMessageTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>(
     {}
   );
@@ -6919,6 +6921,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     showQueuePendingButton,
     sendDisabled,
   } = useChatInputRuntimeState({
+    // Pending dispatch is local intent, even while the prior turn still appears idle.
+    localSendPending: (localSendPending || queueing) && !locallyAborted,
     sessionIdForStreams,
     currentSessionId: currentSession?.id ?? null,
     sessionId,

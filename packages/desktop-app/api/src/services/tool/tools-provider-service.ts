@@ -580,6 +580,32 @@ export class ToolsProviderService {
       };
     }
 
+    // Human input belongs to the native conversation. Keep it in the outbox until
+    // the provider confirms the complete user item, and prevent stale tool side effects.
+    if (
+      enrichedContext?.sessionId &&
+      this.pendingUserMessageService &&
+      enrichedContext.approvedExecution !== true &&
+      shouldInjectPendingUserMessages(toolId, args, enrichedContext) &&
+      this.pendingUserMessageService.usesNativeUserInput(enrichedContext.sessionId) &&
+      this.pendingUserMessageService.peekNativeUserEntries(enrichedContext.sessionId).length
+    ) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: 'Tool skipped: new user input is being delivered to the native conversation.',
+          },
+        ],
+        _meta: {
+          ...(enrichedContext.id ? { executionId: enrichedContext.id } : {}),
+          x_aglit_native_user_input_pending: true,
+          x_aglit_tool_skipped_for_user_message: true,
+        },
+      };
+    }
+
     const coordinationMessages: string[] = [];
     const consumeHumanMessages = (sessionId: string): string | null => {
       const entries = this.pendingUserMessageService!.consumeAllEntries(sessionId);

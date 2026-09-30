@@ -16,9 +16,13 @@ type DialogVariant = 'default' | 'chromeless' | 'floating-window';
 
 type DialogLayoutContextValue = {
   isCompact: boolean;
+  isMobilePage: boolean;
 };
 
-const DialogLayoutContext = createContext<DialogLayoutContextValue>({ isCompact: false });
+const DialogLayoutContext = createContext<DialogLayoutContextValue>({
+  isCompact: false,
+  isMobilePage: false,
+});
 
 export function useDialogLayout(): DialogLayoutContextValue {
   return useContext(DialogLayoutContext);
@@ -142,8 +146,8 @@ export const Dialog = memo(function Dialog({
   const compactFullscreen = mobilePage || (isCompact && fullScreenOnCompact);
   const mobileSheet = false;
   const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
-    () => ({ isCompact }),
-    [isCompact]
+    () => ({ isCompact, isMobilePage: mobilePage }),
+    [isCompact, mobilePage]
   );
 
   const maxWidthClass = {
@@ -246,7 +250,10 @@ export const Dialog = memo(function Dialog({
         onPointerUp={event => event.stopPropagation()}
         onTouchStart={event => event.stopPropagation()}
         onTouchEnd={event => event.stopPropagation()}
-        onClick={event => event.stopPropagation()}
+        onClick={event => {
+          event.stopPropagation();
+          onClose();
+        }}
       >
         {/* Inner container for positioning content with topOffset */}
         <div

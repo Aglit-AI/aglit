@@ -57,6 +57,37 @@ describe('navigation commit verification', () => {
     ).rejects.toThrow('did not commit navigation');
   });
 
+  it('accepts a reset redirect back to the same URL only when its document changed', async () => {
+    const readPageInfo = jest
+      .fn()
+      .mockResolvedValueOnce({ url: staleResult.url, timeOrigin: 100 })
+      .mockResolvedValueOnce({ url: staleResult.url, timeOrigin: 200 });
+    await expect(
+      awaitNavigationCommit(
+        staleResult,
+        staleResult.url,
+        'https://example.com/ClearSession',
+        readPageInfo,
+        1000,
+        100
+      )
+    ).resolves.toMatchObject({ url: staleResult.url });
+    expect(readPageInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not accept unchanged document state as a completed reset', async () => {
+    await expect(
+      awaitNavigationCommit(
+        staleResult,
+        staleResult.url,
+        'https://example.com/ClearSession',
+        async () => ({ url: staleResult.url, timeOrigin: 100 }),
+        1,
+        100
+      )
+    ).rejects.toThrow('did not commit navigation');
+  });
+
   it('does not mistake an already committed redirect for a stale navigation', async () => {
     const readPageInfo = jest.fn();
     const redirected = { ...staleResult, url: 'https://accounts.google.com/' };
@@ -263,9 +294,21 @@ describe('NavigateTool electron automation runtime', () => {
   it('passes the committed exact-tab URL to capture instead of a stale navigation response', async () => {
     const browserService = createBrowserServiceMock();
     browserService.resolveSessionIdForAgent.mockReturnValue('session-1');
-    browserService.getPageInfo
-      .mockResolvedValueOnce({ url: 'https://example.com/', title: 'Example' })
-      .mockResolvedValueOnce({ url: 'https://console.aglit.app/', title: 'Aglit' });
+    browserService.executeJavaScript
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: { url: 'https://example.com/', title: 'Example', timeOrigin: 100 },
+      })
+      .mockResolvedValue({
+        success: true,
+        returnValue: {
+          url: 'https://console.aglit.app/',
+          title: 'Aglit',
+          timeOrigin: 200,
+          readyState: 'complete',
+          hasContent: true,
+        },
+      });
     browserService.navigateToUrl.mockResolvedValue({
       success: true,
       sessionId: 'session-1',
@@ -282,11 +325,12 @@ describe('NavigateTool electron automation runtime', () => {
     );
     await (tool as any).executeWithBrowser({
       agentId: 'root-agent',
+      windowId: 'browser-window',
       tabId: 123,
       url: 'https://console.aglit.app/',
     });
 
-    expect(browserService.getPageInfo).toHaveBeenCalledTimes(2);
+    expect(browserService.getPageInfo).not.toHaveBeenCalled();
     expect(browserService.executeJavaScript).toHaveBeenCalledWith(
       expect.any(String),
       expect.stringContaining('document.readyState'),

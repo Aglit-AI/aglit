@@ -121,6 +121,7 @@ import {
 } from '../../../core/desktop-automation-service';
 import { SessionManager } from '../../../core/session-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
+import { resolveSessionPath } from '../../../chat/session-path-resolver';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
@@ -141,7 +142,6 @@ import {
 import { TaskSlackRelayService } from '../../../task/task-slack-relay-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
-import { CompletionProofVerifier } from '../../../task/completion-proof-verifier';
 import { SemanticMatchingService } from '../../semantic-matching-service';
 import {
   ProviderTool,
@@ -388,7 +388,6 @@ export class SystemToolsProvider {
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
-  private readonly completionProofVerifier: CompletionProofVerifier;
   private readonly OPEN_APPS_CACHE_TTL_MS = 10000;
   private cachedWindows: DesktopWindow[] | null = null;
   private cachedWindowsAt = 0;
@@ -458,40 +457,10 @@ export class SystemToolsProvider {
       this.chatHistoryTool
     );
     this.codeTool = new CodeTool();
-    this.completionProofVerifier = new CompletionProofVerifier(
-      this.agentService,
-      () => this.toolsProviderService
-    );
     this.todoTool = new TodoTool(
       this.sessionTodoService,
       this.chatHistoryService,
-      async ({
-        agentId,
-        sessionId,
-        todoId,
-        todoContent,
-        completionSummary,
-        assetUri,
-        mimeType,
-        thumbnailAssetUri,
-      }) => {
-        const normalizedMimeType = mimeType?.trim().toLowerCase() ?? '';
-        const verdict = await this.completionProofVerifier.verify({
-          kind: 'todo',
-          sourceAgentId: agentId,
-          sourceSessionId: sessionId,
-          itemId: todoId,
-          title: todoContent,
-          completionClaim: completionSummary,
-          ...(normalizedMimeType.startsWith('video/') ? { proofVideoAssetUri: assetUri } : {}),
-          ...(normalizedMimeType.startsWith('image/')
-            ? { proofImageAssetUri: assetUri }
-            : thumbnailAssetUri
-              ? { proofImageAssetUri: thumbnailAssetUri }
-              : {}),
-        });
-        return verdict;
-      },
+      undefined, // Completed todos remain subject to the existing manager review.
       async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCancelledPushNotification(
@@ -3818,12 +3787,18 @@ export class SystemToolsProvider {
 
       if (copyToSession && requesterSessionId && audioExists) {
         try {
-          const userDataDir = PathManager.getUserDataPath();
-          const artifactsDir = path.join(userDataDir, 'sessions', requesterSessionId, 'artifacts');
+          const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
+            agentId: requesterAgentId,
+            sessionId: requesterSessionId,
+            ensureDirectory: true,
+          });
+          const artifactsDir = path.join(sessionPath, 'artifacts');
           fs.mkdirSync(artifactsDir, { recursive: true });
           const filename = path.basename(clip.audioPath);
           fs.copyFileSync(clip.audioPath, path.join(artifactsDir, filename));
-          sessionAssetUri = `aglit-ai-dev://session/sessions/${requesterSessionId}/artifacts/${filename}`;
+          sessionAssetUri = buildSessionAssetUri(
+            `agents/${requesterAgentId}/sessions/${requesterSessionId}/artifacts/${filename}`
+          );
         } catch (err) {
           console.warn('[SystemToolsProvider] Failed to copy speech clip to session:', err);
         }
@@ -4779,8 +4754,11 @@ export class SystemToolsProvider {
     // Copy to session folder if requested (for remote playback)
     if (copyToSession && sessionId) {
       try {
-        const userDataDir = PathManager.getUserDataPath();
-        const sessionPath = path.join(userDataDir, 'sessions', sessionId);
+        const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
+          agentId,
+          sessionId,
+          ensureDirectory: true,
+        });
         const artifactsDir = path.join(sessionPath, 'artifacts');
         fs.mkdirSync(artifactsDir, { recursive: true });
 
@@ -4788,7 +4766,9 @@ export class SystemToolsProvider {
         const destPath = path.join(artifactsDir, filename);
         fs.copyFileSync(expandedPath, destPath);
 
-        sessionAssetUri = `aglit-ai-dev://session/sessions/${sessionId}/artifacts/${filename}`;
+        sessionAssetUri = buildSessionAssetUri(
+          `agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`
+        );
       } catch (err) {
         console.warn('[SystemToolsProvider] Failed to copy audio to session:', err);
       }
@@ -5211,8 +5191,11 @@ export class SystemToolsProvider {
     // Copy to session folder (default for video to support remote playback)
     if (copyToSession && sessionId) {
       try {
-        const userDataDir = PathManager.getUserDataPath();
-        const sessionPath = path.join(userDataDir, 'sessions', sessionId);
+        const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
+          agentId,
+          sessionId,
+          ensureDirectory: true,
+        });
         const artifactsDir = path.join(sessionPath, 'artifacts');
         fs.mkdirSync(artifactsDir, { recursive: true });
 
@@ -5220,7 +5203,9 @@ export class SystemToolsProvider {
         const destPath = path.join(artifactsDir, filename);
         fs.copyFileSync(expandedPath, destPath);
 
-        sessionAssetUri = buildSessionAssetUri(`sessions/${sessionId}/artifacts/${filename}`);
+        sessionAssetUri = buildSessionAssetUri(
+          `agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`
+        );
 
         const subtitleCandidates = resolveSubtitleCandidates();
         const collectedTracks: LiveStreamSubtitleTrack[] = [];
@@ -5244,7 +5229,7 @@ export class SystemToolsProvider {
             // Best-effort.
           }
           const subSessionAssetUri = buildSessionAssetUri(
-            `sessions/${sessionId}/artifacts/${subFileName}`
+            `agents/${agentId}/sessions/${sessionId}/artifacts/${subFileName}`
           );
           const language = extractLanguageFromFileName(subFileName);
           collectedTracks.push({
@@ -7292,13 +7277,11 @@ export class SystemToolsProvider {
         };
       }
 
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
+      const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
         agentId,
-        'sessions',
-        sessionId
-      );
+        sessionId,
+        ensureDirectory: true,
+      });
       const artifactsDir = path.join(sessionPath, 'artifacts');
       fs.mkdirSync(artifactsDir, { recursive: true });
       const parsedSource = path.parse(absolutePath);

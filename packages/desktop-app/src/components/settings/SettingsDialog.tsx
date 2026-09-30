@@ -3588,12 +3588,13 @@ export const SettingsDialog = memo(function SettingsDialog({
         isOpen={isOpen}
         onClose={onClose}
         maxWidth="5xl"
+        title="Settings"
         showCloseButton={false}
         headerContent={null}
         contentScrollable={false}
         contentClassName="p-0"
         overlayPaddingClassName="px-3 py-4 sm:px-6 sm:py-8"
-        className="!max-w-[700px]"
+        className="data-[dialog-layout=modal]:!max-w-[700px]"
       >
         <SettingsSectionShell
           sectionLabel={selectedSettingsTabMeta.label}

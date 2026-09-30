@@ -1197,6 +1197,77 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
         `Exported IPA APNs environment mismatch: plist=${plistEnvironment || 'missing'} entitlement=${entitlementEnvironment || 'missing'}`
       );
     }
+
+    const readPlistValue = (plistPath, key) => {
+      const result = spawnSync('plutil', ['-extract', key, 'raw', plistPath], {
+        encoding: 'utf8',
+      });
+      if (result.status !== 0) {
+        throw new Error(`Exported IPA is missing ${key} in ${path.basename(plistPath)}`);
+      }
+      return result.stdout.trim();
+    };
+    const readSignedEntitlements = (signedPath, signedResult) => {
+      const result =
+        signedResult ??
+        spawnSync('codesign', ['-d', '--entitlements', ':-', signedPath], {
+          encoding: 'utf8',
+        });
+      if (result.status !== 0 || !result.stdout?.trim()) {
+        throw new Error(`Exported IPA has no readable signature for ${path.basename(signedPath)}`);
+      }
+      const converted = spawnSync('plutil', ['-convert', 'json', '-o', '-', '-'], {
+        input: result.stdout,
+        encoding: 'utf8',
+      });
+      if (converted.status !== 0) {
+        throw new Error(`Exported IPA has invalid entitlements for ${path.basename(signedPath)}`);
+      }
+      return JSON.parse(converted.stdout);
+    };
+
+    // A valid APNs app can still deliver text-only pushes when its Notification
+    // Service extension is absent, mis-signed, or cannot read the app's keychain.
+    const extensionPath = path.join(appPath, 'PlugIns', 'NotificationService.appex');
+    const extensionInfoPath = path.join(extensionPath, 'Info.plist');
+    const extensionExecutable = path.join(extensionPath, 'NotificationService');
+    if (!fs.existsSync(extensionInfoPath) || !fs.existsSync(extensionExecutable)) {
+      throw new Error('Exported IPA is missing the Notification Service extension');
+    }
+    const appVersion = readPlistValue(infoPlistPath, 'CFBundleVersion');
+    const extensionVersion = readPlistValue(extensionInfoPath, 'CFBundleVersion');
+    const extensionPoint = readPlistValue(
+      extensionInfoPath,
+      'NSExtension.NSExtensionPointIdentifier'
+    );
+    const bundleId = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
+    const extensionBundleId = readPlistValue(extensionInfoPath, 'CFBundleIdentifier');
+    if (
+      extensionVersion !== appVersion ||
+      extensionPoint !== 'com.apple.usernotifications.service' ||
+      extensionBundleId !== `${bundleId}.NotificationService`
+    ) {
+      throw new Error('Exported IPA Notification Service metadata does not match the app');
+    }
+    const appEntitlements = readSignedEntitlements(appPath, codeSignResult);
+    const extensionEntitlements = readSignedEntitlements(extensionPath);
+    const teamPrefix = String(appEntitlements['application-identifier'] || '').split('.')[0];
+    const appGroup = `group.${bundleId}`;
+    if (
+      !teamPrefix ||
+      extensionEntitlements['application-identifier'] !==
+        `${teamPrefix}.${bundleId}.NotificationService` ||
+      !extensionEntitlements['com.apple.security.application-groups']?.includes(appGroup) ||
+      !extensionEntitlements['keychain-access-groups']?.includes(`${teamPrefix}.${appGroup}`)
+    ) {
+      throw new Error('Exported IPA Notification Service cannot access the shared image key');
+    }
+    const verified = spawnSync('codesign', ['--verify', '--strict', extensionPath], {
+      encoding: 'utf8',
+    });
+    if (verified.status !== 0) {
+      throw new Error('Exported IPA Notification Service signature verification failed');
+    }
   } finally {
     fs.rmSync(inspectRoot, { recursive: true, force: true });
   }
@@ -1652,18 +1723,25 @@ async function findOrCreateAppStoreVersion(token, appId, versionString) {
       log(`App Store version ${versionString} was created by another retry; reusing it.`);
       return racedTarget;
     }
-    const editable = versionsAfterConflict.filter(entry =>
-      entry?.id && entry?.attributes?.platform === 'IOS' &&
-      EDITABLE_APP_STORE_VERSION_STATES.has(entry.attributes.appStoreState)
+    const editable = versionsAfterConflict.filter(
+      entry =>
+        entry?.id &&
+        entry?.attributes?.platform === 'IOS' &&
+        EDITABLE_APP_STORE_VERSION_STATES.has(entry.attributes.appStoreState)
     );
     if (editable.length !== 1) throw err;
     const current = editable[0];
-    if (versionString.localeCompare(current.attributes.versionString, undefined, { numeric: true }) <= 0) {
+    if (
+      versionString.localeCompare(current.attributes.versionString, undefined, { numeric: true }) <=
+      0
+    ) {
       throw err;
     }
     // ASC keeps a rejected version with an uploaded build as the platform's
     // editable release slot. Advance that slot instead of creating a second one.
-    log(`Updating editable App Store version ${current.attributes.versionString} to ${versionString}...`);
+    log(
+      `Updating editable App Store version ${current.attributes.versionString} to ${versionString}...`
+    );
     const updated = await ascRequest(token, `/appStoreVersions/${current.id}`, {
       method: 'PATCH',
       body: JSON.stringify({
@@ -2325,7 +2403,24 @@ async function submitAppStoreVersionForReview(params) {
     );
     return { submissionId: null, state: targetState, alreadyComplete: true };
   }
-  const existingTargetSubmission = reconciliation.targetSubmission;
+  let existingTargetSubmission = reconciliation.targetSubmission;
+  if (existingTargetSubmission?.attributes?.state === 'UNRESOLVED_ISSUES') {
+    // Apple rejects resubmission of this review record even after a new build
+    // is attached. Cancel it so the corrected version gets a fresh submission.
+    log('Canceling unresolved App Store review submission before resubmission...');
+    await ascRequest(token, `/reviewSubmissions/${existingTargetSubmission.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: {
+          type: 'reviewSubmissions',
+          id: existingTargetSubmission.id,
+          attributes: { canceled: true },
+        },
+      }),
+    });
+    await waitForReviewSubmissionCancellation(token, config.appId);
+    existingTargetSubmission = null;
+  }
   const existingTargetState = existingTargetSubmission?.attributes?.state;
   if (existingTargetSubmission && existingTargetState !== 'READY_FOR_REVIEW') {
     success(
@@ -3076,6 +3171,7 @@ module.exports = {
   bumpVersion,
   buildArchive,
   exportArchive,
+  assertExportedIpaApnsEnvironment,
   uploadToAppStore,
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,

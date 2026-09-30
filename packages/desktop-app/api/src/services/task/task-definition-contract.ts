@@ -277,6 +277,30 @@ export function validateTaskDefinition(
     Object.assign(args, migratedArgs);
     config.arguments = args;
   }
+  if (
+    effectiveToolId === 'p1_chat' &&
+    args.action === 'send_message' &&
+    source.complexity !== undefined &&
+    args.reasoning_effort !== undefined &&
+    source.complexity !== args.reasoning_effort
+  ) {
+    return reject(
+      source,
+      'invalid_tool_arguments',
+      'Task complexity conflicts with explicit chat reasoning_effort. Use the same value or omit one; execution will not silently override an explicit setting.',
+      {
+        toolId: effectiveToolId,
+        action: 'send_message',
+        issues: [
+          {
+            path: 'sequence.tool.config.arguments.reasoning_effort',
+            code: 'invalid_value',
+            message: 'must match task complexity when both are supplied',
+          },
+        ],
+      }
+    );
+  }
   const validation = validateGeneratedToolInput(effectiveToolId, args);
   if (!validation.ok) {
     return reject(

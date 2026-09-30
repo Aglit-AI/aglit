@@ -415,6 +415,7 @@ if (command === 'resolve-windows') {
         deviceName: device.deviceName || device.deviceId || device.vmName,
         productionDeployment: device.productionDeployment === true,
         sourceAccess: device.sourceAccess,
+        isDemoComputer: device.sourceAccess === 'demo-only' || device.tags.includes('demo'),
         ...(device.sourceAccess === 'demo-only'
           ? {
               demoIsolationScriptBase64: fs

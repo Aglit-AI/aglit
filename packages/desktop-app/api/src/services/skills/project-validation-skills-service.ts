@@ -68,7 +68,7 @@ const listGitValidationSkills = (root: string): Promise<string[] | null> =>
 
 const normalizeSlash = (value: string): string => value.split(path.sep).join('/');
 
-const parseFrontmatter = (content: string): Record<string, string> => {
+export const parseFrontmatter = (content: string): Record<string, string> => {
   if (!content.startsWith('---\n')) return {};
   const end = content.indexOf('\n---\n', 4);
   if (end < 0) return {};

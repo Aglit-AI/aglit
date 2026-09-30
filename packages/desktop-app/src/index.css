@@ -3053,8 +3053,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
     [data-testid='webrtc-live-stream-surface'] {
-    max-height: 100dvh !important;
-    max-width: 100dvw !important;
+    /* Follow the media container's axes, which swap on manual rotation. */
+    max-height: 100% !important;
+    max-width: 100% !important;
     padding-top: 0 !important;
   }
 
@@ -3372,11 +3373,10 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     width: 100%;
   }
 
-  .aglit-remote-workspace-selector button {
+  .aglit-remote-workspace-selector > div > button {
     max-width: 100%;
-    min-height: 38px;
-    padding-left: 10px;
-    padding-right: 8px;
+    min-height: 48px;
+    padding: 8px 16px;
   }
 
   .aglit-remote-workspace-actions {
@@ -4398,7 +4398,6 @@ html.aglit-mobile-webview-embed
     max-height: var(--aglit-new-chat-stream-keyboard-height, none) !important;
   }
 
-
   html.aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage {
@@ -4499,4 +4498,84 @@ html.aglit-mobile-webview-embed [data-employee-selector-dialog='true'] {
 
 html.aglit-mobile-webview-embed [data-employee-selector-mobile-header='true'] {
   display: flex !important;
+}
+
+/* Embedded chat previews share the page background, including the gap behind
+   the conversation. Fullscreen and standalone desktop viewers keep their canvas. */
+html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame:not(.is-remote-launched-desktop):not(
+    .is-mobile-stream-expanded
+  ):not(.is-stream-fullscreen) {
+  gap: 0 !important;
+  background: #f3f4f7 !important;
+}
+
+html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame:not(.is-remote-launched-desktop):not(
+    .is-mobile-stream-expanded
+  ):not(.is-stream-fullscreen)
+  :is(
+    .aglit-new-chat-stream-stage,
+    .aglit-new-chat-stream-primary,
+    [data-testid='webrtc-live-stream-player'],
+    [data-testid='webrtc-live-stream-interactive-container'],
+    [data-testid='webrtc-live-stream-surface'],
+    [data-aglit-remote-stream-media='true'],
+    [data-aglit-remote-stream-fallback-media='true'],
+    [data-aglit-mobile-remote-stream-media='true'],
+    [data-aglit-mobile-remote-stream-fallback-media='true'],
+    [data-testid='webrtc-live-stream-video'],
+    [data-testid='webrtc-live-stream-video-mobile']
+  ) {
+  background: #f3f4f7 !important;
+}
+
+/* Timeline motion never hides the live preview while the next tool is prepared. */
+.timeline-tool-transition {
+  position: relative;
+  overflow: visible;
+}
+.timeline-tool-outgoing {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: timeline-tool-out 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.timeline-tool-incoming {
+  animation: timeline-tool-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.timeline-preview-response-enter {
+  animation: timeline-response-in 240ms ease-out;
+}
+@keyframes timeline-tool-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes timeline-tool-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes timeline-response-in {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .timeline-tool-outgoing {
+    display: none;
+  }
+  .timeline-tool-incoming,
+  .timeline-preview-response-enter {
+    animation: none;
+  }
 }

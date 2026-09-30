@@ -165,6 +165,15 @@ describe('CustomTool describe ranking', () => {
       fs.writeFileSync(
         path.join(toolDirectory, 'action-schemas.generated.json'),
         JSON.stringify({
+          inputSchema: {
+            properties: {
+              action: {
+                x_aglit_ai_action_aliases: {
+                  import_workbook: 'custom_web_google_sheets.import_workbook',
+                },
+              },
+            },
+          },
           inputSchemasByAction: { 'custom_web_google_sheets.import_workbook': inputSchema },
         })
       );
@@ -173,15 +182,7 @@ describe('CustomTool describe ranking', () => {
           id: 'custom_web_google_sheets',
           tool: {
             name: 'Google Sheets',
-            inputSchema: {
-              properties: {
-                action: {
-                  x_aglit_ai_action_aliases: {
-                    import_workbook: 'custom_web_google_sheets.import_workbook',
-                  },
-                },
-              },
-            },
+            inputSchema: { properties: { action: { type: 'string' } } },
           },
         }),
         getActionToolDirectory: jest.fn().mockReturnValue(toolDirectory),

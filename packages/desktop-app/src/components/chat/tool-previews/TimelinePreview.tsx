@@ -44,7 +44,11 @@ export function TimelinePreview({
 
   return (
     <>
-      <div ref={responseRef} data-tool-preview-response>
+      <div
+        ref={responseRef}
+        data-tool-preview-response
+        className={hasResponsePreview ? 'timeline-preview-response-enter' : undefined}
+      >
         {response}
       </div>
       {!hasResponsePreview && <div data-tool-preview-request>{request}</div>}

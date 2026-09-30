@@ -1,0 +1,142 @@
+import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
+import {
+  RealtimeSessionState,
+  readRealtimeSessionState,
+  writeRealtimeSessionState,
+} from '../realtime-session-state';
+import {
+  createCloudflareRealtimeSession,
+  storeCloudflareRealtimeSession,
+  loadCloudflareRealtimeSession,
+  deleteCloudflareRealtimeSession,
+  type CloudflareRealtimeSessionRecord,
+} from '../cloudflare-realtime-sfu';
+import { createInMemoryKV } from './helpers/in-memory-kv';
+
+const record: CloudflareRealtimeSessionRecord = {
+  realtimeSessionId: 'viewer-session',
+  participantId: 'viewer',
+  participantRole: 'viewer',
+  participantSubject: 'user-1',
+  deviceId: 'device-1',
+  workspaceId: 'workspace-1',
+  chatSessionId: 'chat-1',
+  agentId: 'agent-1',
+  streamId: 'display-1',
+  createdAt: new Date(0).toISOString(),
+};
+
+const createNamespace = () => {
+  const objects = new Map<string, RealtimeSessionState>();
+  return {
+    idFromName: (name: string) => name,
+    get: (name: string) => ({
+      fetch: async (url: string, init: RequestInit) => {
+        let object = objects.get(name);
+        if (!object) {
+          const values = new Map<string, unknown>();
+          object = new RealtimeSessionState({
+            storage: {
+              get: async (key: string) => values.get(key),
+              put: async (key: string, value: unknown) => void values.set(key, value),
+              setAlarm: async () => undefined,
+              deleteAll: async () => void values.clear(),
+            },
+          } as unknown as DurableObjectState);
+          objects.set(name, object);
+        }
+        return object.fetch(new Request(url, init));
+      },
+    }),
+  } as unknown as DurableObjectNamespace;
+};
+
+describe('Consistent Realtime session storage', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('reads a created viewer from another worker even when KV returns a cached miss', async () => {
+    const USER_SESSIONS = createInMemoryKV();
+    const REALTIME_SESSION_STATE = createNamespace();
+    const writer = { USER_SESSIONS, REALTIME_SESSION_STATE };
+    await createCloudflareRealtimeSession(writer, record);
+    const reader = {
+      REALTIME_SESSION_STATE,
+      USER_SESSIONS: { ...USER_SESSIONS, get: jest.fn(async () => null) },
+    };
+    await expect(loadCloudflareRealtimeSession(reader, record.realtimeSessionId)).resolves.toEqual(
+      record
+    );
+    expect(reader.USER_SESSIONS.get).not.toHaveBeenCalled();
+  });
+
+  it('reads current channel state instead of a stale KV record after an update', async () => {
+    const USER_SESSIONS = createInMemoryKV();
+    const REALTIME_SESSION_STATE = createNamespace();
+    const env = { USER_SESSIONS, REALTIME_SESSION_STATE };
+    await createCloudflareRealtimeSession(env, record);
+    const updated = {
+      ...record,
+      dataChannels: [{ location: 'local', dataChannelName: 'input', id: 7 }],
+    };
+    await storeCloudflareRealtimeSession(env, updated);
+    const reader = {
+      ...env,
+      USER_SESSIONS: { ...USER_SESSIONS, get: async () => JSON.stringify(record) },
+    };
+    await expect(loadCloudflareRealtimeSession(reader, record.realtimeSessionId)).resolves.toEqual(
+      updated
+    );
+  });
+
+  it('does not revive a closed viewer from a stale KV record', async () => {
+    const USER_SESSIONS = createInMemoryKV();
+    const REALTIME_SESSION_STATE = createNamespace();
+    const env = { USER_SESSIONS, REALTIME_SESSION_STATE };
+    await createCloudflareRealtimeSession(env, record);
+    await deleteCloudflareRealtimeSession(env, record.realtimeSessionId);
+    const reader = {
+      ...env,
+      USER_SESSIONS: { ...USER_SESSIONS, get: async () => JSON.stringify(record) },
+    };
+    await expect(
+      loadCloudflareRealtimeSession(reader, record.realtimeSessionId)
+    ).resolves.toBeNull();
+  });
+
+  it('retains an expired record as a miss that cannot fall back to stale KV', async () => {
+    const env = { REALTIME_SESSION_STATE: createNamespace() };
+    const now = Date.now();
+    await writeRealtimeSessionState(env, record);
+    jest.spyOn(Date, 'now').mockReturnValue(now + 86_400_001);
+    await expect(readRealtimeSessionState(env, record.realtimeSessionId)).resolves.toEqual({
+      found: true,
+      record: null,
+    });
+  });
+
+  it('keeps pre-migration sessions readable through KV', async () => {
+    const USER_SESSIONS = createInMemoryKV();
+    await createCloudflareRealtimeSession({ USER_SESSIONS }, record);
+    await expect(
+      loadCloudflareRealtimeSession(
+        { USER_SESSIONS, REALTIME_SESSION_STATE: createNamespace() },
+        record.realtimeSessionId
+      )
+    ).resolves.toEqual(record);
+  });
+
+  it('fails closed on consistent-storage errors instead of accepting stale KV authorization', async () => {
+    const USER_SESSIONS = createInMemoryKV();
+    await createCloudflareRealtimeSession({ USER_SESSIONS }, record);
+    const REALTIME_SESSION_STATE = {
+      idFromName: (name: string) => name,
+      get: () => ({ fetch: async () => new Response(null, { status: 503 }) }),
+    } as unknown as DurableObjectNamespace;
+    await expect(
+      loadCloudflareRealtimeSession(
+        { USER_SESSIONS, REALTIME_SESSION_STATE },
+        record.realtimeSessionId
+      )
+    ).rejects.toThrow('Realtime session storage failed (503)');
+  });
+});

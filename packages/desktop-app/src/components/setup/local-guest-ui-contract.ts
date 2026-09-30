@@ -1,0 +1,57 @@
+import type { UnmanagedEmployeeSetupDraft } from '@aglit-ai/shared-ui';
+
+import type { LocalGuestSetupInput } from '../../../api/src/services/user/local-guest-setup-service';
+
+export type LocalGuestLifecycleBridge = {
+  getStatus: () => Promise<unknown>;
+  switchMode: (args: unknown) => Promise<unknown>;
+};
+
+export const LOCAL_GUEST_SETUP_PATH = '/user/settings/local-guest';
+
+export const mapUnmanagedDraftToLocalGuestInput = (
+  draft: UnmanagedEmployeeSetupDraft,
+  options: { vmId?: string } = {}
+): LocalGuestSetupInput => {
+  const executionTarget = draft.executionTarget === 'host-test' ? 'host' : 'vm';
+  if (executionTarget === 'host' && options.vmId) {
+    throw new Error('On-device setup cannot select a VM');
+  }
+  return {
+    executionTarget,
+    ...(executionTarget === 'vm' && options.vmId ? { vmId: options.vmId } : {}),
+    employeeName: draft.employeeDisplayName,
+    ownerEmail: draft.ownerEmail,
+    invitedEmails: draft.invitedEmails,
+    provider: draft.provider,
+    model: draft.model,
+    systemPrompt: draft.systemPrompt,
+    requestedSharedFolders: draft.sharedFolders,
+  };
+};
+
+export const persistLocalGuestSetupIntent = async (
+  draft: UnmanagedEmployeeSetupDraft,
+  options: {
+    vmId?: string;
+    accessToken: string;
+    fetchImpl?: typeof fetch;
+    lifecycle?: LocalGuestLifecycleBridge;
+  }
+): Promise<LocalGuestSetupInput> => {
+  const body = mapUnmanagedDraftToLocalGuestInput(draft, { vmId: options.vmId });
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const response = await fetchImpl(LOCAL_GUEST_SETUP_PATH, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${options.accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error('Setup could not be saved');
+  }
+  void options.lifecycle;
+  return body;
+};

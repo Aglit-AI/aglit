@@ -8,11 +8,13 @@ $defs:
       windowId:
         type: string
         description: OS window id for an Electron automation target.
+        pattern: ^[0-9]+$
       tabId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
-            pattern: '^\\d+$'
+            pattern: ^[0-9]+$
         description: Chrome tab id. Attaches the extension debugger and leaves it attached.
       runtime:
         type: string
@@ -21,7 +23,7 @@ $defs:
           - electron-automation
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserAttachDebuggerOutput:
     type: object
     properties:

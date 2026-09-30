@@ -23,7 +23,6 @@ import { normalizeProofBoundingBox } from '../../../proof-image-quality';
 import { readTerminalProofQualityWarnings } from '../../../terminal-proof-quality';
 import { resolveProofMedia } from '../../../proof-media-service';
 import { captureToolPreviewImage } from '../../../../agent/approval-notification-preview';
-import type { CompletionProofVerdict } from '../../../../task/completion-proof-verifier';
 
 // All valid actions for p1_todo
 type TodoAction = 'add' | 'mark_done' | 'view';
@@ -44,7 +43,6 @@ type TodoCompletionDetails = {
   imageUrl?: string;
 };
 
-type TodoProofReviewer = (details: TodoCompletionDetails) => Promise<CompletionProofVerdict | void>;
 type TodoCompletedNotifier = (
   details: Omit<TodoCompletionDetails, 'assetUri'> & { assetUri?: string }
 ) => Promise<void>;
@@ -147,7 +145,7 @@ export class TodoTool extends BaseTool {
   constructor(
     private todoService: SessionTodoService,
     private chatHistoryService: ChatHistoryService,
-    private reviewTodoCompletionProof?: TodoProofReviewer,
+    _legacyProofReviewer?: unknown,
     private notifyTodoCancelled?: TodoCancelledNotifier,
     private notifyTodoCompleted?: TodoCompletedNotifier
   ) {
@@ -516,24 +514,9 @@ export class TodoTool extends BaseTool {
         );
       }
 
-      const proofVerification =
-        !proofFilePath && proof.proof && proof.proof.toolName !== 'file_review'
-          ? await this.notifyProofBackedTodoCompleted(
-              agentId,
-              sessionId,
-              existingTodo.id,
-              existingTodo.content,
-              trimmedCompletionSummary!,
-              proof.proof
-            )
-          : undefined;
-      if (proofVerification && proofVerification.verdict !== 'pass') {
-        return this.createErrorResult(
-          `Todo proof was not accepted (${proofVerification.verdict}): ${proofVerification.reason}`,
-          { windowId: 'system' }
-        );
-      }
-
+      // Validate ownership, freshness and proof provenance above, then persist.
+      // Manager review observes completed todos; it must not gate each mark_done
+      // behind a separate hidden model invocation.
       const updatedItem = await this.todoService.markTodoDone(
         agentId,
         sessionId,
@@ -635,7 +618,6 @@ export class TodoTool extends BaseTool {
                 },
               }
             : {}),
-          ...(proofVerification ? { proofVerification } : {}),
           status: persistedStatus,
         },
         'system',
@@ -646,11 +628,6 @@ export class TodoTool extends BaseTool {
           persistedProof
             ? `Proof: ${persistedProof.description || proofSummary}\nAsset: ${persistedProof.assetUri}`
             : undefined,
-          proofVerification?.verdict === 'pass'
-            ? `Verifier accepted proof: ${proofVerification.reason}`
-            : proofVerification
-              ? `Proof review ${proofVerification.verdict}: ${proofVerification.reason}.`
-              : undefined,
         ]
           .filter(Boolean)
           .join('\n')
@@ -660,51 +637,6 @@ export class TodoTool extends BaseTool {
       return this.createErrorResult(`Failed to mark todo as done: ${errorMessage}`, {
         windowId: 'system',
       });
-    }
-  }
-
-  private async notifyProofBackedTodoCompleted(
-    agentId: string,
-    sessionId: string,
-    todoId: string,
-    todoContent: string,
-    completionSummary: string,
-    proof: SessionTodoProof & { assetUri: string }
-  ): Promise<CompletionProofVerdict> {
-    if (!this.reviewTodoCompletionProof) {
-      return {
-        verdict: 'error',
-        reason: 'Completion proof review is unavailable.',
-        missingEvidence: [],
-      };
-    }
-
-    try {
-      const verdict = await this.reviewTodoCompletionProof({
-        agentId,
-        sessionId,
-        todoId,
-        todoContent,
-        completionSummary,
-        assetUri: proof.assetUri,
-        mimeType: proof.mimeType,
-        thumbnailAssetUri: proof.thumbnailAssetUri,
-        imageUrl: proof.thumbnailAssetUri || proof.framePath,
-      });
-      return (
-        verdict ?? {
-          verdict: 'error',
-          reason: 'Completion proof review returned no verdict.',
-          missingEvidence: [],
-        }
-      );
-    } catch (error) {
-      console.warn('[TodoTool] Pre-completion proof review failed:', error);
-      return {
-        verdict: 'error',
-        reason: `Completion proof review failed: ${error instanceof Error ? error.message : String(error)}`,
-        missingEvidence: [],
-      };
     }
   }
 
@@ -1260,6 +1192,13 @@ export class TodoTool extends BaseTool {
     }
     if (new Date(execution.timestamp).getTime() <= todoCreatedAt) {
       return { proof: null, error: 'Tool execution predates this todo.' };
+    }
+    if (['p1_todo', 'p1_task', 'p1_system'].includes(execution.toolName)) {
+      return {
+        proof: null,
+        error:
+          'Todo/task completion and system tool executions cannot be proof. Reference an earlier tool that directly observed the outcome, or attach inspected media.',
+      };
     }
     if (asRecord(execution.arguments)?.sensitive_text === true) {
       return {

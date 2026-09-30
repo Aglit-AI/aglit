@@ -25,16 +25,20 @@ $defs:
               resolvedToolId: p1_desktop
       appName:
         type: string
-        description: Human-readable application name to resolve to a platform app identifier.
+        description: Human-readable application name to resolve to a platform app
+          identifier.
       windowId:
         oneOf:
           - type: string
+            pattern: ^[0-9]+$
           - type: integer
-        description: Optional window identifier used to disambiguate between multiple matching app variants.
+            minimum: 0
+        description: Optional window identifier used to disambiguate between multiple
+          matching app variants.
     required:
       - action
       - appName
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopResolveAppOutput:
     type: object
     properties:
@@ -47,7 +51,8 @@ $defs:
         type: string
       appId:
         type: string
-        description: Platform-specific application identifier. macOS uses bundle id; Windows/Linux use process/app identifiers.
+        description: Platform-specific application identifier. macOS uses bundle id;
+          Windows/Linux use process/app identifiers.
     required:
       - action
       - success

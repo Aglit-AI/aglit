@@ -1,8 +1,9 @@
 export type CodexReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 
 export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
-  'Subagent policy: do not spawn subagents. Complete the current task in this Codex thread and ' +
-  'use the provided Aglit task/chat tools for workspace-visible delegation or follow-up work. ' +
+  'Delegate independent work through Aglit employees using p1_employee or p1_task so assignments, ' +
+  'progress, and results stay workspace-visible. Follow your manager role and retain coordination ' +
+  'and review of the combined outcome. ' +
   'Session continuity: a native resume already contains the conversation and its latest checkpoint. ' +
   'Continue the current objective directly. Do not inventory or consolidate Codex memory files ' +
   'as startup or recovery housekeeping. Retrieve a specific missing fact from the scoped task, ' +
@@ -36,7 +37,7 @@ export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
   'Never run a package install as an implicit ' +
   'repair for a failed formatter, test, build, or executable. ' +
   'Never call the native request_user_input action in background or delegated execution. When a ' +
-  'genuinely unavailable credential, MFA, CAPTCHA, or external approval blocks progress, use ' +
+  'genuinely unavailable credential or required user-only action blocks progress after supported recovery, use ' +
   'p1_system request_clarification; otherwise repair the runtime and continue.';
 
 export const CODEX_SUBAGENT_MAX_THREADS = 1;

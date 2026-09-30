@@ -622,3 +622,24 @@ describe('materializeLocalImageResourceLinks', () => {
     });
   });
 });
+
+describe('barge-in delivery through response cleanup', () => {
+  it('retains the exact user message and acknowledgment hint when oversized output is truncated', async () => {
+    const message = 'Stop this task and explain why you did not delegate.';
+    const hint = 'Acknowledge this user follow-up immediately before continuing tools.';
+    const limiter = new McpStdioResponseSizeLimiter();
+    const result = await limiter.apply(
+      {
+        content: [{ type: 'text', text: 'large browser output '.repeat(20000) }],
+        structuredContent: { page: 'large browser output '.repeat(20000) },
+        _meta: { x_aglit_user_msg: message, x_aglit_ai_hint: hint },
+      },
+      { maxToolResponseSize: 4096 }
+    );
+    const visible = JSON.stringify(result.content);
+    expect(visible).toContain(message);
+    expect(visible).toContain(hint);
+    expect(visible).toContain('x_aglit_user_msg');
+    expect(result.structuredContent).toBeUndefined();
+  });
+});

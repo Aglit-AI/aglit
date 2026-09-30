@@ -1,6 +1,7 @@
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
+import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import React, { useCallback, useRef } from 'react';
@@ -10,6 +11,7 @@ import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
+import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 
 type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
@@ -58,6 +60,9 @@ export function RemoteWorkspaceHeader({
   const showSettingsDialog = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
+  const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const previewAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
+  const previewWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
@@ -69,6 +74,9 @@ export function RemoteWorkspaceHeader({
 
   return (
     <>
+      {showChatToggle && previewAuthReady ? (
+        <EmployeeDesktopPreviewPrefetch devices={previewDevices} workspaceId={previewWorkspaceId} />
+      ) : null}
       <header className="aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center gap-2 sm:gap-4">
         <a
           href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}

@@ -35,6 +35,7 @@ const SCRIPT_EXECUTION_TIMEOUT_MS = 12000;
 const NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS = 8000;
 const NATIVE_MESSAGE_TIMEOUT_MAX_MS = 120000;
 const TAB_MESSAGE_TIMEOUT_MS = 1500;
+const debuggerDetachReasons = new Map();
 const debuggerDetachTimers = new Map(); // Map<tabId, timer> for per-tab idle detach
 const debuggerConnectionPromises = new Map(); // Native attach/detach callbacks still in flight.
 const debuggerOperationLocks = new Map(); // Map<tabId, Promise<void>> for per-tab debugger action serialization
@@ -1517,7 +1518,7 @@ async function flushPendingActionRecordingScreenshots(recording) {
   ]);
 }
 
-function sendTabMessage(tabId, message) {
+function sendTabMessage(tabId, message, timeoutMs = TAB_MESSAGE_TIMEOUT_MS) {
   return new Promise(resolve => {
     let settled = false;
     const finish = result => {
@@ -1529,8 +1530,8 @@ function sendTabMessage(tabId, message) {
       resolve(result);
     };
     const timer = setTimeout(() => {
-      finish({ ok: false, error: `Tab message timed out after ${TAB_MESSAGE_TIMEOUT_MS}ms` });
-    }, TAB_MESSAGE_TIMEOUT_MS);
+      finish({ ok: false, error: `Tab message timed out after ${timeoutMs}ms` });
+    }, timeoutMs);
     try {
       chrome.tabs.sendMessage(tabId, message, response => {
         const err = chrome.runtime.lastError;
@@ -1646,11 +1647,13 @@ async function sendBrowserActionIndicator(tabId, command, labelText) {
       ? { labelText: labelText.trim().slice(0, 128) }
       : {}),
   };
-  const firstAttempt = await sendTabMessage(tabId, message);
+  const firstAttempt = await sendTabMessage(tabId, message, 200);
   if (firstAttempt?.ok) {
     return;
   }
 
+  // Missing stop/reset acknowledgements must not trigger another script injection.
+  if (command !== 'start') return;
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -1660,7 +1663,7 @@ async function sendBrowserActionIndicator(tabId, command, labelText) {
     return;
   }
 
-  await sendTabMessage(tabId, message);
+  await sendTabMessage(tabId, message, 200);
 }
 
 async function resetBrowserActionIndicators(exceptTabId = null) {
@@ -2753,7 +2756,7 @@ function runDebuggerConnection(tabId, operation, timeoutMs) {
           return;
         }
         if (err) {
-          const attachmentError = new Error(err.message);
+          const attachmentError = new Error(`Debugger ${operation} failed: ${err.message}`);
           if (
             operation === 'attach' &&
             /another debugger|already attached/i.test(err.message || '')
@@ -2761,7 +2764,7 @@ function runDebuggerConnection(tabId, operation, timeoutMs) {
             // Chrome permits sendCommand only for the extension that owns this
             // attachment. A read-only command can reconcile lost in-memory state
             // without adopting or detaching a different debugger's connection.
-            void sendDebuggerCommand(tabId, 'Runtime.getIsolateId', {}, timeoutMs).then(
+            void sendDebuggerCommandOnce(tabId, 'Runtime.getIsolateId', {}, timeoutMs).then(
               () => {
                 state.attachedTabIds.add(tabId);
                 finish();
@@ -2799,7 +2802,7 @@ function detachDebugger(tabId) {
   return runDebuggerConnection(tabId, 'detach', DEBUGGER_CONNECTION_TIMEOUT_MS);
 }
 
-function sendDebuggerCommand(tabId, method, params, timeoutMs = DEBUGGER_COMMAND_TIMEOUT_MS) {
+function sendDebuggerCommandOnce(tabId, method, params, timeoutMs = DEBUGGER_COMMAND_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const timeout = setTimeout(() => {
@@ -2824,6 +2827,23 @@ function sendDebuggerCommand(tabId, method, params, timeoutMs = DEBUGGER_COMMAND
       resolve(result);
     });
   });
+}
+
+async function sendDebuggerCommand(tabId, method, params, timeoutMs = DEBUGGER_COMMAND_TIMEOUT_MS) {
+  const started = Date.now();
+  try {
+    return await sendDebuggerCommandOnce(tabId, method, params, timeoutMs);
+  } catch (error) {
+    // Chrome rejects the command before dispatch when its attachment disappeared.
+    // Recover that exact failure once; never replay ambiguous timeouts/navigation errors.
+    if (!/Debugger is not attached to the tab/i.test(error?.message || '')) throw error;
+    state.attachedTabIds.delete(tabId);
+    if (method === 'Runtime.enable' || method === 'Network.enable') throw error;
+    await ensureDebugger(tabId, started + timeoutMs);
+    const remaining = timeoutMs - (Date.now() - started);
+    if (remaining <= 0) throw error;
+    return sendDebuggerCommandOnce(tabId, method, params, remaining);
+  }
 }
 
 function clearDebuggerDetachTimer(tabId) {
@@ -2930,11 +2950,11 @@ function scheduleDebuggerDetach(tabId, delayMs = DEBUGGER_IDLE_MS) {
 }
 
 async function withDebugger(tabId, fn, deadlineAt) {
-  await ensureDebugger(tabId, deadlineAt);
   const nextCount = (debuggerActiveOperationCounts.get(tabId) || 0) + 1;
   debuggerActiveOperationCounts.set(tabId, nextCount);
   clearDebuggerDetachTimer(tabId);
   try {
+    await ensureDebugger(tabId, deadlineAt);
     return await fn();
   } finally {
     const currentCount = debuggerActiveOperationCounts.get(tabId) || 0;
@@ -2967,6 +2987,13 @@ async function resolveViewportCenter(tabId) {
 }
 
 async function dispatchMouseClick(tabId, params) {
+  const timing = {};
+  let checkpoint = Date.now();
+  const mark = name => {
+    const now = Date.now();
+    timing[name] = now - checkpoint;
+    checkpoint = now;
+  };
   const x = Number.isFinite(params?.x) ? params.x : undefined;
   const y = Number.isFinite(params?.y) ? params.y : undefined;
   const button = params?.button || 'left';
@@ -2979,21 +3006,18 @@ async function dispatchMouseClick(tabId, params) {
   };
 
   await withTabDebuggerActionLock(tabId, async () => {
+    mark('queueMs');
     remainingBudget();
     await withDebugger(tabId, async () => {
+      mark('attachMs');
       const coords =
         x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
-      await sendDebuggerCommand(
-        tabId,
-        'Input.dispatchMouseEvent',
-        {
-          type: 'mouseMoved',
-          button,
-          clickCount,
-          ...coords,
-        },
-        remainingBudget()
-      );
+      // Background tabs need an active renderer focus context for native input.
+      // This does not select a DOM element or synthesize page events.
+      await sendDebuggerCommand(tabId, 'Emulation.setFocusEmulationEnabled', {
+        enabled: true,
+      }, remainingBudget());
+      mark('focusMs');
       const pressBudget = remainingBudget();
       try {
         await sendDebuggerCommand(
@@ -3008,6 +3032,7 @@ async function dispatchMouseClick(tabId, params) {
           pressBudget
         );
       } finally {
+        mark('pressMs');
         // A timed-out press is ambiguous. Always release that same pointer;
         // never begin a replacement click or leave a native button held down.
         await sendDebuggerCommand(
@@ -3022,11 +3047,20 @@ async function dispatchMouseClick(tabId, params) {
           2000
         );
       }
+      mark('releaseMs');
     });
   });
+  return timing;
 }
 
 async function dispatchMouseWheel(tabId, params) {
+  if (!Number.isInteger(tabId) || tabId < 0) throw new Error('Invalid wheel tab ID');
+  for (const key of ['x', 'y', 'deltaX', 'deltaY']) {
+    if (params?.[key] !== undefined && !Number.isFinite(params[key]))
+      throw new Error(`Invalid wheel ${key}`);
+  }
+  if ((params?.x === undefined) !== (params?.y === undefined))
+    throw new Error('Wheel coordinates require both x and y');
   const x = Number.isFinite(params?.x) ? params.x : undefined;
   const y = Number.isFinite(params?.y) ? params.y : undefined;
   const deltaX = Number.isFinite(params?.deltaX) ? params.deltaX : 0;
@@ -3036,10 +3070,7 @@ async function dispatchMouseWheel(tabId, params) {
     await withDebugger(tabId, async () => {
       const coords =
         x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
-      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-        type: 'mouseMoved',
-        ...coords,
-      });
+      // The wheel event includes coordinates; a hover first can stall a background compositor.
       await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
         type: 'mouseWheel',
         deltaX,
@@ -3055,32 +3086,48 @@ async function dispatchMouseWheel(tabId, params) {
  * Supports keyDown, keyUp, and char event types.
  */
 async function dispatchKeyEvent(tabId, params) {
-  const keyEventType = params?.keyEventType || 'keyDown';
-  const key = params?.key || '';
-  const code = params?.code || '';
-  const text = params?.text || '';
-  const windowsVirtualKeyCode = Number.isFinite(params?.windowsVirtualKeyCode)
-    ? params.windowsVirtualKeyCode
-    : 0;
-  const nativeVirtualKeyCode = Number.isFinite(params?.nativeVirtualKeyCode)
-    ? params.nativeVirtualKeyCode
-    : 0;
-  const modifiers = Number.isFinite(params?.modifiers) ? params.modifiers : 0;
-  const commands = Array.isArray(params?.commands)
-    ? params.commands.filter(command => typeof command === 'string' && command.length > 0)
-    : [];
-
+  const events = params?.events === undefined ? [params] : params.events;
+  if (!Array.isArray(events) || events.length < 1 || events.length > 512) {
+    throw new Error('Keyboard sequence must contain 1–512 events');
+  }
+  let totalDelay = 0;
+  const prepared = events.map(event => {
+    const delay = event?.delayAfterMs ?? 0;
+    if (!Number.isFinite(delay) || delay < 0 || delay > 1000)
+      throw new Error('Invalid keyboard delay');
+    totalDelay += delay;
+    const type = event?.keyEventType || 'keyDown';
+    if (!['keyDown', 'rawKeyDown', 'keyUp', 'char'].includes(type))
+      throw new Error('Invalid keyboard event');
+    const value = { type, modifiers: Number.isFinite(event.modifiers) ? event.modifiers : 0 };
+    for (const key of ['key', 'code', 'text']) {
+      if (event[key] !== undefined && (typeof event[key] !== 'string' || event[key].length > 100))
+        throw new Error('Invalid keyboard text');
+      if (event[key]) value[key] = event[key];
+    }
+    for (const key of ['windowsVirtualKeyCode', 'nativeVirtualKeyCode']) {
+      if (Number.isFinite(event[key]) && event[key]) value[key] = event[key];
+    }
+    if (event.commands !== undefined) {
+      if (
+        !Array.isArray(event.commands) ||
+        event.commands.some(command => !['selectAll', 'paste'].includes(command))
+      )
+        throw new Error('Invalid editing command');
+      if (event.commands.length) value.commands = event.commands;
+    }
+    return { value, delay };
+  });
+  if (totalDelay > 20000) throw new Error('Keyboard sequence exceeds pacing budget');
+  // Validate the whole batch before input. Keep one tab lock, native key events,
+  // and the existing control indicator/live stream for the entire operation.
   await withTabDebuggerActionLock(tabId, async () => {
     await withDebugger(tabId, async () => {
-      const eventParams = { type: keyEventType, modifiers };
-      if (commands.length > 0) eventParams.commands = commands;
-      if (key) eventParams.key = key;
-      if (code) eventParams.code = code;
-      if (text) eventParams.text = text;
-      if (windowsVirtualKeyCode) eventParams.windowsVirtualKeyCode = windowsVirtualKeyCode;
-      if (nativeVirtualKeyCode) eventParams.nativeVirtualKeyCode = nativeVirtualKeyCode;
-
-      await sendDebuggerCommand(tabId, 'Input.dispatchKeyEvent', eventParams);
+      await sendDebuggerCommand(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+      for (const event of prepared) {
+        await sendDebuggerCommand(tabId, 'Input.dispatchKeyEvent', event.value);
+        if (event.delay > 0) await new Promise(resolve => setTimeout(resolve, event.delay));
+      }
     });
   });
 }
@@ -3220,18 +3267,31 @@ async function ensureDebugger(tabId, deadlineAt) {
       await attachDebugger(tabId, budget(DEBUGGER_CONNECTION_TIMEOUT_MS));
       state.attachedTabIds.add(tabId);
       state.lastAttachedTabId = tabId;
+      // Wake the background renderer before enabling event domains. Runtime.enable
+      // can otherwise stall for seconds on a freshly attached hidden page.
+      await sendDebuggerCommand(tabId, 'Emulation.setFocusEmulationEnabled', {
+        enabled: true,
+      }, budget(DEBUGGER_COMMAND_TIMEOUT_MS));
       await sendDebuggerCommand(
         tabId,
         'Runtime.enable',
         undefined,
         budget(DEBUGGER_COMMAND_TIMEOUT_MS)
-      );
+      ).catch(error => {
+        throw new Error(
+          `Debugger initialization failed (${debuggerDetachReasons.get(tabId)?.reason || 'no detach event'}): ${error.message}`
+        );
+      });
       await sendDebuggerCommand(
         tabId,
         'Network.enable',
         undefined,
         budget(DEBUGGER_COMMAND_TIMEOUT_MS)
-      );
+      ).catch(error => {
+        throw new Error(
+          `Debugger initialization failed (${debuggerDetachReasons.get(tabId)?.reason || 'no detach event'}): ${error.message}`
+        );
+      });
     },
     Number.isFinite(deadlineAt) ? budget(DEBUGGER_CONNECTION_TIMEOUT_MS) : undefined
   );
@@ -3290,7 +3350,15 @@ async function handleExecuteScript(message) {
         error: 'Script expired while waiting for its tab; no action was started.',
       };
     }
-    return executeScriptWithFallback(tab.id, message.code, deadlineAt);
+    // A hidden renderer can leave animation-driven loading overlays pending.
+    // Establish its browser-native active context before reading actionability,
+    // not only after a hit test has already refused input behind that overlay.
+    return withDebugger(tab.id, async () => {
+      await sendDebuggerCommand(tab.id, 'Emulation.setFocusEmulationEnabled', {
+        enabled: true,
+      }, Math.max(1, deadlineAt - Date.now()));
+      return executeScriptWithFallback(tab.id, message.code, deadlineAt);
+    }, deadlineAt);
   });
   if (result.ok) {
     return { ok: true, tabId: tab.id, result: result.result };
@@ -3705,6 +3773,7 @@ async function handleResetDebugger(message) {
   if (
     (debuggerActiveOperationCounts.get(tabId) || 0) > 0 ||
     debuggerConnectionPromises.has(tabId) ||
+    debuggerOperationLocks.has(tabId) ||
     (fileInputActiveOperationCounts.get(tabId) || 0) > 0
   ) {
     return { ok: false, error: 'The target tab still has an active debugger operation.' };
@@ -3822,14 +3891,17 @@ async function handleCaptureScreenshot(message) {
       // Cross-document navigation can invalidate Chrome's debugger attachment
       // before onDetach reaches this service worker. Reset only this retained tab,
       // then let ensureDebugger reacquire it without activating the tab or window.
-      clearDebuggerDetachTimer(tab.id);
-      state.attachedTabIds.delete(tab.id);
-      await Promise.race([
-        detachDebugger(tab.id).catch(() => undefined),
-        new Promise(resolve =>
-          setTimeout(resolve, Math.min(250, Math.max(1, deadlineAt - Date.now())))
-        ),
-      ]);
+      await withTabOperationLock(
+        tab.id,
+        async () => {
+          // A live-frame retry must not detach another action while it initializes.
+          if ((debuggerActiveOperationCounts.get(tab.id) || 0) > 0) return;
+          clearDebuggerDetachTimer(tab.id);
+          state.attachedTabIds.delete(tab.id);
+          await detachDebugger(tab.id).catch(() => undefined);
+        },
+        Math.max(1, deadlineAt - Date.now())
+      ).catch(() => undefined);
     }
   }
 
@@ -3884,6 +3956,15 @@ async function handleStatus() {
     attachedTabIds: [...state.attachedTabIds],
     networkLogCount: state.networkLogs.length,
     activeDownloads: state.downloads.size,
+    protocolVersion: 2,
+    capabilities: [
+      'pacedKeyEvents',
+      'attach',
+      'sendDebuggerCommand',
+      'executeScript',
+      'captureScreenshot',
+      'reloadExtension',
+    ],
     extensionId: chrome.runtime.id,
     extensionVersion: chrome.runtime.getManifest()?.version || null,
     userScriptsSupported: supportsUserScripts(),
@@ -4374,14 +4455,15 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   }
 });
 
-chrome.debugger.onDetach.addListener(source => {
+chrome.debugger.onDetach.addListener((source, reason) => {
   if (source?.tabId) {
     state.attachedTabIds.delete(source.tabId);
     clearDebuggerDetachTimer(source.tabId);
-    debuggerOperationLocks.delete(source.tabId);
-    debuggerActionLocks.delete(source.tabId);
-    debuggerActiveOperationCounts.delete(source.tabId);
-    fileInputOperationLocks.delete(source.tabId);
+    debuggerDetachReasons.set(source.tabId, { reason, at: Date.now() });
+    if (debuggerDetachReasons.size > 128)
+      debuggerDetachReasons.delete(debuggerDetachReasons.keys().next().value);
+    // In-flight operations own their locks/counts until their finally blocks run.
+    // A delayed detach event must not erase a newer operation's synchronization.
   }
 });
 
@@ -5055,8 +5137,8 @@ async function handleNativeMessageCore(message) {
           return { ok: false, error: 'Target tab not found.' };
         }
         try {
-          await dispatchMouseClick(tab.id, message);
-          return { ok: true, tabId: tab.id };
+          const inputTiming = await dispatchMouseClick(tab.id, message);
+          return { ok: true, tabId: tab.id, inputTiming };
         } catch (error) {
           return { ok: false, error: error?.message || 'Failed to dispatch mouse click' };
         }

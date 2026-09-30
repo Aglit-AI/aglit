@@ -149,3 +149,12 @@ id = "f32cf82978244297becfaa91f60f542b"
 # Enable observability logs
 [observability]
 enabled = true
+
+# Session handshakes require read-after-write consistency across worker colos.
+[[durable_objects.bindings]]
+name = "REALTIME_SESSION_STATE"
+class_name = "RealtimeSessionState"
+
+[[migrations]]
+tag = "realtime-session-state-v1"
+new_sqlite_classes = ["RealtimeSessionState"]

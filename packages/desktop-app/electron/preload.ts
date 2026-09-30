@@ -397,8 +397,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   vmExecution: {
-    switchMode: (args: { mode: 'local' | 'remote'; vmId?: string }) =>
+    getStatus: () => ipcRenderer.invoke('vm-execution:status'),
+    switchMode: (args: { mode: 'local'; vmId?: string } | { mode: 'remote'; guest: { vmId: string; sshUser: string; sshIdentityFile: string; sshKnownHostsFile: string; guestApiPort?: number } }) =>
       ipcRenderer.invoke('vm-execution:switch', args ?? {}),
+    onStatusChanged: (callback: (status: { mode: 'local' | 'remote'; state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; vmId?: string; error?: string }) => void): (() => void) => {
+      const listener = (_event: unknown, status: { mode: 'local' | 'remote'; state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; vmId?: string; error?: string }) => callback(status);
+      ipcRenderer.on('vm-execution:status-changed', listener);
+      return () => ipcRenderer.removeListener('vm-execution:status-changed', listener);
+    },
     onModeChanged: (
       callback: (data: { mode: 'local' | 'remote'; error?: string }) => void
     ): (() => void) => {

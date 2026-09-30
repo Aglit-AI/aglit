@@ -90,7 +90,7 @@ export class BrowserPressKeyTool extends BaseBrowserTool {
     return {
       result,
       sessionId,
-      skipAutomaticCapture: !pressed.success,
+      skipAutomaticCapture: !pressed.success || args?.skipPostActionPreview === true,
     };
   }
 }

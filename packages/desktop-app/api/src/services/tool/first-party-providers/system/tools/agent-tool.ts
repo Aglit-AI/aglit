@@ -1512,7 +1512,8 @@ export class AgentTool extends BaseAgentBuilderTool {
 
   private formatMemoriesResponse(
     data: AgentMemoriesData | null,
-    memoryEnabled: boolean
+    memoryEnabled: boolean,
+    workspaceMemories: readonly { id: string; content: string }[] = []
   ): Record<string, unknown> {
     return {
       text: data?.text ?? '',
@@ -1521,6 +1522,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       sizeBytes: data?.sizeBytes ?? 0,
       byteLimit: MEMORY_BYTE_LIMIT,
       memoryEnabled,
+      workspaceMemories,
     };
   }
 
@@ -1553,7 +1555,11 @@ export class AgentTool extends BaseAgentBuilderTool {
         success: true,
         action,
         agentId,
-        memories: this.formatMemoriesResponse(data, agent.memoryEnabled !== false),
+        memories: this.formatMemoriesResponse(
+          data,
+          agent.memoryEnabled !== false,
+          agent.workspaceMemories
+        ),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1581,7 +1587,11 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createSuccessResult({
         success: true,
         agentId,
-        memories: this.formatMemoriesResponse(data, agent.memoryEnabled !== false),
+        memories: this.formatMemoriesResponse(
+          data,
+          agent.memoryEnabled !== false,
+          agent.workspaceMemories
+        ),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1605,7 +1615,11 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createSuccessResult({
         success: true,
         agentId,
-        memories: this.formatMemoriesResponse(null, agent.memoryEnabled !== false),
+        memories: this.formatMemoriesResponse(
+          null,
+          agent.memoryEnabled !== false,
+          agent.workspaceMemories
+        ),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

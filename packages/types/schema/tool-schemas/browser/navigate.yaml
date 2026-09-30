@@ -11,14 +11,19 @@ $defs:
       tabId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
-            pattern: '^\\d+$'
-        description: Optional exact browser tab identifier returned by open_tab or list_tabs. Omit it to open a new tab.
+            pattern: ^[0-9]+$
+        description: Optional exact browser tab identifier returned by open_tab or
+          list_tabs. Omit it to open a new tab.
       windowId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
-        description: Optional browser window identifier. A window without tabId still opens a new tab.
+            pattern: ^[0-9]+$
+        description: Optional browser window identifier. A window without tabId still
+          opens a new tab.
       runtime:
         type: string
         enum:

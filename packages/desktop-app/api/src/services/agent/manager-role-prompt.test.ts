@@ -23,12 +23,21 @@ test('applies shared guidance by reporting relationship and preserves custom obj
 });
 
 test('managers dispatch independent outcomes before waiting and isolate human-input blockers', () => {
-  assert.ok(MANAGER_ROLE_PROMPT.length < 4_000);
+  assert.ok(MANAGER_ROLE_PROMPT.length < 5_000);
   assert.match(MANAGER_ROLE_PROMPT, /dispatch them before waiting/);
   assert.match(MANAGER_ROLE_PROMPT, /continue all unblocked assignments/);
+  assert.match(MANAGER_ROLE_PROMPT, /reclaim bounded unfinished work or transfer it/);
+  assert.match(
+    MANAGER_ROLE_PROMPT,
+    /Before final delivery, pause delegated tasks whose work was reclaimed/
+  );
   assert.match(MANAGER_ROLE_PROMPT, /Reproduce surprising failures and assign a bounded recovery/);
-  assert.match(MANAGER_ROLE_PROMPT, /createTask=true when you own substantial review or consolidation/);
-  assert.match(MANAGER_ROLE_PROMPT, /false for a pure handoff/);
+  assert.match(MANAGER_ROLE_PROMPT, /createTask=false for pure delegation and routine oversight/);
+  assert.match(MANAGER_ROLE_PROMPT, /only for substantial own work beyond reviewing/);
+  assert.match(MANAGER_ROLE_PROMPT, /reviewing multiple outcomes alone does not qualify/);
+  assert.match(MANAGER_ROLE_PROMPT, /verify real provider attachment, tool activity, and progress/);
+  assert.match(MANAGER_ROLE_PROMPT, /inspect the original run immediately/);
+  assert.match(MANAGER_ROLE_PROMPT, /Do not wait two minutes on a known failure/);
   assert.match(MANAGER_ROLE_PROMPT, /do not mistake missing roster data for an empty team/);
   assert.match(
     MANAGER_ROLE_PROMPT,

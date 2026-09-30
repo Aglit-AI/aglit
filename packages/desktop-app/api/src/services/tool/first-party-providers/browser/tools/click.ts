@@ -32,6 +32,7 @@ interface SelectorResolution {
   id?: string;
   className?: string;
   obstructed?: boolean;
+  obstruction?: string;
 }
 
 @singleton()
@@ -126,7 +127,18 @@ export class BrowserClickTool extends BaseBrowserTool {
           };
         }
 
-        let rect = target.getBoundingClientRect();
+        if ('disabled' in target && target.disabled) {
+          return { ok: false, error: 'Target element is disabled' };
+        }
+        // Styled radios/checkboxes often place a tiny native input beneath another
+        // control. Click its visible associated label through the native pointer;
+        // the browser performs the normal label activation and input events.
+        const associatedLabel = target.tagName === 'INPUT' &&
+          ['radio', 'checkbox'].includes(String(target.type).toLowerCase())
+          ? Array.from(target.labels || []).find(label => label.control === target && isVisible(label))
+          : undefined;
+        const pointerTarget = associatedLabel || target;
+        let rect = pointerTarget.getBoundingClientRect();
         const initialViewportWidth =
           Number(window.innerWidth) ||
           Number(document.documentElement?.clientWidth) ||
@@ -143,9 +155,9 @@ export class BrowserClickTool extends BaseBrowserTool {
 
         if (isOutsideViewport) {
           try {
-            if (target instanceof HTMLElement) {
-              target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-              rect = target.getBoundingClientRect();
+            if (pointerTarget instanceof HTMLElement) {
+              pointerTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              rect = pointerTarget.getBoundingClientRect();
             }
           } catch {
             // Ignore scroll failures and validate the resulting bounds below.
@@ -197,7 +209,11 @@ export class BrowserClickTool extends BaseBrowserTool {
         ];
         const clickablePoint = candidatePoints.find((point) => {
           const topElement = document.elementFromPoint(point.x, point.y);
-          return topElement === target || (!!topElement && target.contains(topElement));
+          if (!topElement || !(topElement === pointerTarget || pointerTarget.contains(topElement))) return false;
+          // An interactive descendant of a label (for example a help link) must
+          // not be mistaken for a safe point that activates the input.
+          if (associatedLabel && topElement !== target && topElement.closest('a,button,input,select,textarea')) return false;
+          return true;
         });
         const x = clickablePoint?.x ?? candidatePoints[0].x;
         const y = clickablePoint?.y ?? candidatePoints[0].y;
@@ -216,6 +232,10 @@ export class BrowserClickTool extends BaseBrowserTool {
           id: target.id || '',
           className: typeof target.className === 'string' ? target.className : '',
           obstructed,
+          obstruction: obstructed ? (() => {
+            const cover = document.elementFromPoint(x, y);
+            return cover ? cover.tagName.toLowerCase() + (cover.id ? '#' + cover.id : '') : 'outside viewport';
+          })() : undefined,
         };
       } catch (error) {
         return {
@@ -322,6 +342,8 @@ export class BrowserClickTool extends BaseBrowserTool {
         id: typeof payload.id === 'string' ? payload.id : undefined,
         className: typeof payload.className === 'string' ? payload.className : undefined,
         obstructed: typeof payload.obstructed === 'boolean' ? payload.obstructed : undefined,
+        obstruction:
+          typeof payload.obstruction === 'string' ? payload.obstruction.slice(0, 180) : undefined,
       },
     };
   }
@@ -414,13 +436,26 @@ export class BrowserClickTool extends BaseBrowserTool {
     if (!hasCoordinates) {
       const matchIndex = this.getMatchIndex(args);
       const visibleOnly = args?.visibleOnly !== false;
-      const resolved = await this.resolveCoordinatesFromSelector({
+      let resolved = await this.resolveCoordinatesFromSelector({
         windowId: resolvedWindowId,
         tabId: resolvedTabId,
         selector,
         matchIndex,
         visibleOnly,
       });
+      // A page transition or smooth scroll can temporarily cover a known target.
+      // Retry only hit-testing, before sending any pointer event; never repeat a click.
+      const readinessDeadline = Date.now() + 5000;
+      while (resolved.ok && resolved.resolution.obstructed && Date.now() < readinessDeadline) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        resolved = await this.resolveCoordinatesFromSelector({
+          windowId: resolvedWindowId,
+          tabId: resolvedTabId,
+          selector,
+          matchIndex,
+          visibleOnly,
+        });
+      }
       if (!resolved.ok) {
         const result: CallToolResult = {
           content: [{ type: 'text', text: `Browser click failed: ${resolved.error}` }],
@@ -444,7 +479,7 @@ export class BrowserClickTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `Browser click failed: selector \`${selectorResolution.selector}\` is obstructed at every tested point`,
+              text: `Browser click failed: selector \`${selectorResolution.selector}\` is obstructed at every tested point${selectorResolution.obstruction ? ` by ${selectorResolution.obstruction}` : ''}. No click was dispatched. Wait for the overlay or page transition to finish and read fresh state before retrying.`,
             },
           ],
           isError: true,

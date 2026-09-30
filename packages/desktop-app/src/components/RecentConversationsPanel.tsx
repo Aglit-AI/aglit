@@ -60,8 +60,7 @@ import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sess
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import {
   EmployeeStreamThumbnail,
-  appendDevicePreviewVersionParam,
-  normalizeDevicePreviewSrc,
+  resolveEmployeeDesktopPreview,
 } from './aglit/EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './aglit/RemoteDeviceSelector';
 import { toEmployeeNameFromDevice } from './aglit/RemoteWorkspaceDeviceSelector';
@@ -2325,24 +2324,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             {Array.from(
               new Map(employeeStreams.map(device => [device.deviceId, device])).values()
             ).map(device => {
-              const workspaceId =
-                device.managedWorkspaces?.find(
-                  workspace => workspace.workspaceId === selectedEmployeeWorkspaceId
-                )?.workspaceId ||
-                device.managedWorkspaces?.find(workspace => workspace.workspaceId)?.workspaceId ||
-                selectedEmployeeWorkspaceId ||
-                '';
+              const { workspaceId, src: previewSrc } = resolveEmployeeDesktopPreview(
+                device,
+                selectedEmployeeWorkspaceId
+              );
               if (!workspaceId) return null;
-              const rawPreview = device.lastDesktopFrameUrl?.trim();
-              const previewSrc = rawPreview
-                ? appendDevicePreviewVersionParam(
-                    normalizeDevicePreviewSrc(rawPreview, {
-                      deviceId: device.deviceId,
-                      workspaceId,
-                    }),
-                    device.lastDesktopFrameUpdatedAt
-                  )
-                : null;
               const selected = device.deviceId === selectedEmployeeDeviceId;
               return (
                 <button

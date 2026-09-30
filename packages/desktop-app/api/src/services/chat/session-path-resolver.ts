@@ -36,11 +36,26 @@ const hasSessionConversationState = (sessionPath: string): boolean =>
   fs.existsSync(path.join(sessionPath, 'session-config.json')) ||
   hasSessionTimelineEntries(sessionPath);
 
-export const getCanonicalSessionPath = (
+const getLegacySessionPath = (
   storageManager: FileStorageManager,
   sessionId: string,
   options?: { ensureDirectory?: boolean; ensureParent?: boolean }
 ): string => storageManager.getFullFilePath(['sessions', sessionId], options);
+
+/** Compatibility entry point: canonical means the existing owned session, not a global directory. */
+export const getCanonicalSessionPath = (
+  storageManager: FileStorageManager,
+  sessionId: string,
+  options?: { agentId?: string; ensureDirectory?: boolean; ensureParent?: boolean }
+): string => {
+  const resolved = resolveSessionPath(storageManager, {
+    sessionId,
+    agentId: options?.agentId,
+    ensureDirectory: options?.ensureDirectory,
+  });
+  if (options?.ensureParent) fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  return resolved;
+};
 
 export const getAgentSessionPath = (
   storageManager: FileStorageManager,
@@ -111,7 +126,7 @@ export const resolveSessionPath = (
     ? getAgentSessionPath(storageManager, normalizedAgentId, params.sessionId, {
         ensureParent: params.ensureDirectory,
       })
-    : getCanonicalSessionPath(storageManager, params.sessionId, {
+    : getLegacySessionPath(storageManager, params.sessionId, {
         ensureParent: params.ensureDirectory,
       });
 
@@ -119,6 +134,16 @@ export const resolveSessionPath = (
   // legacy global tree: provider-native state (including Codex rollouts) lives with the agent
   // session, and splitting the transcript from that state makes exact native resume impossible.
   if (normalizedAgentId) {
+    const recordedOwner = readJsonObject(
+      path.join(ownedSessionPath, 'session-config.json')
+    )?.agentId;
+    if (
+      typeof recordedOwner === 'string' &&
+      recordedOwner.trim() &&
+      recordedOwner.trim() !== normalizedAgentId
+    ) {
+      throw new Error('Session ownership conflicts with the requested agent');
+    }
     if (!params.ensureDirectory && !fs.existsSync(ownedSessionPath)) {
       const developmentSiblingPath = resolveDevelopmentSiblingSessionPath(
         storageManager,
@@ -136,7 +161,7 @@ export const resolveSessionPath = (
     }
     if (params.ensureDirectory) {
       fs.mkdirSync(ownedSessionPath, { recursive: true });
-      const legacySessionPath = getCanonicalSessionPath(storageManager, params.sessionId, {
+      const legacySessionPath = getLegacySessionPath(storageManager, params.sessionId, {
         ensureParent: false,
       });
       const legacyAgentId = fs.existsSync(legacySessionPath)
@@ -178,18 +203,8 @@ export const resolveSessionPath = (
 
   const cached = sessionPathCache.get(params.sessionId);
   if (cached && cached.expiresAt > Date.now()) {
-    if (!cached.found && !fs.existsSync(ownedSessionPath)) {
-      if (params.ensureDirectory && !cached.found) {
-        fs.mkdirSync(ownedSessionPath, { recursive: true });
-        rememberSessionPath(params.sessionId, {
-          path: ownedSessionPath,
-          found: true,
-          expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
-        });
-        return ownedSessionPath;
-      } else {
-        return cached.path;
-      }
+    if (!params.ensureDirectory && !cached.found && !fs.existsSync(ownedSessionPath)) {
+      return cached.path;
     }
     if (
       cached.found &&
@@ -206,7 +221,7 @@ export const resolveSessionPath = (
 
   // Canonical URLs contain a session id, while native state lives with its
   // owner. Recover that index after a restart using exact local paths only.
-  if (!params.ensureDirectory) {
+  {
     const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
     const matches: string[] = [];
     if (fs.existsSync(agentsRoot)) {
@@ -237,11 +252,7 @@ export const resolveSessionPath = (
   }
 
   // Preserve legacy global sessions when no agent-owned transcript is present.
-  if (
-    !params.ensureDirectory &&
-    fs.existsSync(ownedSessionPath) &&
-    hasSessionConversationState(ownedSessionPath)
-  ) {
+  if (fs.existsSync(ownedSessionPath) && hasSessionConversationState(ownedSessionPath)) {
     rememberSessionPath(params.sessionId, {
       path: ownedSessionPath,
       found: true,
@@ -271,7 +282,7 @@ export const discoverCanonicalSessionAgentIds = (
   storageManager: FileStorageManager,
   sessionId: string
 ): string[] => {
-  const sessionPath = getCanonicalSessionPath(storageManager, sessionId, { ensureParent: false });
+  const sessionPath = getLegacySessionPath(storageManager, sessionId, { ensureParent: false });
   if (!fs.existsSync(sessionPath)) {
     return [];
   }

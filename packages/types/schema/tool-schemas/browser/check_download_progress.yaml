@@ -10,7 +10,7 @@ $defs:
     required:
       - action
       - streamId
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserCheckDownloadProgressOutput:
     type: object
     properties:

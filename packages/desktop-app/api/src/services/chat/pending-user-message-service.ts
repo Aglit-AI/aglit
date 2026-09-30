@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 
 import { singleton } from 'tsyringe';
+import { isInternalQueuedMessageSource } from './hidden-user-message-projection';
 
 // ============================================================================
 // HMR-SAFE STATE STORAGE
@@ -181,8 +182,58 @@ export class DurablePendingUserMessageStore {
     }
   }
 
+  setNativeUserInput(sessionId: string, enabled: boolean): void {
+    if (!this.enabled) return;
+    this.ensureDirs(sessionId);
+    const marker = path.join(this.sessionDir(sessionId), 'native-user-input.json');
+    if (enabled) fs.writeFileSync(marker, JSON.stringify({ enabled: true }), 'utf8');
+    else fs.rmSync(marker, { force: true });
+  }
+
+  usesNativeUserInput(sessionId: string): boolean {
+    return (
+      this.enabled &&
+      safeReadJson<{ enabled: boolean }>(
+        path.join(this.sessionDir(sessionId), 'native-user-input.json')
+      )?.enabled === true
+    );
+  }
+
+  /** The native provider owns human input; tools may inspect availability but never consume it. */
+  peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[] {
+    return this.readQueuedEntries(sessionId)
+      .map(candidate => candidate.entry)
+      .filter(entry => !isInternalQueuedMessageSource(entry.source));
+  }
+
+  /** Called only after the provider confirms the exact user item in its conversation. */
+  acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void {
+    const candidate = this.readQueuedEntries(sessionId).find(
+      candidate => candidate.entry.idempotencyKey === key
+    );
+    if (!candidate) return;
+    if (candidate.entry.message !== message)
+      throw new Error('Native user-message content mismatch');
+    const markerPath = this.deliveredMarkerPath(sessionId, key);
+    const temporary = markerPath + '.tmp-' + crypto.randomUUID();
+    fs.writeFileSync(
+      temporary,
+      JSON.stringify({
+        expiresAt: Date.now() + DELIVERED_IDEMPOTENCY_TTL_MS,
+      }),
+      'utf8'
+    );
+    fs.renameSync(temporary, markerPath);
+    fs.unlinkSync(candidate.filePath);
+  }
+
   consumePendingEntry(sessionId: string): PendingUserMessageEntry | null {
     for (const candidate of this.readQueuedEntries(sessionId)) {
+      if (
+        this.usesNativeUserInput(sessionId) &&
+        !isInternalQueuedMessageSource(candidate.entry.source)
+      )
+        continue;
       const claimPath = `${candidate.filePath}.claim-${process.pid}-${crypto.randomUUID()}`;
       try {
         fs.renameSync(candidate.filePath, claimPath);
@@ -264,6 +315,7 @@ interface PendingUserMessageOptions {
 }
 
 interface PendingUserMessageHMRState {
+  nativeUserInputSessions: Set<string>;
   pendingMessages: Map<string, PendingUserMessageEntry[]>;
   lastQueuedAt: Map<string, number>;
   pendingWaiters: Map<string, Set<(message: string, entry?: PendingUserMessageEntry) => void>>;
@@ -279,6 +331,7 @@ const globalAny = globalThis as unknown as { [HMR_STATE_KEY]?: PendingUserMessag
 
 if (!globalAny[HMR_STATE_KEY]) {
   globalAny[HMR_STATE_KEY] = {
+    nativeUserInputSessions: new Set<string>(),
     pendingMessages: new Map<string, PendingUserMessageEntry[]>(),
     lastQueuedAt: new Map<string, number>(),
     pendingWaiters: new Map<
@@ -294,6 +347,7 @@ if (!globalAny[HMR_STATE_KEY]) {
 }
 
 const hmrState = globalAny[HMR_STATE_KEY];
+hmrState.nativeUserInputSessions ??= new Set<string>();
 hmrState.deliveredIdempotencyKeys ??= new Map<string, Map<string, number>>();
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 const DELIVERED_IDEMPOTENCY_TTL_MS = 10 * 60_000;
@@ -310,7 +364,7 @@ const INTERNAL_FOLLOW_UP_PREFIXES = [
  * happens to mention `[INSTRUCTIONS]` or `[USER MESSAGE]` is never rewritten.
  */
 export const unwrapInternalFollowUpEnvelope = (message: string): string => {
-  const trimmed = message.trim();
+  const trimmed = message;
   if (!INTERNAL_FOLLOW_UP_PREFIXES.some(prefix => trimmed.startsWith(prefix))) {
     return trimmed;
   }
@@ -357,6 +411,42 @@ export class PendingUserMessageService {
   private deliveredIdempotencyKeys = hmrState.deliveredIdempotencyKeys;
   private readonly durableStore = new DurablePendingUserMessageStore();
 
+  setNativeUserInput(sessionId: string, enabled: boolean): void {
+    this.durableStore.setNativeUserInput(sessionId, enabled);
+    if (!this.durableStore.enabled) {
+      const modes = hmrState.nativeUserInputSessions;
+      if (enabled) modes.add(sessionId);
+      else modes.delete(sessionId);
+    }
+  }
+
+  usesNativeUserInput(sessionId: string): boolean {
+    return this.durableStore.enabled
+      ? this.durableStore.usesNativeUserInput(sessionId)
+      : hmrState.nativeUserInputSessions.has(sessionId);
+  }
+
+  peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[] {
+    return this.durableStore.enabled
+      ? this.durableStore.peekNativeUserEntries(sessionId)
+      : (this.pendingMessages.get(sessionId) ?? []).filter(
+          entry => !isInternalQueuedMessageSource(entry.source)
+        );
+  }
+
+  acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void {
+    if (this.durableStore.enabled) {
+      this.durableStore.acknowledgeNativeUserEntry(sessionId, key, message);
+      return;
+    }
+    const queued = this.pendingMessages.get(sessionId) ?? [];
+    const index = queued.findIndex(entry => entry.idempotencyKey === key);
+    if (index < 0) return;
+    if (queued[index].message !== message) throw new Error('Native user-message content mismatch');
+    this.recordDeliveredMeta(sessionId, queued[index]);
+    queued.splice(index, 1);
+  }
+
   private hasDeliveredIdempotencyKey(sessionId: string, idempotencyKey?: string): boolean {
     if (!idempotencyKey) return false;
     const now = Date.now();
@@ -397,13 +487,13 @@ export class PendingUserMessageService {
     if (!sessionId || !message?.trim()) {
       return;
     }
-    const trimmed = message.trim();
+    const trimmed = message;
     if (this.hasDeliveredIdempotencyKey(sessionId, options?.idempotencyKey)) {
       return;
     }
     const queuedAt = Date.now();
     const waiters = this.pendingWaiters.get(sessionId);
-    if (waiters && waiters.size > 0) {
+    if (!this.usesNativeUserInput(sessionId) && waiters && waiters.size > 0) {
       this.lastQueuedAt.set(sessionId, queuedAt);
       this.pendingWaiters.delete(sessionId);
       const entry: PendingUserMessageEntry = {
@@ -459,7 +549,9 @@ export class PendingUserMessageService {
       displayMessage: options?.displayMessage,
       hiddenFromConversation: options?.hiddenFromConversation,
       source: options?.source,
-      idempotencyKey: options?.idempotencyKey,
+      idempotencyKey:
+        options?.idempotencyKey ??
+        (this.usesNativeUserInput(sessionId) ? crypto.randomUUID() : undefined),
       queuedAt,
     } satisfies PendingUserMessageEntry;
     if (this.durableStore.enabled) {
@@ -467,6 +559,12 @@ export class PendingUserMessageService {
     } else {
       queued.push(entry);
       this.pendingMessages.set(sessionId, queued);
+    }
+    if (this.usesNativeUserInput(sessionId) && waiters?.size) {
+      this.pendingWaiters.delete(sessionId);
+      waiters.forEach(resolve =>
+        resolve('A user message is awaiting native conversation delivery.')
+      );
     }
     console.log(
       `⏱️ [PendingUserMessage] Queued session=${sessionId} messageChars=${trimmed.length}`
@@ -498,8 +596,8 @@ export class PendingUserMessageService {
       return true;
     }
     const waiters = this.pendingWaiters.get(sessionId);
-    if (waiters && waiters.size > 0) {
-      const trimmed = message.trim();
+    if (!this.usesNativeUserInput(sessionId) && waiters && waiters.size > 0) {
+      const trimmed = message;
       this.pendingWaiters.delete(sessionId);
       this.lastQueuedAt.set(sessionId, Date.now());
       const entry: PendingUserMessageEntry = {
@@ -542,7 +640,11 @@ export class PendingUserMessageService {
     }
     const queued = this.pendingMessages.get(sessionId);
     if (queued && queued.length > 0) {
-      const entry = queued.shift() ?? null;
+      const index = queued.findIndex(
+        entry => !this.usesNativeUserInput(sessionId) || isInternalQueuedMessageSource(entry.source)
+      );
+      if (index < 0) return null;
+      const entry = queued.splice(index, 1)[0] ?? null;
       if (queued.length > 0) {
         this.pendingMessages.set(sessionId, queued);
       } else {
@@ -584,8 +686,13 @@ export class PendingUserMessageService {
     if (!queued || queued.length === 0) {
       return [];
     }
-    this.pendingMessages.delete(sessionId);
-    queued.forEach(entry => this.recordDeliveredMeta(sessionId, entry));
+    const deliverable = this.usesNativeUserInput(sessionId)
+      ? queued.filter(entry => isInternalQueuedMessageSource(entry.source))
+      : queued;
+    const retained = queued.filter(entry => !deliverable.includes(entry));
+    if (retained.length) this.pendingMessages.set(sessionId, retained);
+    else this.pendingMessages.delete(sessionId);
+    deliverable.forEach(entry => this.recordDeliveredMeta(sessionId, entry));
     if (DEBUG_REJECTION_REASON) {
       const rejectionEntries = queued.filter(entry => entry.source === 'tool_rejection_reason');
       if (rejectionEntries.length > 0) {
@@ -596,7 +703,7 @@ export class PendingUserMessageService {
         });
       }
     }
-    return queued;
+    return deliverable;
   }
 
   /** Restore a launch batch when no successful model turn accepted it. */
@@ -710,7 +817,7 @@ export class PendingUserMessageService {
    */
   cancelWaiters(sessionId: string): void {
     const waiters = this.pendingWaiters.get(sessionId);
-    if (waiters && waiters.size > 0) {
+    if (!this.usesNativeUserInput(sessionId) && waiters && waiters.size > 0) {
       this.pendingWaiters.delete(sessionId);
       // Resolve all waiters with empty string to signal cancellation
       waiters.forEach(resolve => resolve(''));
@@ -803,6 +910,10 @@ export class PendingUserMessageService {
     if (!sessionId || options?.signal?.aborted) {
       return null;
     }
+    const nativeNotice = 'A user message is awaiting native conversation delivery.';
+    if (this.usesNativeUserInput(sessionId) && this.peekNativeUserEntries(sessionId).length) {
+      return nativeNotice;
+    }
     const existing = this.consumePendingEntry(sessionId);
     if (existing) {
       options?.onEntry?.(existing);
@@ -856,6 +967,10 @@ export class PendingUserMessageService {
 
       if (this.durableStore.enabled) {
         pollHandle = setInterval(() => {
+          if (this.usesNativeUserInput(sessionId) && this.peekNativeUserEntries(sessionId).length) {
+            resolver(nativeNotice);
+            return;
+          }
           const pending = this.consumePendingEntry(sessionId);
           if (pending) resolver(pending.message, pending);
         }, DURABLE_POLL_INTERVAL_MS);

@@ -1,8 +1,8 @@
-import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { ChevronDown, Cpu, HardDrive, MemoryStick, MonitorSmartphone } from 'lucide-react';
 
 export interface RemoteHeaderDeviceOption {
@@ -11,6 +11,7 @@ export interface RemoteHeaderDeviceOption {
   attachedDevices?: components['schemas']['PublicApiRemoteDesktopDevice']['attachedDevices'];
   deviceName: string;
   desktopLabel?: components['schemas']['PublicApiRemoteDesktopDevice']['desktopLabel'];
+  isDemoComputer?: boolean;
   agentEmailBoxes?: Array<{
     agentId?: string;
     actualEmail?: string;

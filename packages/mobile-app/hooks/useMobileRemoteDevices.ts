@@ -274,6 +274,7 @@ export function useMobileRemoteDevices(props: any) {
 
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
+  const [remoteDevicesLoaded, setRemoteDevicesLoaded] = useState(false);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
   const remoteDevicesRequestGenerationRef = useRef(0);
   const publicApiClient = useMemo(
@@ -290,6 +291,7 @@ export function useMobileRemoteDevices(props: any) {
     const requestGeneration = ++remoteDevicesRequestGenerationRef.current;
     if (!hasSession) {
       setRemoteDevices([]);
+      setRemoteDevicesLoaded(false);
       return;
     }
     if (!publicAuthReady || !remoteAuthBootstrapReady) {
@@ -302,6 +304,7 @@ export function useMobileRemoteDevices(props: any) {
       return;
     }
     setRemoteDevicesLoading(true);
+    setRemoteDevicesLoaded(false);
     setRemoteDevicesError(null);
     try {
       const fetchDevices = () => {
@@ -331,9 +334,10 @@ export function useMobileRemoteDevices(props: any) {
           throw error;
         }
       }
-      const fetchedDevices = Array.isArray((payload as PublicApiDeviceListResponse | null)?.devices)
-        ? normalizeRemoteDesktopDevices((payload as PublicApiDeviceListResponse).devices)
-        : [];
+      if (!Array.isArray((payload as PublicApiDeviceListResponse | null)?.devices)) {
+        throw new Error('Device inventory response is missing devices');
+      }
+      const fetchedDevices = normalizeRemoteDesktopDevices(payload.devices);
       if (requestGeneration !== remoteDevicesRequestGenerationRef.current) {
         console.info('[remote-access] Ignoring stale devices response');
         return;
@@ -341,6 +345,7 @@ export function useMobileRemoteDevices(props: any) {
       const devices = fetchedDevices;
       const availableDeviceIds = new Set(devices.map(device => device.deviceId));
       setRemoteDevices(devices);
+      setRemoteDevicesLoaded(true);
 
       const prunedSessionMap: Record<string, RemoteSessionRecord> = Object.fromEntries(
         Object.entries(remoteSessionByDeviceRef.current).filter(([deviceId]) =>
@@ -414,6 +419,7 @@ export function useMobileRemoteDevices(props: any) {
       }
       console.warn('[remote-access] Failed to load devices:', error);
       setRemoteDevicesError('Failed to load devices');
+      setRemoteDevicesLoaded(false);
       setRemoteDevices([]);
     } finally {
       if (requestGeneration === remoteDevicesRequestGenerationRef.current) {
@@ -437,6 +443,7 @@ export function useMobileRemoteDevices(props: any) {
   useEffect(() => {
     if (!hasSession) {
       setRemoteDevices([]);
+      setRemoteDevicesLoaded(false);
       return;
     }
     void loadRemoteDevices();
@@ -446,6 +453,7 @@ export function useMobileRemoteDevices(props: any) {
     remoteDevices,
     setRemoteDevices,
     remoteDevicesLoading,
+    remoteDevicesLoaded,
     remoteDevicesError,
     loadRemoteDevices,
   };

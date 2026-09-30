@@ -7,7 +7,7 @@ $defs:
         const: get_cursor_position
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopGetCursorPositionOutput:
     type: object
     properties:

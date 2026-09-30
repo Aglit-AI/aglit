@@ -54,11 +54,14 @@ const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
 
 const MAX_UNVIRTUALIZED_CHATS = 20;
-const DOCK_SCROLL_LEFT_STORAGE_KEY = 'aglit:web-chat-dock-scroll-left:v1';
+const DOCK_SCROLL_LEFT_STORAGE_KEY_PREFIX = 'aglit:web-chat-dock-scroll-left:v2:';
 
-const readPersistedDockScrollLeft = (): number | null => {
+const readPersistedDockScrollLeft = (accountScopeKey: string | null): number | null => {
+  if (!accountScopeKey) return null;
   try {
-    const stored = window.sessionStorage.getItem(DOCK_SCROLL_LEFT_STORAGE_KEY);
+    const stored = window.sessionStorage.getItem(
+      DOCK_SCROLL_LEFT_STORAGE_KEY_PREFIX + accountScopeKey
+    );
     if (stored === null) return null;
     const scrollLeft = Number(stored);
     return Number.isFinite(scrollLeft) && scrollLeft >= 0 ? scrollLeft : null;
@@ -67,9 +70,13 @@ const readPersistedDockScrollLeft = (): number | null => {
   }
 };
 
-const persistDockScrollLeft = (scrollLeft: number): void => {
+const persistDockScrollLeft = (scrollLeft: number, accountScopeKey: string | null): void => {
+  if (!accountScopeKey) return;
   try {
-    window.sessionStorage.setItem(DOCK_SCROLL_LEFT_STORAGE_KEY, String(scrollLeft));
+    window.sessionStorage.setItem(
+      DOCK_SCROLL_LEFT_STORAGE_KEY_PREFIX + accountScopeKey,
+      String(scrollLeft)
+    );
   } catch {
     // The dock remains scrollable when browser storage is unavailable.
   }
@@ -663,6 +670,7 @@ const MiniChat = memo(function MiniChat({
 
 export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
+  const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const [hydrationQueue] = useState(() => new IdentityBoundedQueue(2));
   const [floatingChatViewport, setFloatingChatViewport] = useState(
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
@@ -722,7 +730,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
     }
     if (!hasPresentedChatsRef.current) {
       hasPresentedChatsRef.current = true;
-      const savedScrollLeft = readPersistedDockScrollLeft();
+      const savedScrollLeft = readPersistedDockScrollLeft(accountScopeKey);
       if (savedScrollLeft !== null) scrollContainer.scrollLeft = savedScrollLeft;
       return;
     }
@@ -750,7 +758,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
       if (delta)
         scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
     }
-  }, [chats, floatingChatViewport]);
+  }, [accountScopeKey, chats, floatingChatViewport]);
 
   if (chats.length === 0 || !floatingChatViewport) {
     return null;
@@ -761,7 +769,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
       ref={scrollContainerRef}
       className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME}
       aria-label="Open chats"
-      onScroll={event => persistDockScrollLeft(event.currentTarget.scrollLeft)}
+      onScroll={event => persistDockScrollLeft(event.currentTarget.scrollLeft, accountScopeKey)}
     >
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
         {chats.map(chat => (

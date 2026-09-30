@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 
-import { type LucideIcon, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, type LucideIcon, X } from 'lucide-react';
 
 import { useDialogLayout } from '../Dialog';
 
@@ -43,7 +43,8 @@ export function SettingsSectionShell({
   compact = false,
   desktopSidebarColumnsClassName = 'md:grid-cols-[280px,minmax(0,1fr)]',
 }: SettingsSectionShellProps) {
-  const { isCompact } = useDialogLayout();
+  const { isCompact, isMobilePage } = useDialogLayout();
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const useCompactLayout = compact || isCompact;
   const rootClassName = useCompactLayout
     ? 'settings-section-shell relative grid h-[80vh] max-h-[80vh] min-h-0 grid-cols-1 overflow-hidden bg-white text-neutral-950'
@@ -58,6 +59,67 @@ export function SettingsSectionShell({
     ? 'min-h-0 flex-1 overflow-y-auto px-4 py-5'
     : 'min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5 sm:py-6 md:px-7';
 
+  if (isMobilePage) {
+    const activeItem = items.find(item => item.id === activeItemId);
+    return (
+      <div className="settings-section-shell flex h-full min-h-0 flex-col bg-white text-neutral-950">
+        {mobileDetailOpen ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setMobileDetailOpen(false)}
+              aria-label="Back to settings sections"
+              className="flex min-h-12 shrink-0 items-center gap-3 border-b border-neutral-200 px-4 py-3 text-left text-sm font-semibold"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 break-words">{activeItem?.label ?? sectionLabel}</span>
+            </button>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5">
+              {children}
+            </div>
+            {footer ? <SettingsSectionFooter>{footer}</SettingsSectionFooter> : null}
+          </>
+        ) : (
+          <nav
+            aria-label="Settings sections"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
+          >
+            <p className="mb-4 text-sm text-neutral-500">
+              Choose a section to manage your account and preferences.
+            </p>
+            <div className="overflow-hidden rounded-2xl border border-neutral-200 divide-y divide-neutral-200">
+              {items.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onItemSelect(item.id);
+                    setMobileDetailOpen(true);
+                  }}
+                  className="flex min-h-20 w-full items-center gap-3 bg-white px-4 py-4 text-left hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-900"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700">
+                    <item.Icon className="h-5 w-5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold">{item.label}</span>
+                    <span className="mt-1 block text-xs leading-5 text-neutral-500">
+                      {item.description}
+                    </span>
+                    {item.status ? (
+                      <span className="mt-1 block text-xs text-neutral-500">{item.status}</span>
+                    ) : null}
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400" />
+                </button>
+              ))}
+            </div>
+          </nav>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className={rootClassName}>
       <button
@@ -69,10 +131,7 @@ export function SettingsSectionShell({
         <X className="h-4 w-4" />
       </button>
       <aside className={asideClassName}>
-        <div
-          aria-hidden="true"
-          className={useCompactLayout ? 'h-14' : 'h-14 md:hidden'}
-        />
+        <div aria-hidden="true" className={useCompactLayout ? 'h-14' : 'h-14 md:hidden'} />
         {sectionLabel ? (
           <p
             className={`pb-2 font-medium text-neutral-500 ${

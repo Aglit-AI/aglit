@@ -40,7 +40,7 @@ const stripEchoedTerminalCommand = (output: string, command?: string | null): st
   const trimmedOutput = output.trim();
   if (!command) return trimmedOutput;
 
-  for (const echoedCommand of [`$ ${command}`, command]) {
+  for (const echoedCommand of [`$ ${command}`, `> ${command}`, command]) {
     if (trimmedOutput === echoedCommand) return '';
     if (trimmedOutput.startsWith(`${echoedCommand}\n`)) {
       return trimmedOutput.slice(echoedCommand.length + 1).trimStart();
@@ -85,7 +85,7 @@ export const TerminalActionTimelinePreview = memo(
       >
         <div className="px-2.5 py-2 font-mono">
           {requestText ? (
-            <div className="grid min-w-0 grid-cols-[auto_1fr] items-start text-[10px] leading-4 text-neutral-100">
+            <div className="grid min-w-0 grid-cols-[auto_1fr] items-start text-[10px] leading-[14px] text-neutral-100">
               {normalizedCommand ? (
                 <span
                   className="select-none whitespace-pre pr-1 text-emerald-400"
@@ -122,15 +122,15 @@ export const TerminalActionTimelinePreview = memo(
                     </div>
                   ))}
                   {sessions.length === 0 ? (
-                    <span className="text-[9px] text-neutral-400">No terminal sessions</span>
+                    <span className="text-[10px] text-neutral-400">No terminal sessions</span>
                   ) : null}
                 </div>
               ) : resultText ? (
-                <pre className="max-h-[76px] overflow-auto whitespace-pre-wrap break-words text-[9px] leading-[14px] text-neutral-400">
+                <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] leading-[14px] text-neutral-100">
                   {resultText}
                 </pre>
               ) : isError ? (
-                <div className="text-[9px] text-rose-300">Terminal action failed</div>
+                <div className="text-[10px] text-rose-300">Terminal action failed</div>
               ) : null}
             </div>
           ) : null}

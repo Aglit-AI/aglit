@@ -1,5 +1,7 @@
 import {
+  buildGoogleTokenFailureResult,
   buildScopeMissingResult,
+  buildOauthRequiredResult,
   executeGoogleWorkspaceApiAction,
   resolveGoogleAccessToken,
   type GoogleWorkspaceMethodCatalog,
@@ -17,6 +19,22 @@ describe('google-workspace-api', () => {
 
   afterEach(() => {
     global.fetch = originalFetch;
+  });
+
+  it('does not send the user to a generic login when the OAuth service is unavailable', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404 }) as typeof fetch;
+    const result = await buildOauthRequiredResult({
+      action: 'import_workbook',
+      appId: 'google_sheets',
+      message: 'OAuth service returned HTTP 404',
+    });
+    expect(result).toMatchObject({
+      success: false,
+      status: 503,
+      reason: 'google_oauth_service_unavailable',
+      needsUserAction: false,
+    });
+    expect(result.data?.oauthUrl).toBeUndefined();
   });
 
   it('selects the requested account from the live OAuth service', async () => {
@@ -66,7 +84,7 @@ describe('google-workspace-api', () => {
     });
   });
 
-  it('provides a scoped OAuth URL for a workbook import that needs Drive access', async () => {
+  it('retains existing Sheets access when adding Drive access for a workbook import', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=test' }),
@@ -93,7 +111,9 @@ describe('google-workspace-api', () => {
     });
     const requestUrl = new URL((global.fetch as jest.Mock).mock.calls[0][0]);
     expect(requestUrl.searchParams.get('email')).toBe('b@example.com');
-    expect(requestUrl.searchParams.get('scopes')).toBe('https://www.googleapis.com/auth/drive.file');
+    expect(requestUrl.searchParams.get('scopes')).toBe(
+      'https://www.googleapis.com/auth/spreadsheets,https://www.googleapis.com/auth/drive.file'
+    );
   });
 
   it('treats Discovery method scopes as alternatives for a Sheets read', async () => {
@@ -288,11 +308,8 @@ describe('google-workspace-api', () => {
           action: 'docs.documents.create',
           httpMethod: 'POST',
           pathTemplate: 'documents',
-          scopes: [
-            'https://www.googleapis.com/auth/documents',
-            'https://www.googleapis.com/auth/drive',
-            'https://www.googleapis.com/auth/drive.file',
-          ],
+          // This fallback requires a method that does not accept Drive as an alternative.
+          scopes: ['https://www.googleapis.com/auth/documents'],
           parameters: {
             path: { properties: {}, required: [] },
             query: { properties: {}, required: [] },
@@ -397,6 +414,62 @@ describe('google-workspace-api', () => {
         spreadsheetId: 'sheet123',
         valueRanges: [{ range: 'Prompts!A1:B2', values: [['a', 'b']] }],
       },
+    });
+  });
+});
+
+describe('Google custom action token failures', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+  it('preserves incremental authorization recovery for sharing and image uploads', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        authUrl: 'https://accounts.google.com/o/oauth2/auth?scope=drive.file',
+      }),
+    }) as typeof fetch;
+    const result = await buildGoogleTokenFailureResult({
+      action: 'share_sheet',
+      appId: 'google_sheets',
+      requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+      preferredEmail: 'test@example.com',
+      token: {
+        ok: false,
+        reason: 'google_scope_missing',
+        message: 'Drive permission needed',
+        needsUserAction: true,
+        details: { tokenScopes: ['https://www.googleapis.com/auth/spreadsheets'] },
+      },
+    });
+    expect(result).toMatchObject({
+      success: false,
+      reason: 'google_scope_missing',
+      data: {
+        oauthUrl: expect.stringContaining('https://accounts.google.com/'),
+        requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+      },
+    });
+    const url = new URL((global.fetch as jest.Mock).mock.calls[0][0]);
+    expect(url.searchParams.get('email')).toBe('test@example.com');
+    expect(url.searchParams.get('scopes')).toBe(
+      'https://www.googleapis.com/auth/spreadsheets,https://www.googleapis.com/auth/drive.file'
+    );
+  });
+  it('identifies unavailable recovery infrastructure without asking the user to log in', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false }) as typeof fetch;
+    const result = await buildScopeMissingResult({
+      action: 'share_sheet',
+      appId: 'google_sheets',
+      message: 'Drive permission needed',
+      requiredScopes: ['drive.file'],
+      tokenScopes: [],
+    });
+    expect(result).toMatchObject({
+      reason: 'google_oauth_service_unavailable',
+      status: 503,
+      needsUserAction: false,
     });
   });
 });

@@ -1347,8 +1347,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   const fileFormatLabel =
     languageFormat ?? (fileCategory !== 'unknown' ? fileCategory.toUpperCase() : 'File');
   const editorShellClasses = isPreview
-    ? 'h-full min-h-0 w-full overflow-hidden bg-slate-950'
-    : 'h-full min-h-0 w-full overflow-hidden border-t border-slate-800/70 bg-slate-950 shadow-inner';
+    ? 'h-full min-h-0 w-full overflow-hidden bg-white'
+    : 'h-full min-h-0 w-full overflow-hidden border-t border-neutral-200 bg-white shadow-inner';
 
   // Container classes
   // Full variant: height is controlled by parent Dialog, no max-h needed
@@ -1359,7 +1359,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       ? `flex h-full min-h-0 flex-col overflow-hidden ${className ?? ''}`
       : `flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800/70 ${className ?? ''}`;
 
-  const previewTextSize = isPreview ? 'xs' : 'xs';
+  const previewTextSize = isPreview ? 'xxs' : 'xs';
   const shouldFitPreviewToContent = fitPreviewToContent && isPreview && fileCategory !== 'model3d';
   const previewWidthStyle = shouldFitPreviewToContent
     ? { width: 'fit-content', maxWidth: `${PREVIEW_MAX_WIDTH_COMPACT}px` }
@@ -1606,7 +1606,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   ref={textareaRef}
                   value={currentEditContent}
                   onChange={e => setEditedContent(e.target.value)}
-                  className="flex-1 w-full resize-none bg-slate-950 p-4 font-mono text-xs text-slate-200 focus:outline-none scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
+                  className="flex-1 w-full resize-none bg-white p-4 font-mono text-xs text-neutral-900 focus:outline-none scrollbar-thin scrollbar-thumb-neutral-300 scrollbar-track-white"
                   spellCheck={false}
                   style={{ minHeight: '200px' }}
                 />

@@ -1545,6 +1545,8 @@ function handleMessage(message) {
         windowsVirtualKeyCode: message.windowsVirtualKeyCode,
         nativeVirtualKeyCode: message.nativeVirtualKeyCode,
         modifiers: message.modifiers,
+        commands: message.commands,
+        events: message.events,
         requestId: message.requestId,
         auth: createMessageAuth('dispatchKeyEvent'),
       });

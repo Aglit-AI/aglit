@@ -9,14 +9,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Globe,
+  Hourglass,
   ListChecks,
   Settings,
   Terminal,
   Wrench,
 } from 'lucide-react';
 
-import { isTaskToolName, isTodoToolName } from './toolPresentationModel';
 import { ToolPillIcon } from './ToolPillIcon';
+import { isTaskToolName, isTodoToolName } from './toolPresentationModel';
 
 export interface ToolSummaryItem {
   name: string;
@@ -57,10 +58,16 @@ const getSpecialSystemIcon = (toolId: string): SpecialSystemIcon | null => {
   if (isTaskToolName(normalized)) {
     return { icon: <CalendarClock className="h-4 w-4" />, bare: true };
   }
+  if (normalized === 'p1_wait') {
+    return { icon: <Hourglass className="h-4 w-4 text-sky-300" /> };
+  }
   if (!normalized.startsWith('p1_system_')) {
     return null;
   }
   const iconClass = 'h-4 w-4 text-sky-300';
+  if (normalized === 'p1_system_wait') {
+    return { icon: <Hourglass className={iconClass} /> };
+  }
   if (
     normalized.includes('create_or_update_tool') ||
     normalized.includes('publish_local_agent_tool') ||

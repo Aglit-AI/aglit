@@ -25,6 +25,28 @@ jest.mock('./Model3DPreview', () => ({
 }));
 
 describe('FileViewResponse', () => {
+  it.each([false, true])(
+    'renders MCP Markdown text alongside file metadata (serialized=%s)',
+    serialized => {
+      const result = {
+        content: [{ type: 'text', text: '# Saved Markdown preview\nExact viewed contents' }],
+        _meta: { filePath: '/tmp/preview.md', action: 'file_view', contentLength: 46 },
+      };
+      const markup = renderToStaticMarkup(
+        <FileViewResponse
+          args={{ action: 'view', path: '/tmp/preview.md' }}
+          result={serialized ? JSON.stringify(result) : result}
+          _meta={result._meta}
+          sessionId="session"
+        />
+      );
+      expect(markup).toContain('Saved Markdown preview');
+      expect(markup).toContain('Exact viewed contents');
+      expect(markup).not.toContain('data-testid="file-image-preview"');
+      expect(markup).not.toContain('contentLength');
+    }
+  );
+
   it('renders image proof instead of the provider guidance text', () => {
     const markup = renderToStaticMarkup(
       <FileViewResponse
@@ -76,7 +98,6 @@ describe('FileViewResponse', () => {
     expect(markup).not.toContain('<span>toolResponse.fileView</span>');
     expect(markup).toContain('49281-signer-documentation.md');
     expect(markup).toContain('participant Direct as Direct HTTP/2 client');
-    expect(markup).toContain('bg-neutral-50');
-    expect(markup).toContain('text-neutral-900');
+    expect(markup).toContain('data-code-preview="true"');
   });
 });

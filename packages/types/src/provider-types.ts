@@ -21,7 +21,7 @@ export interface ProviderModelInfo {
  * Stored in settings/UI state and resolved to a concrete model at runtime.
  */
 export const PROVIDER_DEFAULT_MODEL_SELECTION = 'default';
-export const DEFAULT_AGLIT_MODEL = 'gpt-6-astra';
+export const DEFAULT_AGLIT_MODEL = 'gpt-6.1-sol';
 export const PROVIDER_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
 export type ProviderReasoningEffort = (typeof PROVIDER_REASONING_EFFORTS)[number];
 
@@ -147,10 +147,11 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'claude-haiku-4-6', name: 'claude-haiku-4-6', supportsVision: true },
   ],
   codex: [
+    { id: 'gpt-6-astra', name: 'gpt-6-astra', supportsVision: true },
     { id: 'gpt-6-sol', name: 'gpt-6-sol', supportsVision: true },
     {
-      id: 'gpt-6-astra',
-      name: 'gpt-6-astra',
+      id: DEFAULT_AGLIT_MODEL,
+      name: DEFAULT_AGLIT_MODEL,
       supportsVision: true,
       isDefault: true,
       isDefaultVision: true,
