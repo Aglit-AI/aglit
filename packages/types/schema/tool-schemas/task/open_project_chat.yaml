@@ -4,12 +4,12 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - taskId
+      - task_id
     properties:
       action:
         type: string
         const: open_project_chat
-      taskId:
+      task_id:
         type: string
         description: Canonical Project task ID.
   P1TaskOpenProjectChatOutput:

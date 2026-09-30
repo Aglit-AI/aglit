@@ -1341,7 +1341,7 @@ export class TaskTool extends BaseTool {
     } = {
       name: String(name),
       kind: args.kind ?? 'task',
-      ...(args.kind === 'project' ? { projectColor: args.projectColor ?? '#6366F1' } : {}),
+      ...(args.kind === 'project' ? { projectColor: args.project_color ?? '#6366F1' } : {}),
       description: description ? String(description) : undefined,
       // Creating independent work does not bind it to the caller's provider session.
       // The scheduler assigns its owning session on run; set_chat_title handles chat conversion.
@@ -1875,8 +1875,8 @@ export class TaskTool extends BaseTool {
     if (cleanUpdates.complexity !== undefined) updateRequest.complexity = cleanUpdates.complexity;
     if (cleanUpdates.name !== undefined) updateRequest.name = String(cleanUpdates.name);
     if (cleanUpdates.kind !== undefined) updateRequest.kind = cleanUpdates.kind;
-    if (cleanUpdates.projectColor !== undefined)
-      updateRequest.projectColor = cleanUpdates.projectColor;
+    if (cleanUpdates.project_color !== undefined)
+      updateRequest.projectColor = cleanUpdates.project_color;
     if (cleanUpdates.description !== undefined)
       updateRequest.description = String(cleanUpdates.description);
     if (Array.isArray(cleanUpdates.categories))
@@ -2793,9 +2793,9 @@ export class TaskTool extends BaseTool {
   }
 
   private async openProjectChat(args: TaskToolArgs): Promise<CallToolResult> {
-    if (!args.taskId) return this.createErrorResult('taskId is required');
-    const task = await this.resolveAccessibleTask(args.taskId, args, { requireExecutable: true });
-    if (!task || task.kind !== 'project' || task.id !== args.taskId) {
+    if (!args.task_id) return this.createErrorResult('task_id is required');
+    const task = await this.resolveAccessibleTask(args.task_id, args, { requireExecutable: true });
+    if (!task || task.kind !== 'project' || task.id !== args.task_id) {
       return this.createErrorResult('Project not found in this workspace');
     }
     const project = await this.taskService.openProjectChat(task.id);

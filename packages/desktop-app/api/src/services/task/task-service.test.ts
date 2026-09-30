@@ -296,6 +296,27 @@ describe('TaskService email trigger runtime state', () => {
     await expect(taskService.openProjectChat('not-a-project')).rejects.toThrow('Project not found');
   });
 
+  it('reuses one chat allocation for concurrent legacy Project opens', async () => {
+    const project = await taskService.createTask({ name: 'Legacy Project', workspaceId: 'ws_one' } as any);
+    const legacyProject = { ...project, kind: 'project' as const, chatSessionId: undefined };
+    const lifecycle = jest.spyOn(taskService as any, 'getTaskForLifecycle').mockResolvedValue(legacyProject);
+    const update = jest.spyOn(taskService, 'updateTask').mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return { ...legacyProject, chatSessionId: 'shared-project-chat' };
+    });
+    try {
+      const [first, second] = await Promise.all([
+        taskService.openProjectChat(project.id), taskService.openProjectChat(project.id),
+      ]);
+      expect(first.chatSessionId).toBe('shared-project-chat');
+      expect(second.chatSessionId).toBe(first.chatSessionId);
+      expect(update).toHaveBeenCalledTimes(1);
+    } finally {
+      lifecycle.mockRestore();
+      update.mockRestore();
+    }
+  });
+
   it('accepts only a signed external project assertion for an employee-owned task', async () => {
     const employee = await taskService.createTask({ name: 'Employee child', workspaceId: 'ws_one' } as any);
     const trustedProject = { id: 'manager-project', workspaceId: 'ws_one' };

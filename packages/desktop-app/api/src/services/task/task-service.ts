@@ -1121,6 +1121,7 @@ function matchesLegacyImportedTaskId(candidateId: string | null, requestedTaskId
 export class TaskService {
   private readonly taskListCache = new Map<string, CachedTaskList>();
   private readonly taskListComputations = new Map<string, Promise<Task[]>>();
+  private readonly projectChatComputations = new Map<string, Promise<Task>>();
   private taskListCacheRevision = 0;
   private bundledTaskExecutionCache: CachedBundledTaskDefinitions | null = null;
   private readonly computerMetricsService: ComputerMetricsService;
@@ -3520,17 +3521,27 @@ export class TaskService {
   }
 
   async openProjectChat(taskId: string): Promise<Task> {
-    const task = await this.getTaskForLifecycle(taskId);
-    if (!task || task.id !== taskId || task.kind !== 'project') {
-      throw new Error('Project not found');
+    const pending = this.projectChatComputations.get(taskId);
+    if (pending) return pending;
+    const computation = (async () => {
+      const task = await this.getTaskForLifecycle(taskId);
+      if (!task || task.id !== taskId || task.kind !== 'project') {
+        throw new Error('Project not found');
+      }
+      if (task.chatSessionId) return task;
+      if (await isManagedTaskId(this.storageManager, taskId)) {
+        const updated = await this.updateTask(taskId, { chatSessionId: randomUUID() });
+        await this.ensureProjectChatSession(updated);
+        return updated;
+      }
+      return this.updateTask(taskId, { kind: 'project' });
+    })();
+    this.projectChatComputations.set(taskId, computation);
+    try {
+      return await computation;
+    } finally {
+      this.projectChatComputations.delete(taskId);
     }
-    if (task.chatSessionId) return task;
-    if (await isManagedTaskId(this.storageManager, taskId)) {
-      const updated = await this.updateTask(taskId, { chatSessionId: randomUUID() });
-      await this.ensureProjectChatSession(updated);
-      return updated;
-    }
-    return this.updateTask(taskId, { kind: 'project' });
   }
 
   /** Internal authenticated delegation path only; public updates cannot change ownership. */

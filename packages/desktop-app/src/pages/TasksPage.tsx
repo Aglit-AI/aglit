@@ -3197,10 +3197,6 @@ export const TasksPage = React.memo(function TasksPage() {
     }
     return '/tasks';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
-  const tasksListHref = React.useMemo(
-    () => `${tasksBoardHref}${tasksBoardHref.includes('?') ? '&' : '?'}view=list`,
-    [tasksBoardHref]
-  );
   const filteredTaskSummaries = React.useMemo(
     () => {
       const source = selectedProjectId === 'all'
@@ -3228,6 +3224,29 @@ export const TasksPage = React.memo(function TasksPage() {
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
   }, [filteredTaskSummaries, tasksView]);
+  const timelineGroups = React.useMemo(() => {
+    const dated = new Map<string, P1ChatConversationSummary[]>();
+    const undated: P1ChatConversationSummary[] = [];
+    for (const summary of statusFilteredTaskSummaries) {
+      const task = getTaskSettingsRecord(summary);
+      const nextRun = readTrimmedString(task.nextRunAt);
+      const timeTrigger = Array.isArray(task.trigger)
+        ? task.trigger.find(trigger => trigger && typeof trigger === 'object' && trigger.type === 'time')
+        : undefined;
+      const scheduled = nextRun ?? readTrimmedString(timeTrigger?.startDate);
+      const date = scheduled ? new Date(scheduled) : null;
+      if (!date || !Number.isFinite(date.getTime())) {
+        undated.push(summary);
+        continue;
+      }
+      const key = date.toISOString().slice(0, 10);
+      dated.set(key, [...(dated.get(key) ?? []), summary]);
+    }
+    return [
+      ...[...dated.entries()].sort(([first], [second]) => first.localeCompare(second)),
+      ...(undated.length ? [['Unscheduled', undated] as const] : []),
+    ];
+  }, [statusFilteredTaskSummaries]);
   const previousTaskWeekStart = addWeeks(new Date(selectedWeekStartMs), -1).getTime();
   const nextTaskWeekStart = selectedWeekEndMs;
   const handleSelectWeek = React.useCallback((weekStart: number | null) => {
@@ -3246,8 +3265,8 @@ export const TasksPage = React.memo(function TasksPage() {
         return;
       }
       const url = new URL(window.location.href);
-      if (nextView === 'list') {
-        url.searchParams.set('view', 'list');
+      if (nextView !== 'board') {
+        url.searchParams.set('view', nextView);
       } else {
         url.searchParams.delete('view');
       }
@@ -3508,25 +3527,15 @@ export const TasksPage = React.memo(function TasksPage() {
                   />
                 </label>
               ) : null}
-              <a
-                href={tasksView === 'board' ? tasksListHref : tasksBoardHref}
-                onClick={event => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-                    return;
-                  }
-                  event.preventDefault();
-                  handleTasksViewChange(tasksView === 'board' ? 'list' : 'board');
-                }}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:w-10"
-                aria-label={tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'}
-                title={tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'}
-              >
-                {tasksView === 'board' ? (
-                  <ListFilter className="h-4 w-4" />
-                ) : (
-                  <Grid3X3 className="h-4 w-4" />
-                )}
-              </a>
+              <nav aria-label="Task views" className="inline-flex h-9 shrink-0 items-center rounded-lg border border-neutral-200 bg-white p-0.5 sm:h-10">
+                {([['board', 'Board', Grid3X3], ['list', 'List', ListFilter], ['timeline', 'Timeline', CalendarClock]] as const).map(([view, label, Icon]) => (
+                  <button key={view} type="button" onClick={() => handleTasksViewChange(view)}
+                    aria-label={`${label} view`} aria-pressed={tasksView === view}
+                    className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-xs font-semibold ${tasksView === view ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:bg-neutral-50'}`}>
+                    <Icon className="h-4 w-4" /><span className="hidden xl:inline">{label}</span>
+                  </button>
+                ))}
+              </nav>
             </div>
           </div>
           <div className="mb-3 flex flex-wrap items-center gap-2" aria-label="Project controls">
@@ -3576,20 +3585,32 @@ export const TasksPage = React.memo(function TasksPage() {
                 const color = /^#[0-9A-Fa-f]{6}$/.test(project.projectColor ?? '')
                   ? project.projectColor : '#6366f1';
                 return (
-                  <button key={project.id} type="button"
-                    onClick={() => setSelectedProjectId(project.id)}
-                    aria-pressed={selectedProjectId === project.id}
+                  <div key={project.id}
                     className={`min-w-40 max-w-60 shrink-0 rounded-xl border bg-white p-3 text-left shadow-sm transition hover:border-neutral-400 ${selectedProjectId === project.id ? 'border-neutral-950' : 'border-neutral-200'}`}>
-                    <span className="flex items-center gap-2">
+                    <button type="button" disabled={openProjectChatMutation.isPending}
+                      onClick={() => {
+                        void openProjectChatMutation.mutateAsync(project.id).then(readyProject => {
+                          handleTaskClick(taskToSummary(readyProject, {
+                            fallbackAgentId: taskAgentId,
+                            fallbackAgentName: tasksAgentName,
+                          }));
+                        }).catch(error => showError(error instanceof Error ? error.message : 'Project chat unavailable'));
+                      }} className="flex w-full items-center gap-2 text-left hover:underline"
+                      aria-label={`Open ${project.name} Project chat`}>
                       <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
                       <span className="truncate text-sm font-semibold text-neutral-950">{project.name}</span>
-                    </span>
+                    </button>
                     <span className="mt-2 block text-xs text-neutral-600">{progress.done} of {progress.total} tasks complete</span>
                     <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-neutral-100">
                       <span className="block h-full rounded-full" style={{ backgroundColor: color,
                         width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
                     </span>
-                  </button>
+                    <button type="button" onClick={() => setSelectedProjectId(project.id)}
+                      aria-pressed={selectedProjectId === project.id}
+                      className="mt-2 text-xs font-semibold text-neutral-700 hover:underline">
+                      Filter tasks
+                    </button>
+                  </div>
                 );
               })}
             </section>
@@ -3614,7 +3635,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 onNewTask={handleNewTask}
                 onTasksChanged={handleTasksChanged}
               />
-            ) : (
+            ) : tasksView === 'list' ? (
               <TaskListPanel
                 focusedTaskId={focusedTaskId}
                 onTaskClick={handleTaskClick}
@@ -3626,6 +3647,24 @@ export const TasksPage = React.memo(function TasksPage() {
                 issueKeyBySummaryId={issueKeyBySummaryId}
                 loading={tasksLoading}
               />
+            ) : (
+              <div className="h-full overflow-y-auto rounded-xl border border-neutral-200 bg-white p-3 sm:p-5" aria-label="Task timeline">
+                {timelineGroups.length === 0 ? <p className="text-sm text-neutral-500">No tasks to display.</p> : null}
+                {timelineGroups.map(([day, summaries]) => (
+                  <section key={day} className="mb-5">
+                    <h2 className="mb-2 text-sm font-semibold text-neutral-700">{day === 'Unscheduled' ? day : new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</h2>
+                    <div className="space-y-2 border-l-2 border-neutral-200 pl-3">
+                      {summaries.map(summary => (
+                        <button key={summary.id} type="button" onClick={() => handleTaskClick(summary)}
+                          className="flex w-full items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-left hover:border-neutral-400">
+                          <span className="min-w-0 truncate text-sm font-semibold text-neutral-900">{summary.title}</span>
+                          <span className="shrink-0 text-xs text-neutral-600">{getTaskStatusBucket(summary)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
             )}
           </section>
         </main>

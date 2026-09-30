@@ -42,6 +42,7 @@ import {
   syncCanonicalManagerTaskResult,
 } from './canonical-employee-task';
 import { assertEmployeeTaskCreationIdentity } from './employee-task-result';
+import { confirmsEmployeeProjectAssociation } from './employee-project-association-result';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { requireOutboundEmployeeTaskReference } from './employee-task-outbound-receipt';
 import { patchSessionConfigFile } from '../chat/session-config-utils';
@@ -1267,17 +1268,12 @@ export async function executeEmployeeTaskOperation(
     }
   }
   if (args.action === 'update' && args.parentTaskId !== undefined) {
-    const ownerOutcome = result._meta?.result;
-    const ownerResult = ownerOutcome && typeof ownerOutcome === 'object' && !Array.isArray(ownerOutcome)
-      ? ownerOutcome as Record<string, unknown> : null;
-    const ownerTask = ownerResult?.task && typeof ownerResult.task === 'object' && !Array.isArray(ownerResult.task)
-      ? ownerResult.task as Record<string, unknown> : null;
-    const requestedParent = args.parentTaskId === null ? null : args.parentTaskId;
-    if (result.isError || ownerResult?.success !== true ||
-      ownerResult.action !== (recovered ? 'get' : 'update') ||
-      ownerTask?.id !== reference.delegation.employeeTaskId ||
-      ownerTask.workspaceId !== workspace.workspaceId ||
-      (ownerTask.parentTaskId ?? null) !== requestedParent) {
+    if (!confirmsEmployeeProjectAssociation(result, {
+      taskId: reference.delegation.employeeTaskId,
+      workspaceId: workspace.workspaceId,
+      parentTaskId: args.parentTaskId === null ? null : String(args.parentTaskId),
+      action: recovered ? 'get' : 'update',
+    })) {
       throw new Error('Employee did not confirm the exact Project association on its task');
     }
     const projectTaskId = args.parentTaskId === null ? undefined : String(args.parentTaskId);

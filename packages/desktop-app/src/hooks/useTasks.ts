@@ -556,9 +556,11 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
         }
       }
       const normalizedPayload = normalizeCreateTaskPayload(payload);
+      const { projectColor, ...toolPayload } = normalizedPayload;
       const result = await executeTool({
         toolName: 'p1_task',
-        args: { action: 'create', ...normalizedPayload },
+        args: { action: 'create', ...toolPayload,
+          ...(projectColor ? { project_color: projectColor } : {}) },
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Create task',
         x_aglit_ai_risk_score: 35,
@@ -583,7 +585,7 @@ export function useOpenProjectChat(scope?: TaskActionScope, ready = true) {
     mutationFn: async (taskId: string): Promise<Task> => {
       const result = await executeTool({
         toolName: 'p1_task',
-        args: { action: 'open_project_chat', taskId },
+        args: { action: 'open_project_chat', task_id: taskId },
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Open Project chat',
         x_aglit_ai_risk_score: 40,
@@ -628,13 +630,14 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
         typeof updateScope.workspaceId === 'string' && updateScope.workspaceId.trim().length > 0
           ? updateScope.workspaceId.trim()
           : undefined;
-      const { nextRunAt, priority, resolution, resolutionNote, ...toolUpdates } = updates;
+      const { nextRunAt, priority, resolution, resolutionNote, projectColor, ...toolUpdates } = updates;
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
           action: 'update' as const,
           taskId,
           ...toolUpdates,
+          ...(projectColor !== undefined ? { project_color: projectColor } : {}),
           ...(priority !== undefined && priority !== null ? { priority } : {}),
           ...(resolution !== undefined && resolution !== null ? { resolution } : {}),
           ...(resolutionNote !== undefined && resolutionNote !== null ? { resolutionNote } : {}),
