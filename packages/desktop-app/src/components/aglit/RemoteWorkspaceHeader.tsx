@@ -81,7 +81,7 @@ export function RemoteWorkspaceHeader({
         <a
           href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
           onClick={event => {
-            const handler = onBrandClick ?? onNewChat;
+            const handler = onBrandClick;
             if (!handler || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
               return;
             }
@@ -89,7 +89,7 @@ export function RemoteWorkspaceHeader({
             handler();
           }}
           className="aglit-remote-workspace-brand select-none text-[15px] font-medium uppercase tracking-[0.24em] text-neutral-950 no-underline transition hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 sm:text-[18px] sm:tracking-[0.32em]"
-          aria-label={chatMode === 'existing' ? 'Open new chat' : 'New chat'}
+          aria-label="Go to Aglit"
         >
           Aglit
         </a>

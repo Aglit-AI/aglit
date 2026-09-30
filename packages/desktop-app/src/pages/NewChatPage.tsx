@@ -7188,80 +7188,83 @@ export const NewChatPage = React.memo(function NewChatPage() {
     routeChatAgentId,
     setCurrentView,
   ]);
-  const handleOpenNewChatPage = React.useCallback(() => {
-    if (activeChatSessionId) {
-      if (activeChatAgentId && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
-        const conversationRecord =
-          useSessionConversationStore.getState().conversations[activeChatSessionId];
-        const taskId = resolveSessionTaskId(conversationRecord) || null;
-        const title = resolveMiniChatTitle(
-          conversationRecord?.title,
-          conversationRecord?.sessionContext,
-          { taskId }
-        );
-        openMiniChat({
-          sessionId: activeChatSessionId,
-          agentId: activeChatAgentId,
-          title: title.title,
-          hasExplicitTitle: title.hasExplicitTitle,
-          participants: [{ id: activeChatAgentId, name: agentDisplayName }],
-          taskId,
-          workspaceId: effectiveRemoteWorkspaceTaskScopeId,
-          deviceId: effectiveRemoteDeviceId,
-          returnView: 'new-chat',
-        });
+  const handleOpenNewChatPage = React.useCallback(
+    (openEmptyChat = true) => {
+      if (activeChatSessionId) {
+        if (activeChatAgentId && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
+          const conversationRecord =
+            useSessionConversationStore.getState().conversations[activeChatSessionId];
+          const taskId = resolveSessionTaskId(conversationRecord) || null;
+          const title = resolveMiniChatTitle(
+            conversationRecord?.title,
+            conversationRecord?.sessionContext,
+            { taskId }
+          );
+          openMiniChat({
+            sessionId: activeChatSessionId,
+            agentId: activeChatAgentId,
+            title: title.title,
+            hasExplicitTitle: title.hasExplicitTitle,
+            participants: [{ id: activeChatAgentId, name: agentDisplayName }],
+            taskId,
+            workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+            deviceId: effectiveRemoteDeviceId,
+            returnView: 'new-chat',
+          });
+        }
+        closeActiveChatPanel();
       }
-      closeActiveChatPanel();
-    }
-    if (shouldOpenNewChatAsMiniChat()) {
-      if (newMiniChatPromiseRef.current) {
+      if (openEmptyChat && shouldOpenNewChatAsMiniChat()) {
+        if (newMiniChatPromiseRef.current) {
+          return;
+        }
+        const promise = createSession({ focus: false })
+          .then(nextSessionId => {
+            const nextAgentId =
+              createdSessionAgentIdsRef.current[nextSessionId] ||
+              workspaceLaunchAgentId ||
+              sessionLaunchAgentId ||
+              agentId;
+            openLaunchedTextChat(nextSessionId, nextAgentId);
+          })
+          .catch(error => {
+            console.error('[NewChatPage] Failed to open empty mini chat:', error);
+            showError('Failed to start a new mini chat.');
+          })
+          .finally(() => {
+            newMiniChatPromiseRef.current = null;
+          });
+        newMiniChatPromiseRef.current = promise;
         return;
       }
-      const promise = createSession({ focus: false })
-        .then(nextSessionId => {
-          const nextAgentId =
-            createdSessionAgentIdsRef.current[nextSessionId] ||
-            workspaceLaunchAgentId ||
-            sessionLaunchAgentId ||
-            agentId;
-          openLaunchedTextChat(nextSessionId, nextAgentId);
-        })
-        .catch(error => {
-          console.error('[NewChatPage] Failed to open empty mini chat:', error);
-          showError('Failed to start a new mini chat.');
-        })
-        .finally(() => {
-          newMiniChatPromiseRef.current = null;
-        });
-      newMiniChatPromiseRef.current = promise;
-      return;
-    }
-    pushRemoteRoute({
-      view: 'new-chat',
-      sessionId: null,
-      mode: 'text',
-      agentId: routeChatAgentId || agentId,
-    });
-    setCurrentView('new-chat');
-  }, [
-    activeChatAgentId,
-    activeChatSessionId,
-    agentId,
-    agentDisplayName,
-    closeActiveChatPanel,
-    createSession,
-    effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceTaskScopeId,
-    openLaunchedTextChat,
-    openMiniChat,
-    pushRemoteRoute,
-    routeChatAgentId,
-    sessionLaunchAgentId,
-    setCurrentView,
-    shouldOpenNewChatAsMiniChat,
-    showError,
-    workspaceLaunchAgentId,
-  ]);
+      pushRemoteRoute({
+        view: 'new-chat',
+        sessionId: null,
+        mode: 'text',
+        agentId: routeChatAgentId || agentId,
+      });
+      setCurrentView('new-chat');
+    },
+    [
+      activeChatAgentId,
+      activeChatSessionId,
+      agentId,
+      agentDisplayName,
+      closeActiveChatPanel,
+      createSession,
+      effectiveRemoteDeviceId,
+      effectiveRemoteWorkspaceTaskScopeId,
+      openLaunchedTextChat,
+      openMiniChat,
+      pushRemoteRoute,
+      routeChatAgentId,
+      sessionLaunchAgentId,
+      setCurrentView,
+      shouldOpenNewChatAsMiniChat,
+      showError,
+      workspaceLaunchAgentId,
+    ]
+  );
   const handleOpenTasksPage = React.useCallback(() => {
     setChatsDrawerOpen(false);
     if (activeRouteSessionId && liveStreams.length > 0) {
@@ -7441,7 +7444,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={handleOpenNewChatPage}
+            onBrandClick={() => handleOpenNewChatPage(false)}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
@@ -7518,7 +7521,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={handleOpenNewChatPage}
+            onBrandClick={() => handleOpenNewChatPage(false)}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
@@ -7608,7 +7611,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               onToggleTasks={handleOpenTasksPage}
               tasksHref={tasksHref}
               brandHref={newChatHref}
-              onBrandClick={handleOpenNewChatPage}
+              onBrandClick={() => handleOpenNewChatPage(false)}
               onNewChat={handleOpenNewChatPage}
               newChatHref={newChatHref}
             />
@@ -7660,7 +7663,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={handleOpenNewChatPage}
+            onBrandClick={() => handleOpenNewChatPage(false)}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />

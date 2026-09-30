@@ -2912,62 +2912,70 @@ export const TasksPage = React.memo(function TasksPage() {
     }
     return '/';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
-  const handleOpenNewChatPage = React.useCallback(() => {
-    pushRemoteRoute({
-      view: 'new-chat',
-      sessionId: null,
-      mode: 'text',
-      agentId: null,
-    });
-    setCurrentView('new-chat');
-    if (typeof window !== 'undefined' && isFloatingChatViewport(window) && taskAgentId) {
-      if (newMiniChatPromiseRef.current) {
+  const handleOpenNewChatPage = React.useCallback(
+    (openEmptyChat = true) => {
+      pushRemoteRoute({
+        view: 'new-chat',
+        sessionId: null,
+        mode: 'text',
+        agentId: null,
+      });
+      setCurrentView('new-chat');
+      if (
+        openEmptyChat &&
+        typeof window !== 'undefined' &&
+        isFloatingChatViewport(window) &&
+        taskAgentId
+      ) {
+        if (newMiniChatPromiseRef.current) {
+          return;
+        }
+        const promise = getRuntimeAPI()
+          .initSession({
+            agentId: taskAgentId,
+            ...(selectedWorkspaceTaskScopeId ? { workspaceId: selectedWorkspaceTaskScopeId } : {}),
+            userInitiated: true,
+            focus: false,
+          })
+          .then(result => {
+            const sessionId = result.sessionId?.trim();
+            if (!result.success || !sessionId) {
+              throw new Error(result.error || 'Failed to initialize chat session');
+            }
+            const sessionAgentId = result.agentId?.trim() || taskAgentId;
+            openMiniChat({
+              sessionId,
+              agentId: sessionAgentId,
+              title: '',
+              hasExplicitTitle: false,
+              participants: [{ id: sessionAgentId, name: tasksAgentName }],
+              workspaceId: selectedWorkspaceTaskScopeId,
+              deviceId: taskDeviceId,
+              returnView: 'new-chat',
+            });
+          })
+          .catch(error => {
+            console.error('[TasksPage] Failed to open empty mini chat:', error);
+            showError('Failed to start a new mini chat.');
+          })
+          .finally(() => {
+            newMiniChatPromiseRef.current = null;
+          });
+        newMiniChatPromiseRef.current = promise;
         return;
       }
-      const promise = getRuntimeAPI()
-        .initSession({
-          agentId: taskAgentId,
-          ...(selectedWorkspaceTaskScopeId ? { workspaceId: selectedWorkspaceTaskScopeId } : {}),
-          userInitiated: true,
-          focus: false,
-        })
-        .then(result => {
-          const sessionId = result.sessionId?.trim();
-          if (!result.success || !sessionId) {
-            throw new Error(result.error || 'Failed to initialize chat session');
-          }
-          const sessionAgentId = result.agentId?.trim() || taskAgentId;
-          openMiniChat({
-            sessionId,
-            agentId: sessionAgentId,
-            title: '',
-            hasExplicitTitle: false,
-            participants: [{ id: sessionAgentId, name: tasksAgentName }],
-            workspaceId: selectedWorkspaceTaskScopeId,
-            deviceId: taskDeviceId,
-            returnView: 'new-chat',
-          });
-        })
-        .catch(error => {
-          console.error('[TasksPage] Failed to open empty mini chat:', error);
-          showError('Failed to start a new mini chat.');
-        })
-        .finally(() => {
-          newMiniChatPromiseRef.current = null;
-        });
-      newMiniChatPromiseRef.current = promise;
-      return;
-    }
-  }, [
-    openMiniChat,
-    pushRemoteRoute,
-    selectedWorkspaceTaskScopeId,
-    setCurrentView,
-    showError,
-    taskAgentId,
-    taskDeviceId,
-    tasksAgentName,
-  ]);
+    },
+    [
+      openMiniChat,
+      pushRemoteRoute,
+      selectedWorkspaceTaskScopeId,
+      setCurrentView,
+      showError,
+      taskAgentId,
+      taskDeviceId,
+      tasksAgentName,
+    ]
+  );
 
   const handleNewTask = React.useCallback((columnId?: TaskStatusBucket) => {
     setNewTaskDefaultColumnId(columnId ?? 'draft');
@@ -3504,7 +3512,7 @@ export const TasksPage = React.memo(function TasksPage() {
           onToggleTasks={() => undefined}
           tasksHref={tasksBoardHref}
           brandHref={newChatHref}
-          onBrandClick={handleOpenNewChatPage}
+          onBrandClick={() => handleOpenNewChatPage(false)}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />
