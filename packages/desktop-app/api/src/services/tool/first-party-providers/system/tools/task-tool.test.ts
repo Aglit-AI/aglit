@@ -60,6 +60,52 @@ import { TaskTool } from './task-tool';
 import * as callerChatHistory from '../../../../chat/chat-history-service';
 
 describe('TaskTool', () => {
+  it.each(['employee-agent', 'other-agent', undefined])(
+    'limits participant mutation to the task owner: %s',
+    async callerAgentId => {
+      const addSessionParticipantEmail = jest
+        .fn()
+        .mockResolvedValue(['owner@example.com', 'qa@example.com']);
+      const task = {
+        id: 'owned-task',
+        name: 'Owned task',
+        status: 'active',
+        workspaceId: 'managed-workspace',
+        chatSessionId: 'owned-chat',
+        trigger: [],
+        sequence: { tool: { config: { agentId: 'employee-agent' } } },
+      };
+      mockResolveWorkspaceScope.mockResolvedValue({
+        workspaceId: 'managed-workspace',
+        workspaceIdSource: 'session',
+        defaultWorkspaceId: 'managed-workspace',
+      });
+      mockContainerResolve.mockImplementation((token: { name?: string }) =>
+        token?.name === 'ChatHistoryService' ? { addSessionParticipantEmail } : {}
+      );
+      const tool = new TaskTool(
+        { getTaskForExecution: jest.fn().mockResolvedValue(task) } as any,
+        {} as any
+      );
+      (tool as any).resolveAccessibleTask = jest.fn().mockResolvedValue(task);
+      const result = await tool.execute(
+        { action: 'add_participant', task_id: task.id, email: 'qa@example.com' },
+        { agentId: callerAgentId, sessionId: 'caller-chat' } as any
+      );
+      if (callerAgentId === 'employee-agent') {
+        expect(result.isError).toBe(false);
+        expect(addSessionParticipantEmail).toHaveBeenCalledWith(
+          'employee-agent',
+          'owned-chat',
+          'qa@example.com'
+        );
+      } else {
+        expect(result.isError).toBe(true);
+        expect(addSessionParticipantEmail).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   beforeEach(() => {
     mockResolveWorkspaceScope.mockReset();
     mockContainerResolve.mockReset();
@@ -173,7 +219,11 @@ describe('TaskTool', () => {
     };
     const taskService = {
       listTaskRuns: jest.fn().mockResolvedValue([
-        { id: 'already-running', chatSessionId: 'employee-session', startedAt: '2026-09-29T22:00:00Z' },
+        {
+          id: 'already-running',
+          chatSessionId: 'employee-session',
+          startedAt: '2026-09-29T22:00:00Z',
+        },
       ]),
     };
     const tool = new TaskTool(taskService as any, {} as any);
@@ -183,7 +233,11 @@ describe('TaskTool', () => {
 
     expect(result.isError).toBe(false);
     expect(result._meta.result).toEqual(
-      expect.objectContaining({ action: 'get', runId: 'already-running', sessionId: 'employee-session' })
+      expect.objectContaining({
+        action: 'get',
+        runId: 'already-running',
+        sessionId: 'employee-session',
+      })
     );
     expect(taskService.listTaskRuns).toHaveBeenCalledWith(task.id);
   });
@@ -309,8 +363,11 @@ describe('TaskTool', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(taskService.updateTask).toHaveBeenCalledWith(existingTask.id,
-      expect.objectContaining({ kind: 'project' }), undefined);
+    expect(taskService.updateTask).toHaveBeenCalledWith(
+      existingTask.id,
+      expect.objectContaining({ kind: 'project' }),
+      undefined
+    );
     expect(promotedTask.latestRunStatus).toBe('running');
     expect(promotedTask.latestRunChatSessionId).toBe('existing-chat');
     expect(stopTaskForTerminalStatus).not.toHaveBeenCalled();
@@ -343,7 +400,12 @@ describe('TaskTool', () => {
     const verifyTaskCompleted = jest
       .fn()
       .mockRejectedValue(new Error('A screen recording is required for this workflow.'));
-    const tool = new (TaskTool as any)(taskService as any, {} as any, undefined, verifyTaskCompleted);
+    const tool = new (TaskTool as any)(
+      taskService as any,
+      {} as any,
+      undefined,
+      verifyTaskCompleted
+    );
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,

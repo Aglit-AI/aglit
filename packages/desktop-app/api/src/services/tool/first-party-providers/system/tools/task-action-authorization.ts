@@ -25,7 +25,9 @@ export const taskActionIdentifier = (
   action: string,
   args: { task_id?: unknown; taskId?: unknown }
 ): string | undefined => {
-  const value = ['resume', 'pause_until', 'continue'].includes(action) ? args.task_id : args.taskId;
+  const value = ['resume', 'pause_until', 'continue', 'add_participant'].includes(action)
+    ? args.task_id
+    : args.taskId;
   return typeof value === 'string' && value ? value : undefined;
 };
 

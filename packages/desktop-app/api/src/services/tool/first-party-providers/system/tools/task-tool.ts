@@ -768,7 +768,9 @@ export class TaskTool extends BaseTool {
       if (
         !context?.employeeTaskDelegation &&
         requestedTaskId &&
-        (MANAGER_ROUTED_TASK_ACTIONS.has(action) || managedEmployeeHasManager)
+        (MANAGER_ROUTED_TASK_ACTIONS.has(action) ||
+          managedEmployeeHasManager ||
+          action === 'add_participant')
       ) {
         requestedTask = await this.taskService.getTaskForExecution(requestedTaskId);
       }
@@ -782,8 +784,9 @@ export class TaskTool extends BaseTool {
         employeeIdProvided: args.employee_id !== undefined,
         managedEmployeeHasManager,
         requireLocalOwnership:
-          (context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio') &&
-          isTaskPauseAction(args),
+          action === 'add_participant' ||
+          ((context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio') &&
+            isTaskPauseAction(args)),
         delegation: context?.employeeTaskDelegation,
       });
       if (!authorization.allowed) return this.createErrorResult(authorization.reason);
@@ -1030,6 +1033,8 @@ export class TaskTool extends BaseTool {
           return await this.listTasks(scopedArgs);
         case 'get':
           return await this.getTask(scopedArgs);
+        case 'add_participant':
+          return await this.addTaskParticipant(scopedArgs);
         case 'open_project_chat':
           return await this.openProjectChat(scopedArgs);
         case 'get_active_count':
@@ -2878,6 +2883,34 @@ export class TaskTool extends BaseTool {
           : {}),
       },
       this.formatTaskSummary(task)
+    );
+  }
+
+  private async addTaskParticipant(args: TaskToolArgs): Promise<CallToolResult> {
+    const email = parseOptionalNonEmptyString(args.email);
+    if (!args.task_id || !email) {
+      return this.createErrorResult('task_id and email are required for add_participant');
+    }
+    const task = await this.resolveAccessibleTask(args.task_id, args, { requireExecutable: true });
+    if (!task) return this.createErrorResult(`Task not found: ${args.task_id}`);
+    const target = materializeTaskForOutput(task).chatTarget;
+    if (!target || target.deviceId !== getLocalSessionDeviceId()) {
+      return this.createErrorResult(
+        'Participant access requires an existing task chat on its owning device.'
+      );
+    }
+    const participants = await container
+      .resolve(ChatHistoryService)
+      .addSessionParticipantEmail(target.agentId, target.sessionId, email);
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'add_participant',
+        task_id: task.id,
+        email: email.toLowerCase(),
+        participant_emails: participants,
+      },
+      `Added ${email} to the existing task chat.`
     );
   }
 

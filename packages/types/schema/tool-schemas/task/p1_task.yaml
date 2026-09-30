@@ -244,6 +244,7 @@ p1_task:
       - $ref: ./continue.yaml#/$defs/P1TaskContinueInput
       - $ref: ./list.yaml#/$defs/P1TaskListInput
       - $ref: ./get.yaml#/$defs/P1TaskGetInput
+      - $ref: ./add_participant.yaml#/$defs/P1TaskAddParticipantInput
       - $ref: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatInput
       - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
       - $ref: ./run.yaml#/$defs/P1TaskRunInput
@@ -273,6 +274,7 @@ p1_task:
         continue: ./continue.yaml#/$defs/P1TaskContinueInput
         list: ./list.yaml#/$defs/P1TaskListInput
         get: ./get.yaml#/$defs/P1TaskGetInput
+        add_participant: ./add_participant.yaml#/$defs/P1TaskAddParticipantInput
         open_project_chat: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatInput
         get_active_count: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
         run: ./run.yaml#/$defs/P1TaskRunInput
@@ -460,6 +462,7 @@ p1_task:
       - $ref: ./continue.yaml#/$defs/P1TaskContinueOutput
       - $ref: ./list.yaml#/$defs/P1TaskListOutput
       - $ref: ./get.yaml#/$defs/P1TaskGetOutput
+      - $ref: ./add_participant.yaml#/$defs/P1TaskAddParticipantOutput
       - $ref: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatOutput
       - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountOutput
       - $ref: ./run.yaml#/$defs/P1TaskRunOutput

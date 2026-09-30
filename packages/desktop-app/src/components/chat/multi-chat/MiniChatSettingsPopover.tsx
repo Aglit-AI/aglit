@@ -215,39 +215,6 @@ export function MiniChatSettingsPopover({
       }),
     });
 
-  const grantEmailAccess = async (nextEmail: string) => {
-    const currentResult = await executeTool({
-      toolName: 'p1_chat',
-      args: { action: 'get_config', agent_id: chat.agentId },
-      agentId: chat.agentId,
-      x_aglit_ai_tool_reason: 'UI: Load chat access before inviting a participant',
-    });
-    if (!currentResult.success || !currentResult.data) return;
-    const data = currentResult.data as {
-      allowedEmailPatterns?: unknown;
-      authMode?: unknown;
-    };
-    const current = Array.isArray(data.allowedEmailPatterns)
-      ? data.allowedEmailPatterns
-          .filter((value): value is string => typeof value === 'string')
-          .map(value => value.trim().toLowerCase())
-          .filter(Boolean)
-      : [];
-    if (current.includes(nextEmail) || (current.length === 0 && data.authMode !== 'email')) return;
-    await executeTool({
-      toolName: 'p1_chat',
-      args: {
-        action: 'update_config',
-        agent_id: chat.agentId,
-        auth_mode: 'email',
-        require_api_key: false,
-        allowed_email_patterns: [...current, nextEmail],
-      },
-      agentId: chat.agentId,
-      x_aglit_ai_tool_reason: 'UI: Allow invited email to open this chat',
-    });
-  };
-
   const mutateParticipant = async (
     action: 'add_participant' | 'remove_participant',
     value: string
@@ -255,15 +222,25 @@ export function MiniChatSettingsPopover({
     setBusy(true);
     setNotice(null);
     try {
-      const result = await executeTool({
-        toolName: 'p1_chat',
-        args: { action, session_id: chat.sessionId, agent_id: chat.agentId, email: value },
+      const participantTaskId = action === 'add_participant' ? chat.taskId : null;
+      const requestContext = {
         agentId: chat.agentId,
         x_aglit_ai_tool_reason:
           action === 'add_participant'
             ? 'UI: Invite chat participant'
             : 'UI: Remove chat participant',
-      });
+      };
+      const result = participantTaskId
+        ? await executeTool({
+            ...requestContext,
+            toolName: 'p1_task',
+            args: { action: 'add_participant', task_id: participantTaskId, email: value },
+          })
+        : await executeTool({
+            ...requestContext,
+            toolName: 'p1_chat',
+            args: { action, session_id: chat.sessionId, agent_id: chat.agentId, email: value },
+          });
       if (!result.success) throw new Error(result.error || 'Participant update failed');
       const fallback =
         action === 'add_participant' ? [...emails, value] : emails.filter(item => item !== value);
@@ -272,9 +249,6 @@ export function MiniChatSettingsPopover({
           (result.data as { participant_emails?: unknown })?.participant_emails ?? fallback
         )
       );
-      if (action === 'add_participant') {
-        await grantEmailAccess(value).catch(() => undefined);
-      }
       setEmail('');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Participant update failed');
