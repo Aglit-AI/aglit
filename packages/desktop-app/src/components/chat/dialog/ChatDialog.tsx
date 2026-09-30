@@ -5575,7 +5575,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         void connectWebSocket();
       }
     } else if (isLeavingAvatarMode) {
-      if (isWebSocketConnected) {
+      if (!isElectronDesktopContext() || isWebSocketConnected) {
         disconnectWebSocket();
       }
       if (windowed) {

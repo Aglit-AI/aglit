@@ -581,17 +581,20 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       })
     );
   }, [sessionId, sketchStreamId]);
+  const handleVoiceActionClick = useCallback(() => {
+    analyticsService.trackEvent('chat_speak_button_clicked', {
+      session_id: sessionId,
+      is_voice_active: isVoiceActive ? 1 : 0,
+    });
+    if (isVoiceActive) {
+      requestVoiceStop(sessionId);
+    } else {
+      requestVoiceStart(sessionId);
+    }
+  }, [isVoiceActive, requestVoiceStart, requestVoiceStop, sessionId]);
   const handlePrimaryActionClick = useCallback(() => {
     if (shouldShowSpeakAction) {
-      analyticsService.trackEvent('chat_speak_button_clicked', {
-        session_id: sessionId,
-        is_voice_active: isVoiceActive ? 1 : 0,
-      });
-      if (isVoiceActive) {
-        requestVoiceStop(sessionId);
-      } else {
-        requestVoiceStart(sessionId);
-      }
+      handleVoiceActionClick();
       return;
     }
     analyticsService.trackEvent('chat_send_button_clicked', {
@@ -605,7 +608,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [
     attachmentCount,
     followUpMessage,
-    isVoiceActive,
+    handleVoiceActionClick,
     onSendClick,
     pendingAttachment,
     requestVoiceStart,
@@ -775,6 +778,16 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 ) : null}
               </button>
             )}
+            {primaryActionMode !== 'speak' && (
+              <VoiceWaveButton
+                onClick={handleVoiceActionClick}
+                recordingState={recordingState}
+                audioLevel={audioLevel}
+                size={isInlineLayout ? 34 : 32}
+                isVoiceMode={isVoiceActive}
+                label={isVoiceActive ? 'Stop voice' : 'Voice'}
+              />
+            )}
             {/* Stop button or Send button */}
             {primaryActionMode === 'stop' ? (
               <button
@@ -821,6 +834,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     audioLevel={audioLevel}
                     size={isInlineLayout ? 34 : 32}
                     isVoiceMode={isVoiceActive}
+                    label={isVoiceActive ? 'Stop voice' : 'Voice'}
                   />
                 ) : (
                   <button
