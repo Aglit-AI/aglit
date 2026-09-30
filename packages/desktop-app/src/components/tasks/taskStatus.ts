@@ -152,6 +152,17 @@ const getTaskRecordStatus = (summary: P1ChatConversationSummary): string => {
 const getSummaryStatus = (summary: P1ChatConversationSummary): string =>
   typeof summary.status === 'string' ? summary.status.trim().toLowerCase() : '';
 
+const hasRunningTaskRun = (summary: P1ChatConversationSummary): boolean => {
+  const context = getSummaryContext(summary);
+  const task = getTaskRecord(summary);
+  return [
+    task?.latestRunStatus,
+    context?.latestRunStatus,
+    getNestedRunStatus(task?.latestRun),
+    getNestedRunStatus(context?.latestRun),
+  ].some(status => normalizeText(status) === 'running');
+};
+
 const ACTIVE_STATUSES = new Set(['active', 'running', 'in-progress', 'in_progress']);
 const COMPLETED_STATUSES = new Set([
   'completed',
@@ -254,44 +265,6 @@ const hasTerminalTaskResolution = (summary: P1ChatConversationSummary): boolean 
   return false;
 };
 
-const hasTaskProgressSignal = (summary: P1ChatConversationSummary): boolean => {
-  if ((summary.messageCount ?? 0) > 0 || Boolean(summary.preview)) {
-    return true;
-  }
-  const context = getSummaryContext(summary);
-  const task = getTaskRecord(summary);
-  for (const value of [
-    context?.recentPreviewFirstMessage,
-    context?.recentPreviewLatestMessage,
-    context?.latestRunStatus,
-    context?.lastRunStatus,
-    context?.latestRunStartedAt,
-    context?.latestRunFinishedAt,
-    context?.lastRunAt,
-    context?.chatSessionId,
-    context?.latestRunChatSessionId,
-    task?.latestRunStatus,
-    task?.lastRunStatus,
-    task?.latestRunStartedAt,
-    task?.latestRunFinishedAt,
-    task?.lastRunAt,
-    task?.chatSessionId,
-    task?.latestRunChatSessionId,
-    task?.latestRun,
-    task?.lastRun,
-    task?.taskRun,
-    task?.latestTaskRun,
-  ]) {
-    if (typeof value === 'string' && value.trim()) {
-      return true;
-    }
-    if (value && typeof value === 'object') {
-      return true;
-    }
-  }
-  return Boolean(getTodoSummary(summary));
-};
-
 export const hasReplyToUser = (summary: P1ChatConversationSummary): boolean => {
   return getTaskDefinitionKind(summary) === 'respond_to_user';
 };
@@ -346,6 +319,9 @@ export const isOnDemandTaskSummary = (summary: P1ChatConversationSummary): boole
 };
 
 export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boolean => {
+  if (isTaskDefinitionSummary(summary)) {
+    return !hasRunningTaskRun(summary) && !isCompletedTaskSummary(summary);
+  }
   const context = getSummaryContext(summary);
   const firstMessage =
     typeof context?.recentPreviewFirstMessage === 'string'
@@ -357,13 +333,6 @@ export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boo
       : '';
   if (isActiveTaskSummary(summary)) {
     return false;
-  }
-  if (isTaskDefinitionSummary(summary)) {
-    if (hasTaskProgressSignal(summary)) {
-      return false;
-    }
-    const status = getTaskRecordStatus(summary);
-    return status === 'draft' || status === 'pending' || status === 'not-started';
   }
   return (summary.messageCount ?? 0) === 0 && !firstMessage && !latestMessage && !summary.preview;
 };
@@ -515,22 +484,13 @@ export const getTaskStatusBucket = (
     return 'paused';
   }
   if (hasUnresolvedTodos(summary, options?.conversationContext)) {
-    return 'active';
+    return isTaskDefinition ? (hasRunningTaskRun(summary) ? 'active' : 'draft') : 'active';
   }
   if (hasTerminalTaskResolution(summary) || isCompletedTaskSummary(summary)) {
     return 'completed';
   }
   if (isTaskDefinition) {
-    const persistedStatus = normalizeText(getTaskRecord(summary)?.status);
-    if (isOnDemandTaskSummary(summary) && !hasTaskProgressSignal(summary)) {
-      return 'draft';
-    }
-    if (persistedStatus === 'draft' || persistedStatus === 'pending') {
-      return hasTaskProgressSignal(summary) ? 'active' : 'draft';
-    }
-    if (ACTIVE_STATUSES.has(persistedStatus)) {
-      return 'active';
-    }
+    return hasRunningTaskRun(summary) ? 'active' : 'draft';
   }
   if (isNotStartedTaskSummary(summary)) {
     return 'draft';

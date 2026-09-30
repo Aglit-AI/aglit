@@ -42,7 +42,11 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
-import { TaskAssigneeAvatar, TaskCompactMetadata, getTaskAssigneeName } from './TaskCompactMetadata';
+import {
+  TaskAssigneeAvatar,
+  TaskCompactMetadata,
+  getTaskAssigneeName,
+} from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
 import {
   type TaskPriority,
@@ -696,12 +700,7 @@ const buildColumns = (
       issueKeyBySummaryId,
       conversationContext: asRecord(conversation?.sessionContext),
     });
-    const todoProgress = getTaskTodoProgress(summary, conversation);
-    const resolvedBucket =
-      statusBucket !== 'paused' && todoProgress && todoProgress.completed < todoProgress.total
-        ? 'active'
-        : statusBucket;
-    switch (resolvedBucket) {
+    switch (statusBucket) {
       case 'draft':
         notStarted.push(summary);
         break;
@@ -1096,7 +1095,9 @@ export function TaskBoardPanel({
   );
 
   return (
-    <div className={`flex min-w-0 max-w-full flex-col bg-transparent text-neutral-950 ${compactCards ? 'overflow-visible' : 'h-full min-h-0 overflow-hidden'}`}>
+    <div
+      className={`flex min-w-0 max-w-full flex-col bg-transparent text-neutral-950 ${compactCards ? 'overflow-visible' : 'h-full min-h-0 overflow-hidden'}`}
+    >
       {showHeader ? (
         <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
           <div>
@@ -1335,7 +1336,9 @@ export function TaskBoardPanel({
               ) : null}
             </div>
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className={`space-y-3 p-3 ${compactCards ? '' : 'min-h-0 flex-1 md:overflow-auto'}`}>
+              <div
+                className={`space-y-3 p-3 ${compactCards ? '' : 'min-h-0 flex-1 md:overflow-auto'}`}
+              >
                 {column.items.length === 0 ? (
                   <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
                     {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -1414,10 +1417,16 @@ export function TaskBoardPanel({
                           {!compactCards ? <span>{formatRelativeActivity(summary)}</span> : null}
                         </div>
                         <div className="flex min-w-0 items-center gap-2">
-                          <div className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-2' : 'truncate'}`}>
+                          <div
+                            className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-2' : 'truncate'}`}
+                          >
                             {displayTitle}
                           </div>
-                          {compactCards ? <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} /> : null}
+                          {compactCards ? (
+                            <TaskAssigneeAvatar
+                              name={getTaskAssigneeName(summary, assigneeNames)}
+                            />
+                          ) : null}
                           {canRunTask ? (
                             <button
                               type="button"
@@ -1474,7 +1483,13 @@ export function TaskBoardPanel({
                             {compactCards ? shortDescription : description}
                           </div>
                         ) : null}
-                        {compactCards ? <TaskCompactMetadata summary={summary} project={projectLabel} onOpenParentTask={onOpenParentTask} /> : null}
+                        {compactCards ? (
+                          <TaskCompactMetadata
+                            summary={summary}
+                            project={projectLabel}
+                            onOpenParentTask={onOpenParentTask}
+                          />
+                        ) : null}
                         {!compactCards && blockedReason ? (
                           <div
                             className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${
@@ -1521,7 +1536,9 @@ export function TaskBoardPanel({
                                 />
                               </div>
                             ) : null}
-                            <div className={`${!compactCards && previewFrameSrc ? 'mt-1.5' : ''} min-w-0`}>
+                            <div
+                              className={`${!compactCards && previewFrameSrc ? 'mt-1.5' : ''} min-w-0`}
+                            >
                               <div className="flex items-start gap-1.5">
                                 <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
                                 <div
@@ -1540,40 +1557,42 @@ export function TaskBoardPanel({
                             </div>
                           </div>
                         ) : null}
-                        {!compactCards ? <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-medium text-neutral-400">
-                          <span className="flex min-w-0 items-center gap-2">
-                            {todoProgress ? (
-                              <span
-                                className="flex min-w-[132px] max-w-[170px] items-center gap-1.5"
-                                title={`${todoProgress.completed} of ${todoProgress.total} todos completed`}
-                              >
-                                <ListChecks className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                                <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-200">
-                                  <span
-                                    className="block h-full rounded-full bg-neutral-900 transition-[width]"
-                                    style={{ width: `${todoProgress.percent}%` }}
-                                  />
+                        {!compactCards ? (
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-medium text-neutral-400">
+                            <span className="flex min-w-0 items-center gap-2">
+                              {todoProgress ? (
+                                <span
+                                  className="flex min-w-[132px] max-w-[170px] items-center gap-1.5"
+                                  title={`${todoProgress.completed} of ${todoProgress.total} todos completed`}
+                                >
+                                  <ListChecks className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                                  <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-200">
+                                    <span
+                                      className="block h-full rounded-full bg-neutral-900 transition-[width]"
+                                      style={{ width: `${todoProgress.percent}%` }}
+                                    />
+                                  </span>
+                                  <span className="shrink-0 tabular-nums text-neutral-500">
+                                    {todoProgress.completed}/{todoProgress.total}
+                                  </span>
                                 </span>
-                                <span className="shrink-0 tabular-nums text-neutral-500">
-                                  {todoProgress.completed}/{todoProgress.total}
-                                </span>
-                              </span>
-                            ) : null}
-                            {requesterEmail ? (
-                              <span className="truncate">Requested by {requesterEmail}</span>
-                            ) : null}
-                          </span>
-                          <span className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-1 text-right leading-4">
-                            {lastAgentUpdateLabel === 'No agent update' ? (
-                              lastAgentUpdateLabel
-                            ) : (
-                              <>
-                                <span>Updated</span>
-                                <span>{lastAgentUpdateLabel}</span>
-                              </>
-                            )}
-                          </span>
-                        </div> : null}
+                              ) : null}
+                              {requesterEmail ? (
+                                <span className="truncate">Requested by {requesterEmail}</span>
+                              ) : null}
+                            </span>
+                            <span className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-1 text-right leading-4">
+                              {lastAgentUpdateLabel === 'No agent update' ? (
+                                lastAgentUpdateLabel
+                              ) : (
+                                <>
+                                  <span>Updated</span>
+                                  <span>{lastAgentUpdateLabel}</span>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })
