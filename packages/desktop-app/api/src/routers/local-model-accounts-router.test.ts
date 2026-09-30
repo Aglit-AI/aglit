@@ -18,7 +18,10 @@ jest.mock('../utils/public-api-client', () => ({
   normalizePublicApiRefreshProvider: jest.fn(),
 }));
 jest.mock('../utils/remote-worker-identity', () => ({
-  verifyRemoteWorkerEmailIdentity: jest.fn(),
+  verifyRemoteWorkerEmailIdentity: jest.fn().mockReturnValue({
+    ok: true,
+    claims: { email: 'owner@example.test' },
+  }),
 }));
 jest.mock('./remote-access-public-auth', () => ({
   PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER: 'x-aglit-remote-auth-user-email',
@@ -85,6 +88,17 @@ describe('local model account enrollment', () => {
   it('rejects missing local authorization and missing OAuth without touching storage', async () => {
     expect((await request(baseUrl, undefined, 'Bearer oauth-test-key', '')).status).toBe(401);
     expect((await request(baseUrl, undefined, '', 'local-test-key')).status).toBe(401);
+    expect(vaultList).not.toHaveBeenCalled();
+  });
+
+  it('does not convert a signed remote-worker email into an account owner', async () => {
+    const response = await fetch(baseUrl, {
+      headers: {
+        'x-aglit-sdk-authorization': 'local-test-key',
+        'x-aglit-remote-auth-user-email': 'owner@example.test',
+      },
+    });
+    expect(response.status).toBe(401);
     expect(vaultList).not.toHaveBeenCalled();
   });
 
