@@ -1,5 +1,7 @@
+import type { P1BrowserViewInput } from '@aglit-ai/types';
 import {
   parseGoogleBrowserNavigateResponse,
+  readGoogleBrowserProof,
   type GoogleBrowserNavigateRequest,
 } from '../../../shared/google-browser-navigation';
 import {
@@ -94,13 +96,14 @@ const buildSheetPreviewPayload = (params: {
   url?: string;
   spreadsheetId?: string;
   screenshotPath?: string;
+  actionLabel?: string;
 }): Record<string, unknown> => {
   const fields: Array<Record<string, unknown>> = [];
   fields.push({
     name: 'action',
     type: 'value',
     label: 'Action',
-    value: 'Create Sheet',
+    value: params.actionLabel ?? 'Create Sheet',
   });
   if (params.title) {
     fields.push({
@@ -129,7 +132,14 @@ const buildSheetPreviewPayload = (params: {
 
   const previewPayload: Record<string, unknown> = {
     previewMode: 'message',
-    text: params.title ? `Created sheet: ${params.title}` : 'Created sheet',
+    text:
+      params.actionLabel === 'Create Sheet'
+        ? params.title
+          ? `Created sheet: ${params.title}`
+          : 'Created sheet'
+        : params.title
+          ? `${params.actionLabel ?? 'Google Sheets'}: ${params.title}`
+          : params.actionLabel ?? 'Google Sheets',
     fields,
   };
 
@@ -281,12 +291,37 @@ export const runToolAction = async (
 
   // Ordinary Sheets API calls already have an authoritative result. Opening and polling a
   // browser tab for every read/write adds latency and can stall an otherwise successful call.
-  const needsLiveView =
-    context.action === SHEET_CREATE_ACTION || context.input.openLiveView === true;
+  const needsLiveView = context.input.openLiveView === true;
   if (!needsLiveView) {
+    const apiResponse = extractApiResponse(apiResult.data);
+    const resultTitle = toNonEmptyString(
+      apiResponse?.properties && isObjectRecord(apiResponse.properties)
+        ? apiResponse.properties.title
+        : undefined
+    );
+    const actionLabel =
+      context.action === SHEET_CREATE_ACTION
+        ? 'Create Sheet'
+        : context.action === 'sheets.spreadsheets.get'
+          ? 'Get Sheet'
+          : context.action === 'sheets.spreadsheets.values.get'
+            ? 'Read Values'
+            : context.action === 'sheets.spreadsheets.values.update'
+              ? 'Update Values'
+              : context.action === 'sheets.spreadsheets.batchUpdate'
+                ? 'Update Sheet'
+                : 'Google Sheets';
+    const previewPayload = buildSheetPreviewPayload({
+      title: resultTitle,
+      url: viewUrl,
+      spreadsheetId: spreadsheetId || undefined,
+      actionLabel,
+    });
     return buildSuccessResult(context, APP_ID, target, {
       ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
       url: viewUrl,
+      ...(resultTitle ? { title: resultTitle } : {}),
+      ...(previewPayload ? { previewPayload } : {}),
       data: {
         openedVia: 'google_workspace_api',
         liveViewUrl: viewUrl,
@@ -338,15 +373,37 @@ export const runToolAction = async (
           );
     target = step.target;
 
+    // Navigate may return no frame or an early loading frame. Capture the final
+    // sheet through the same audited p1_browser surface, scoped to this exact tab.
+    let proof: ReturnType<typeof readGoogleBrowserProof> = {};
+    if (target.tabId !== undefined) {
+      try {
+        proof = readGoogleBrowserProof(
+          await browserCall(
+            runtime,
+            'view',
+            { action: 'view', tabId: target.tabId } satisfies P1BrowserViewInput,
+            `${reasonPrefix}: capture spreadsheet preview`,
+            30_000
+          )
+        );
+      } catch {
+        // The API result remains valid if browser proof is temporarily unavailable.
+      }
+    }
     const navData = isObjectRecord(step.result.data) ? step.result.data : {};
     const apiResponse = extractApiResponse(apiResult.data);
     const resultTitle =
-      toNonEmptyString(apiResponse?.properties && isObjectRecord(apiResponse.properties)
-        ? apiResponse.properties.title
-        : undefined) || toNonEmptyString(step.result.title);
+      toNonEmptyString(
+        apiResponse?.properties && isObjectRecord(apiResponse.properties)
+          ? apiResponse.properties.title
+          : undefined
+      ) || toNonEmptyString(step.result.title);
     const resultUrl = toNonEmptyString(step.result.url) || viewUrl;
     const resultScreenshotPath =
-      toNonEmptyString(step.result.screenshotPath) || toNonEmptyString(step.result.capturePath);
+      proof.screenshotPath ||
+      toNonEmptyString(step.result.screenshotPath) ||
+      toNonEmptyString(step.result.capturePath);
     const previewPayload =
       context.action === SHEET_CREATE_ACTION
         ? buildSheetPreviewPayload({
@@ -354,10 +411,21 @@ export const runToolAction = async (
             url: resultUrl,
             spreadsheetId: spreadsheetId || undefined,
             screenshotPath: resultScreenshotPath,
+            actionLabel: 'Create Sheet',
           })
-        : undefined;
+        : context.action === 'sheets.spreadsheets.get'
+          ? buildSheetPreviewPayload({
+              title: resultTitle,
+              url: resultUrl,
+              spreadsheetId: spreadsheetId || undefined,
+              screenshotPath: resultScreenshotPath,
+              actionLabel: 'Get Sheet',
+            })
+          : undefined;
     return buildSuccessResult(context, APP_ID, target, {
       ...step.result,
+      ...(resultScreenshotPath ? { screenshotPath: resultScreenshotPath } : {}),
+      ...(proof.sessionAssetUri ? { sessionAssetUri: proof.sessionAssetUri } : {}),
       ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
       ...(previewPayload ? { previewPayload } : {}),
       data: {

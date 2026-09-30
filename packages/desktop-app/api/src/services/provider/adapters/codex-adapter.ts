@@ -480,8 +480,7 @@ export class CodexAdapter implements ProviderAdapter {
     options?: SanitizeArgsOptions
   ): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
-    const normalizedPrompt =
-      typeof prompt === 'string' && prompt.includes('\u0000') ? stripNullBytes(prompt) : prompt;
+    const normalizedPrompt = prompt;
     let disableAllTools = false;
     let enableNativeEditTools = false;
     let enableNativeSearchTools = false;
@@ -805,6 +804,7 @@ export class CodexAdapter implements ProviderAdapter {
       interactivePreferred: true,
       sandboxBehavior,
       promptText: normalizedPrompt,
+      nativeResumeSessionId: codexResumeSessionId,
     };
   }
 
@@ -816,6 +816,38 @@ export class CodexAdapter implements ProviderAdapter {
     console.log(`   Codex CLI path: ${cliPath}`);
     // console.log(`   CLI args: ${sanitized.cliArgs.join(' ')}`);
 
+    if (!sanitized.isInteractive) {
+      const configArgs: string[] = [];
+      for (let index = 0; index < sanitized.cliArgs.length; index += 1) {
+        const arg = sanitized.cliArgs[index];
+        if (arg === '-c' || arg === '--config') {
+          configArgs.push('-c', sanitized.cliArgs[++index]);
+        } else if (arg === '--model' || arg === '-m') {
+          configArgs.push('-c', 'model=' + JSON.stringify(sanitized.cliArgs[++index]));
+        } else if (arg.startsWith('--model=')) {
+          configArgs.push('-c', 'model=' + JSON.stringify(arg.slice('--model='.length)));
+        }
+      }
+      if (sanitized.cliArgs.includes('--dangerously-bypass-approvals-and-sandbox')) {
+        configArgs.push('-c', 'approval_policy="never"', '-c', 'sandbox_mode="danger-full-access"');
+      }
+      return {
+        commandExecutable: shouldRunWithNode ? nodeExecutable : cliPath,
+        commandArgs: [
+          ...(shouldRunWithNode ? [cliPath] : []),
+          'app-server',
+          '--stdio',
+          ...configArgs,
+        ],
+        codexNativeInput: {
+          prompt: sanitized.imageAttachment?.prompt ?? sanitized.promptText ?? '',
+          ...(sanitized.nativeResumeSessionId
+            ? { resumeSessionId: sanitized.nativeResumeSessionId }
+            : {}),
+          ...(sanitized.imageAttachment ? { imagePath: sanitized.imageAttachment.path } : {}),
+        },
+      };
+    }
     if (!shouldRunWithNode) {
       return {
         commandExecutable: cliPath,

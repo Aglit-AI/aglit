@@ -8,7 +8,7 @@ set -e
 #
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 CREDENTIALS_FILE="$PROJECT_ROOT/.chrome-webstore-credentials"
 
 # Colors
@@ -74,8 +74,10 @@ echo ""
 
 read -p "Extension ID (32 characters): " EXTENSION_ID
 read -p "OAuth Client ID: " CLIENT_ID
-read -p "OAuth Client Secret: " CLIENT_SECRET
-read -p "Refresh Token: " REFRESH_TOKEN
+read -s -p "OAuth Client Secret: " CLIENT_SECRET
+echo
+read -s -p "Refresh Token: " REFRESH_TOKEN
+echo
 
 # Validate inputs
 if [ -z "$EXTENSION_ID" ] || [ -z "$CLIENT_ID" ] || [ -z "$CLIENT_SECRET" ] || [ -z "$REFRESH_TOKEN" ]; then
@@ -110,7 +112,7 @@ echo ""
 echo -e "${BLUE}Credentials saved to:${NC} $CREDENTIALS_FILE"
 echo ""
 echo -e "${BLUE}Test your setup:${NC}"
-echo "  ./scripts/deploy/deploy-chrome-extension.sh"
+echo "  ./scripts/deploy/deploy-chrome-extension.sh --status"
 echo ""
 echo -e "${RED}⚠️  IMPORTANT: Never commit the credentials file to git${NC}"
 echo ""

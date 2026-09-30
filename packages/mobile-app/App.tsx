@@ -126,6 +126,7 @@ import {
   isMobileEmployeeRouteTargetChange,
 } from './utils/mobileRemoteRouteChange';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
+import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
@@ -1037,7 +1038,13 @@ function AppContent(): React.JSX.Element {
     ]
   );
 
-  const { remoteDevices, remoteDevicesLoading } = useMobileRemoteDevices({
+  const {
+    remoteDevices,
+    remoteDevicesLoading,
+    remoteDevicesLoaded,
+    remoteDevicesError,
+    loadRemoteDevices,
+  } = useMobileRemoteDevices({
     hasSession,
     publicAuthReady: !isPublicLoginRequired,
     remoteAuthBootstrapReady,
@@ -1050,6 +1057,13 @@ function AppContent(): React.JSX.Element {
     persistRemoteSessionMap,
     applyRemoteSessionForDevice,
   });
+
+  const hasNoAccessibleEmployees =
+    hasSession &&
+    remoteDevicesLoaded &&
+    remoteDevices.length === 0 &&
+    !remoteDevicesLoading &&
+    !remoteDevicesError;
 
   const inferredManagedWorkspace = useMemo(() => {
     if (!mobileWebChatDeviceId) {
@@ -1142,7 +1156,7 @@ function AppContent(): React.JSX.Element {
       ].join('|')
     : null;
   const mobileWebChatSource = useMemo(() => {
-    if (!hasSession) {
+    if (!hasSession || hasNoAccessibleEmployees) {
       webViewSourceCacheRef.current = null;
       return null;
     }
@@ -1175,7 +1189,7 @@ function AppContent(): React.JSX.Element {
     ) {
       return cachedSource?.source ?? null;
     }
-    const routeTarget = matchesNotificationChatScope(
+    const launchTarget = matchesNotificationChatScope(
       notificationChatTarget,
       mobileWebChatDeviceId,
       effectiveMobileWebChatWorkspaceId
@@ -1186,6 +1200,17 @@ function AppContent(): React.JSX.Element {
             effectiveMobileWebChatWorkspaceId
         ? launchScopedChatTarget
         : null;
+    const routeTarget = resolveMobileWebViewReloadTarget({
+      isRecovery: Boolean(
+        cachedSource &&
+        cachedSource.reloadKey !== webViewReloadKey &&
+        cachedSource.launchRevision === externalLaunchRevision
+      ),
+      currentTarget: scopedChatTargetRef.current,
+      launchTarget,
+      deviceId: mobileWebChatDeviceId,
+      workspaceId: effectiveMobileWebChatWorkspaceId,
+    });
     const uri = buildMobileRemoteChatUrl(routeTarget?.agentId ?? effectiveMobileWebRouteAgentId, {
       deviceId: mobileWebChatDeviceId,
       workspaceId: effectiveMobileWebChatWorkspaceId,
@@ -1223,6 +1248,7 @@ function AppContent(): React.JSX.Element {
     externalLaunchRevision,
     effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
+    hasNoAccessibleEmployees,
     hasSession,
     initialLinkHydrationReady,
     isWaitingForManagedWorkspaceSelection,
@@ -2242,6 +2268,22 @@ function AppContent(): React.JSX.Element {
     );
   }, [effectiveMobileWebChatTarget, isMobileWebViewRenderReady, mobileWebViewReadySessionId]);
 
+  const handleReturnToSignIn = useCallback(() => {
+    setIsPublicLoginRequired(true);
+    void (async () => {
+      try {
+        await fetch(mobilePublicApiClient.resolveUrl('/users/me/logout'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        });
+      } catch (error) {
+        console.warn('[mobile auth] Unable to revoke session while switching accounts', error);
+      }
+      await clearAuthState();
+    })();
+  }, [buildAuthHeaders, clearAuthState]);
+
   if (!remoteAuthBootstrapReady) {
     return (
       <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
@@ -2311,11 +2353,20 @@ function AppContent(): React.JSX.Element {
         bridgeScript={mobileWebBridgeScript}
         reloadKey={webViewReloadKey}
         loadingLabel="Opening chat"
+        loadingError={!mobileWebChatSource ? remoteDevicesError : null}
+        noEmployees={!mobileWebChatSource && hasNoAccessibleEmployees}
+        onRetry={() => {
+          handleMobileWebViewRenderReady(false);
+          setWebViewReloadKey(value => value + 1);
+          void loadRemoteDevices();
+        }}
+        onReturnToSignIn={handleReturnToSignIn}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
         onMessage={handleWebViewMessage}
         onLoadStart={event => {
-          handleMobileWebViewRenderReady(false);
+          // The Android WebView also reports in-app history changes as navigation.
+          // Keep the mounted UI visible while those routes change inside the WebView.
           const url = event.nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
           if (isMobileWebLoginUrl(url) && !hasSession) {
             console.warn(

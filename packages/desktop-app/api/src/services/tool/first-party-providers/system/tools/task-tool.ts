@@ -50,6 +50,7 @@ import {
 } from '../../../../task/task-image-context';
 
 import { compactTasksForList } from '../../../../task/task-list-output';
+import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
 import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { container } from 'tsyringe';
@@ -61,6 +62,7 @@ import {
 } from '../../../../workspace/workspace-service';
 import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
+import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
 import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import {
@@ -568,7 +570,11 @@ const extractTaskPreview = (task: Task): Record<string, string> | undefined => {
 
 const materializeTaskForOutput = (task: Task): Task => {
   const preview = extractTaskPreview(task);
-  return preview ? ({ ...task, preview } as Task) : task;
+  return withResolvedTaskChatTarget(
+    preview ? ({ ...task, preview } as Task) : task,
+    getLocalSessionDeviceId(),
+    getConfiguredTaskAgentId(task)
+  );
 };
 
 const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);
@@ -2764,8 +2770,25 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Task data is incomplete for ${taskId}`);
     }
 
+    // A delegated create may start its run even if the manager's signed response
+    // times out. Include the persisted run identity in the exact recovery read so
+    // the manager can link its canonical task to the already-running chat.
+    const latestRun =
+      task.delegatedExecution?.role === 'employee'
+        ? (await this.taskService.listTaskRuns(task.id))[0]
+        : undefined;
     return this.createSuccessResult(
-      { success: true, action: 'get', task: materializeTaskForOutput(task) },
+      {
+        success: true,
+        action: 'get',
+        task: materializeTaskForOutput(task),
+        ...(latestRun
+          ? {
+              runId: latestRun.id,
+              ...(latestRun.chatSessionId ? { sessionId: latestRun.chatSessionId } : {}),
+            }
+          : {}),
+      },
       this.formatTaskSummary(task)
     );
   }

@@ -3,6 +3,7 @@ set -euo pipefail
 
 deploy_root="${1:?deploy root required}"
 guest_count="${2:?guest count required}"
+runtime_only="${3:-0}"
 reserve_kib=$((25 * 1024 * 1024))
 stage_path="$deploy_root"
 [[ -d "$stage_path" ]] || stage_path="$(dirname "$stage_path")"
@@ -33,7 +34,9 @@ for image in "$HOME"/.tart/vms/*/disk.img "$HOME"/Projects/aglit-mac/*/disk.img;
     exit 1
   }
   remaining_bytes=$((logical_bytes - allocated_blocks * 512))
-  if (( remaining_bytes > 0 )); then
+  # Runtime-only deltas do not expand a VM disk to its logical capacity.
+  # Preserve the host reserve and check guest staging space separately.
+  if [[ "$runtime_only" != "1" ]] && (( remaining_bytes > 0 )); then
     required_kib=$((required_kib + (remaining_bytes + 1023) / 1024))
   fi
 done

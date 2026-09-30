@@ -129,7 +129,7 @@ describe('BrowserTypeTextTool', () => {
     );
 
     expect(runResult.result.isError).toBe(false);
-    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(1);
+    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(2);
     expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 120, 640, {
       tabId: 644920543,
     });
@@ -237,7 +237,35 @@ describe('BrowserTypeTextTool', () => {
     );
 
     expect(runResult.result.isError).toBe(true);
-    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(1);
+    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(2);
     expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(1);
+  });
+  it('waits for intended focus without replaying the native click', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript
+      .mockResolvedValueOnce({ success: true, returnValue: { ok: true, x: 10, y: 20 } })
+      .mockResolvedValueOnce({ success: true, returnValue: { ok: false } })
+      .mockResolvedValueOnce({ success: true, returnValue: { ok: true } });
+    const result = await (tool as any).executeWithBrowser(
+      { text: 'exact', selector: '#field', tabId: 42, windowId: '42' },
+      { sessionId: 'test', agentId: 'agent-1' }
+    );
+    expect(result.result.isError).toBe(false);
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledTimes(1);
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('never types when the acknowledged click leaves the intended field unfocused', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript
+      .mockResolvedValueOnce({ success: true, returnValue: { ok: true, x: 10, y: 20 } })
+      .mockResolvedValue({ success: true, returnValue: { ok: false } });
+    const result = await (tool as any).executeWithBrowser(
+      { text: 'exact', selector: '#field', tabId: 42, windowId: '42' },
+      { sessionId: 'test', agentId: 'agent-1' }
+    );
+    expect(result.result.isError).toBe(true);
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledTimes(1);
+    expect(browserService.typeWithSpecialKeys).not.toHaveBeenCalled();
   });
 });

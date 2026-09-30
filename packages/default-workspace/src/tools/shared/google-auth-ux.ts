@@ -1,4 +1,9 @@
-import { parseGoogleBrowserNavigateResponse, type GoogleBrowserNavigateRequest, type GoogleBrowserNavigateResponse } from './google-browser-navigation';
+import { googleOauthBaseUrls } from './google-oauth-endpoint';
+import {
+  parseGoogleBrowserNavigateResponse,
+  type GoogleBrowserNavigateRequest,
+  type GoogleBrowserNavigateResponse,
+} from './google-browser-navigation';
 type RuntimeFns = {
   runTool: (request: {
     toolName: string;
@@ -46,11 +51,7 @@ type GoogleAuthUxOptions = {
   openOauthWhenLoginRequired?: boolean;
 };
 
-const OAUTH_BASE_CANDIDATES = [
-  process.env.AGLIT_OAUTH_BASE_URL,
-  'http://localhost:49217',
-  'http://localhost:49117',
-].filter(Boolean) as string[];
+const OAUTH_BASE_CANDIDATES = googleOauthBaseUrls();
 
 const ADMIN_HELP_LINKS = {
   adminApiControls: 'https://admin.google.com/ac/owl/domainwidedelegation',

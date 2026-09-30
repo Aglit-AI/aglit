@@ -89,6 +89,7 @@ import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { isTimelineAtBottom } from './timelineScrollPosition';
 import { fingerprintToolRecord } from './toolTimelineFingerprint';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
+import { useTimelineEntryMotion } from './useTimelineEntryMotion';
 
 const resolveSystemAction = (
   args?: Record<string, unknown> | null,
@@ -2051,14 +2052,17 @@ const isSameAssistantMessage = (
 
 export const collapseAssistantTimelineItems = (
   timelineItems: TextChatTimelineItem[],
-  _toolExecutions?: ToolExecutionRecord[],
+  toolExecutions?: ToolExecutionRecord[],
   defaultAuthorId?: string
 ): TextChatTimelineItem[] => {
-  if (!timelineItems || timelineItems.length === 0) {
+  if (!timelineItems || (timelineItems.length === 0 && !toolExecutions?.length)) {
     return timelineItems;
   }
 
-  return groupChatCards(timelineItems, defaultAuthorId);
+  return groupChatCards(
+    addTaskAssignmentEntries(timelineItems, toolExecutions ?? []),
+    defaultAuthorId
+  );
 };
 
 /** Compatibility export for callers: output cards never suppress reasoning cards. */
@@ -2654,7 +2658,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       conversationOnly && !effectiveShowHiddenMessages
         ? collapsed.filter(item => getChatCardKind(item.data) !== 'thought')
         : collapsed;
-    return addTaskAssignmentEntries(visible, stableToolExecutions);
+    return visible;
   }, [
     items,
     stableToolExecutions,
@@ -2761,6 +2765,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const isAtBottomRef = useRef(true);
   const scrollUpdateFrameRef = useRef<number | null>(null);
   const contentResizeFrameRef = useRef<number | null>(null);
+  const smoothScrollFrameRef = useRef<number | null>(null);
   const olderHistoryLoadPendingRef = useRef(false);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [subtasksParentMessage, setSubtasksParentMessage] = useState<AssistantChainMessage | null>(
@@ -3429,42 +3434,94 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     toolDetailOpenRef.current = isOpen;
   }, [selectedTool, trackTimelineEvent]);
 
+  const cancelSmoothTimelineScroll = useCallback(() => {
+    if (smoothScrollFrameRef.current !== null) {
+      cancelAnimationFrame(smoothScrollFrameRef.current);
+      smoothScrollFrameRef.current = null;
+    }
+  }, []);
   const scrollToTimelineEnd = useCallback(
     (behavior: 'smooth' | 'auto' = 'smooth') => {
       const container = scrollContainerRef.current;
-      if (!container) {
+      if (!container) return;
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (behavior === 'auto' || reducedMotion) {
+        cancelSmoothTimelineScroll();
+        container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
         return;
       }
-
-      const targetTop = container.scrollHeight - container.clientHeight;
-      if (behavior === 'smooth' && typeof container.scrollTo === 'function') {
-        container.scrollTo({ top: Math.max(targetTop, 0), behavior: 'smooth' });
-      } else {
-        container.scrollTop = Math.max(targetTop, 0);
-      }
+      // Retarget the same animation as previews resize instead of restarting it or
+      // snapping to the end midway through the transition.
+      if (smoothScrollFrameRef.current !== null) return;
+      const startTop = container.scrollTop;
+      const start = performance.now();
+      const step = (now: number) => {
+        const progress = Math.min(1, Math.max(0, (now - start) / 320));
+        const eased = 1 - Math.pow(1 - progress, 3);
+        const targetTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        container.scrollTop = startTop + (targetTop - startTop) * eased;
+        if (progress < 1) {
+          smoothScrollFrameRef.current = requestAnimationFrame(step);
+        } else {
+          smoothScrollFrameRef.current = null;
+          isAtBottomRef.current = true;
+          setIsAtBottom(true);
+        }
+      };
+      smoothScrollFrameRef.current = requestAnimationFrame(step);
     },
-    [displayItems.length]
+    [cancelSmoothTimelineScroll]
   );
 
+  const liveActivity = useMemo(
+    () => [
+      ...(session.messages ?? []).map((message, index) => ({
+        key: `message:${message.id ?? message.clientMessageId ?? `${message.role}:${toTimestampValue(message.timestamp) ?? index}`}`,
+        timestamp: toTimestampValue(message.timestamp) ?? 0,
+      })),
+      ...stableToolExecutions
+        .filter(tool => !isToolHiddenFromConversation(tool))
+        .map((tool, index) => ({
+          key: `tool:${resolveToolExecutionKey(tool, `activity-${index}`)}`,
+          timestamp: resolveToolTimelineTimestamp(tool),
+        })),
+    ],
+    [session.messages, stableToolExecutions]
+  );
+  const previousLiveActivityRef = useRef<{
+    sessionId: string;
+    keys: Set<string>;
+    latest: number;
+  } | null>(null);
   useEffect(() => {
-    if (!displayItems.length || !scrollContainerRef.current) {
+    const previous = previousLiveActivityRef.current;
+    const latest = liveActivity.reduce((value, entry) => Math.max(value, entry.timestamp), 0);
+    previousLiveActivityRef.current = {
+      sessionId: session.id,
+      keys: new Set(liveActivity.map(entry => entry.key)),
+      latest,
+    };
+    if (
+      !previous ||
+      previous.sessionId !== session.id ||
+      !previous.keys.size ||
+      effectiveLoadingOlderHistory ||
+      olderHistoryRestoreRef.current?.pending
+    )
       return;
-    }
-
-    const latestDisplayEntry = displayItems[displayItems.length - 1];
-    const latestMessageRole =
-      latestDisplayEntry.type === 'message' ? latestDisplayEntry.data?.role : null;
-
-    if (latestMessageRole !== 'user' || !isAtBottom) {
+    // Paginated history and initial hydration never steal the viewport. A newly
+    // arriving message or tool follows even when the user was reading above it.
+    if (
+      !liveActivity.some(
+        entry => !previous.keys.has(entry.key) && entry.timestamp >= previous.latest
+      )
+    )
       return;
-    }
+    const frame = requestAnimationFrame(() => scrollToTimelineEnd('smooth'));
+    return () => cancelAnimationFrame(frame);
+  }, [liveActivity, session.id, effectiveLoadingOlderHistory, scrollToTimelineEnd]);
 
-    const raf = requestAnimationFrame(() => {
-      scrollToTimelineEnd('smooth');
-    });
-
-    return () => cancelAnimationFrame(raf);
-  }, [displayItems, isAtBottom, scrollToTimelineEnd]);
+  useEffect(() => cancelSmoothTimelineScroll, [cancelSmoothTimelineScroll, session.id]);
 
   const didInitialScrollRef = useRef(false);
 
@@ -3566,25 +3623,32 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return () => cancelAnimationFrame(raf);
   }, [isDialogOpen, displayItems.length, scrollToTimelineEnd]);
 
-  // Scroll to bottom when user sends a message (triggered by counter increment)
+  // An explicit send takes the user to the new message even after they scrolled up.
   useEffect(() => {
-    if (userMessageSentCounter === undefined || userMessageSentCounter === 0 || !isAtBottom) {
+    if (userMessageSentCounter === undefined || userMessageSentCounter === 0) {
       return;
     }
 
-    if (!scrollContainerRef.current || effectiveLoadingOlderHistory) {
+    if (!scrollContainerRef.current) {
       return;
     }
 
-    // Use multiple RAF frames to ensure DOM has updated with the new message
+    olderHistoryRestoreRef.current = null;
+    // Let the optimistic message render before measuring the new bottom.
+    let secondFrame: number | null = null;
     const raf = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => {
         scrollToTimelineEnd('smooth');
       });
     });
 
-    return () => cancelAnimationFrame(raf);
-  }, [isAtBottom, effectiveLoadingOlderHistory, userMessageSentCounter, scrollToTimelineEnd]);
+    const fallback = setTimeout(() => scrollToTimelineEnd('smooth'), 120);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (secondFrame !== null) cancelAnimationFrame(secondFrame);
+      clearTimeout(fallback);
+    };
+  }, [userMessageSentCounter, scrollToTimelineEnd]);
 
   const renderTimelineItem = (
     item: TextChatTimelineItem,
@@ -3752,6 +3816,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         }
 
         if (
+          smoothScrollFrameRef.current === null &&
           shouldRequestOlderTimelineHistory({
             allowRequest: allowOlderHistoryRequest,
             scrollTop: currentScrollTop,
@@ -3814,6 +3879,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     };
   }, []);
 
+  useTimelineEntryMotion(
+    timelineContentRef,
+    session.id,
+    displayItems.map((item, index) => buildTimelineItemKey(session.id, item, index))
+  );
+
   const renderedItems = useMemo(() => {
     if (shouldVirtualizeTimeline) {
       return [];
@@ -3822,7 +3893,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       const key = buildTimelineItemKey(session.id, item, index);
 
       return (
-        <div key={key} className="pb-2 last:pb-0">
+        <div key={key} data-timeline-entry-key={key} className="pb-2 last:pb-0">
           {renderTimelineItem(item, index)}
         </div>
       );
@@ -3898,7 +3969,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
 
     const raf = requestAnimationFrame(() => {
-      scrollToTimelineEnd(streamingPreviewVisible || isStreaming ? 'auto' : 'smooth');
+      scrollToTimelineEnd('smooth');
     });
 
     return () => cancelAnimationFrame(raf);
@@ -3920,7 +3991,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const observer = new ResizeObserver(() => {
       if (
-        !isAtBottomRef.current ||
+        (!isAtBottomRef.current && smoothScrollFrameRef.current === null) ||
         effectiveLoadingOlderHistory ||
         olderHistoryRestoreRef.current?.pending
       ) {
@@ -3933,13 +4004,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         contentResizeFrameRef.current = null;
         if (
           !scrollContainerRef.current ||
-          !isAtBottomRef.current ||
+          (!isAtBottomRef.current && smoothScrollFrameRef.current === null) ||
           effectiveLoadingOlderHistory ||
           olderHistoryRestoreRef.current?.pending
         ) {
           return;
         }
-        scrollToTimelineEnd(streamingPreviewVisible || isStreaming ? 'auto' : 'smooth');
+        scrollToTimelineEnd('smooth');
       });
     });
 
@@ -4168,7 +4239,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     );
   }
   // Streaming text element - styled to match regular assistant messages
-  // Shows at most 3 lines of streaming text, no animated dots
+  // Keep the latest streamed message readable as its content grows.
   const streamingTextElement =
     streamingPreviewVisible && (!conversationOnly || effectiveShowHiddenMessages) ? (
       <div className="pb-2 last:pb-0">
@@ -4182,7 +4253,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               </div>
               <div className="relative break-words">
                 <div
-                  className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100 line-clamp-3`}
+                  className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100`}
                 >
                   {cleanStreamingText}
                 </div>
@@ -4198,6 +4269,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       <div
         ref={attachScrollContainer}
         onPointerDownCapture={releaseComposerFocusForTimelineSelection}
+        onWheelCapture={cancelSmoothTimelineScroll}
+        onTouchStartCapture={cancelSmoothTimelineScroll}
         className="session-timeline-virtuoso flex-1 min-h-0 w-full select-text overflow-y-auto"
         style={
           {
@@ -4247,6 +4320,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                     <div
                       ref={rowVirtualizer.measureElement}
                       data-index={virtualItem.index}
+                      data-timeline-entry-key={key}
                       className={virtualItem.index === displayItems.length - 1 ? '' : 'pb-2'}
                     >
                       {renderTimelineItem(item, virtualItem.index)}

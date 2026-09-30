@@ -1,3 +1,4 @@
+import { googleOauthBaseUrls } from './google-oauth-endpoint';
 export type GoogleWorkspaceMethodSpec = {
   action: string;
   httpMethod: string;
@@ -185,11 +186,7 @@ const createGoogleDocViaDrive = async (params: {
   };
 };
 
-const OAUTH_BASE_CANDIDATES = [
-  process.env.AGLIT_OAUTH_BASE_URL,
-  'http://localhost:49217',
-  'http://localhost:49117',
-].filter(Boolean) as string[];
+const OAUTH_BASE_CANDIDATES = googleOauthBaseUrls();
 
 const ADMIN_POLICY_REGEX =
   /access blocked|app is blocked|blocked by your admin|administrator has not enabled|admin policy|workspace administrator|not available for your organization|authorization_requestdenied|forbidden/i;
@@ -248,7 +245,7 @@ const fetchGoogleOauthUrl = async (
         requestUrl.searchParams.set('scopes', normalizedScopes.join(','));
       }
       if (preferredEmail) requestUrl.searchParams.set('email', preferredEmail);
-      const response = await fetch(requestUrl.toString());
+      const response = await fetch(requestUrl.toString(), { signal: AbortSignal.timeout(5_000) });
       if (!response.ok) continue;
       const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       const authUrl = toNonEmptyString(payload.authUrl);
@@ -397,7 +394,7 @@ export const resolveGoogleAccessToken = async (options: {
       const requestUrl = new URL('/oauth/google/workspace-token', baseUrl);
       requestUrl.searchParams.set('scopes', options.requiredScopes.join(','));
       if (preferredEmail) requestUrl.searchParams.set('email', preferredEmail);
-      const response = await fetch(requestUrl, { signal: AbortSignal.timeout(15_000) });
+      const response = await fetch(requestUrl, { signal: AbortSignal.timeout(8_000) });
       if (!response.ok) {
         lastError = `Google OAuth service returned HTTP ${response.status}.`;
         continue;
@@ -571,6 +568,22 @@ export const buildOauthRequiredResult = async (params: {
   details?: Record<string, unknown>;
 }): Promise<GoogleWorkspaceActionResult> => {
   const oauthLookup = await fetchGoogleOauthUrl(params.requiredScopes ?? [], params.preferredEmail);
+  if (!oauthLookup.authUrl) {
+    return {
+      success: false,
+      action: params.action,
+      appId: params.appId,
+      status: 503,
+      reason: 'google_oauth_service_unavailable',
+      needsUserAction: false,
+      error: params.message,
+      data: {
+        recovery:
+          'The local authorization service did not return an authorization URL. Repair the service route and retry; opening a generic Google sign-in page cannot grant this connector access.',
+        ...(params.details || {}),
+      },
+    };
+  }
 
   return {
     success: false,
@@ -596,7 +609,22 @@ export const buildScopeMissingResult = async (params: {
   tokenScopes: string[];
   preferredEmail?: string;
 }): Promise<GoogleWorkspaceActionResult> => {
-  const oauthLookup = await fetchGoogleOauthUrl(params.requiredScopes, params.preferredEmail);
+  // A scope upgrade must retain this account's existing grant. Otherwise adding
+  // Sheets access replaces Drive access and the next upload asks for OAuth again.
+  const requestedScopes = dedupe([...params.tokenScopes, ...params.requiredScopes]);
+  const oauthLookup = await fetchGoogleOauthUrl(requestedScopes, params.preferredEmail);
+  if (!oauthLookup.authUrl) {
+    return {
+      success: false,
+      action: params.action,
+      appId: params.appId,
+      status: 503,
+      needsUserAction: false,
+      reason: 'google_oauth_service_unavailable',
+      error: 'Google authorization service could not provide a scoped recovery URL.',
+      data: { requiredScopes: params.requiredScopes, tokenScopes: params.tokenScopes },
+    };
+  }
 
   return {
     success: false,
@@ -613,6 +641,34 @@ export const buildScopeMissingResult = async (params: {
       oauthUrlSource: oauthLookup.sourceBaseUrl,
     },
   };
+};
+
+export const buildGoogleTokenFailureResult = async (params: {
+  action: string;
+  appId: string;
+  token: Extract<GoogleTokenResolution, { ok: false }>;
+  requiredScopes: string[];
+  preferredEmail?: string;
+}): Promise<GoogleWorkspaceActionResult> => {
+  const { token, ...context } = params;
+  if (token.reason === 'google_account_selection_required') {
+    return {
+      success: false,
+      action: params.action,
+      appId: params.appId,
+      reason: token.reason,
+      error: token.message,
+      needsUserAction: false,
+      data: token.details,
+    };
+  }
+  return token.reason === 'google_scope_missing'
+    ? buildScopeMissingResult({
+        ...context,
+        message: token.message,
+        tokenScopes: normalizeScopes(token.details?.tokenScopes),
+      })
+    : buildOauthRequiredResult({ ...context, message: token.message, details: token.details });
 };
 
 const buildAdminPolicyRequiredResult = async (params: {
@@ -671,17 +727,35 @@ export const executeGoogleWorkspaceApiAction = async (params: {
     };
   }
 
-  const requiredScopes = selectRequiredScopes(
+  let requiredScopes = selectRequiredScopes(
     context.toolId,
     Array.isArray(methodSpec.scopes)
       ? dedupe(methodSpec.scopes.map(scope => toNonEmptyString(scope)))
       : []
   );
 
-  const token = await resolveGoogleAccessToken({
+  let token = await resolveGoogleAccessToken({
     input: context.input,
     requiredScopes,
   });
+
+  // Discovery method scopes are alternatives. Files created by this app can be
+  // read/updated with drive.file; do not ask for full Sheets access unnecessarily.
+  if (
+    !token.ok &&
+    token.reason !== 'google_account_selection_required' &&
+    methodSpec.scopes?.includes('https://www.googleapis.com/auth/drive.file') &&
+    !requiredScopes.includes('https://www.googleapis.com/auth/drive.file')
+  ) {
+    const fileToken = await resolveGoogleAccessToken({
+      input: context.input,
+      requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+    });
+    if (fileToken.ok) {
+      token = fileToken;
+      requiredScopes = ['https://www.googleapis.com/auth/drive.file'];
+    }
+  }
 
   if (!token.ok) {
     if (token.reason === 'google_account_selection_required') {

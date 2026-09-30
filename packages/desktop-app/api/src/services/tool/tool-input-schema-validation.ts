@@ -18,7 +18,12 @@ export type GeneratedToolInputValidation =
 
 /** Normalize legacy browser child-call fields from restored custom action tools. */
 export function normalizeCustomBrowserToolInput(args: Record<string, unknown>): void {
-  if (args.openInBackground === undefined) {
+  const action = typeof args.action === 'string' ? args.action : '';
+  const schema = action ? getToolActionInputSchema('p1_browser', action) : undefined;
+  const supportsBackground = Boolean(schema?.properties?.openInBackground);
+  // Restored custom tools may attach legacy focus flags to every child call.
+  // Convert them only for actions whose current contract supports navigation focus.
+  if (supportsBackground && args.openInBackground === undefined) {
     if (args.background === true || args.active === false) {
       args.openInBackground = true;
     } else if (args.background === false || args.active === true) {
@@ -151,7 +156,10 @@ const validateValue = (
   issues: GeneratedToolInputIssue[],
   depth = 0
 ): void => {
-  if (depth > 12) return;
+  if (depth > 64) {
+    issues.push({ path, code: 'invalid_value', message: 'input exceeds validation depth limit' });
+    return;
+  }
 
   if (schema.const !== undefined && value !== schema.const) {
     issues.push({
@@ -219,6 +227,48 @@ const validateValue = (
             ])
       );
     }
+  }
+
+  const constraint = (invalid: boolean, message: string): void => {
+    if (invalid) issues.push({ path, code: 'invalid_value', message });
+  };
+  if (typeof value === 'number') {
+    if (typeof schema.minimum === 'number')
+      constraint(value < schema.minimum, `must be >= ${schema.minimum}`);
+    if (typeof schema.maximum === 'number')
+      constraint(value > schema.maximum, `must be <= ${schema.maximum}`);
+    if (typeof schema.exclusiveMinimum === 'number')
+      constraint(value <= schema.exclusiveMinimum, `must be > ${schema.exclusiveMinimum}`);
+    if (typeof schema.exclusiveMaximum === 'number')
+      constraint(value >= schema.exclusiveMaximum, `must be < ${schema.exclusiveMaximum}`);
+  }
+  if (typeof value === 'string') {
+    if (typeof schema.minLength === 'number')
+      constraint(
+        [...value].length < schema.minLength,
+        `must have at least ${schema.minLength} characters`
+      );
+    if (typeof schema.maxLength === 'number')
+      constraint(
+        [...value].length > schema.maxLength,
+        `must have at most ${schema.maxLength} characters`
+      );
+    if (typeof schema.pattern === 'string') {
+      try {
+        constraint(
+          !new RegExp(schema.pattern, 'u').test(value),
+          'does not match the required pattern'
+        );
+      } catch {
+        issues.push({ path, code: 'schema_missing', message: 'invalid schema pattern' });
+      }
+    }
+  }
+  if (Array.isArray(value)) {
+    if (typeof schema.minItems === 'number')
+      constraint(value.length < schema.minItems, `must contain at least ${schema.minItems} items`);
+    if (typeof schema.maxItems === 'number')
+      constraint(value.length > schema.maxItems, `must contain at most ${schema.maxItems} items`);
   }
 
   const properties = isRecord(schema.properties) ? schema.properties : {};

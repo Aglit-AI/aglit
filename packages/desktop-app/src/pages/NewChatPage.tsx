@@ -15,6 +15,7 @@ import { compareStreamThumbnailOrder } from '@/components/chat/dialog/useLiveStr
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
+import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
 import {
   useAssignedStreamDevices,
   useDeviceDesktopAgentId,
@@ -28,12 +29,6 @@ import {
   liveStreamSessionBelongsToRemoteDevice,
   resolveSelectedRemoteDesktopDeviceId,
 } from '@/components/chat/remoteDesktopSessionIds';
-import {
-  SKETCH_APP_ID,
-  SKETCH_APP_NAME,
-  SKETCH_WINDOW_NAME,
-  createSketchCanvasId,
-} from '@/components/chat/sketch/sketchConstants';
 import {
   buildRemoteAccessViewPath,
   getPublicChatAuthSessionId,
@@ -3780,9 +3775,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     streamStagePrimaryStream,
     visibleConfiguredStreams,
   ]);
-  const handleToggleLiveStreamFullscreen = React.useCallback((streamId: string) => {
-    setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
-  }, []);
+  const handleToggleLiveStreamFullscreen = React.useCallback(
+    (streamId: string) => {
+      if (
+        fullscreenLiveStreamId === streamId &&
+        isCompactStreamViewport &&
+        concreteRouteSessionId
+      ) {
+        setParticipantDesktopOpenScope(null);
+        setFocusedLiveStreamId(null);
+      }
+      setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
+    },
+    [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId]
+  );
   const handleCloseEmbeddedLiveStream = React.useCallback(() => {
     setFocusedLiveStreamId(null);
     setFullscreenLiveStreamId(null);
@@ -4155,7 +4161,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (trimmedSessionId) {
         if (shouldUseRemoteRoute) {
           if (desktopLiveStream?.streamId) {
-            setPreferredRemoteChatSurface(trimmedSessionId, 'desktop');
+            setPreferredRemoteChatSurface(
+              trimmedSessionId,
+              isCompactStreamViewport ? null : 'desktop'
+            );
             setPreferredRemoteChatDesktopSnapshot(trimmedSessionId, desktopLiveStream);
             const liveStreamSessionId = desktopLiveStream.sessionId?.trim();
             if (liveStreamSessionId && liveStreamSessionId !== trimmedSessionId) {
@@ -4220,6 +4229,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       desktopLiveStream,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
+      isCompactStreamViewport,
       setCurrentView,
     ]
   );
@@ -6845,37 +6855,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     showError,
   ]);
 
-  const handleOpenSketch = React.useCallback(async () => {
-    const sessionId = await ensureDraftSession();
-    if (!sessionId) {
-      return;
-    }
-
-    const canvasId = createSketchCanvasId();
-    const streamId = canvasId;
-    const now = Date.now();
-    const displayCanvasSuffix = canvasId.slice(-8);
-
-    useLiveStreamStore.getState().updateStream(sessionId, {
-      streamId,
-      appId: SKETCH_APP_ID,
-      appName: SKETCH_APP_NAME,
-      windowId: streamId,
-      windowName: `${SKETCH_WINDOW_NAME} (${displayCanvasSuffix})`,
-      sessionId,
-      agentId: 'local',
-      timestamp: now,
-      createdAt: now,
-      updatedAt: now,
-      status: 'running',
-      frames: [],
-      annotations: [],
-    });
-
-    setFocusedLiveStreamId(streamId);
-    setSelectedLiveStream({ sessionId, streamId });
-  }, [ensureDraftSession, setSelectedLiveStream]);
-
   const handleAddTodo = React.useCallback(
     async (content: string) => {
       const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
@@ -7086,6 +7065,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const focusedEmployeeDesktop = isDesktopLiveStream(participantBaseStream)
     ? selectedEmployeeDesktop
     : null;
+  const primaryStreamDeviceId = focusedEmployeeDesktop?.deviceId ?? headerSelectorSelectedDeviceId;
+  const primaryStreamIsDemoComputer = isDemoDesktopStreamDevice({
+    deviceId: primaryStreamDeviceId,
+    devices: headerSelectorDevices,
+    fallbackIsDemoComputer: isDemoComputer === true,
+  });
   const participantPrimaryStream = React.useMemo(() => {
     if (!selectedDesktopParticipant || !isDesktopLiveStream(participantBaseStream))
       return participantBaseStream;
@@ -7773,7 +7758,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   }}
                   onOpenStream={handleOpenStreamFromStage}
                   onOpenComputer={handleOpenComputerFromStreamStage}
-                  isDemoComputer={isDemoComputer === true}
+                  isDemoComputer={primaryStreamIsDemoComputer}
                   onAskMillyAboutHiring={handleAskMillyAboutHiring}
                   onRetry={() => {
                     if (participantDesktopOpen && participantPrimaryStream?.sessionId) {
@@ -7856,9 +7841,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       onStartVoice={() => {
                         void handleStartVoice();
                       }}
-                      onOpenSketch={() => {
-                        void handleOpenSketch();
-                      }}
                       launchingText={launchingText}
                       launchingVoice={launchingVoice}
                       initializingSession={initializingSession}
@@ -7892,7 +7874,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 {activeChatSessionId ? (
                   <RemoteChatPage
                     key={activeChatSessionId}
-                    initialSurface="desktop"
+                    initialSurface={isCompactStreamViewport ? undefined : 'desktop'}
                     publicStreamSessionIdOverride={
                       preservedStreamSessionId ??
                       latestDesktopStreamSessionId ??

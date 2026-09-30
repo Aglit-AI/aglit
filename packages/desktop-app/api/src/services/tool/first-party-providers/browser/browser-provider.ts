@@ -31,6 +31,8 @@ import { shapeBrowserReadResponse } from './browser-read-response-shaper';
 import { shapeBrowserActionResponse } from './browser-response-shaper';
 import { resolveBrowserStateElement } from './browser-state-store';
 import { BrowserGetStateTool } from './tools/get-state';
+import { runBrowserSequence } from './browser-sequence';
+import { getBrowserPerformance, measureBrowserCall } from './browser-performance';
 
 @singleton()
 export class BrowserProvider {
@@ -889,7 +891,48 @@ export class BrowserProvider {
     args: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (!context?.agentId || !context.sessionId)
+      return this.callToolInternal(toolName, args, context);
+    const scope = JSON.stringify([context.agentId, context.sessionId]);
+    if (this.isBrowserActionTool(toolName) && args.action === 'diagnostics') {
+      const status = await container.resolve(ChromeExtensionService).getExtensionStatus();
+      const data = {
+        action: 'diagnostics',
+        success: Boolean(status.extensionVersion),
+        extension: status,
+        performance: getBrowserPerformance(scope),
+        guidance:
+          'For login, inspect the existing destination tab once. Native-host/debugger errors require browser recovery, not repeated credential retrieval. Never replay a timed-out submission without checking the page.',
+      };
+      return {
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        structuredContent: data,
+        isError: !data.success,
+        _meta: { action: 'diagnostics', result: data },
+      };
+    }
+    if (args.action === 'run_sequence') return this.callToolInternal(toolName, args, context);
+    return measureBrowserCall(scope, args, () => this.callToolInternal(toolName, args, context));
+  }
+
+  private async callToolInternal(
+    toolName: string,
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
+      if (this.isBrowserActionTool(toolName) && args.action === 'run_sequence') {
+        if (!context?.agentId || !context.sessionId)
+          throw new Error('Browser sequences require an authenticated agent and session');
+        return await runBrowserSequence(
+          JSON.stringify([context.agentId, context.sessionId]),
+          args,
+          step => {
+            if (context.abortSignal?.aborted) throw new Error('Browser sequence cancelled');
+            return this.callTool(toolName, step, { ...context });
+          }
+        );
+      }
       // Extract execution options from args
       const executionOptions: ToolExecutionOptions = {
         run_in_background: args.run_in_background,
@@ -976,8 +1019,7 @@ export class BrowserProvider {
       )
         .trim()
         .toLowerCase();
-      const elementId = typeof toolArgs.elementId === 'string'
-        ? toolArgs.elementId.trim() : '';
+      const elementId = typeof toolArgs.elementId === 'string' ? toolArgs.elementId.trim() : '';
       if (elementId) {
         if (!['click', 'type_text', 'select_option'].includes(normalizedRequestedAction ?? '')) {
           throw new Error('elementId is only supported for click, type_text, and select_option');
@@ -1434,21 +1476,32 @@ export class BrowserProvider {
           if (!actionResult.isError && elementId) {
             try {
               const stateResult = await container.resolve(BrowserGetStateTool).execute(
-                { action: 'get_state', tabId: toolArgsWithContext.tabId,
-                  windowId: toolArgsWithContext.windowId, captureFrame: false },
+                {
+                  action: 'get_state',
+                  tabId: toolArgsWithContext.tabId,
+                  windowId: toolArgsWithContext.windowId,
+                  captureFrame: false,
+                },
                 executionContext
               );
               const state = (stateResult.structuredContent as any)?.result;
               if (!stateResult.isError && state) {
-                actionResult._meta = { ...(actionResult._meta || {}),
-                  elementId, browserStateAfter: state };
+                actionResult._meta = {
+                  ...(actionResult._meta || {}),
+                  elementId,
+                  browserStateAfter: state,
+                };
               } else if (stateResult.isError) {
-                actionResult._meta = { ...(actionResult._meta || {}),
-                  stateError: 'Could not read the updated page. Run get_state again.' };
+                actionResult._meta = {
+                  ...(actionResult._meta || {}),
+                  stateError: 'Could not read the updated page. Run get_state again.',
+                };
               }
             } catch (error) {
-              actionResult._meta = { ...(actionResult._meta || {}),
-                stateError: error instanceof Error ? error.message : String(error) };
+              actionResult._meta = {
+                ...(actionResult._meta || {}),
+                stateError: error instanceof Error ? error.message : String(error),
+              };
             }
           }
           return actionResult;

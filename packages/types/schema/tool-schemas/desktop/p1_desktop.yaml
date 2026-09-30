@@ -17,6 +17,7 @@ p1_desktop:
     - resolve_app
   inputSchema:
     oneOf:
+      - $ref: ./run_sequence.yaml#/$defs/P1DesktopRunSequenceInput
       - $ref: ./list.yaml#/$defs/P1DesktopListInput
       - $ref: ./open.yaml#/$defs/P1DesktopOpenInput
       - $ref: ./close.yaml#/$defs/P1DesktopCloseInput
@@ -42,6 +43,7 @@ p1_desktop:
     discriminator:
       propertyName: action
       mapping:
+        run_sequence: ./run_sequence.yaml#/$defs/P1DesktopRunSequenceInput
         list: ./list.yaml#/$defs/P1DesktopListInput
         open: ./open.yaml#/$defs/P1DesktopOpenInput
         close: ./close.yaml#/$defs/P1DesktopCloseInput
@@ -66,6 +68,7 @@ p1_desktop:
         resolve_app: ./resolve_app.yaml#/$defs/P1DesktopResolveAppInput
   outputSchema:
     oneOf:
+      - $ref: ./run_sequence.yaml#/$defs/P1DesktopRunSequenceOutput
       - $ref: ./list.yaml#/$defs/P1DesktopListOutput
       - $ref: ./open.yaml#/$defs/P1DesktopOpenOutput
       - $ref: ./close.yaml#/$defs/P1DesktopCloseOutput

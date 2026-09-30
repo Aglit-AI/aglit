@@ -5,6 +5,7 @@ import {
   CalendarClock,
   Eye,
   File,
+  Hourglass,
   Image,
   Layers,
   ListChecks,
@@ -45,6 +46,13 @@ export const resolveCoreToolPillGlyph = (
   }
   if (isTaskToolName(normalized)) {
     return <CalendarClock className={className} aria-hidden="true" />;
+  }
+  if (
+    normalized === 'p1_wait' ||
+    normalized === 'p1_system_wait' ||
+    (normalized === 'p1_system' && normalizedAction === 'wait')
+  ) {
+    return <Hourglass className={className} aria-hidden="true" />;
   }
   if (normalized === 'p1_employee' || normalized.startsWith('p1_employee_')) {
     return <UserRound className={className} aria-hidden="true" />;
@@ -93,7 +101,7 @@ export const resolveCoreToolPillGlyph = (
   if (normalized.includes('debug')) {
     return <Bug className={className} aria-hidden="true" />;
   }
-  if (normalized.startsWith('p1_chat') || normalized === 'p1_wait') {
+  if (normalized.startsWith('p1_chat')) {
     return <MessageCircle className={className} aria-hidden="true" />;
   }
   if (normalized.startsWith('p1_system_') || normalized === 'p1_system') {

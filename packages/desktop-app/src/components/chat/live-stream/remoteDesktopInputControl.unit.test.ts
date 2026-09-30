@@ -11,8 +11,8 @@ import {
   resolvePrimaryDesktopStreamBanner,
   resolveRemoteDesktopControlBanner,
   DEMO_DEVICE_HIRE_TEAM_CTA_LABEL,
+  isDemoDesktopStreamDevice,
   DEMO_DEVICE_SENSITIVE_INFO_WARNING,
-  DEMO_DEVICE_WARNING_DURATION_MS,
   viewerHasRemoteDesktopControl,
   viewerReclaimsRemoteDesktopControlOnHello,
 } from './remoteDesktopInputControl';
@@ -87,6 +87,14 @@ describe('remote desktop input control', () => {
         isFullscreenLike: false,
       })
     ).toBe(false);
+    expect(
+      shouldShowRemoteDesktopControlBanner({
+        warning,
+        demoWarning: DEMO_DEVICE_SENSITIVE_INFO_WARNING,
+        mobileClient: true,
+        isFullscreenLike: false,
+      })
+    ).toBe(true);
     expect(
       shouldShowRemoteDesktopControlBanner({
         warning,
@@ -445,36 +453,41 @@ describe('remote desktop input control', () => {
     });
   });
 
-  it('prioritizes the demo-device warning over take control while it is visible', () => {
-    expect(DEMO_DEVICE_WARNING_DURATION_MS).toBe(8_000);
+  it('uses the selected stream device tag instead of the viewer demo setting', () => {
+    const devices = [
+      { deviceId: 'milly', isDemoComputer: true },
+      { deviceId: 'agle', tags: ['dev-box'] },
+    ];
+    expect(
+      isDemoDesktopStreamDevice({
+        deviceId: 'milly',
+        devices,
+        fallbackIsDemoComputer: false,
+      })
+    ).toBe(true);
+    expect(
+      isDemoDesktopStreamDevice({
+        deviceId: 'agle',
+        devices,
+        fallbackIsDemoComputer: true,
+      })
+    ).toBe(false);
+    expect(
+      isDemoDesktopStreamDevice({
+        deviceId: 'unknown',
+        devices,
+        fallbackIsDemoComputer: true,
+      })
+    ).toBe(true);
+  });
+
+  it('keeps the demo-device warning beside the control message and action', () => {
     expect(DEMO_DEVICE_HIRE_TEAM_CTA_LABEL).toBe('Ask Milly about hiring a team');
     expect(
       resolvePrimaryDesktopStreamBanner({
         canTakeControl: true,
         connected: true,
         isDemoComputer: true,
-        demoWarningVisible: true,
-        state: {
-          connectedEmails: ['maya@aglit.ai'],
-          hasControl: false,
-          ownerEmail: 'maya@aglit.ai',
-          viewerEmail: 'allen@aglit.ai',
-        },
-      })
-    ).toEqual({
-      showTakeControl: false,
-      showAskMillyCta: true,
-      warning: DEMO_DEVICE_SENSITIVE_INFO_WARNING,
-    });
-  });
-
-  it('restores take control after the demo-device warning expires', () => {
-    expect(
-      resolvePrimaryDesktopStreamBanner({
-        canTakeControl: true,
-        connected: true,
-        isDemoComputer: true,
-        demoWarningVisible: false,
         state: {
           connectedEmails: ['maya@aglit.ai'],
           hasControl: false,
@@ -484,8 +497,9 @@ describe('remote desktop input control', () => {
       })
     ).toEqual({
       showTakeControl: true,
-      showAskMillyCta: false,
+      showAskMillyCta: true,
       warning: 'maya@aglit.ai is controlling this desktop',
+      demoWarning: DEMO_DEVICE_SENSITIVE_INFO_WARNING,
     });
   });
 
@@ -495,12 +509,12 @@ describe('remote desktop input control', () => {
         canTakeControl: true,
         connected: true,
         isDemoComputer: false,
-        demoWarningVisible: true,
       })
     ).toEqual({
       showTakeControl: true,
       showAskMillyCta: false,
       warning: 'Take control to use this desktop',
+      demoWarning: null,
     });
   });
 });

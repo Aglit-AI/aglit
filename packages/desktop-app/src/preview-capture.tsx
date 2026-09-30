@@ -5,7 +5,11 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import { FormattedToolRequestAndResponse } from './components/chat/FormattedToolRequestAndResponse';
+import { ApprovalRequestFallback } from './components/chat/ApprovalRequestFallback';
+import {
+  FormattedToolRequestAndResponse,
+  hasMeaningfulFormattedRequest,
+} from './components/chat/FormattedToolRequestAndResponse';
 import { ToolPreviewPresentationProvider } from './components/chat/shared/ToolPreviewPresentation';
 import { TimelineToolPreviewProvider } from './components/chat/tool-previews/TimelineToolPreviewContext';
 import { ToolPreviewHeader } from './components/chat/tools/components/ToolPreviewHeader';
@@ -40,9 +44,6 @@ const queryClient = new QueryClient({
             className="w-[390px] bg-background p-3 text-foreground"
             data-preview-surface="notification"
           >
-            {input.approvalRequest ? (
-              <p className="mb-2 text-[11px] font-medium">{input.approvalRequest}</p>
-            ) : null}
             {input.sourceImage ? (
               <img
                 src={input.sourceImage}
@@ -54,11 +55,26 @@ const queryClient = new QueryClient({
               <ToolPreviewHeader title="Tool activity" />
             </ToolPreviewPresentationProvider>
             <TimelineToolPreviewProvider>
-              <FormattedToolRequestAndResponse
-                execution={input.execution}
-                showResponse={input.phase === 'response'}
-                showApprovalFallback={input.phase === 'request'}
-              />
+              {input.phase === 'request' && !hasMeaningfulFormattedRequest(input.execution) ? (
+                <ApprovalRequestFallback
+                  args={
+                    input.execution.arguments && typeof input.execution.arguments === 'object'
+                      ? (input.execution.arguments as Record<string, unknown>)
+                      : {}
+                  }
+                  reason={
+                    typeof input.execution.metadata?.toolReason === 'string'
+                      ? input.execution.metadata.toolReason
+                      : undefined
+                  }
+                />
+              ) : (
+                <FormattedToolRequestAndResponse
+                  execution={input.execution}
+                  showResponse={input.phase === 'response'}
+                  showApprovalFallback={input.phase === 'request'}
+                />
+              )}
             </TimelineToolPreviewProvider>
           </main>
         </QueryClientProvider>

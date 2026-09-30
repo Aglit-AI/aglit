@@ -1,3 +1,4 @@
+import { runDesktopSequence } from './desktop-sequence';
 import { CallToolResult, DEFAULT_DESKTOP_APP_PROFILE_IDS, getToolSchema } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
@@ -197,6 +198,18 @@ export class DesktopProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
+      if (toolName === 'p1_desktop' && args.action === 'run_sequence') {
+        if (!context?.agentId || !context.sessionId)
+          throw new Error('Desktop sequences require an authenticated agent and session');
+        return await runDesktopSequence(
+          JSON.stringify([context.agentId, context.sessionId]),
+          args,
+          step => {
+            if (context.abortSignal?.aborted) throw new Error('Desktop sequence cancelled');
+            return this.callTool(toolName, step, { ...context });
+          }
+        );
+      }
       // Check platform compatibility at the provider level
       const supportedPlatforms = ['darwin', 'win32', 'linux'];
       if (!supportedPlatforms.includes(process.platform)) {

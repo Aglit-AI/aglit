@@ -144,11 +144,15 @@ declare global {
     onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => void;
     removeTextSelectionListener: () => void;
     vmExecution?: {
-      switchMode: (args: { mode: 'local' | 'remote'; vmId?: string }) => Promise<{
+      getStatus: () => Promise<{ mode: 'local' | 'remote'; state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; vmId?: string; error?: string }>;
+      switchMode: (args: { mode: 'local'; vmId?: string } | { mode: 'remote'; guest: { vmId: string; sshUser: string; sshIdentityFile: string; sshKnownHostsFile: string; guestApiPort?: number } }) => Promise<{
         success: boolean;
         mode: 'local' | 'remote';
+        state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error';
+        vmId?: string;
         error?: string;
       }>;
+      onStatusChanged: (callback: (status: { mode: 'local' | 'remote'; state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; vmId?: string; error?: string }) => void) => () => void;
       onModeChanged?: (
         callback: (payload: { mode: 'local' | 'remote'; error?: string }) => void
       ) => (() => void) | void;

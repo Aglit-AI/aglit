@@ -4,6 +4,8 @@ import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
+jest.mock('@/i18n', () => ({ useTypedTranslation: () => ({ t: (key: string) => key }) }));
+
 import {
   ToolSummaryList,
   ToolSummaryRow,
@@ -96,6 +98,7 @@ describe('ToolSummaryRow', () => {
     );
 
     const button = host.querySelector('[role="button"]');
+    expect(host.querySelector('svg.lucide-hourglass')).not.toBeNull();
     await act(async () => {
       button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
@@ -145,17 +148,17 @@ describe('ToolSummaryList', () => {
 
     const { host, cleanup } = await renderSummary(<ToolSummaryList tools={tools} pageSize={5} />);
 
-    expect(host.textContent).toContain('1–5 of 6 tools');
+    expect(host.textContent).toContain('1–5 / 6');
     expect(host.textContent).toContain('Tool 1');
     expect(host.textContent).toContain('Tool 5');
     expect(host.textContent).not.toContain('Tool 6');
 
-    const nextButton = host.querySelector('button[aria-label="Next page"]');
+    const nextButton = host.querySelector('button[aria-label="common.action.next"]');
     await act(async () => {
       nextButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
-    expect(host.textContent).toContain('6–6 of 6 tools');
+    expect(host.textContent).toContain('6–6 / 6');
     expect(host.textContent).toContain('Tool 6');
 
     await cleanup();

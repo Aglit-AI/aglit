@@ -410,6 +410,39 @@ const conversationMessageFallbackKey = (message: SessionMessage): string => {
   ].join(':');
 };
 
+/** A live event can arrive without the ID later assigned by session history. */
+const isSameMessageAcrossSnapshots = (
+  existing: SessionMessage,
+  incoming: SessionMessage
+): boolean => {
+  if (existing.role !== incoming.role || existing.content !== incoming.content) return false;
+  if (
+    existing.messageType &&
+    incoming.messageType &&
+    existing.messageType !== incoming.messageType
+  ) return false;
+  const existingAuthor = (existing.metadata as { author?: { id?: string } } | undefined)?.author?.id;
+  const incomingAuthor = (incoming.metadata as { author?: { id?: string } } | undefined)?.author?.id;
+  if (existingAuthor && incomingAuthor && existingAuthor !== incomingAuthor) return false;
+
+  const existingSequence = resolveMessageTimelineSequence(existing);
+  const incomingSequence = resolveMessageTimelineSequence(incoming);
+  const existingTimestamp = normalizeDialogTimestamp(existing.timestamp);
+  const incomingTimestamp = normalizeDialogTimestamp(incoming.timestamp);
+  if (
+    existingSequence !== null &&
+    incomingSequence !== null &&
+    existingSequence === incomingSequence &&
+    existingTimestamp > 0 &&
+    Math.abs(existingTimestamp - incomingTimestamp) <= 1_000
+  ) return true;
+  if (getExplicitMessageId(existing) && getExplicitMessageId(incoming)) return false;
+  return (
+    existingTimestamp > 0 &&
+    existingTimestamp === incomingTimestamp
+  );
+};
+
 export const areConversationsEquivalent = (
   left: SessionConversation | null | undefined,
   right: SessionConversation | null | undefined
@@ -761,6 +794,15 @@ const mergeConversationPreservingLocalStateUnsafe = (
           index === matchingIndex ? preferMessageForDuplicate(message, candidate) : candidate
         );
       }
+      return false;
+    }
+    const sameSnapshotIndex = nextMessages.findIndex(candidate =>
+      isSameMessageAcrossSnapshots(message, candidate)
+    );
+    if (sameSnapshotIndex >= 0) {
+      nextMessages = nextMessages.map((candidate, index) =>
+        index === sameSnapshotIndex ? preferMessageForDuplicate(message, candidate) : candidate
+      );
       return false;
     }
     if (incomingFallbackKeys.has(conversationMessageFallbackKey(message))) {

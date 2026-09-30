@@ -1,0 +1,38 @@
+$defs:
+  P1DesktopRunSequenceInput:
+    type: object
+    additionalProperties: false
+    required: [ action, sequence_id, window_id, steps ]
+    description: Batch 1–8 proven actions through existing desktop tools and live
+      streams. Reuse an observed window; at most two input actions between
+      observations. End with view/accessibility. No secrets. Retried sequence
+      IDs do not repeat inputs.
+    properties:
+      action: { type: string, const: run_sequence }
+      sequence_id: { type: string, pattern: '^[a-zA-Z0-9_-]{1,80}$' }
+      window_id: { type: string, pattern: '^\d+$' }
+      steps:
+        type: array
+        minItems: 1
+        maxItems: 8
+        items:
+          type: object
+          additionalProperties: false
+          required: [ action ]
+          properties:
+            action: { type: string, enum: [ view, accessibility, click, type, key ] }
+            x: { type: number }
+            y: { type: number }
+            text: { type: string, maxLength: 4000 }
+            key: { type: string, maxLength: 80 }
+            replace_existing: { type: boolean }
+  P1DesktopRunSequenceOutput:
+    type: object
+    properties:
+      action: { type: string, const: run_sequence }
+      success: { type: boolean }
+      sequence_id: { type: string }
+      duration_ms: { type: number }
+      steps: { type: array, items: { type: object } }
+    required: [ action, success ]
+    additionalProperties: true

@@ -1998,13 +1998,16 @@ export class TaskEmailRelayService {
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
       const previous = this.readPersistedGmailMailboxRateLimit(mailbox);
-      const latest = previous && previous.backoffUntil > rateLimit.backoffUntil
-        ? previous
-        : rateLimit;
+      const latest =
+        previous && previous.backoffUntil > rateLimit.backoffUntil ? previous : rateLimit;
       fs.writeFileSync(temporaryPath, JSON.stringify(latest), 'utf8');
       fs.renameSync(temporaryPath, filePath);
     } catch (error) {
-      try { fs.rmSync(temporaryPath, { force: true }); } catch { /* best effort */ }
+      try {
+        fs.rmSync(temporaryPath, { force: true });
+      } catch {
+        /* best effort */
+      }
       console.warn('[TaskEmailRelay] Failed to persist Gmail retry deadline:', error);
     }
   }
@@ -2181,7 +2184,8 @@ export class TaskEmailRelayService {
       const reuseCachedPoll =
         (mailboxRateLimit && mailboxRateLimit.backoffUntil > now) ||
         (cachedPoll &&
-          ((cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) || cachedPoll.expiresAt > now));
+          ((cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) ||
+            cachedPoll.expiresAt > now));
       if (!reuseCachedPoll) {
         try {
           let baselineHistoryId = cachedPoll?.historyId ?? null;
@@ -2320,12 +2324,10 @@ export class TaskEmailRelayService {
             );
             // Honor Google's retry deadline when supplied. Use exponential backoff
             // only when the response has no usable deadline.
-            const serverRetryAfterMs = error.retryAfterMs && error.retryAfterMs > now
-              ? error.retryAfterMs
-              : null;
+            const serverRetryAfterMs =
+              error.retryAfterMs && error.retryAfterMs > now ? error.retryAfterMs : null;
             const retryAfterMs =
-              (serverRetryAfterMs ?? now + backoffMs) +
-              GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
+              (serverRetryAfterMs ?? now + backoffMs) + GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
             const rateLimit = { backoffUntil: retryAfterMs, consecutive429Count };
             this.gmailMailboxRateLimit.set(mailbox, rateLimit);
             this.persistGmailMailboxRateLimit(mailbox, rateLimit);
@@ -2363,7 +2365,7 @@ export class TaskEmailRelayService {
           continue;
         }
         const matchesTrigger = matchesInboundEmailTrigger(message, trigger);
-        const mappedSessionId = this.resolveSessionForInbound(message);
+        const mappedSessionId = await this.resolveSessionForInbound(message);
         if (matchesTrigger || mappedSessionId) {
           inbound.push(message);
         }
@@ -2463,9 +2465,9 @@ export class TaskEmailRelayService {
     return outputFiles;
   }
 
-  public resolveSessionForInbound(
+  public async resolveSessionForInbound(
     inbound: Pick<EmailInboundMessage, 'threadId'> & Partial<EmailInboundMessage>
-  ): string | null {
+  ): Promise<string | null> {
     const cacheKey = this.buildInboundSessionResolutionCacheKey(inbound);
     const cached = cacheKey ? this.inboundSessionResolutionCache.get(cacheKey) : null;
     const now = Date.now();
@@ -2484,7 +2486,7 @@ export class TaskEmailRelayService {
     if (direct && !directIsOriginMessage) {
       const directSessionDir = this.findSessionDirectory(direct, false);
       directHasPendingApproval = Boolean(
-        directSessionDir && this.sessionHasPendingToolApproval(directSessionDir)
+        directSessionDir && (await this.sessionHasPendingToolApproval(directSessionDir))
       );
       if (directHasPendingApproval) {
         this.appendDebugLog('resolveSessionForInbound', {
@@ -2498,7 +2500,7 @@ export class TaskEmailRelayService {
       }
     }
 
-    this.loadPersistedThreadMappings(inbound.threadId);
+    await this.loadPersistedThreadMappings(inbound.threadId);
     const mapped = this.threadToSession.get(inbound.threadId);
     let mappedHasPendingApproval = false;
     const mappedIsOriginMessage = mapped
@@ -2507,7 +2509,7 @@ export class TaskEmailRelayService {
     if (mapped && !mappedIsOriginMessage) {
       const mappedSessionDir = this.findSessionDirectory(mapped, false);
       mappedHasPendingApproval = Boolean(
-        mappedSessionDir && this.sessionHasPendingToolApproval(mappedSessionDir)
+        mappedSessionDir && (await this.sessionHasPendingToolApproval(mappedSessionDir))
       );
       if (mappedHasPendingApproval) {
         this.appendDebugLog('resolveSessionForInbound', {
@@ -2523,7 +2525,7 @@ export class TaskEmailRelayService {
     }
 
     const fallback = this.shouldAttemptPersistedInboundFallback(inbound)
-      ? this.resolvePersistedSessionForInboundFallback(inbound)
+      ? await this.resolvePersistedSessionForInboundFallback(inbound)
       : null;
     const selected =
       fallback ??
@@ -3937,7 +3939,7 @@ export class TaskEmailRelayService {
     }
   }
 
-  private loadPersistedThreadMappings(threadId?: string): void {
+  private async loadPersistedThreadMappings(threadId?: string): Promise<void> {
     if (!threadId && this.persistedThreadIndexLoaded) {
       return;
     }
@@ -3969,13 +3971,13 @@ export class TaskEmailRelayService {
       }
     >();
 
-    for (const agentEntry of fs.readdirSync(agentsDir)) {
+    for (const agentEntry of await fs.promises.readdir(agentsDir)) {
       const sessionsDir = path.join(agentsDir, agentEntry, 'sessions');
       if (!fs.existsSync(sessionsDir)) {
         continue;
       }
 
-      for (const sessionEntry of fs.readdirSync(sessionsDir)) {
+      for (const sessionEntry of await fs.promises.readdir(sessionsDir)) {
         const filePath = path.join(sessionsDir, sessionEntry, EMAIL_RELAY_TARGET_FILENAME);
         if (!fs.existsSync(filePath)) {
           continue;
@@ -3983,7 +3985,7 @@ export class TaskEmailRelayService {
 
         try {
           const parsed = JSON.parse(
-            fs.readFileSync(filePath, 'utf8')
+            await fs.promises.readFile(filePath, 'utf8')
           ) as Partial<EmailSessionRelayTarget>;
           const persistedThreadId = toNonEmptyString(parsed.threadId);
           const toEmail = toNonEmptyString(parsed.toEmail);
@@ -4016,9 +4018,9 @@ export class TaskEmailRelayService {
                 ? Math.max(0, Math.floor(parsed.progressMessageCount))
                 : undefined,
           };
-          const mtimeMs = fs.statSync(filePath).mtimeMs;
+          const mtimeMs = (await fs.promises.stat(filePath)).mtimeMs;
           const sessionDir = path.join(sessionsDir, sessionEntry);
-          const hasPendingApproval = this.sessionHasPendingToolApproval(sessionDir);
+          const hasPendingApproval = await this.sessionHasPendingToolApproval(sessionDir);
           const existing = latestByThread.get(persistedThreadId);
           if (
             !existing ||
@@ -4050,19 +4052,19 @@ export class TaskEmailRelayService {
     }
   }
 
-  private sessionHasPendingToolApproval(sessionDir: string): boolean {
+  private async sessionHasPendingToolApproval(sessionDir: string): Promise<boolean> {
     const toolUseDir = path.join(sessionDir, 'tool-use');
     if (!fs.existsSync(toolUseDir)) {
       return false;
     }
 
     try {
-      for (const fileName of fs.readdirSync(toolUseDir)) {
+      for (const fileName of await fs.promises.readdir(toolUseDir)) {
         if (!fileName.endsWith('.json')) {
           continue;
         }
         const parsed = JSON.parse(
-          fs.readFileSync(path.join(toolUseDir, fileName), 'utf8')
+          await fs.promises.readFile(path.join(toolUseDir, fileName), 'utf8')
         ) as Record<string, any> | null;
         if (!parsed || typeof parsed !== 'object') {
           continue;
@@ -4090,9 +4092,9 @@ export class TaskEmailRelayService {
     return false;
   }
 
-  private resolvePersistedSessionForInboundFallback(
+  private async resolvePersistedSessionForInboundFallback(
     inbound: Partial<Pick<EmailInboundMessage, 'subject' | 'internetMessageId' | 'references'>>
-  ): string | null {
+  ): Promise<string | null> {
     const userDataPath =
       this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
         ? ((this.storageManager as any).userDataPath as string)
@@ -4117,18 +4119,14 @@ export class TaskEmailRelayService {
     let pendingCandidateCount = 0;
     let matchedCandidateCount = 0;
 
-    for (const agentEntry of fs.readdirSync(agentsDir)) {
+    for (const agentEntry of await fs.promises.readdir(agentsDir)) {
       const sessionsDir = path.join(agentsDir, agentEntry, 'sessions');
       if (!fs.existsSync(sessionsDir)) {
         continue;
       }
 
-      for (const sessionEntry of fs.readdirSync(sessionsDir)) {
+      for (const sessionEntry of await fs.promises.readdir(sessionsDir)) {
         const sessionDir = path.join(sessionsDir, sessionEntry);
-        if (!this.sessionHasPendingToolApproval(sessionDir)) {
-          continue;
-        }
-        pendingCandidateCount += 1;
         const filePath = path.join(sessionDir, EMAIL_RELAY_TARGET_FILENAME);
         if (!fs.existsSync(filePath)) {
           continue;
@@ -4136,7 +4134,7 @@ export class TaskEmailRelayService {
 
         try {
           const parsed = JSON.parse(
-            fs.readFileSync(filePath, 'utf8')
+            await fs.promises.readFile(filePath, 'utf8')
           ) as Partial<EmailSessionRelayTarget>;
           const targetReferences = new Set(
             [
@@ -4154,8 +4152,12 @@ export class TaskEmailRelayService {
             continue;
           }
           matchedCandidateCount += 1;
+          if (!(await this.sessionHasPendingToolApproval(sessionDir))) {
+            continue;
+          }
+          pendingCandidateCount += 1;
 
-          const mtimeMs = fs.statSync(filePath).mtimeMs;
+          const mtimeMs = (await fs.promises.stat(filePath)).mtimeMs;
           if (!best || best.mtimeMs <= mtimeMs) {
             best = { sessionId: sessionEntry, mtimeMs };
           }

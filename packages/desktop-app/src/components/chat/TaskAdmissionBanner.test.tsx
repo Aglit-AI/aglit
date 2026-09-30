@@ -71,6 +71,56 @@ describe('TaskAdmissionBanner', () => {
     expect(screen.queryByText('This task has not started yet.')).not.toBeInTheDocument();
   });
 
+  it('reads live ownership for one continuing run and hides stale waiting admission', async () => {
+    const { useQuery } = jest.requireMock('@tanstack/react-query');
+    const { executeTool } = jest.requireMock('../../hooks/useToolsAPI');
+    executeTool
+      .mockResolvedValueOnce({ data: { task: { status: 'active' } } })
+      .mockResolvedValueOnce({
+        data: {
+          runs: [
+            {
+              id: 'continuing-run',
+              status: 'running',
+              startedAt: '2026-09-30T07:07:20Z',
+              chatSessionId: 'existing-session',
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({ data: { tasks: [] } })
+      .mockResolvedValueOnce({
+        data: {
+          durable_state: { status: 'waiting', wait_reason: null },
+          activity: {
+            status: 'available',
+            session_id: 'existing-session',
+            provider_owner_present: true,
+            messages: [],
+            tools: [],
+          },
+        },
+      });
+    useQuery.mockReturnValueOnce({ isLoading: true });
+    const props = {
+      taskId: 'continuing-task',
+      sessionId: 'existing-session',
+      agentId: 'employee-agent',
+      executionStatus: 'queued',
+    };
+    const view = render(<TaskAdmissionBanner {...props} />);
+    const data = await useQuery.mock.calls[useQuery.mock.calls.length - 1][0].queryFn();
+    expect(data.hasPreviousRun).toBe(false);
+    expect(data.hasStartedRun).toBe(true);
+    expect(data.providerOwnerPresent).toBe(true);
+    useQuery.mockReturnValueOnce({ isLoading: false, data });
+    view.rerender(<TaskAdmissionBanner {...props} />);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText('Waiting to start')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+    executeTool.mockReset();
+  });
+
   it('keeps admission details behind the Review action', () => {
     render(
       <TaskAdmissionBanner
@@ -81,14 +131,14 @@ describe('TaskAdmissionBanner', () => {
       />
     );
 
-    expect(screen.getByText('Waiting for an employee task slot')).toBeInTheDocument();
-    expect(screen.getByText('This task has not started yet.')).toBeInTheDocument();
+    expect(screen.getByText('Waiting for employee availability')).toBeInTheDocument();
+    expect(screen.getByText('The employee will start this task when ready.')).toBeInTheDocument();
     expect(screen.queryByText('Currently working on')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
 
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getAllByText('This task has not started yet.')).toHaveLength(2);
+    expect(screen.getAllByText('The employee will start this task when ready.')).toHaveLength(2);
     expect(screen.getByText('Currently working on')).toBeInTheDocument();
     expect(screen.getByText('Existing employee work')).toBeInTheDocument();
   });

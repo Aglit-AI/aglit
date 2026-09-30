@@ -1,4 +1,8 @@
-import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
+import type {
+  AnalyticsEngineDataset,
+  DurableObjectNamespace,
+  KVNamespace,
+} from '@cloudflare/workers-types';
 
 import type { AgentEmailBox } from '../remote-access-device-types';
 
@@ -43,6 +47,7 @@ export type PublicRemoteBootstrapDevice = {
   deviceId: string;
   deviceName: string;
   isHealthy: boolean;
+  isDemoComputer?: boolean;
   agentEmailBoxes?: AgentEmailBox[];
   platform?: 'mac' | 'win' | 'linux';
   specs?: DeviceRegistration['specs'];
@@ -69,6 +74,7 @@ export type PublicRemoteBootstrapPayload = {
     deviceId: string;
     deviceName: string;
     isHealthy: boolean;
+    isDemoComputer?: boolean;
     platform?: 'mac' | 'win' | 'linux';
     specs?: {
       modelName?: string;
@@ -123,6 +129,7 @@ export interface RemoteChatEnv {
   EMAIL_TO_USER_ID: KVNamespace;
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  REALTIME_SESSION_STATE?: DurableObjectNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   SESSION_HMAC_SECRET?: string;

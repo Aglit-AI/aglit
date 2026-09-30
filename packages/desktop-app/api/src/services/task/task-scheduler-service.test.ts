@@ -3793,7 +3793,9 @@ describe('TaskSchedulerService chat task session routing', () => {
       expect(scheduledContext).toContain('real local product UI');
       expect(scheduledContext).toContain('deploy the validated fix');
       expect(scheduledContext).toContain('retry production proof');
-      expect(scheduledContext).toContain('genuinely unavailable new credential, MFA, CAPTCHA');
+      expect(scheduledContext).toContain(
+        'genuinely unavailable input or a required user-only action'
+      );
       expect(scheduledContext).toContain('Do not cancel todos or claim completion');
       expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
         2,

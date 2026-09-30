@@ -291,16 +291,24 @@ const TaskCard = ({
   }[accent];
 
   return (
-    <div className={`space-y-1 rounded border px-2 py-1.5 text-foreground ${accentClasses}`}>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate text-[11px] font-medium">{name}</span>
-        {showId ? <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} /> : null}
-        {status ? (
-          <span className="ml-auto text-[10px] text-muted-foreground">{status}</span>
-        ) : null}
-      </div>
+    <div
+      className={`flex min-w-0 w-full flex-col gap-1 rounded border px-2 py-1.5 text-foreground ${accentClasses}`}
+    >
+      <div className="break-words text-[11px] font-medium leading-[14px]">{name}</div>
       {description ? (
-        <div className="line-clamp-3 text-[10px] text-muted-foreground">{description}</div>
+        <div className="line-clamp-3 break-words text-[10px] leading-[14px] text-muted-foreground">
+          {description}
+        </div>
+      ) : null}
+      {(showId && taskId && taskDisplayId) || status ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          {showId ? <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} /> : null}
+          {status ? (
+            <span className="break-words text-[10px] leading-[14px] text-muted-foreground">
+              {status}
+            </span>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -3129,14 +3137,14 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
         <div className="text-[10px] text-muted-foreground">Loading tasks…</div>
       ) : null}
       {tasks.length > 0 && (
-        <div className="space-y-1">
+        <div className="flex min-w-0 w-full flex-col gap-1.5">
           {tasks.slice(0, 3).map((task, index) => {
             const record = toTaskRecord(task);
             if (!record) return null;
             return <TaskCard key={(record.id as string | undefined) || index} task={record} />;
           })}
           {count > 3 && (
-            <div className="text-xs text-slate-500">
+            <div className="text-[10px] text-muted-foreground">
               {t('toolResponse.moreTasksCount', { count: count - 3 })}
             </div>
           )}

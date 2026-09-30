@@ -1,6 +1,37 @@
-import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from './tool-input-schema-validation';
+import {
+  normalizeCustomBrowserToolInput,
+  validateGeneratedToolInput,
+} from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
+  it.each([
+    { background: true, active: false },
+    { background: false, active: true },
+  ])('keeps legacy navigation focus fields out of custom view calls: %j', focus => {
+    const args: Record<string, unknown> = { action: 'view', tabId: '123', ...focus };
+    expect(validateGeneratedToolInput('p1_browser', args).ok).toBe(false);
+    normalizeCustomBrowserToolInput(args);
+    expect(args).toEqual({ action: 'view', tabId: '123' });
+    expect(validateGeneratedToolInput('p1_browser', args)).toEqual({ ok: true });
+  });
+  it('rejects an explicit unsupported current focus field even for custom callers', () => {
+    const args: Record<string, unknown> = { action: 'view', tabId: '123', openInBackground: true };
+    normalizeCustomBrowserToolInput(args);
+    expect(validateGeneratedToolInput('p1_browser', args)).toMatchObject({
+      ok: false,
+      unknownFields: ['openInBackground'],
+    });
+  });
+  it('preserves legacy background intent on a navigation action', () => {
+    const args: Record<string, unknown> = {
+      action: 'navigate',
+      url: 'https://example.com/',
+      background: true,
+    };
+    normalizeCustomBrowserToolInput(args);
+    expect(args.openInBackground).toBe(true);
+    expect(validateGeneratedToolInput('p1_browser', args)).toEqual({ ok: true });
+  });
   it('accepts restored custom browser navigation after normalizing legacy fields', () => {
     const args: Record<string, unknown> = {
       action: 'navigate',
@@ -234,4 +265,93 @@ describe('generated tool input validation', () => {
       expect(validation).toMatchObject({ ok: false, unknownFields: [unknownField] });
     }
   );
+});
+
+describe('strict browser and desktop targets', () => {
+  it.each(['click', 'view', 'get_state', 'type_text', 'press_key', 'close_tab'])(
+    'rejects misspelled routing on browser %s',
+    action => {
+      expect(
+        validateGeneratedToolInput('p1_browser', {
+          action,
+          tab_id: 12,
+          text: 'sample',
+          key: 'Enter',
+        })
+      ).toMatchObject({ ok: false, unknownFields: expect.arrayContaining(['tab_id']) });
+    }
+  );
+  it('accepts the declared numeric-string tab and rejects malformed ids', () => {
+    expect(validateGeneratedToolInput('p1_browser', { action: 'get_state', tabId: '123' })).toEqual(
+      { ok: true }
+    );
+    expect(
+      validateGeneratedToolInput('p1_browser', { action: 'get_state', tabId: 'wrong' }).ok
+    ).toBe(false);
+  });
+  it('validates sequence bounds, names, and every nested field', () => {
+    const valid = {
+      action: 'run_sequence',
+      sequence_id: 'check_1',
+      steps: [{ action: 'get_state', tab_id: 12 }],
+    };
+    expect(validateGeneratedToolInput('p1_browser', valid)).toEqual({ ok: true });
+    for (const change of [
+      { sequence_id: 'bad id' },
+      { steps: [] },
+      { steps: Array(25).fill(valid.steps[0]) },
+      { steps: [{ action: 'get_state', tab_id: -1 }] },
+      { steps: [{ action: 'wait_for', tab_id: 12, expect_text: 'ok', timeout_ms: 20000 }] },
+      { steps: [{ action: 'get_state', tabId: 12 }] },
+    ]) {
+      expect(validateGeneratedToolInput('p1_browser', { ...valid, ...change }).ok).toBe(false);
+    }
+  });
+  it('rejects unknown desktop scope and invalid numeric input', () => {
+    const input = { action: 'click', windowId: '12', x: 10, y: 20 };
+    expect(validateGeneratedToolInput('p1_desktop', input)).toEqual({ ok: true });
+    expect(
+      validateGeneratedToolInput('p1_desktop', { ...input, session_id: 'other' })
+    ).toMatchObject({ ok: false, unknownFields: ['session_id'] });
+    expect(validateGeneratedToolInput('p1_desktop', { ...input, x: Infinity }).ok).toBe(false);
+    expect(
+      validateGeneratedToolInput('p1_desktop', {
+        action: 'run_sequence',
+        sequence_id: 'desktop_1',
+        window_id: 'abc',
+        steps: [{ action: 'view' }],
+      }).ok
+    ).toBe(false);
+  });
+});
+
+it('enforces action-specific browser wait schemas at the tool boundary', () => {
+  const check = (step: unknown) =>
+    validateGeneratedToolInput('p1_browser', {
+      action: 'run_sequence',
+      sequence_id: 'schema',
+      steps: [step],
+    }).ok;
+  expect(check({ action: 'wait_for_text', tab_id: 12, text: 'Ready' })).toBe(true);
+  expect(
+    check({
+      action: 'wait_for_value',
+      tab_name: 'portal',
+      role: 'textbox',
+      name: 'Permit',
+      value: '',
+    })
+  ).toBe(true);
+  for (const step of [
+    { action: 'wait_for_text', tab_id: 12 },
+    { action: 'wait_for_text', tab_id: 12, text: '' },
+    { action: 'wait_for_text', tab_id: 12, text: 'Ready', value: 'irrelevant' },
+    { action: 'wait_for_value', tab_id: 12, role: 'textbox', name: 'Permit' },
+    { action: 'wait_for_value', tab_id: 12, role: 'textbox', name: 'Permit', value: 12 },
+    { action: 'wait_for_text', tab_id: 12, text: 'Ready', timeout_ms: 100.5 },
+    { action: 'wait_for_text', tab_id: 12, tab_name: 'portal', text: 'Ready' },
+    { action: 'wait_for_text', text: 'Ready' },
+    { action: 'wait_for', tab_id: 12, expect_text: 'Ready' },
+  ])
+    expect(check(step)).toBe(false);
 });

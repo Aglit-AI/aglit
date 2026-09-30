@@ -25,7 +25,7 @@ $defs:
               resolvedToolId: p1_desktop
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopListAppsOutput:
     type: object
     properties:

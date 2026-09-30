@@ -33,7 +33,7 @@ const AssignedDeviceIcon = ({ src }: { src?: string | null }) => {
       strokeWidth="1.8"
       aria-hidden="true"
       data-testid="assigned-device-icon-fallback"
-      className="h-5 w-5 shrink-0 text-slate-300"
+      className="h-5 w-5 shrink-0 text-neutral-600"
     >
       <rect x="4" y="3" width="16" height="14" rx="2" />
       <path d="M8 21h8M12 17v4" />
@@ -180,11 +180,11 @@ export function AssignedStreamDeviceSelector({
   return (
     <div className="flex shrink-0 items-center gap-2">
       {screens.length > 1 ? (
-        <label className="aglit-liquid-glass flex min-h-10 shrink-0 items-center gap-2 rounded-full px-3 text-xs">
+        <label className="flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-neutral-200 bg-neutral-100 px-3 text-xs text-neutral-900">
           {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
             <DesktopPlatformIcon
               platform={normalizeDesktopPlatform(selected?.platform)}
-              className="h-4 w-4 shrink-0 text-white"
+              className="h-4 w-4 shrink-0 text-neutral-700"
             />
           ) : selected?.icon ? (
             <AssignedDeviceIcon src={selected.icon} />
@@ -193,13 +193,13 @@ export function AssignedStreamDeviceSelector({
           )}
           <select
             aria-label="Assigned device"
-            className="min-h-10 max-w-40 bg-transparent text-sm text-white outline-none"
+            className="min-h-10 max-w-40 bg-transparent text-sm text-neutral-900 outline-none"
             value={selectedId ?? ''}
             onChange={event => onSelect(event.target.value)}
           >
             {screens.map(device => (
               <option
-                className="bg-slate-700 text-white"
+                className="bg-neutral-100 text-neutral-900"
                 key={device.deviceId}
                 value={device.deviceId}
                 disabled={device.availability === 'offline'}
@@ -212,13 +212,13 @@ export function AssignedStreamDeviceSelector({
         </label>
       ) : null}
       {peripherals.length > 0 ? (
-        <details className="relative text-xs text-white">
-          <summary className="aglit-liquid-glass flex min-h-10 cursor-pointer items-center rounded-full px-3">
+        <details className="relative text-xs text-neutral-900">
+          <summary className="flex min-h-10 cursor-pointer items-center rounded-full border border-neutral-200 bg-neutral-100 px-3">
             Other devices ({peripherals.length})
           </summary>
           <ul
             aria-label="Assigned peripheral capabilities"
-            className="aglit-liquid-glass absolute right-0 z-50 mt-2 max-h-64 w-64 max-w-[80vw] overflow-y-auto rounded-2xl p-3"
+            className="absolute right-0 z-50 border border-neutral-200 bg-neutral-100 text-neutral-900 shadow-lg mt-2 max-h-64 w-64 max-w-[80vw] overflow-y-auto rounded-2xl p-3"
           >
             {peripherals.map(device => (
               <li key={device.deviceId} className="flex items-start gap-2 py-2">
@@ -226,10 +226,12 @@ export function AssignedStreamDeviceSelector({
                 <div className="min-w-0">
                   <div className="break-words font-medium">{device.displayName}</div>
                   {device.capabilityLabels?.length ? (
-                    <div className="mt-1 text-slate-300">{device.capabilityLabels.join(' · ')}</div>
+                    <div className="mt-1 text-neutral-600">
+                      {device.capabilityLabels.join(' · ')}
+                    </div>
                   ) : null}
                   {device.availability === 'offline' ? (
-                    <div className="mt-1 text-slate-400">Offline</div>
+                    <div className="mt-1 text-neutral-500">Offline</div>
                   ) : null}
                 </div>
               </li>

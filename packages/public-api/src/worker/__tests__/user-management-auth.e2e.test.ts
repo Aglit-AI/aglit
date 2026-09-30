@@ -1699,6 +1699,101 @@ describe('User management auth routes', () => {
     );
   });
 
+  it.each([
+    ['app-review@aglit.ai', true],
+    ['no-device@aglit.ai', false],
+  ])(
+    'authenticates fixed review account %s with the intended device inventory',
+    async (email, hasDevices) => {
+      const env = { ...createEnv(), ENVIRONMENT: 'production' };
+      await env.SCOPED_REMOTE_DEVICES.put(
+        'workspace-device:index:scope:company:aglit.ai:devices',
+        JSON.stringify({
+          devices: [
+            {
+              deviceId: 'shared-company-device',
+              deviceName: 'Company shared device',
+              enabled: true,
+              scopeType: 'company',
+              scopeId: 'aglit.ai',
+              companyId: 'aglit.ai',
+            },
+          ],
+        })
+      );
+      const request = await app.request(
+        '/auth/email/request-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email }),
+        },
+        env
+      );
+      expect(request.status).toBe(200);
+      expect(((await request.json()) as { delivery?: string }).delivery).toBe(
+        'app-review-fixed-code'
+      );
+
+      const invalid = await app.request(
+        '/auth/email/verify-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, code: '000000' }),
+        },
+        env
+      );
+      expect(invalid.status).toBe(401);
+
+      const verified = await app.request(
+        '/auth/email/verify-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, code: '894567' }),
+        },
+        env
+      );
+      expect(verified.status).toBe(201);
+      const verifiedPayload = (await verified.json()) as { user: { id: string; email: string } };
+      expect(verifiedPayload.user.email).toBe(email);
+
+      authState.session = {
+        sessionId: 'session-123',
+        userId: verifiedPayload.user.id,
+        email,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        isValid: true,
+        csrfToken: 'csrf-token',
+      };
+      const listed = await app.request(
+        '/me/devices',
+        { method: 'GET', headers: { Cookie: sessionCookie } },
+        env
+      );
+      expect(listed.status).toBe(200);
+      const inventory = (await listed.json()) as { devices?: Array<{ deviceId: string }> };
+      expect(Array.isArray(inventory.devices)).toBe(true);
+      expect((inventory.devices?.length ?? 0) > 0).toBe(hasDevices);
+    }
+  );
+
+  it('does not accept a non-review email with the fixed code', async () => {
+    const env = { ...createEnv(), ENVIRONMENT: 'production' };
+    const verified = await app.request(
+      '/auth/email/verify-code',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'unlisted-review@example.com', code: '894567' }),
+      },
+      env
+    );
+    expect(verified.status).toBe(401);
+  });
+
   it('requests an email login code and links verification to an existing user by email', async () => {
     const env = createEnv();
     await putUserRecord(env, {

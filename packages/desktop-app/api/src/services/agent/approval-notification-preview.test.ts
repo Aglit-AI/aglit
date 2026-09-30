@@ -242,6 +242,19 @@ describe('production tool preview capture', () => {
       expect(image).toBe(
         `/session-assets/agent/session/approval-notifications/approval-${state}-notification.png`
       );
+      const { data, info } = await sharp(
+        path.join(directory, `approval-notifications/approval-${state}-notification.png`)
+      )
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      let amberPixels = 0;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < 40; x++) {
+          const index = (y * info.width + x) * info.channels;
+          if (data[index] > 220 && data[index + 1] > 110 && data[index + 2] < 60) amberPixels++;
+        }
+      }
+      expect(amberPixels).toBeGreaterThan(300);
     }
   }, 25000);
 
@@ -265,6 +278,59 @@ describe('production tool preview capture', () => {
     expect(fs.existsSync(path.join(directory, 'approval-notifications/approval-visual.png'))).toBe(
       true
     );
+  }, 20000);
+
+  it('renders the shared approval tool preview when no image is supplied', async () => {
+    const shareExecution = execution('custom_web_google_sheets', {
+      action: 'share_sheet',
+      spreadsheetId: 'test-sheet-id',
+      email: 'example@example.com',
+      role: 'writer',
+    });
+    const page = await createToolPreviewCapturePage(browser, {
+      execution: shareExecution,
+      phase: 'request',
+      approvalRequest: 'Share this verification sheet?',
+    });
+    try {
+      const text = await page.locator('#tool-preview-capture').innerText();
+      expect(text).toContain('share_sheet');
+      expect(text).not.toContain('Share this verification sheet?');
+      expect(text).toContain('Spreadsheet Id');
+      expect(text).toContain('test-sheet-id');
+    } finally {
+      await page.context().close();
+    }
+    const uri = await createApprovalNotificationPreview({
+      agentId: 'agent',
+      sessionId: 'session',
+      sessionPath: directory,
+      toolExecutionId: 'sheet-share',
+      execution: shareExecution,
+      approvalRequest: 'Share this verification sheet?',
+    });
+    expect(uri).toBe(
+      '/session-assets/agent/session/approval-notifications/approval-sheet-share-notification.png'
+    );
+    expect(
+      fs.existsSync(
+        path.join(directory, 'approval-notifications/approval-sheet-share-notification.png')
+      )
+    ).toBe(true);
+  }, 20000);
+
+  it('renders the shared approval tool preview when an optional frame is incomplete', async () => {
+    fs.writeFileSync(path.join(directory, 'incomplete-frame.png'), 'unfinished image');
+    const uri = await createApprovalNotificationPreview({
+      agentId: 'agent',
+      sessionId: 'session',
+      sessionPath: directory,
+      toolExecutionId: 'incomplete-frame',
+      execution: execution('custom_web_google_sheets', { action: 'share_sheet' }),
+      approvalRequest: 'Share this verification sheet?',
+      sourceImageAssetUri: '/session-assets/agent/session/incomplete-frame.png',
+    });
+    expect(uri).toContain('approval-incomplete-frame-notification.png');
   }, 20000);
 
   it('omits sensitive screenshot data and nested execution secrets', async () => {
@@ -360,11 +426,25 @@ describe('production tool preview capture', () => {
       .toBuffer({ resolveWithObject: true });
     expect(info.width).toBe(780);
     expect(info.height).toBe(780);
-    expect(Array.from(data.subarray(0, 3))).toEqual([52, 119, 184]);
-    let darkPixels = 0;
-    for (let i = 0; i < data.length; i += info.channels)
-      if (data[i] < 100 && data[i + 1] < 150 && data[i + 2] < 200) darkPixels++;
-    expect(darkPixels / (info.width * info.height)).toBeGreaterThan(0.5);
+    expect(Array.from(data.subarray(0, 3))).toEqual([251, 251, 252]);
+    const original = await sharp(path.join(directory, 'todo-notifications/todo-text-only.png'))
+      .flatten({ background: '#fbfbfc' })
+      .resize(740, 740, { fit: 'inside', withoutEnlargement: true })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const centered = await sharp(
+      path.join(directory, 'todo-notifications/todo-text-only-notification.png')
+    )
+      .extract({
+        left: Math.floor((780 - original.info.width) / 2),
+        top: Math.floor((780 - original.info.height) / 2),
+        width: original.info.width,
+        height: original.info.height,
+      })
+      .flatten({ background: '#fbfbfc' })
+      .raw()
+      .toBuffer();
+    expect(centered.equals(original.data)).toBe(true);
   }, 20000);
 
   it('falls back promptly when capture stalls or fails', async () => {

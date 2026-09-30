@@ -1,4 +1,7 @@
+import { FOCUSED_CODING_SKILL } from './skills/focused-coding';
+import { EMPLOYEE_DEVICE_RECOVERY_SKILL } from './skills/employee-device-recovery';
 import { AGLIT_MODEL_CONFIG } from './model-config';
+import { DEMO_REQUEST_TOOL } from './tools/demo-request-tool';
 import type { AglitRepoPackageManifest } from './template-types';
 import {
   AGLIT_AGLE_AGENT,
@@ -9,6 +12,10 @@ import {
 } from './agents/aglit-agle-agent';
 import { DEMO_TEAM_ACCOUNTING_TASKS } from './tasks/demo-team-accounting-tasks';
 import { SPREADSHEET_REPORT_SKILL } from './skills/spreadsheet-report';
+import { STATE_TAX_EVIDENCE_SKILL } from './skills/state-tax-evidence';
+import { COLORADO_REVENUE_ONLINE_SKILL } from './skills/colorado-revenue-online';
+import { ARIZONA_LICENSE_LOOKUP_SKILL } from './skills/arizona-license-lookup';
+import { CA_AR_KS_TAX_PORTALS_SKILL } from './skills/ca-ar-ks-tax-portals';
 
 /**
  * Static Aglit workspace identity.
@@ -115,17 +122,23 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     ],
     agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS],
     tasks: DEMO_TEAM_ACCOUNTING_TASKS,
-    customTools: [],
-    skills: [
+    customTools: [DEMO_REQUEST_TOOL],
+    workspaceMemories: [
       {
-        ...SPREADSHEET_REPORT_SKILL,
-        agentIds: [
-          AGLIT_MIKE_AGENT.id,
-          AGLIT_MILLY_AGENT.id,
-          AGLIT_AGLE_AGENT.id,
-          ...AGLIT_ENGINEER_AGENTS.map(agent => agent.id),
-        ],
+        id: 'tax-portal-evidence',
+        content:
+          'A portal login redirect, security challenge, or duplicate-tab warning is an access observation, not a tax-ID result. Recover the portal path before accepting a blocked row; preserve the exact submitted ID and screenshot for every sample.',
       },
+    ],
+    // Unassigned workspace skills are inherited by every employee in the workspace.
+    skills: [
+      FOCUSED_CODING_SKILL,
+      EMPLOYEE_DEVICE_RECOVERY_SKILL,
+      SPREADSHEET_REPORT_SKILL,
+      STATE_TAX_EVIDENCE_SKILL,
+      COLORADO_REVENUE_ONLINE_SKILL,
+      ARIZONA_LICENSE_LOOKUP_SKILL,
+      CA_AR_KS_TAX_PORTALS_SKILL,
     ],
     widgets: [],
     browserProfiles: [],

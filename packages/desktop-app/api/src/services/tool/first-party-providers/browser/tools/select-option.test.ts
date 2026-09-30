@@ -30,7 +30,7 @@ describe('BrowserSelectOptionTool', () => {
     return { dom, browserService, tool: new BrowserSelectOptionTool(browserService as any) };
   };
 
-  it('selects a native option and dispatches input and change', async () => {
+  it.each([false, true])('selects a native option with sequence preview suppression %s', async skipPostActionPreview => {
     const { dom, tool, browserService } = build(`
       <select id="document-type">
         <option value="">Required</option>
@@ -42,13 +42,15 @@ describe('BrowserSelectOptionTool', () => {
     select.addEventListener('input', () => events.push('input'));
     select.addEventListener('change', () => events.push('change'));
 
-    const run = await (tool as any).executeWithBrowser(args, context);
+    const run = await (tool as any).executeWithBrowser({ ...args, skipPostActionPreview }, context);
 
     expect(run.result.isError).toBe(false);
+    expect(run.skipAutomaticCapture).toBe(skipPostActionPreview);
     expect(select.value).toBe('SITE');
     expect(events).toEqual(['input', 'change']);
     expect(browserService.executeJavaScript).toHaveBeenCalledWith('123', expect.any(String), {
       tabId: 123,
+      controlIndicatorMutation: true,
     });
   });
 

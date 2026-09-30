@@ -2545,3 +2545,30 @@ describe('BrowserAutomationService extension-only input guards', () => {
     expect(scroll).not.toHaveBeenCalled();
   });
 });
+
+describe('explicit tab execution ownership', () => {
+  it('keeps conversations in the same Chrome window isolated during reads', async () => {
+    const service = createService();
+    service.trackExtensionSession('first', 'agent', '17', 'chrome', undefined, 41, 17);
+    service.trackExtensionSession('second', 'agent', '17', 'chrome', undefined, 42, 17);
+    service.shouldUseChromeExtension = jest.fn().mockResolvedValue(true);
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    service.withExtensionAvailability = (value: unknown) => value;
+    service.chromeExtensionService = {
+      executeJavaScript: jest.fn().mockResolvedValue({ success: true, result: 'ok', tabId: 42 }),
+      listTabs: jest.fn().mockResolvedValue([
+        { id: 41, windowId: 17, url: 'https://example.com', active: false },
+        { id: 42, windowId: 17, url: 'https://example.com', active: true },
+      ]),
+    };
+    const result = await service.tryExecuteViaChromeExtension('17', 'document.title', 42);
+    expect(result.success).toBe(true);
+    expect(service.extensionSessions.get('first').tabId).toBe(41);
+    expect(service.extensionSessions.get('second').tabId).toBe(42);
+    expect(service.extensionSessionsByTabId.get('41')).toBe('first');
+    expect(service.extensionSessionsByTabId.get('42')).toBe('second');
+    expect(service.buildExtensionControllerMetadataForSession).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'second' })
+    );
+  });
+});

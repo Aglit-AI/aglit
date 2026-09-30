@@ -135,6 +135,6 @@ export class BrowserSelectOptionTool extends BaseBrowserTool {
         ...(success ? { selectedLabel: payload?.selectedLabel } : {}),
       },
     };
-    return { result, sessionId, skipAutomaticCapture: !success };
+    return { result, sessionId, skipAutomaticCapture: !success || args?.skipPostActionPreview === true };
   }
 }

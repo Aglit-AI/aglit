@@ -209,7 +209,7 @@ const appendSchemaDescription = (schema: ExtendedJSONSchema, note: string): Exte
   return schema;
 };
 
-const sanitizeTopLevelFunctionSchema = (
+export const sanitizeTopLevelFunctionSchema = (
   schema?: ExtendedJSONSchema
 ): ExtendedJSONSchema & { type: 'object' } => {
   const normalized = ensureObjectSchema(schema);
@@ -241,11 +241,8 @@ const sanitizeTopLevelFunctionSchema = (
     }
   }
 
-  delete normalized.anyOf;
-  delete normalized.oneOf;
-  delete normalized.allOf;
-  delete normalized.enum;
-  delete normalized.not;
+  // Preserve conditional action contracts. Removing these leaves generic body objects
+  // visible to the model while execution still requires undisclosed nested fields.
 
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
@@ -392,7 +389,7 @@ type CustomPreviewAsset = {
   mimeType?: string;
 };
 
-type CustomPreviewFieldType = 'text' | 'markdown' | 'value' | 'json' | 'asset';
+type CustomPreviewFieldType = 'text' | 'markdown' | 'value' | 'json' | 'asset' | 'link';
 
 type CustomPreviewField = {
   name: string;
@@ -483,12 +480,23 @@ const normalizeCustomPreviewField = (value: unknown): CustomPreviewField | null 
     type !== 'markdown' &&
     type !== 'value' &&
     type !== 'json' &&
-    type !== 'asset'
+    type !== 'asset' &&
+    type !== 'link'
   ) {
     return null;
   }
   if (!Object.prototype.hasOwnProperty.call(record, 'value')) {
     return null;
+  }
+  if (type === 'link') {
+    const value = toOptionalString(record.value);
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    } catch {
+      return null;
+    }
   }
 
   const label = toOptionalString(record.label) ?? undefined;
@@ -515,7 +523,7 @@ const normalizeCustomPreviewFields = (value: unknown): CustomPreviewField[] => {
   return fields;
 };
 
-const normalizeCustomPreviewPayload = (value: unknown): CustomToolPreviewPayload | null => {
+export const normalizeCustomPreviewPayload = (value: unknown): CustomToolPreviewPayload | null => {
   const previewPayload = toRecord(value);
   if (!previewPayload) {
     return null;
@@ -601,12 +609,23 @@ const normalizeCustomPreviewPresentationObject = (
     type !== 'markdown' &&
     type !== 'value' &&
     type !== 'json' &&
-    type !== 'asset'
+    type !== 'asset' &&
+    type !== 'link'
   ) {
     return null;
   }
   if (!Object.prototype.hasOwnProperty.call(record, 'value')) {
     return null;
+  }
+  if (type === 'link') {
+    const value = toOptionalString(record.value);
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    } catch {
+      return null;
+    }
   }
 
   const label = toOptionalString(record.label) ?? undefined;
@@ -1098,6 +1117,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private toolStorageRoot: string;
   private editableActionToolsRoot: string;
   private actionToolsRoots: string[] = [];
+  private actionToolsRootRetryAt = 0;
   private actionToolsCache: Map<string, ActionToolMetadata> = new Map();
   private actionToolDirectories: Map<string, string> = new Map();
   private actionToolOauthProviderIds: Map<string, string> = new Map();
@@ -1877,7 +1897,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   private async refreshActionToolsCacheIfStale(): Promise<void> {
     if (this.actionToolsRoots.length === 0) {
-      return;
+      // A dev build may temporarily remove generated descriptors during startup/HMR.
+      // Empty discovery must not disable all custom tools until the next restart.
+      if (Date.now() < this.actionToolsRootRetryAt) return;
+      this.actionToolsRootRetryAt = Date.now() + 5000;
+      this.reloadActionToolRoots('retry-empty-discovery');
+      if (this.actionToolsRoots.length === 0) return;
     }
     if (!this.actionToolsInitialized) {
       await this.loadActionTools();
@@ -1985,7 +2010,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         try {
           const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { name?: string };
           // Be strict: some machines have unrelated package.json/workspaces higher up the tree.
-          return pkg.name === 'aglit-ai-monorepo';
+          return (
+            pkg.name === 'aglit-ai-monorepo' ||
+            (process.env.NODE_ENV === 'development' &&
+              fs.existsSync(path.join(resolved, 'packages/default-workspace/package.json')) &&
+              fs.existsSync(path.join(resolved, 'packages/desktop-app/api/dev-server.ts')))
+          );
         } catch {
           return false;
         }
@@ -2033,6 +2063,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const sourcePaths: string[] = [];
 
     const distPaths = [
+      ...(process.env.NODE_ENV === 'development' && projectRoot
+        ? [
+            path.join(projectRoot, 'packages/default-workspace/dist/tools'),
+            path.join(projectRoot, 'packages/default-workspace/dist/app-tools/tools'),
+            path.join(projectRoot, 'packages/default-workspace/dist/device-tools/tools'),
+          ]
+        : []),
       // Packaged app: action tools are bundled into Resources/action-tools/**.
       ...(process.resourcesPath
         ? [

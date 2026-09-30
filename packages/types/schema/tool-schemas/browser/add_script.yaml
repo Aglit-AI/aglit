@@ -18,7 +18,7 @@ $defs:
       - name
       - code
       - matches
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserAddScriptOutput:
     type: object
     properties:

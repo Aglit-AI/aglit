@@ -62,6 +62,15 @@ const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const PUSH_NOTIFICATION_PREFERENCES_PREFIX = 'push-preferences:';
 const PUSH_NOTIFICATION_AUDIT_PREFIX = 'push-notification-audit:';
 const PUSH_NOTIFICATION_AUDIT_LIMIT = 100;
+export const PUSH_ENCRYPTED_ASSET_PREFIX = 'push-encrypted-asset:';
+const PUSH_ENCRYPTED_ASSET_TTL_SECONDS = 24 * 60 * 60;
+const PUSH_ENCRYPTED_ASSET_MAX_JSON_BYTES = 4 * 1024 * 1024;
+export const hashPushEncryptedAssetToken = async (token: string): Promise<string> => {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest))
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+};
 
 type PushNotificationPreferences = {
   taskCreated: boolean;
@@ -155,14 +164,22 @@ const projectNotificationAttention = (
     payload.type !== 'session_completed' &&
     payload.type !== 'task_clarification_required' &&
     payload.type !== 'tool_approval_required'
-  ) return undefined;
+  )
+    return undefined;
   const attention: PushNotificationAuditAttention = {
     agentId,
     sessionId,
     deviceId,
     workspaceId,
   };
-  for (const key of ['eventId', 'taskId', 'taskName', 'ticketId', 'agentName', 'attentionKind'] as const) {
+  for (const key of [
+    'eventId',
+    'taskId',
+    'taskName',
+    'ticketId',
+    'agentName',
+    'attentionKind',
+  ] as const) {
     const value = readNonEmptyString(data[key]);
     if (value) attention[key] = value;
   }
@@ -827,6 +844,7 @@ export const createPushNotificationManagementWorker = (
       const body = await c.req.json<{
         payload?: PushNotificationPayload;
         perDevicePayloads?: Array<{ deviceId: string; payload: PushNotificationPayload }>;
+        encryptedAssets?: Array<{ assetId: string; token: string; blob: unknown }>;
         recipientEmails?: string[];
       }>();
 
@@ -864,6 +882,83 @@ export const createPushNotificationManagementWorker = (
           );
         }
         return c.json({ success: true, sent: 0, results: [] });
+      }
+
+      if (body.encryptedAssets?.length) {
+        if (body.encryptedAssets.length > 16) {
+          return c.json({ success: false, error: 'Too many encrypted images' }, 413);
+        }
+        const seenAssetIds = new Set<string>();
+        const assetsToStore: Array<{
+          assetId: string;
+          token: string;
+          blob: Record<string, unknown>;
+        }> = [];
+        for (const asset of body.encryptedAssets) {
+          const blob = asset?.blob;
+          if (
+            !asset ||
+            !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(asset.assetId) ||
+            typeof asset.token !== 'string' ||
+            asset.token.length < 24 ||
+            seenAssetIds.has(asset.assetId) ||
+            !blob ||
+            typeof blob !== 'object' ||
+            Array.isArray(blob)
+          ) {
+            return c.json({ success: false, error: 'Invalid encrypted image' }, 400);
+          }
+          const image = blob as Record<string, unknown>;
+          if (
+            image._aglitEncryptedBlob !== true ||
+            typeof image.senderPublicKey !== 'string' ||
+            !image.senderPublicKey ||
+            !image.envelope ||
+            typeof image.envelope !== 'object' ||
+            typeof image.mimeType !== 'string' ||
+            !image.mimeType.startsWith('image/') ||
+            new TextEncoder().encode(JSON.stringify(image)).byteLength >
+              PUSH_ENCRYPTED_ASSET_MAX_JSON_BYTES
+          ) {
+            return c.json({ success: false, error: 'Invalid encrypted image' }, 400);
+          }
+          const referenced = body.perDevicePayloads?.some(entry => {
+            try {
+              const url = new URL(entry.payload.imageUrl ?? '');
+              return (
+                url.pathname.endsWith(`/notification-assets/${asset.assetId}`) &&
+                url.searchParams.get('token') === asset.token
+              );
+            } catch {
+              return false;
+            }
+          });
+          if (!referenced) {
+            return c.json({ success: false, error: 'Unreferenced encrypted image' }, 400);
+          }
+          seenAssetIds.add(asset.assetId);
+          assetsToStore.push({ assetId: asset.assetId, token: asset.token, blob: image });
+        }
+        // Persist before APNs accepts the push. The notification service
+        // extension can then fetch the ciphertext even if the desktop stalls.
+        try {
+          await Promise.all(
+            assetsToStore.map(async asset =>
+              env.PUSH_DEVICES.put(
+                `${PUSH_ENCRYPTED_ASSET_PREFIX}${asset.assetId}`,
+                JSON.stringify({
+                  tokenHash: await hashPushEncryptedAssetToken(asset.token),
+                  blob: asset.blob,
+                }),
+                { expirationTtl: PUSH_ENCRYPTED_ASSET_TTL_SECONDS }
+              )
+            )
+          );
+        } catch (error) {
+          // The desktop persists the same encrypted capability. Keep that
+          // delivery path available if central storage is unhealthy.
+          console.warn('[Push] Encrypted image staging failed; using desktop fallback:', error);
+        }
       }
 
       const results: Array<{

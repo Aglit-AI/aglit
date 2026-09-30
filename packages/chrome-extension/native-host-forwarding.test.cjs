@@ -18,3 +18,16 @@ test('native bridge preserves screenshot budget, target, and focus restrictions'
   assert.equal(context.handleMessage(message), true);
   for (const [key, value] of Object.entries(message)) assert.equal(forwarded[0][key], value, key);
 });
+
+test('native bridge preserves native editing commands for replacement typing', () => {
+  const forwarded = [];
+  const context = vm.createContext({ stdinDisconnected: false, log() {},
+    sendMessage: value => { forwarded.push(value); return true; },
+    createMessageAuth: type => ({ type }),
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const message = {type: 'dispatchKeyEvent', tabId: 42, keyEventType: 'rawKeyDown',
+    key: 'A', modifiers: 4, commands: ['selectAll'], requestId: 'replace'};
+  assert.equal(context.handleMessage(message), true);
+  for (const [key, value] of Object.entries(message)) assert.equal(forwarded[0][key], value, key);
+});

@@ -11,7 +11,7 @@ $defs:
         description: Capture browser window thumbnails when visual identification is needed.
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserListTabsOutput:
     type: object
     properties:

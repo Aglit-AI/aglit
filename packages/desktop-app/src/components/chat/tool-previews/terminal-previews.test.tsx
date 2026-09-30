@@ -98,7 +98,7 @@ describe('TerminalActionTimelinePreview', () => {
     root.unmount();
   });
 
-  it('removes an echoed command from output so the prompt only appears once', () => {
+  it.each(['$', '>'])('removes a %s echoed command while preserving later prompts', prompt => {
     const host = document.createElement('div');
     const root = createRoot(host);
     flushSync(() => {
@@ -106,7 +106,7 @@ describe('TerminalActionTimelinePreview', () => {
         <TerminalActionTimelinePreview
           action="type"
           command="pnpm test"
-          output={'$ pnpm test\n17 tests passed'}
+          output={`${prompt} pnpm test\n17 tests passed\n> next command`}
           isResponse
         />
       );
@@ -115,6 +115,8 @@ describe('TerminalActionTimelinePreview', () => {
     expect(host.textContent).toContain('$ pnpm test');
     expect(host.textContent).toContain('17 tests passed');
     expect(host.textContent?.match(/\$/g)).toHaveLength(1);
+    expect(host.textContent).toContain('> next command');
+    expect(host.textContent).not.toContain('> pnpm test');
     root.unmount();
   });
 

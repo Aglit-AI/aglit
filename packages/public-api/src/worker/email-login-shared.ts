@@ -1,6 +1,7 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { buildAglitEmailLoginCodeContent } from '@aglit-ai/types';
 import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
+import { isFixedReviewLoginCode, isFixedReviewLoginEmail } from './review-login-accounts';
 
 const EMAIL_LOGIN_FROM = 'no-reply@aglit.ai';
 const EMAIL_LOGIN_SUBJECT = 'Your Aglit AI sign in code';
@@ -121,32 +122,6 @@ const timingSafeEqualHex = (left: string, right: string): boolean => {
   return mismatch === 0;
 };
 
-const resolveAppReviewLoginCode = (env: EmailLoginEnv): string | null => {
-  const code = env.AGLIT_APP_REVIEW_LOGIN_CODE?.trim();
-  return code && EMAIL_LOGIN_CODE_RE.test(code) ? code : null;
-};
-
-const resolveAppReviewLoginEmails = (env: EmailLoginEnv): string[] =>
-  (env.AGLIT_APP_REVIEW_LOGIN_EMAILS || '')
-    .split(',')
-    .map(entry => normalizeEmailAddress(entry))
-    .filter((entry): entry is string => Boolean(entry));
-
-const isProductionEmailLoginEnv = (env: EmailLoginEnv): boolean =>
-  (env.ENVIRONMENT || '').trim().toLowerCase() === 'production';
-
-const isAppReviewLoginCode = (env: EmailLoginEnv, email: string, code: string): boolean => {
-  if (!isProductionEmailLoginEnv(env)) {
-    return false;
-  }
-  const reviewCode = resolveAppReviewLoginCode(env);
-  return (
-    Boolean(reviewCode) &&
-    resolveAppReviewLoginEmails(env).includes(email) &&
-    timingSafeEqualHex(reviewCode!, code)
-  );
-};
-
 const sanitizeHeaderValue = (value: string): string =>
   value.replace(/\r/g, ' ').replace(/\n/g, ' ').trim();
 
@@ -222,7 +197,7 @@ export const requestEmailLoginChallengeCode = async (
   success: true;
   codeSent: true;
   expiresInSeconds: number;
-  delivery: 'gmail-service-account';
+  delivery: 'gmail-service-account' | 'app-review-fixed-code';
 }> => {
   const normalizedEmail = normalizeEmailAddress(email);
   if (!normalizedEmail) {
@@ -257,6 +232,15 @@ export const requestEmailLoginChallengeCode = async (
       message: 'Too many code requests for this email. Please wait before trying again.',
       retryAfterSeconds: EMAIL_LOGIN_REQUEST_WINDOW_SECONDS,
     });
+  }
+
+  if (isFixedReviewLoginEmail(env, normalizedEmail)) {
+    return {
+      success: true,
+      codeSent: true,
+      expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
+      delivery: 'app-review-fixed-code',
+    };
   }
 
   const code = generateEmailLoginCode();
@@ -310,7 +294,7 @@ export const verifyEmailLoginChallengeCode = async (
     });
   }
 
-  if (isAppReviewLoginCode(env, normalizedEmail, normalizedCode)) {
+  if (isFixedReviewLoginCode(env, normalizedEmail, normalizedCode)) {
     return;
   }
 

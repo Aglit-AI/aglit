@@ -312,6 +312,7 @@ try {
   const supervisorHealth =
     parsed?.status === "ok" &&
     parsed?.server === "deploy-supervisor" &&
+    generationHealth?.mainOk === true &&
     generationHealth?.remoteOk === true;
   const directHealth =
     parsed?.server !== "deploy-supervisor" &&

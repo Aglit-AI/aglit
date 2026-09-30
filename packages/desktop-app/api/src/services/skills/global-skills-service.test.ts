@@ -4,12 +4,14 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
+import { getManagedWorkspaceAgent } from '../workspace/workspace-service';
 
 let mockUserDataPath = path.join(os.tmpdir(), `aglit-global-skills-${Date.now().toString(36)}`);
 
 jest.mock('../../utils/path-manager', () => ({
   PathManager: {
     getUserDataPath: jest.fn(() => mockUserDataPath),
+    getCanonicalRuntimeRoot: jest.fn(() => null),
   },
 }));
 
@@ -41,13 +43,18 @@ const createManagedSkillFixturePackage = (): string => {
         slug: 'fixture-aglit',
         version: '1.0.0',
         displayName: 'Fixture Aglit',
+        workspaceMemories: [{ id: 'fixture-note', content: 'Shared fixture observation.' }],
       },
       null,
       2
     ),
     'utf8'
   );
-  fs.writeFileSync(path.join(defaultsRoot, 'agents', 'user-agents.json'), '[]', 'utf8');
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'agents', 'user-agents.json'),
+    JSON.stringify([{ id: 'fixture-employee', name: 'Fixture Employee' }]),
+    'utf8'
+  );
   fs.writeFileSync(path.join(defaultsRoot, 'tasks', 'tasks.json'), '[]', 'utf8');
   fs.writeFileSync(path.join(defaultsRoot, 'tools', 'custom-tools.json'), '[]', 'utf8');
   fs.writeFileSync(
@@ -676,6 +683,7 @@ describe('global-skills-service seed skills', () => {
         id: 'ws_fixture',
         slug: 'fixture-aglit',
         displayName: 'Fixture Aglit',
+        workspaceMemories: [{ id: 'fixture-note', content: 'Shared fixture observation.' }],
         sourceType: 'local_path',
         sourcePath: packageRoot,
         packageRoot,
@@ -704,6 +712,19 @@ describe('global-skills-service seed skills', () => {
       expect(managed).toBeDefined();
       expect(managed?.name).toBe('Managed Fixture Skill');
       expect(managed?.readOnly).toBe(true);
+      expect(managed?.agentIds).toContain('fixture-employee');
+      expect((await listGlobalSkillsForAgent('fixture-employee')).map(skill => skill.id)).toContain(
+        'managed-skill'
+      );
+      const employee = await getManagedWorkspaceAgent(
+        container.resolve<FileStorageManager>('StorageManager'),
+        'ws_fixture',
+        'fixture-employee'
+      );
+      expect(employee?.workspaceMemories).toEqual([
+        { id: 'fixture-note', content: 'Shared fixture observation.' },
+      ]);
+      expect(employee?.extendedSystemPrompt).toContain('Shared fixture observation.');
       expect(managed?.managedSource).toEqual(
         expect.objectContaining({
           workspaceId: 'ws_fixture',

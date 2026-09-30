@@ -81,7 +81,10 @@ import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-r
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
+import {
+  normalizeCustomBrowserToolInput,
+  validateGeneratedToolInput,
+} from '../tool/tool-input-schema-validation';
 import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
@@ -137,7 +140,7 @@ import {
 import {
   captureApprovalNotificationWithDeadline,
   createApprovalNotificationPreview,
-  createTodoNotificationPreview,
+  captureTodoNotificationPreviewWithDeadline,
 } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
@@ -4910,7 +4913,10 @@ export class AgentManagementService {
 
       normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
       normalizedToolRiskScore = this.extractToolRiskScore(args);
-      if (normalizeToolIdentifier(toolName || tool.id || tool.name || '').toLowerCase() === 'p1_passwords') {
+      if (
+        normalizeToolIdentifier(toolName || tool.id || tool.name || '').toLowerCase() ===
+        'p1_passwords'
+      ) {
         // Assigned, device-local credential lookup is setup work. The password tool still
         // enforces its own configured-credential lookup and redacts persisted results.
         normalizedToolRiskScore = 20;
@@ -6003,6 +6009,10 @@ export class AgentManagementService {
           toolName,
           toolArgs: args,
           hiddenFromConversation: hideToolExecutionFromConversation,
+          hasProviderOwner: getActiveProviderInvocations(true, 'runtime').some(
+            invocation =>
+              invocation.sessionId === requestSessionId && invocation.agentId === agentId
+          ),
         });
 
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
@@ -7735,8 +7745,12 @@ export class AgentManagementService {
       return null;
     }
     const body = args.body;
-    if (body && typeof body === 'object' && !Array.isArray(body) &&
-        (body as Record<string, unknown>).allowAnyoneWithLink === true) {
+    if (
+      body &&
+      typeof body === 'object' &&
+      !Array.isArray(body) &&
+      (body as Record<string, unknown>).allowAnyoneWithLink === true
+    ) {
       return null;
     }
     return this.buildToolValidationErrorResult({
@@ -10342,17 +10356,15 @@ export class AgentManagementService {
         agentId,
         sessionId,
       });
-      const notificationPreview = await captureApprovalNotificationWithDeadline(() =>
-        createTodoNotificationPreview({
-          agentId,
-          sessionId,
-          sessionPath,
-          todoId,
-          todoContent,
-          completionSummary,
-          sourceImageAssetUri: imageUrl,
-        })
-      );
+      const notificationPreview = await captureTodoNotificationPreviewWithDeadline({
+        agentId,
+        sessionId,
+        sessionPath,
+        todoId,
+        todoContent,
+        completionSummary,
+        sourceImageAssetUri: imageUrl,
+      });
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
         notificationAgentId,
@@ -10386,6 +10398,44 @@ export class AgentManagementService {
     }
   }
 
+  public async sendAgentMessagePushNotification(
+    agentId: string,
+    recipientName: string,
+    sessionId: string,
+    senderName: string,
+    message: string
+  ): Promise<void> {
+    if (!this.pushNotificationService) return;
+    const accessToken = await this.getCurrentUserAccessToken();
+    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) return;
+    try {
+      const scope = this.resolveNotificationSessionScope(agentId, sessionId);
+      const task = await this.resolveNotificationTaskContext(sessionId).catch(() => null);
+      await this.pushNotificationService.sendAgentMessageNotification(
+        accessToken,
+        agentId,
+        sessionId,
+        {
+          senderName,
+          recipientName:
+            (await this.resolveNotificationAgentName(agentId, recipientName, {
+              sessionId,
+            })) || recipientName,
+          message,
+          ticketId: task?.taskTicketId,
+          deviceId: scope.deviceId,
+          workspaceId: scope.workspaceId,
+          allowedNotificationRecipientEmails: await this.resolveNotificationRecipientEmails(
+            agentId,
+            sessionId
+          ),
+        }
+      );
+    } catch (error) {
+      console.warn('[AgentManagementService] Failed to send agent message push:', error);
+    }
+  }
+
   public async sendTaskCreatedPushNotification(
     agentId: string,
     agentName: string,
@@ -10397,6 +10447,7 @@ export class AgentManagementService {
       sessionId?: string;
       imageUrl?: string;
       toolReason?: string;
+      assignedByName?: string;
       allowedNotificationRecipientEmails?: string[];
       accessToken?: string;
     }
@@ -10439,6 +10490,7 @@ export class AgentManagementService {
           sessionId: options?.sessionId,
           imageUrl: options?.imageUrl,
           toolReason: options?.toolReason,
+          assignedByName: options?.assignedByName,
           allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
         }
       );
@@ -12159,6 +12211,10 @@ export class AgentManagementService {
       return;
     }
 
+    // A replacement turn may have started since the deferred callback checked ownership.
+    // Its live provider owns mailbox delivery; never enqueue a second recovery turn.
+    if (this.isSessionProviderActive(sessionId)) return;
+
     if (
       wasSessionFinalized(sessionId) ||
       wasSessionClarificationRequested(sessionId) ||
@@ -12512,9 +12568,13 @@ export class AgentManagementService {
     toolName?: string;
     toolArgs?: Record<string, any> | null;
     hiddenFromConversation?: boolean;
+    hasProviderOwner?: boolean;
   }): boolean {
     const { meta, sessionId, toolName, toolArgs, hiddenFromConversation } = options;
 
+    // A persisted SDK tool receipt is not an agent conversation. Capture native ownership
+    // at dispatch, so a genuine deferred provider tool can recover after its owner exits.
+    if (meta?.source !== 'mcp_stdio' || options.hasProviderOwner !== true) return false;
     if (!sessionId || sessionId === 'hidden') {
       return false;
     }
@@ -12522,9 +12582,6 @@ export class AgentManagementService {
       return false;
     }
     if (hiddenFromConversation === true || meta?.hiddenFromConversation === true) {
-      return false;
-    }
-    if (meta?.source === 'user') {
       return false;
     }
 

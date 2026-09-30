@@ -3506,6 +3506,8 @@ async function controlPage(res, url) {
   <footer>
     <input id="text" placeholder="Text to type" autocomplete="off">
     <button id="typeText">Type</button>
+    <input id="selector" placeholder="Accessibility ID to tap" autocomplete="off">
+    <button id="tapElement">Tap element</button>
   </footer>
   <script>
     const udid = ${escapedUdid};
@@ -3533,6 +3535,8 @@ async function controlPage(res, url) {
       return {
         x: Math.round((event.clientX - rect.left) * scaleX),
         y: Math.round((event.clientY - rect.top) * scaleY),
+        coordinateSpaceWidth: screen.naturalWidth,
+        coordinateSpaceHeight: screen.naturalHeight,
       };
     }
     document.querySelectorAll('button[data-action]').forEach(button => {
@@ -3558,13 +3562,20 @@ async function controlPage(res, url) {
         setStatus(error.message || String(error));
       }
     });
+    document.getElementById('tapElement').addEventListener('click', async () => {
+      try {
+        await mobileAction({ action: 'tap', selector: document.getElementById('selector').value, using: 'accessibility id' });
+      } catch (error) {
+        setStatus(error.message || String(error));
+      }
+    });
     if (screen) {
       let frameSequence = 0;
       const refreshScreen = () => {
         frameSequence += 1;
         screen.src = streamUrl + '&frame=' + frameSequence;
       };
-      screen.addEventListener('load', () => setStatus('Streaming'));
+      screen.addEventListener('load', () => { if (frameSequence === 0) setStatus('Streaming'); });
       screen.addEventListener('error', () => setStatus('Screen unavailable; retrying...'));
       window.setInterval(refreshScreen, ${Math.max(125, Math.round(1000 / fps))});
       screen.addEventListener('click', async event => {
@@ -3880,7 +3891,8 @@ async function launchAppUnlocked(payload, deadline) {
   if (hasPymobiledevice3()) {
     // CoreDevice defaults to killing the existing process. Ordinary launch is
     // foreground/activate; preserving it is essential for lifecycle and drafts.
-    const coreDeviceArgs = ['developer', 'core-device', 'launch-application', '--no-kill-existing'];
+    const coreDeviceArgs = ['developer', 'core-device', 'launch-application'];
+    if (!payload.restart) coreDeviceArgs.push('--no-kill-existing');
     for (const envValue of launchEnv) {
       coreDeviceArgs.push('--env', envValue);
     }

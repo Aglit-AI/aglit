@@ -1,3 +1,5 @@
+import type { ActiveChatTarget } from '../types/mobileApp';
+
 export function applyMobileWebViewRuntimeFailureRecovery({
   sourceIsRemoteSurface,
   renderedChatTargetKey,
@@ -55,4 +57,30 @@ export function shouldRecoverMobileWebViewHydration({
     Number.isFinite(Number(bridgeElapsedMs)) &&
     Number(bridgeElapsedMs) >= MOBILE_WEBVIEW_HYDRATION_TIMEOUT_MS
   );
+}
+
+// Recovery resumes the latest in-WebView route, including an intentional New Chat.
+// Only a new external launch may replay a notification/deep-link target.
+export function resolveMobileWebViewReloadTarget({
+  isRecovery,
+  currentTarget,
+  launchTarget,
+  deviceId,
+  workspaceId,
+}: {
+  isRecovery: boolean;
+  currentTarget: ActiveChatTarget | null;
+  launchTarget: ActiveChatTarget | null;
+  deviceId: string;
+  workspaceId: string | null | undefined;
+}): ActiveChatTarget | null {
+  if (!isRecovery || !currentTarget) return launchTarget;
+  if (
+    currentTarget?.deviceId?.trim() === deviceId.trim() &&
+    (currentTarget?.workspaceId?.trim() || null) === (workspaceId?.trim() || null)
+  ) {
+    return currentTarget;
+  }
+  // Never replay an old launch in a different employee scope.
+  return null;
 }

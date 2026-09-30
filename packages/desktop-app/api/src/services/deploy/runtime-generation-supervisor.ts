@@ -1,5 +1,10 @@
 import { createLocalClient, resolveLocalSdkConfigPath } from '@aglit-ai/sdk';
 import {
+  getProcessStartupReadiness,
+  isRuntimeExecutionReady,
+  type ProcessStartupReadiness,
+} from '../core/process-startup-readiness';
+import {
   assertMcpCanaryGeneration,
   assertMcpCanarySdkSupport,
   createMcpCanarySdkConfig,
@@ -85,6 +90,7 @@ type RuntimeHealth = {
   ok: boolean;
   mainOk: boolean;
   remoteOk: boolean;
+  processStartup?: ProcessStartupReadiness;
   mainGenerationId?: string | null;
   remoteGenerationId?: string | null;
   publicAliasOk?: boolean;
@@ -104,9 +110,6 @@ const isRemoteAccessHealthAvailable = (
     health?.remoteOk &&
     (!options.requirePublicAlias || !health.publicAliasUrl || health.publicAliasOk === true)
   );
-
-const isMainOnlyHealthFailure = (health: RuntimeHealth): boolean =>
-  health.remoteOk === true && health.mainOk === false && health.publicAliasOk !== false;
 
 // Extended end-to-end canaries remain optional. Process health and the live browser
 // bundle are essential readiness checks even for fast internal deployments.
@@ -293,6 +296,7 @@ const GENERATION_SWAP_GRACE_MS = 60_000;
 // Grok/Codex (and sibling CLI) processes remain authoritative and block retirement until they exit.
 const STALE_STARTING_GENERATION_REAP_MS = 2 * 60_000;
 const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
+const ORPHAN_IDLE_PROBE_PROFILE_MIN_AGE_MS = 5 * 60_000;
 const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
 const RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS = 15 * 60_000;
 const ACTIVE_GENERATION_RESTART_LIMIT = 3;
@@ -371,7 +375,7 @@ const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
 const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
 const PINNED_GENERATION_HEALTH_MAX_AGE_MS = 10_000;
 const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 3;
-const ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
+const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
 const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
 // A burst of timed-out localhost probes can be caused by temporary CPU pressure. Counting
 // calls alone lets concurrent web requests exhaust the threshold in milliseconds and spawn a
@@ -379,8 +383,9 @@ const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
 // A live Electron generation can miss several localhost probes while a managed bundle is
 // being unpacked, signed, or indexed. Child exit handling already recovers real crashes
 // immediately; health-only replacement should wait long enough to avoid multiplying that load.
-const ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS = 90_000;
-const ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_MIN_SPAN_MS = 120_000;
+const ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS = 45_000;
+const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_MIN_SPAN_MS = 90_000;
+const ACTIVE_GENERATION_HEALTH_MONITOR_INTERVAL_MS = 10_000;
 const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PROMOTE_TIMEOUT_MS +
   CANDIDATE_VERIFY_TIMEOUT_MS +
@@ -2011,6 +2016,8 @@ export class RuntimeGenerationSupervisor {
   private cloudflarePublicAliasFailures: { count: number; firstAt: number; lastAt: number } | null =
     null;
   private reapTimer: NodeJS.Timeout | null = null;
+  private activeHealthMonitorTimer: NodeJS.Timeout | null = null;
+  private activeHealthMonitorInFlight = false;
   private reapPromise: Promise<void> | null = null;
   private activeRecoveryPromise: Promise<void> | null = null;
   private promotionInFlightGenerationId: string | null = null;
@@ -2359,11 +2366,9 @@ export class RuntimeGenerationSupervisor {
       await this.reapUntrackedAglitAppRoots('post-startup-active-generation');
 
     // After supervisor (re)start, if we loaded/re-attached an "active" generation (pid alive from state),
-    // proactively verify its remote health. The child pid being alive does NOT guarantee its
-    // internal remote-access server is listening/healthy (e.g. after hard pkill -9 of sup, previous
-    // deploy, or state where listener failed to bind). If remoteOk is false, immediately recover
-    // to a fresh generation using 'immediate' mode. This prevents the "app unresponsive" state
-    // (remoteOk false while publicAlias may pass) after supervisor cycles or restarts.
+    // proactively verify its remote health. A live child pid does not guarantee that
+    // either API is responsive. Startup and periodic probes use the same sustained
+    // failure threshold so recovery is prompt without amplifying transient load.
     const activeOnStart = this.getActiveGeneration();
     // A cold controller upgrade retains the previous API generation, but its
     // independently owned publisher must execute the new controller's artifacts.
@@ -2408,6 +2413,28 @@ export class RuntimeGenerationSupervisor {
       }, CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS);
       this.tunnelMonitorTimer.unref?.();
     }
+
+    // Remote handoffs and browser tools can leave a dead generation selected without
+    // making enough inbound requests to advance the recovery threshold. Probe it
+    // independently, using the same coalesced health/recovery path as routing.
+    this.activeHealthMonitorTimer = setInterval(() => {
+      if (this.isClosing || this.activeHealthMonitorInFlight) return;
+      const active = this.getActiveGeneration();
+      if (!active || active.status === 'starting') return;
+      this.activeHealthMonitorInFlight = true;
+      void this.checkGenerationHealth(active, {
+        includePublicAlias: false,
+        timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
+        recoveryMode: 'threshold',
+      })
+        .catch(error => {
+          console.warn('[DeploySupervisor] Active generation monitor failed:', error);
+        })
+        .finally(() => {
+          this.activeHealthMonitorInFlight = false;
+        });
+    }, ACTIVE_GENERATION_HEALTH_MONITOR_INTERVAL_MS);
+    this.activeHealthMonitorTimer.unref?.();
 
     this.reapTimer = setInterval(() => {
       void this.reapDrainedGenerations().catch(error => {
@@ -2734,6 +2761,10 @@ export class RuntimeGenerationSupervisor {
     if (this.reapTimer) {
       clearInterval(this.reapTimer);
       this.reapTimer = null;
+    }
+    if (this.activeHealthMonitorTimer) {
+      clearInterval(this.activeHealthMonitorTimer);
+      this.activeHealthMonitorTimer = null;
     }
     if (this.tunnelMonitorTimer) {
       clearInterval(this.tunnelMonitorTimer);
@@ -3630,6 +3661,34 @@ export class RuntimeGenerationSupervisor {
     return this.activeRecoveryPromise;
   }
 
+  private async recoverActiveRuntime(): Promise<boolean> {
+    const active = this.getActiveGeneration();
+    if (active) {
+      const health = await this.checkGenerationHealth(active, {
+        includePublicAlias: false,
+        recoveryMode: 'none',
+      });
+      if (!health.mainOk || !health.remoteOk) {
+        // Explicit maintenance recovery must not mistake controller liveness for
+        // a functioning backend. Use the normal isolated replacement/promotion
+        // path so existing ownership and in-flight work retain their drain grace.
+        this.activeRestartAttempts = [];
+        await this.recoverActiveGeneration(active, 'manual recovery of unhealthy runtime');
+      }
+    } else {
+      await this.ensureActiveGeneration('manual recover-active request', {
+        resetRestartLimiter: true,
+      });
+    }
+    const recovered = this.getActiveGeneration();
+    if (!recovered) return false;
+    const health = await this.checkGenerationHealth(recovered, {
+      includePublicAlias: false,
+      recoveryMode: 'none',
+    });
+    return isRuntimeExecutionReady(health);
+  }
+
   private maybeRecoverMissingActiveGeneration(reason: string): void {
     if (this.isClosing || this.getActiveGeneration() || this.activeRecoveryPromise) {
       return;
@@ -3672,16 +3731,11 @@ export class RuntimeGenerationSupervisor {
       return false;
     }
 
-    if (isMainOnlyHealthFailure(health)) {
-      console.warn(
-        `[DeploySupervisor] Keeping active generation ${failedGeneration.id}; remote access is healthy while main health is transiently unavailable`
-      );
-      this.activeHealthFailures.delete(failedGeneration.id);
-      return false;
-    }
-
+    // Either API can wedge independently. A healthy remote gateway must not suppress
+    // recovery forever while local SDK/tool requests to the main API time out.
+    // Preserve the longer partial-failure grace to tolerate transient load.
     const isRemoteFailure = health.remoteOk === false;
-    const isRemoteOnlyFailure = isRemoteFailure && health.mainOk === true;
+    const isPartialFailure = health.mainOk !== health.remoteOk;
     const previous = this.activeHealthFailures.get(failedGeneration.id);
     const next =
       previous && currentTime - previous.firstAt <= ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS
@@ -3689,11 +3743,11 @@ export class RuntimeGenerationSupervisor {
         : { count: 1, firstAt: currentTime, lastAt: currentTime };
     this.activeHealthFailures.set(failedGeneration.id, next);
 
-    const effectiveThreshold = isRemoteOnlyFailure
-      ? ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_RECOVERY_THRESHOLD
+    const effectiveThreshold = isPartialFailure
+      ? ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_RECOVERY_THRESHOLD
       : ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD;
-    const minimumFailureSpanMs = isRemoteOnlyFailure
-      ? ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_MIN_SPAN_MS
+    const minimumFailureSpanMs = isPartialFailure
+      ? ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_MIN_SPAN_MS
       : ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS;
     const observedFailureSpanMs = next.lastAt - next.firstAt;
 
@@ -4168,7 +4222,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
     const probe = (async (): Promise<RuntimeHealth> => {
       const publicAliasUrl = includePublicAlias ? getPublicAliasHealthUrl() : null;
-      const [mainProbe, remoteProbe] = await Promise.all([
+      const [mainProbe, remoteProbe, processStartup] = await Promise.all([
         fetchGenerationIdentity(
           [`http://127.0.0.1:${generation.mainPort}/health`],
           generation.id,
@@ -4182,6 +4236,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation.id,
           timeoutMs
         ),
+        getProcessStartupReadiness(),
       ]);
       const mainOk = mainProbe.ok;
       const remoteOk = remoteProbe.ok;
@@ -4201,6 +4256,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         ok: routedOk,
         mainOk,
         remoteOk,
+        processStartup,
         mainGenerationId: mainProbe.generationId,
         remoteGenerationId: remoteProbe.generationId,
         ...(publicAliasUrl
@@ -4333,14 +4389,18 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         throw new Error(generation.lastError);
       }
       const health = await this.checkGenerationHealth(generation);
-      if (health.ok) {
+      if (isRuntimeExecutionReady(health)) {
         return generation;
+      }
+      if (health.processStartup?.state === 'unavailable') {
+        generation.lastError = `OS cannot start a process (${health.processStartup.errorCode || 'unknown'}); candidate is not execution-ready`;
       }
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     generation.status = 'failed';
     generation.stoppedAt = now();
-    generation.lastError = 'Generation did not become healthy before timeout';
+    generation.lastError =
+      generation.lastError || 'Generation did not become execution-ready before timeout';
     const child = this.children.get(id);
     await terminateProcessTree(child?.pid || generation.pid);
     this.children.delete(id);
@@ -5126,8 +5186,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     let lastError = 'unknown';
     while (now() < deadline) {
       const health = await this.checkGenerationHealth(generation);
-      if (!health.ok) {
-        lastError = health.error || 'candidate health failed';
+      if (!isRuntimeExecutionReady(health)) {
+        lastError =
+          health.processStartup?.state === 'unavailable'
+            ? `OS process startup unavailable: ${health.processStartup.errorCode || 'unknown'}`
+            : health.error || 'candidate execution readiness not verified';
         await new Promise(resolve => setTimeout(resolve, 1000));
         continue;
       }
@@ -5780,9 +5843,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         includePublicAlias: false,
         recoveryMode: 'none',
       });
-      jsonResponse(res, health.ok ? 200 : 503, {
-        success: health.ok,
-        status: health.ok ? 'ok' : 'unavailable',
+      const executionReady = isRuntimeExecutionReady(health);
+      jsonResponse(res, executionReady ? 200 : 503, {
+        success: executionReady,
+        status: executionReady ? 'ok' : 'unavailable',
         server: 'deploy-supervisor-canary',
         generationId,
         activeGenerationId: this.state.activeGenerationId,
@@ -5830,13 +5894,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/recover-active`) {
-      await this.ensureActiveGeneration('manual recover-active request', {
-        resetRestartLimiter: true,
-      });
-      const active = this.getActiveGeneration();
-      jsonResponse(res, active ? 200 : 503, {
-        success: Boolean(active),
-        status: active ? 'ok' : 'unavailable',
+      const recovered = await this.recoverActiveRuntime();
+      jsonResponse(res, recovered ? 200 : 503, {
+        success: recovered,
+        status: recovered ? 'ok' : 'unavailable',
         supervisor: {
           ...clonePublicState(this.state),
           cloudflareTunnel: this.getCloudflareTunnelState(),
@@ -6370,7 +6431,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // is ready, while capture cannot become ready until that probe creates a session.
       // Keep capture readiness in the payload for deploy/promotion and stream-routing
       // decisions, but report origin availability from the runtime health itself.
-      const runtimeHealthy = isRemoteAccessHealthAvailable(generationHealth);
+      const runtimeHealthy =
+        isRemoteAccessHealthAvailable(generationHealth) &&
+        isRuntimeExecutionReady(generationHealth);
       // This is the stable controller/origin health endpoint, not a strict candidate probe.
       // A live active generation can briefly miss localhost health deadlines while a bundle is
       // copied, signed, indexed, or while provider work is consuming the VM. Request routing
@@ -6384,6 +6447,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         server: 'deploy-supervisor',
         activeGenerationId: active?.id ?? null,
         generationHealth,
+        runtimeReady: isRuntimeExecutionReady(generationHealth),
         cloudflareTunnel: this.getCloudflareTunnelState(),
         timestamp: new Date().toISOString(),
       });
@@ -6661,6 +6725,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             name: entry.name,
             modifiedAt: fs.statSync(profilePath).mtimeMs,
             cutoff,
+            idleProbeCutoff: currentTime - ORPHAN_IDLE_PROBE_PROFILE_MIN_AGE_MS,
             retainedGenerationIds,
           })
         ) {

@@ -31,6 +31,8 @@ export interface AglitRepoResources {
   agents: AgentConfig[];
   tasks: AglitTaskTemplate[];
   customTools: CustomToolRecordDef[];
+  /** Code-owned facts inherited by every employee in this workspace. */
+  workspaceMemories?: Array<{ id: string; content: string }>;
   skills: Array<{
     id: string;
     name: string;

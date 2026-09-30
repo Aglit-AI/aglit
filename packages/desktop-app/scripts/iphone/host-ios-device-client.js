@@ -353,7 +353,7 @@ async function main() {
   }
   if (command === 'launch') {
     const [udid, bundleId = 'ai.aglit.mobile'] = args;
-    print(await request('POST', '/launch', { udid, bundleId }));
+    print(await request('POST', '/launch', { udid, bundleId, restart: args.includes('--restart') }));
     return;
   }
   if (command === 'launch-dev-client') {

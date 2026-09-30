@@ -6295,18 +6295,32 @@ function materializeNpmPackageFromSpec({ packageName, spec, tempRoots }) {
 }
 
 function resolveRuntimePackageSourceDir({ packageName, searchRoots, tempRoots }) {
-  const installed = resolveInstalledPackageDirFromPaths(packageName, searchRoots);
-  if (installed) {
-    return installed;
+  // Package-local node_modules may outlive a hoisted dependency upgrade. Choose a
+  // source satisfying the app manifest, rather than accepting the first stale copy.
+  const manifest = readPackageJsonFromDir(DESKTOP_APP_DIR);
+  let requiredSpec = manifest?.dependencies?.[packageName] || manifest?.optionalDependencies?.[packageName];
+  let downloadSpec;
+  if (packageName.startsWith('@openai/codex-')) {
+    const codexSource = resolveRuntimePackageSourceDir({ packageName: '@openai/codex', searchRoots, tempRoots });
+    downloadSpec = codexSource && readPackageJsonFromDir(codexSource)?.optionalDependencies?.[packageName];
+    requiredSpec = typeof downloadSpec === 'string' ? downloadSpec.slice(downloadSpec.lastIndexOf('@') + 1) : undefined;
   }
-
-  const optionalSpec = resolveOptionalDependencySpecFromInstalledPackages(packageName, searchRoots);
-  if (!optionalSpec) {
-    return null;
+  const semver = require('semver');
+  const range = typeof requiredSpec === 'string' ? semver.validRange(requiredSpec) : null;
+  for (const root of searchRoots) {
+    const installed = resolveInstalledPackageDirFromPaths(packageName, [root]);
+    if (installed && (!range || semver.satisfies(readPackageJsonFromDir(installed)?.version || '', range))) {
+      return installed;
+    }
   }
-
-  log(`Downloading target runtime optional package ${packageName} (${optionalSpec})...`);
-  return materializeNpmPackageFromSpec({ packageName, spec: optionalSpec, tempRoots });
+  const spec = downloadSpec || (range ? requiredSpec : resolveOptionalDependencySpecFromInstalledPackages(packageName, searchRoots));
+  if (!spec) return null;
+  log(`Downloading required runtime package ${packageName} (${spec})...`);
+  const source = materializeNpmPackageFromSpec({ packageName, spec, tempRoots });
+  if (range && !semver.satisfies(readPackageJsonFromDir(source)?.version || '', range)) {
+    throw new Error(`Runtime package ${packageName} does not satisfy app requirement ${requiredSpec}.`);
+  }
+  return source;
 }
 
 function copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot, filter = undefined }) {
@@ -6613,6 +6627,40 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   log(
     `Copied ${installedPackages.size} managed Windows unpacked root package(s) into app.asar.unpacked/node_modules.`
   );
+}
+
+// CLI upgrades are independent of Electron/native addon repair and must reach
+// every target, including guests that missed an earlier dependency rollout.
+function stageManagedWindowsCodexRuntime(unpackedRootDir) {
+  const semver = require('semver');
+  const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
+  const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
+  const tempRoots = [];
+  try {
+    fs.mkdirSync(unpackedRootDir, { recursive: true });
+    fs.copyFileSync(path.join(DESKTOP_APP_DIR, 'package.json'), path.join(unpackedRootDir, 'package.json'));
+    for (const packageName of ['@openai/codex', MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE]) {
+      const sourceDir = resolveRuntimePackageSourceDir({ packageName, searchRoots, tempRoots });
+      if (!sourceDir || !isPackageCompatibleWithTarget(sourceDir, { targetPlatform: 'win32', targetArch: 'x64' })) {
+        throw new Error(`Missing compatible managed Windows Codex package: ${packageName}`);
+      }
+      copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot });
+    }
+    const cliRoot = path.join(nodeModulesRoot, '@openai', 'codex');
+    const cli = JSON.parse(fs.readFileSync(path.join(cliRoot, 'package.json'), 'utf8'));
+    const required = JSON.parse(fs.readFileSync(path.join(DESKTOP_APP_DIR, 'package.json'), 'utf8')).dependencies['@openai/codex'];
+    const native = JSON.parse(fs.readFileSync(path.join(nodeModulesRoot, MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE, 'package.json'), 'utf8'));
+    const nativeSpec = cli.optionalDependencies?.[MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE];
+    const nativeVersion = typeof nativeSpec === 'string' ? nativeSpec.split('@').pop() : null;
+    if (!semver.satisfies(cli.version, required) || native.version !== nativeVersion ||
+        !fs.existsSync(path.join(cliRoot, 'bin', 'codex.js')) ||
+        !hasAnyRelativePath(nodeModulesRoot, MANAGED_WINDOWS_CODEX_NATIVE_BINARY_CANDIDATE_FILES)) {
+      throw new Error('Managed Windows Codex delta has mismatched versions or missing executables.');
+    }
+    log(`Staged managed Windows Codex ${cli.version} and matching native package without Electron/native addon repair.`);
+  } finally {
+    for (const tempRoot of tempRoots) fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 }
 
 function shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles) {
@@ -7161,9 +7209,8 @@ async function prepareManagedWindowsFastPayload({
       copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
       validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
     } else {
-      log(
-        'Omitted Windows app.asar.unpacked root node_modules from fast payload; VM preserves existing Codex/runtime packages.'
-      );
+      stageManagedWindowsCodexRuntime(unpackedRootDir);
+      log('Preserved Windows Electron/native addon baseline while shipping the required Codex CLI delta.');
     }
     // Preserve the target's known-good SDK/types packages for ordinary app/API
     // deltas. Copying them into both runtime roots adds roughly twelve thousand
@@ -11581,6 +11628,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  stageManagedWindowsCodexRuntime,
   overlayManagedMacRuntimeResources,
   verifyManagedBundleIsolation,
   main,

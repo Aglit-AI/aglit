@@ -145,7 +145,8 @@ export const FileUpdatePreview = memo(
           <CodePreview
             value={content}
             language={language}
-            textSize="xs"
+            textSize="xxs"
+            compact
             className="h-36 rounded border border-border/60"
           />
         </div>
