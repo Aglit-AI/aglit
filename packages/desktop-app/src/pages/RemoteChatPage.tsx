@@ -42,6 +42,7 @@ import {
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
 } from '../components/aglit/aglitWorkspaceModel';
+import { TaskTriggerSettingsCard } from '../components/chat/TaskTriggerSettingsCard';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import type { ChatDialogWorkspaceBrandingScope } from '../components/chat/dialog/types';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
@@ -6465,17 +6466,30 @@ export function RemoteChatPage({
             hideHeader={embeddedPanel || Boolean(sessionIdParam)}
             headerOverride={
               compactDockChat ? (
-                <CompactChatHeader
-                  chat={compactDockChat}
-                  attention={compactViewedUpdate && !compactViewedUpdate.viewed ? 'reply' : null}
-                  active={
-                    deriveSessionActivityState(activeSessions[compactDockChat.sessionId] ?? {})
-                      .isRunActive ||
-                    compactDockChat.participants.some(participant => participant.isActive)
-                  }
-                  onMinimize={floatingChatViewport ? handleMinimizeCompactChat : undefined}
-                  onClose={floatingChatViewport ? handleCloseCompactChat : undefined}
-                />
+                <div className="shrink-0">
+                  <CompactChatHeader
+                    chat={compactDockChat}
+                    attention={compactViewedUpdate && !compactViewedUpdate.viewed ? 'reply' : null}
+                    active={
+                      deriveSessionActivityState(activeSessions[compactDockChat.sessionId] ?? {})
+                        .isRunActive ||
+                      compactDockChat.participants.some(participant => participant.isActive)
+                    }
+                    onMinimize={floatingChatViewport ? handleMinimizeCompactChat : undefined}
+                    onClose={floatingChatViewport ? handleCloseCompactChat : undefined}
+                  />
+                  {compactDockChat.taskId ? (
+                    <div className="px-2 py-1">
+                      <TaskTriggerSettingsCard
+                        taskId={compactDockChat.taskId}
+                        sessionId={compactDockChat.sessionId}
+                        agentId={compactDockChat.agentId}
+                        deviceId={compactDockChat.deviceId}
+                        workspaceId={compactDockChat.workspaceId}
+                      />
+                    </div>
+                  ) : null}
+                </div>
               ) : undefined
             }
             layout="public"

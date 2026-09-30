@@ -50,7 +50,8 @@ describe('TaskProjectSettingsCard', () => {
 
     await waitFor(() =>
       expect(mutateAsync).toHaveBeenCalledWith({
-        taskId: 'task-1', updates: { parentTaskId: 'project-1' },
+        taskId: 'task-1',
+        updates: { parentTaskId: 'project-1' },
       })
     );
   });
@@ -58,7 +59,13 @@ describe('TaskProjectSettingsCard', () => {
   it('keeps delegated task association read-only', () => {
     useTasks.mockReturnValue({
       data: [
-        { id: 'task-1', name: 'Task', kind: 'task', parentTaskId: 'project-1', delegatedExecution: {} },
+        {
+          id: 'task-1',
+          name: 'Task',
+          kind: 'task',
+          parentTaskId: 'project-1',
+          delegatedExecution: {},
+        },
         { ...projects[0], kind: 'project' },
       ],
       isLoading: false,
@@ -75,19 +82,60 @@ describe('TaskProjectSettingsCard', () => {
   it('reads from the shared scoped task query', () => {
     renderCard();
     expect(useTasks).toHaveBeenCalledWith({
-      workspaceId: 'workspace-1', deviceId: 'device-1', agentId: 'agent-1', enabled: true,
+      workspaceId: 'workspace-1',
+      deviceId: 'device-1',
+      agentId: 'agent-1',
+      enabled: true,
+    });
+    expect(useTasks).toHaveBeenCalledWith({
+      kind: 'project',
+      workspaceId: 'workspace-1',
+      deviceId: 'device-1',
+      agentId: 'agent-1',
+      enabled: true,
     });
   });
 
+  it('keeps Project failures distinct from an ordinary parent and allows retry', () => {
+    const refetch = jest.fn();
+    useTasks.mockImplementation((options: { kind?: string }) =>
+      options.kind === 'project'
+        ? { data: [], isLoading: false, error: new Error('Unavailable'), refetch }
+        : {
+            data: [{ id: 'task-1', name: 'Task', kind: 'task', parentTaskId: 'project-1' }],
+            isLoading: false,
+            error: null,
+            refetch: jest.fn(),
+          }
+    );
+    renderCard();
+    expect(screen.getByText('Project unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Parent task unavailable here')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
   it('does not mutate the default device when a provided workspace lacks its device', () => {
-    render(<TaskProjectSettingsCard taskId="task-1" sessionId="session-1" agentId="agent-1" workspaceId="workspace-1" />);
+    render(
+      <TaskProjectSettingsCard
+        taskId="task-1"
+        sessionId="session-1"
+        agentId="agent-1"
+        workspaceId="workspace-1"
+      />
+    );
     expect(screen.queryByRole('combobox', { name: 'Task Project' })).not.toBeInTheDocument();
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
   it('offers retry when the scoped read fails', () => {
     const refetch = jest.fn();
-    useTasks.mockReturnValue({ data: [], isLoading: false, error: new Error('Unavailable'), refetch });
+    useTasks.mockReturnValue({
+      data: [],
+      isLoading: false,
+      error: new Error('Unavailable'),
+      refetch,
+    });
     renderCard();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(refetch).toHaveBeenCalledTimes(1);

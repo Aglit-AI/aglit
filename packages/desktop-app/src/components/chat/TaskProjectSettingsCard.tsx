@@ -19,6 +19,7 @@ type TaskDetails = {
   parentTaskId: string | null;
   projectColor: string | null;
   delegated: boolean;
+  cycleStartDate: string | null;
 };
 
 type Project = {
@@ -38,16 +39,20 @@ const color = (value: unknown): string | null => {
   return /^#[0-9a-fA-F]{6}$/.test(candidate) ? candidate : null;
 };
 
-export function TaskProjectSettingsCard({
-  taskId,
-  agentId,
-  deviceId,
-  workspaceId,
-}: Props) {
+export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const mutationScopeReady = !workspaceId && !deviceId || Boolean(workspaceId && deviceId);
+  const mutationScopeReady = (!workspaceId && !deviceId) || Boolean(workspaceId && deviceId);
   const tasksQuery = useTasks({ workspaceId, deviceId, agentId, enabled: Boolean(taskId) });
+  // The canonical hook independently pages kind:project without task date/status filters.
+  // This cast bridges the older local generated client until the shared hook lands here.
+  const projectsQuery = useTasks({
+    kind: 'project',
+    workspaceId,
+    deviceId,
+    agentId,
+    enabled: Boolean(taskId),
+  } as Parameters<typeof useTasks>[0]);
   const updateTask = useUpdateTask(
     workspaceId && deviceId ? { workspaceId, deviceId, agentId } : undefined
   );
@@ -60,9 +65,10 @@ export function TaskProjectSettingsCard({
         parentTaskId: string(taskRecord.parentTaskId) || null,
         projectColor: color(taskRecord.projectColor),
         delegated: Boolean(taskRecord.delegatedExecution),
+        cycleStartDate: string(taskRecord.cycleStartDate) || null,
       }
     : undefined;
-  const projects: Project[] = (tasksQuery.data ?? [])
+  const projects: Project[] = (projectsQuery.data ?? [])
     .map(record)
     .filter(candidate => string(candidate.id) && string(candidate.kind) === 'project')
     .map(candidate => ({
@@ -73,29 +79,48 @@ export function TaskProjectSettingsCard({
   if (tasksQuery.isLoading) return null;
   if (tasksQuery.error) {
     return (
-      <div className="chat-message-agent-bubble chat-message-font rounded-3xl border px-4 py-3 text-xs !border-black !bg-black !text-white" role="alert">
-        Project unavailable. <button type="button" className="ml-2 font-semibold underline" onClick={() => void tasksQuery.refetch()}>Retry</button>
+      <div
+        className="chat-message-agent-bubble chat-message-font rounded-3xl border px-4 py-3 text-xs !border-black !bg-black !text-white"
+        role="alert"
+      >
+        Project unavailable.{' '}
+        <button
+          type="button"
+          className="ml-2 font-semibold underline"
+          onClick={() => void tasksQuery.refetch()}
+        >
+          Retry
+        </button>
       </div>
     );
   }
   if (!task) return null;
 
   const currentProject = projects.find(project => project.id === task.parentTaskId);
-  const ordinaryParent = (tasksQuery.data ?? [])
-    .map(record)
-    .find(candidate =>
-      string(candidate.id) === task.parentTaskId && string(candidate.kind) !== 'project'
-    );
+  const projectListReady = !projectsQuery.isLoading && !projectsQuery.error;
+  const ordinaryParent = projectListReady
+    ? (tasksQuery.data ?? [])
+        .map(record)
+        .find(
+          candidate =>
+            string(candidate.id) === task.parentTaskId && string(candidate.kind) !== 'project'
+        )
+    : undefined;
   const unresolvedParent = Boolean(task.parentTaskId && !currentProject);
   const canEdit =
-    mutationScopeReady && task.kind !== 'project' && !task.delegated && !unresolvedParent;
+    mutationScopeReady &&
+    projectListReady &&
+    task.kind !== 'project' &&
+    !task.delegated &&
+    !unresolvedParent;
 
   const handleChange = async (nextId: string) => {
     if (!canEdit || saving) return;
     setError('');
     setSaving(true);
     try {
-      if (!nextId) throw new Error('Clearing a Project is unavailable until the task client is updated');
+      if (!nextId)
+        throw new Error('Clearing a Project is unavailable until the task client is updated');
       await updateTask.mutateAsync({ taskId, updates: { parentTaskId: nextId } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to update task Project');
@@ -106,6 +131,18 @@ export function TaskProjectSettingsCard({
 
   return (
     <div className="chat-message-agent-bubble chat-message-font rounded-3xl border px-4 py-3 !border-black !bg-black !text-white">
+      {projectsQuery.error ? (
+        <p role="alert" className="mb-2 text-xs text-rose-200">
+          Projects unavailable.{' '}
+          <button
+            type="button"
+            className="font-semibold underline"
+            onClick={() => void projectsQuery.refetch()}
+          >
+            Retry
+          </button>
+        </p>
+      ) : null}
       <div className="flex items-center gap-2">
         <FolderKanban
           className="h-4 w-4 shrink-0"
@@ -118,7 +155,7 @@ export function TaskProjectSettingsCard({
           aria-hidden
         />
         <span className="text-sm font-semibold text-white">
-          {unresolvedParent ? 'Parent task' : 'Project'}
+          {unresolvedParent && projectListReady ? 'Parent task' : 'Project'}
         </span>
         {task.kind === 'project' ? (
           <span className="ml-auto truncate text-xs text-neutral-300">{task.name}</span>
@@ -130,7 +167,9 @@ export function TaskProjectSettingsCard({
             onChange={event => void handleChange(event.target.value)}
             className="chat-dialog-action-theme ml-auto min-w-0 max-w-[65%] rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black disabled:opacity-60"
           >
-            <option value="" disabled={Boolean(task.parentTaskId)}>No Project</option>
+            <option value="" disabled={Boolean(task.parentTaskId)}>
+              No Project
+            </option>
             {projects.map(project => (
               <option key={project.id} value={project.id}>
                 {project.name}
@@ -141,12 +180,20 @@ export function TaskProjectSettingsCard({
           <span className="ml-auto truncate text-xs text-neutral-300">
             {currentProject?.name ||
               (unresolvedParent
-                ? ordinaryParent
-                  ? string(ordinaryParent.name) || 'Untitled parent task'
-                  : 'Parent task unavailable here'
+                ? !projectListReady
+                  ? projectsQuery.isLoading
+                    ? 'Loading Projects'
+                    : 'Project unavailable'
+                  : ordinaryParent
+                    ? string(ordinaryParent.name) || 'Untitled parent task'
+                    : 'Parent task unavailable here'
                 : 'No Project')}
           </span>
         )}
+      </div>
+      <div className="mt-3 flex items-center justify-between border-t border-white/20 pt-3 text-xs">
+        <span className="font-semibold">Planning cycle</span>
+        <span className="text-neutral-300">{task.cycleStartDate || 'Backlog'}</span>
       </div>
       {task.delegated && task.kind !== 'project' ? (
         <p className="mt-1 text-xs text-neutral-300">
