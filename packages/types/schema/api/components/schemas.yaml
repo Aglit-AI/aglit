@@ -68,6 +68,10 @@ components:
   # SECURITY SCHEMES
   # --------------------------------------------------------------------------
   securitySchemes:
+    oauthBearer:
+      type: http
+      scheme: bearer
+      description: Existing OAuth session bearer token, resolved to a user principal before any setup access.
     localSdkAuthorization:
       type: apiKey
       in: header
@@ -116,6 +120,52 @@ components:
   # SCHEMAS
   # --------------------------------------------------------------------------
   schemas:
+    LocalGuestSetupInput:
+      type: object
+      additionalProperties: false
+      required: [executionTarget, employeeName, provider, model, systemPrompt]
+      properties:
+        executionTarget:
+          type: string
+          enum: [vm, host-test]
+        vmId:
+          type: string
+        employeeName:
+          type: string
+        ownerEmail:
+          type: string
+          format: email
+        invitedEmails:
+          type: array
+          items:
+            type: string
+            format: email
+        provider:
+          type: string
+        model:
+          type: string
+        systemPrompt:
+          type: string
+        skillIds:
+          type: array
+          items:
+            type: string
+        requestedSharedFolders:
+          type: array
+          items:
+            type: string
+    LocalGuestSetup:
+      allOf:
+        - $ref: '#/components/schemas/LocalGuestSetupInput'
+        - type: object
+          required: [ownerEmail, invitedEmails, skillIds, requestedSharedFolders, remotePublishingEnabled]
+          properties:
+            ownerEmail:
+              type: string
+              format: email
+            remotePublishingEnabled:
+              type: boolean
+
     EmployeeTaskHandoff:
       type: object
       description: Backend-owned presentation metadata for an assignment tool preview in web and mobile chat. Admission is distinct from task lifecycle and tool success.

@@ -18,6 +18,7 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { oauthAuth, AuthenticatedRequest } from '../middleware/oauth-auth-middleware';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
 import { SystemSettingsService } from '../services/system-settings-service';
+import { LocalGuestSetupError, readLocalGuestSetup, requireLocalGuestPrincipal, saveLocalGuestSetup } from '../services/user/local-guest-setup-service';
 
 /**
  * Dependencies for user settings router
@@ -62,6 +63,27 @@ export function createUserSettingsRouter(
   // Create authentication and rate limiting middleware
   const authMiddleware = oauthAuth(storageManager, false);
   const rateLimitMiddleware = standardRateLimit;
+
+  router.get('/local-guest', rateLimitMiddleware, authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const principal = requireLocalGuestPrincipal(req.userId, req.userEmail);
+      return res.json({ success: true, setup: await readLocalGuestSetup(storageManager, principal.userId) });
+    } catch (error) {
+      if (error instanceof LocalGuestSetupError) return res.status(error.status).json({ error: error.message });
+      return res.status(500).json({ error: 'Could not read local guest setup' });
+    }
+  });
+
+  router.put('/local-guest', rateLimitMiddleware, authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const principal = requireLocalGuestPrincipal(req.userId, req.userEmail);
+      const setup = await saveLocalGuestSetup(storageManager, principal.userId, principal.userEmail, req.body);
+      return res.json({ success: true, setup });
+    } catch (error) {
+      if (error instanceof LocalGuestSetupError) return res.status(error.status).json({ error: error.message });
+      return res.status(500).json({ error: 'Could not save local guest setup' });
+    }
+  });
 
   /**
    * GET /user/settings

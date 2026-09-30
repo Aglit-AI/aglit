@@ -1,5 +1,6 @@
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
+import { LocalMacGuestController, type LocalMacGuestOptions } from './local-mac-guest';
 import { exec, execSync, spawn, spawnSync } from 'child_process';
 import { getLocalSdkAuthorizationHeaders } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
@@ -3552,6 +3553,15 @@ if (!envLoaded) {
 }
 
 const applyManagedRuntimeEnvFromSystemSettings = (): void => {
+  if (process.env.AGLIT_LOCAL_GUEST === '1') {
+    if (process.env.AGLIT_MANAGED_DEVICE === '1' ||
+        process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
+        readStringSystemSetting('remoteAccessDeviceId') ||
+        readBooleanSystemSetting('runInVirtualMachine') === true) {
+      throw new Error('Local guest cannot use a managed device identity');
+    }
+    return;
+  }
   const remoteAccessDeviceId = readStringSystemSetting('remoteAccessDeviceId');
   const remoteAccessDeviceName = readStringSystemSetting('remoteAccessDeviceName');
   const vmManagedRuntime = readBooleanSystemSetting('runInVirtualMachine') === true;
@@ -6005,7 +6015,80 @@ const requestStartupMacOSPermissions = async (): Promise<void> => {
  * Register app-level IPC handlers (version, focus, quit).
  * These are mode-agnostic and should be registered for all app modes.
  */
+let localGuestWindow: any = null;
+const localMacGuest = new LocalMacGuestController(status => {
+  BrowserWindow.getAllWindows().forEach((window: any) => {
+    if (window !== localGuestWindow && !window.isDestroyed()) {
+      window.webContents.send('vm-execution:status-changed', status);
+    }
+  });
+});
+
 const registerAppLevelIpcHandlers = () => {
+  const assertHostRenderer = (event: IpcMainInvokeEvent): void => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.sender.isDestroyed()) {
+      throw new Error('Guest control is restricted to the local host window');
+    }
+  };
+  ipcMain.removeHandler('vm-execution:status');
+  ipcMain.handle('vm-execution:status', (event: IpcMainInvokeEvent) => {
+    assertHostRenderer(event);
+    return localMacGuest.getStatus();
+  });
+  ipcMain.removeHandler('vm-execution:switch');
+  ipcMain.handle('vm-execution:switch', async (event: IpcMainInvokeEvent, input: unknown) => {
+    assertHostRenderer(event);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid guest action');
+    const request = input as Record<string, unknown>;
+    if (Object.keys(request).some(key => !['mode', 'guest', 'vmId'].includes(key))) throw new Error('Unknown guest action');
+    if (request.mode === 'local') {
+      if (request.guest !== undefined || (request.vmId !== undefined && typeof request.vmId !== 'string')) throw new Error('Invalid stop request');
+      const status = await localMacGuest.stop(typeof request.vmId === 'string' ? request.vmId : undefined);
+      const window = localGuestWindow;
+      localGuestWindow = null;
+      window?.close();
+      return { success: true, ...status };
+    }
+    if (request.mode !== 'remote') throw new Error('Invalid guest mode');
+    if (request.vmId !== undefined) throw new Error('Use guest settings for the VM name');
+    const { status, url, token } = await localMacGuest.start(request.guest as LocalMacGuestOptions);
+    const guestOrigin = new URL(url).origin;
+    const window = new BrowserWindow({
+      title: 'Aglit AI — Local Guest',
+      width: 1280,
+      height: 800,
+      show: false,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, partition: `local-guest-${Date.now()}` },
+    });
+    localGuestWindow = window;
+    const allowedUrl = (target: string): boolean => {
+      try { return new URL(target).origin === guestOrigin; } catch { return false; }
+    };
+    window.webContents.session.webRequest.onBeforeSendHeaders((details: { url: string; requestHeaders: Record<string, string> }, callback: (result: { requestHeaders: Record<string, string> }) => void) => {
+      callback({ requestHeaders: allowedUrl(details.url)
+        ? { ...details.requestHeaders, 'x-aglit-local-guest-token': token }
+        : details.requestHeaders });
+    });
+    window.webContents.on('will-navigate', (event: Event, target: string) => {
+      if (!allowedUrl(target)) event.preventDefault();
+    });
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    window.on('closed', () => {
+      if (localGuestWindow === window) {
+        localGuestWindow = null;
+        void localMacGuest.stop();
+      }
+    });
+    try {
+      await window.loadURL(url);
+      window.showInactive();
+      return { success: true, ...status };
+    } catch (error) {
+      window.close();
+      await localMacGuest.stop();
+      throw error;
+    }
+  });
   // Version handler
   ipcMain.removeHandler('app:get-version');
   ipcMain.handle('app:get-version', () => {
@@ -8571,6 +8654,12 @@ async function initializeServices() {
       expressApp.get('/health', (req: any, res: any) => {
         res.json({
           status: 'ok',
+          localGuestSafe: process.env.AGLIT_LOCAL_GUEST === '1' &&
+            !parseBoolEnv(process.env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED, false) &&
+            process.env.AGLIT_MANAGED_DEVICE !== '1' &&
+            !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID &&
+            !process.env.AGLIT_MANAGED_DEVICE_ID &&
+            readBooleanSystemSetting('runInVirtualMachine') !== true,
           generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
           timestamp: new Date().toISOString(),
           buildInfo: getDesktopBuildInfoSummary(),

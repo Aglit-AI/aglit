@@ -64,6 +64,28 @@ it.each(['sheets.spreadsheets.create', 'sheets.spreadsheets.get'])(
   }
 );
 
+it('presents values reads as a message with a sheet link, not a file attachment', async () => {
+  (browserCall as jest.Mock).mockClear();
+  const result = await runToolAction({
+    toolId: 'custom_web_google_sheets',
+    action: 'sheets.spreadsheets.values.get',
+    input: {},
+  });
+  expect(result.previewPayload).toMatchObject({
+    previewMode: 'message',
+    text: 'Read Values: Tax evidence',
+    fields: expect.arrayContaining([
+      expect.objectContaining({
+        name: 'url',
+        type: 'link',
+        value: 'https://docs.google.com/spreadsheets/d/sheet-1/edit',
+      }),
+    ]),
+  });
+  expect(result.previewPayload.asset).toBeUndefined();
+  expect(browserCall).not.toHaveBeenCalled();
+});
+
 it('captures the created spreadsheet when live view is explicitly requested', async () => {
   (browserCall as jest.Mock).mockClear();
   await runToolAction({

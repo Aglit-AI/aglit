@@ -1001,6 +1001,66 @@ paths:
                   requireTwoFactor:
                     type: boolean
   
+  /user/settings/local-guest:
+    get:
+      operationId: getLocalGuestSetup
+      summary: Read the authenticated owner's local guest setup draft
+      tags: [System]
+      security:
+        - oauthBearer: []
+      responses:
+        '200':
+          description: Owner's setup draft
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, setup]
+                properties:
+                  success:
+                    type: boolean
+                  setup:
+                    oneOf:
+                      - $ref: '#/components/schemas/LocalGuestSetup'
+                      - type: 'null'
+        '401':
+          description: Authentication required
+        '403':
+          description: Setup belongs to another owner
+    put:
+      operationId: putLocalGuestSetup
+      summary: Persist authenticated owner's local guest setup intent
+      tags: [System]
+      security:
+        - oauthBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalGuestSetupInput'
+      responses:
+        '200':
+          description: Saved setup intent; no access grants are created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, setup]
+                properties:
+                  success:
+                    type: boolean
+                  setup:
+                    $ref: '#/components/schemas/LocalGuestSetup'
+        '400':
+          description: Invalid or unsupported setup field
+        '401':
+          description: Authentication required
+        '403':
+          description: Setup belongs to another owner
+
   /system/user-settings:
     get:
       operationId: getUserSettings
@@ -3816,6 +3876,10 @@ components:
   # SECURITY SCHEMES
   # --------------------------------------------------------------------------
   securitySchemes:
+    oauthBearer:
+      type: http
+      scheme: bearer
+      description: Existing OAuth session bearer token, resolved to a user principal before any setup access.
     localSdkAuthorization:
       type: apiKey
       in: header
@@ -3864,6 +3928,52 @@ components:
   # SCHEMAS
   # --------------------------------------------------------------------------
   schemas:
+    LocalGuestSetupInput:
+      type: object
+      additionalProperties: false
+      required: [executionTarget, employeeName, provider, model, systemPrompt]
+      properties:
+        executionTarget:
+          type: string
+          enum: [vm, host-test]
+        vmId:
+          type: string
+        employeeName:
+          type: string
+        ownerEmail:
+          type: string
+          format: email
+        invitedEmails:
+          type: array
+          items:
+            type: string
+            format: email
+        provider:
+          type: string
+        model:
+          type: string
+        systemPrompt:
+          type: string
+        skillIds:
+          type: array
+          items:
+            type: string
+        requestedSharedFolders:
+          type: array
+          items:
+            type: string
+    LocalGuestSetup:
+      allOf:
+        - $ref: '#/components/schemas/LocalGuestSetupInput'
+        - type: object
+          required: [ownerEmail, invitedEmails, skillIds, requestedSharedFolders, remotePublishingEnabled]
+          properties:
+            ownerEmail:
+              type: string
+              format: email
+            remotePublishingEnabled:
+              type: boolean
+
     EmployeeTaskHandoff:
       type: object
       description: Backend-owned presentation metadata for an assignment tool preview in web and mobile chat. Admission is distinct from task lifecycle and tool success.

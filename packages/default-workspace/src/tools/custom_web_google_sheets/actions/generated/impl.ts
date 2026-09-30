@@ -96,7 +96,7 @@ const buildSheetPreviewPayload = (params: {
   url?: string;
   spreadsheetId?: string;
   screenshotPath?: string;
-  actionLabel?: 'Create Sheet' | 'Get Sheet';
+  actionLabel?: string;
 }): Record<string, unknown> => {
   const fields: Array<Record<string, unknown>> = [];
   fields.push({
@@ -133,13 +133,13 @@ const buildSheetPreviewPayload = (params: {
   const previewPayload: Record<string, unknown> = {
     previewMode: 'message',
     text:
-      params.actionLabel === 'Get Sheet'
+      params.actionLabel === 'Create Sheet'
         ? params.title
-          ? `Sheet: ${params.title}`
-          : 'Sheet retrieved'
-        : params.title
           ? `Created sheet: ${params.title}`
-          : 'Created sheet',
+          : 'Created sheet'
+        : params.title
+          ? `${params.actionLabel ?? 'Google Sheets'}: ${params.title}`
+          : params.actionLabel ?? 'Google Sheets',
     fields,
   };
 
@@ -299,15 +299,24 @@ export const runToolAction = async (
         ? apiResponse.properties.title
         : undefined
     );
-    const previewPayload =
-      context.action === SHEET_CREATE_ACTION || context.action === 'sheets.spreadsheets.get'
-        ? buildSheetPreviewPayload({
-            title: resultTitle,
-            url: viewUrl,
-            spreadsheetId: spreadsheetId || undefined,
-            actionLabel: context.action === SHEET_CREATE_ACTION ? 'Create Sheet' : 'Get Sheet',
-          })
-        : undefined;
+    const actionLabel =
+      context.action === SHEET_CREATE_ACTION
+        ? 'Create Sheet'
+        : context.action === 'sheets.spreadsheets.get'
+          ? 'Get Sheet'
+          : context.action === 'sheets.spreadsheets.values.get'
+            ? 'Read Values'
+            : context.action === 'sheets.spreadsheets.values.update'
+              ? 'Update Values'
+              : context.action === 'sheets.spreadsheets.batchUpdate'
+                ? 'Update Sheet'
+                : 'Google Sheets';
+    const previewPayload = buildSheetPreviewPayload({
+      title: resultTitle,
+      url: viewUrl,
+      spreadsheetId: spreadsheetId || undefined,
+      actionLabel,
+    });
     return buildSuccessResult(context, APP_ID, target, {
       ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
       url: viewUrl,
