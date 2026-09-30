@@ -2,6 +2,8 @@ import { SecureImage } from '@/components/shared/SecureMedia';
 
 import { MonitorSmartphone } from 'lucide-react';
 
+import { StreamPreviewThumbnailFrame } from '../chat/live-stream/StreamPreviewThumbnailFrame';
+import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../chat/shared/DesktopPlatformIcon';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 
 export const normalizeDevicePreviewSrc = (
@@ -77,6 +79,8 @@ export const appendDevicePreviewVersionParam = (
 type EmployeeStreamThumbnailProps = {
   src?: string | null;
   platform?: RemoteHeaderDeviceOption['platform'];
+  displayName?: string;
+  selected?: boolean;
   className?: string;
   onError?: () => void;
 };
@@ -89,12 +93,26 @@ function PlatformFallback({ platform }: { platform?: RemoteHeaderDeviceOption['p
 export function EmployeeStreamThumbnail({
   src,
   platform,
+  displayName,
+  selected,
   className = 'h-12 w-16 rounded-[10px]',
   onError,
 }: EmployeeStreamThumbnailProps) {
   return (
-    <span
-      className={`inline-flex shrink-0 items-center justify-center overflow-hidden border border-neutral-200 bg-neutral-100 text-neutral-800 ${className}`}
+    <StreamPreviewThumbnailFrame
+      className={`bg-neutral-100 text-neutral-800 ${className}`}
+      label={displayName}
+      selected={selected}
+      icon={
+        displayName ? (
+          <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+            <DesktopPlatformIcon
+              platform={normalizeDesktopPlatform(platform)}
+              className="h-full w-full"
+            />
+          </span>
+        ) : undefined
+      }
     >
       {src ? (
         <SecureImage
@@ -106,8 +124,10 @@ export function EmployeeStreamThumbnail({
           onError={onError}
         />
       ) : (
-        <PlatformFallback platform={platform} />
+        <div className="flex h-full w-full items-center justify-center">
+          <PlatformFallback platform={platform} />
+        </div>
       )}
-    </span>
+    </StreamPreviewThumbnailFrame>
   );
 }

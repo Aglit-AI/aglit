@@ -2321,9 +2321,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           className="flex-none border-b border-neutral-100 pb-2 pt-2"
           aria-label="Employee desktop streams"
         >
-          <div className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
-            Desktops
-          </div>
           <div className="flex gap-3 overflow-x-auto overscroll-x-contain px-3 pb-1 scrollbar-hide">
             {Array.from(
               new Map(employeeStreams.map(device => [device.deviceId, device])).values()
@@ -2352,22 +2349,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   key={device.deviceId}
                   type="button"
                   onClick={() => onEmployeeSelect(device.deviceId, workspaceId)}
-                  className="flex w-[76px] flex-none flex-col items-center gap-1.5 text-center"
+                  className="stream-preview-card group relative flex w-[132px] flex-none items-center overflow-hidden rounded-lg"
                   aria-label={`Open ${toEmployeeNameFromDevice(device)} desktop`}
                   aria-current={selected ? 'page' : undefined}
+                  aria-pressed={selected}
                 >
-                  <span
-                    className={`rounded-[14px] p-0.5 ${selected ? 'ring-2 ring-blue-500' : 'ring-1 ring-neutral-200'}`}
-                  >
-                    <EmployeeStreamThumbnail
-                      src={previewSrc}
-                      platform={device.platform}
-                      className="h-[54px] w-[70px] rounded-[11px]"
-                    />
-                  </span>
-                  <span className="w-full truncate text-[11px] font-medium text-neutral-700">
-                    {toEmployeeNameFromDevice(device)}
-                  </span>
+                  <EmployeeStreamThumbnail
+                    src={previewSrc}
+                    platform={device.platform}
+                    displayName={device.deviceName}
+                    selected={selected}
+                    className="h-[78px] w-[132px]"
+                  />
                 </button>
               );
             })}
