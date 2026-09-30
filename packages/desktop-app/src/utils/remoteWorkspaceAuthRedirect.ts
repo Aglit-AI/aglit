@@ -1,9 +1,11 @@
 import {
   buildRemoteBrowserRoutePath,
   getAppOrigin,
+  getLocalAppPublicOrigin,
   isBrowserHostedAppHostname,
   isLocalAppHostname,
   isLocalDevHostname,
+  isLoopbackHostname,
   isVanityWorkspaceHostname,
 } from '@aglit-ai/types';
 
@@ -125,7 +127,11 @@ export const resolveRemoteWorkspaceLoginRedirect = (currentUrl: string): string 
 /** The marketing homepage owns interactive login; console only preserves the return route. */
 export const buildRemoteWorkspaceHomepageLoginUrl = (currentUrl: string): string => {
   const current = new URL(currentUrl);
-  const consoleOrigin = new URL(getAppOrigin(current.hostname));
+  const consoleOrigin = new URL(
+    isLoopbackHostname(current.hostname)
+      ? getLocalAppPublicOrigin()
+      : getAppOrigin(current.hostname)
+  );
   if (isLocalAppHostname(current.hostname)) {
     consoleOrigin.host = current.host;
     consoleOrigin.protocol = current.protocol;
