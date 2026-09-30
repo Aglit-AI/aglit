@@ -1,7 +1,8 @@
 #!/usr/bin/env -S npx ts-node
 import { type GoogleBrowserNavigateRequest } from '../shared/google-browser-navigation';
 import * as fs from 'node:fs';
-import { buildEvidenceWorkbook } from './evidence-workbook';
+import { buildEvidenceWorkbook, parseEvidenceWorkbookInput } from './evidence-workbook';
+import { auditEvidenceDelivery } from './evidence-delivery';
 import path from 'node:path';
 import {
   finalizeWebToolOutput,
@@ -1333,7 +1334,8 @@ const main = async () => {
       canonicalAction === 'custom_web_google_sheets.build_evidence_workbook' ||
       canonicalAction === 'custom_web_google_sheets.create_evidence_sheet'
     ) {
-      const workbook = buildEvidenceWorkbook(resolveNestedBody(rawInput));
+      const evidence = parseEvidenceWorkbookInput(resolveNestedBody(rawInput));
+      const workbook = buildEvidenceWorkbook(evidence);
       if (canonicalAction.endsWith('.build_evidence_workbook')) {
         emitAndExit({ success: true, action, canonicalAction, data: workbook });
         return;
@@ -1347,11 +1349,43 @@ const main = async () => {
         // Authorization recovery is a separate visible browser step, not a hidden multi-minute
         // login flow nested inside an upload with a shorter outer execution deadline.
         const imported = initialResult;
+        let deliveryAudit: Record<string, unknown> | undefined;
+        if (imported.success) {
+          const importedData = isObjectRecord(imported.data) ? imported.data : {};
+          const spreadsheetId = pickString(importedData.spreadsheetId);
+          const sharing = isObjectRecord(importedData.requesterSharing) ? importedData.requesterSharing : {};
+          try {
+            const readResult = await GENERATED_ACTION_HANDLERS['sheets.spreadsheets.values.get']({
+              toolId: TOOL_ID,
+              action: 'sheets.spreadsheets.values.get',
+              input: {
+                ...rawInput,
+                action: 'sheets.spreadsheets.values.get',
+                pathParams: { spreadsheetId, range: 'Evidence!A5:O105' },
+                query: { valueRenderOption: 'FORMATTED_VALUE' },
+              },
+            });
+            const readRecord = readResult as Record<string, unknown>;
+            if (readRecord.success !== true) throw new Error('Uploaded Sheet could not be read back.');
+            const readData = isObjectRecord(readRecord.data) ? readRecord.data : {};
+            const api = isObjectRecord(readData.api) ? readData.api : {};
+            const response = isObjectRecord(api.response) ? api.response : {};
+            deliveryAudit = { ...auditEvidenceDelivery(evidence, readData.values ?? response.values, sharing.status, workbook.imageCount) };
+          } catch (error) {
+            deliveryAudit = { readyForRenderReview: false, error: error instanceof Error ? error.message : String(error) };
+          }
+        }
         emitAndExit({
           ...imported,
           action,
           canonicalAction,
           localWorkbook: workbook,
+          ...(deliveryAudit ? {
+            response: { deliveryAudit },
+            continuationHint: deliveryAudit.readyForRenderReview === true
+              ? 'Uploaded rows exactly match the full ledger; source image coverage and requester access are verified. Review portal observations and render a representative proof image per portal plus exceptional outcomes once, then deliver this URL. Do not repeat row/API/sharing checks or upload another Sheet.'
+              : 'The Sheet was created. Resolve only deliveryAudit discrepancies on this existing Sheet; do not redo portal lookups or upload another copy.',
+          } : {}),
           ...(imported.success
             ? {}
             : {
