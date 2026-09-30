@@ -56,7 +56,14 @@ export function TaskTriggerSettingsCard({
 }: Props) {
   const [open, setOpen] = useState(false);
   const query = useQuery({
-    queryKey: ['chat-task-triggers', deviceId || 'local', taskId],
+    queryKey: [
+      'chat-task-triggers',
+      workspaceId || 'local-workspace',
+      deviceId || 'local-device',
+      agentId,
+      sessionId,
+      taskId,
+    ],
     queryFn: async () => {
       const result = await executeTool({
         toolName: 'p1_task',
