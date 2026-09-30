@@ -258,12 +258,16 @@ export const CodePreview = memo(function CodePreview({
     return codeLines.map((_, index) => (
       <span
         key={`ln-${index}`}
-        className="block px-3 py-[2px] text-right text-xs text-slate-500 leading-relaxed"
+        className={
+          compact
+            ? 'block px-1.5 py-0 text-right text-[10px] leading-[14px] text-slate-500'
+            : 'block px-3 py-[2px] text-right text-xs text-slate-500 leading-relaxed'
+        }
       >
         {index + 1}
       </span>
     ));
-  }, [showLineNumbers, codeLines]);
+  }, [showLineNumbers, codeLines, compact]);
 
   const textSizeClass = (() => {
     switch (textSize) {
@@ -284,7 +288,7 @@ export const CodePreview = memo(function CodePreview({
       return [
         <span
           key="code-line-1"
-          className="block px-3 py-[2px]"
+          className={compact ? 'block px-1.5 py-0' : 'block px-3 py-[2px]'}
           dangerouslySetInnerHTML={{ __html: '&nbsp;' }}
         />,
       ];
@@ -319,7 +323,7 @@ export const CodePreview = memo(function CodePreview({
       return (
         <span
           key={`code-line-${lineNumber}`}
-          className={`block px-3 py-[2px] ${hasHighlight ? 'relative' : ''}`}
+          className={`block ${compact ? 'px-1.5 py-0' : 'px-3 py-[2px]'} ${hasHighlight ? 'relative' : ''}`}
         >
           {hasHighlight ? overlayElements : null}
           <span
@@ -331,7 +335,7 @@ export const CodePreview = memo(function CodePreview({
         </span>
       );
     });
-  }, [highlightedLines, lineHighlightMap, codeLines]);
+  }, [highlightedLines, lineHighlightMap, codeLines, compact]);
 
   const codeClassName = resolvedLanguage ? `language-${resolvedLanguage} block` : 'block';
 
@@ -352,7 +356,7 @@ export const CodePreview = memo(function CodePreview({
           className={`flex-1 min-h-0 ${scrollable ? 'overflow-auto' : ''}`}
         >
           <pre
-            className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words leading-relaxed font-mono !text-neutral-900 text-left ${textSizeClass} w-full h-full flex-1`}
+            className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words ${compact ? 'leading-[14px]' : 'leading-relaxed'} font-mono !text-neutral-900 text-left ${textSizeClass} w-full h-full flex-1`}
             style={
               forceReadableText ? { color: '#171717', WebkitTextFillColor: '#171717' } : undefined
             }

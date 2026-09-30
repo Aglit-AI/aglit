@@ -46,16 +46,16 @@ interface TerminalStreamViewProps {
 }
 
 const OUTER_BASE_CLASSES =
-  'relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
+  'relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-neutral-950 text-neutral-100 shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
 // min-h-0 is required for flex children to shrink below content size
 // overflow-hidden prevents terminal from overflowing container bounds
-const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-[#181a1e]';
+const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-neutral-950';
 const TERMINAL_HOST_BASE_CLASSES = 'h-full w-full min-w-0 overflow-hidden text-left';
 const COMPACT_PREVIEW_UPWARD_LINE_OFFSET = 5;
 
 const TERMINAL_THEME = {
-  background: '#1e1e1e',
-  foreground: '#d4d4d4',
+  background: '#0a0a0a',
+  foreground: '#f5f5f5',
   cursor: '#d0d0d0',
   selection: '#264f78',
   black: '#1e1e1e',
@@ -491,7 +491,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     if (isCompact) {
       classes.push(
         'border border-[#2b3034]',
-        'bg-[#181a1e]',
+        'bg-neutral-950',
         'shadow-[0_10px_30px_rgba(0,0,0,0.35)]'
       );
     }
@@ -578,12 +578,12 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       disableStdin: !interactiveRef.current,
       cursorBlink: Boolean(interactiveRef.current),
       scrollback: isCompact ? 250 : 2000,
-      fontSize: isCompact ? 9 : 13,
+      fontSize: isCompact ? 10 : 13,
       fontFamily:
         '"Cascadia Code", "Fira Code", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
       allowTransparency: true,
       theme: TERMINAL_THEME,
-      lineHeight: isCompact ? 1.05 : 1.2,
+      lineHeight: isCompact ? 1.4 : 1.2,
       // Performance optimizations
       fastScrollSensitivity: 5, // Increased sensitivity
       scrollSensitivity: 2, // Increased sensitivity
@@ -862,8 +862,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         {isCompact ? (
           <pre
             data-testid="terminal-compact-preview-content"
-            className="h-full w-full overflow-hidden whitespace-pre-wrap break-words px-2 py-1 text-left font-mono text-[9px] leading-[1.05] text-[#d4d4d4]"
-            style={{ fontSize: 'min(9px, 2.6vw)' }}
+            className="h-full w-full overflow-hidden whitespace-pre-wrap break-words px-2 py-1 text-left font-mono text-[10px] leading-[14px] text-neutral-100"
           >
             {compactPreviewContent}
           </pre>

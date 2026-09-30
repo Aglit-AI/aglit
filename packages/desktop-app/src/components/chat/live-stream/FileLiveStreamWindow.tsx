@@ -1359,7 +1359,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       ? `flex h-full min-h-0 flex-col overflow-hidden ${className ?? ''}`
       : `flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800/70 ${className ?? ''}`;
 
-  const previewTextSize = isPreview ? 'xs' : 'xs';
+  const previewTextSize = isPreview ? 'xxs' : 'xs';
   const shouldFitPreviewToContent = fitPreviewToContent && isPreview && fileCategory !== 'model3d';
   const previewWidthStyle = shouldFitPreviewToContent
     ? { width: 'fit-content', maxWidth: `${PREVIEW_MAX_WIDTH_COMPACT}px` }
