@@ -6815,8 +6815,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         const voiceSessionId = await createSession();
         const voiceAgentId =
           getCreatedSessionAgentId(voiceSessionId, sessionLaunchAgentId || agentId) || agentId;
-        markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
-        openChatViewForSession(voiceSessionId, { mode: 'voice' });
+        openChatViewForSession(voiceSessionId, { mode: 'voice', agentId: voiceAgentId });
       } catch (error) {
         console.error('[NewChatPage] Failed to launch scoped remote voice session:', error);
         showError('Failed to start a new voice session.');
@@ -6834,7 +6833,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
       const voiceAgentId =
         getCreatedSessionAgentId(voiceSessionId, sessionLaunchAgentId || agentId) || agentId;
-      markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
       setInlineVoiceSession({
         sessionId: voiceSessionId,
         agentId: voiceAgentId,

@@ -5527,13 +5527,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const prevIsAvatarModeRef = useRef(false);
   const isRemoteChat = runtimeAPI.isRemote();
   useEffect(() => {
+    // A browser call needs its hydrated chat scope before microphone capture starts.
+    if (!isElectronDesktopContext() && isVoiceMode && (!sessionIdForStreams || !agentId)) {
+      return;
+    }
     const wasAvatarMode = prevIsAvatarModeRef.current;
     prevIsAvatarModeRef.current = isVoiceMode;
     const isEnteringAvatarMode = !wasAvatarMode && isVoiceMode;
     const isLeavingAvatarMode = wasAvatarMode && !isVoiceMode;
 
     if (isEnteringAvatarMode) {
-      if (windowed && recordingState === 'idle' && mode !== 'voice') {
+      if (!isElectronDesktopContext()) {
+        void startRecording().catch(() => setIsVoiceMode(false));
+      } else if (windowed && recordingState === 'idle' && mode !== 'voice') {
         startRecording().catch(() => {
           setIsVoiceMode(false);
         });
@@ -5587,6 +5593,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     disconnectWebSocket,
     reconnectSession,
     isRemoteChat,
+    sessionIdForStreams,
+    agentId,
+    setIsVoiceMode,
   ]);
 
   useEffect(() => {
