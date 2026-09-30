@@ -1,5 +1,3 @@
-import { FOCUSED_CODING_SKILL } from './skills/focused-coding';
-import { EMPLOYEE_DEVICE_RECOVERY_SKILL } from './skills/employee-device-recovery';
 import { AGLIT_MODEL_CONFIG } from './model-config';
 import { DEMO_REQUEST_TOOL } from './tools/demo-request-tool';
 import type { AglitRepoPackageManifest } from './template-types';
@@ -132,8 +130,6 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     ],
     // Unassigned workspace skills are inherited by every employee in the workspace.
     skills: [
-      FOCUSED_CODING_SKILL,
-      EMPLOYEE_DEVICE_RECOVERY_SKILL,
       SPREADSHEET_REPORT_SKILL,
       STATE_TAX_EVIDENCE_SKILL,
       COLORADO_REVENUE_ONLINE_SKILL,
