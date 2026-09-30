@@ -24,6 +24,9 @@ evidence-backed work. Retros
 review the Monday–Sunday cycle and turn verified recurring methods or issues into reusable skills
 or bounded bug-fix tasks. Weekly planning and worked-cycle history are independent of the time
 triggers; a scheduled task does not prove that the cadence fired or a report was persisted.
+The hourly check also audits all accessible unfinished tasks, including manager-owned work: it
+marks only inspected, evidence-backed completed todos through supported scoped APIs and asks the
+original owner when cross-device todo mutation is unavailable.
 
 Email allowlists, mailbox aliases, and `emailTaskTriggers` remain in the managed-device registry.
 They feed the runtime's built-in email-task router and are intentionally independent of workspace
