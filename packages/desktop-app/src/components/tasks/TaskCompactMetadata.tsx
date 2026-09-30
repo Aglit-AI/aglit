@@ -1,9 +1,44 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { CircleDot, FolderKanban, ListTree } from 'lucide-react';
+import { CircleDot, FolderKanban, ListChecks } from 'lucide-react';
 
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
 
 type ProjectLabel = { name: string; color: string };
+export type ParentTaskLabel = { name: string; color?: string };
+
+export function TaskParentCard({
+  parentId,
+  parent,
+  onOpenParentTask,
+}: {
+  parentId: string;
+  parent?: ParentTaskLabel;
+  onOpenParentTask: (parentId: string) => void;
+}) {
+  const name = parent?.name.trim() || 'Parent task unavailable';
+  return (
+    <button
+      type="button"
+      className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2 py-1 text-left text-[10px] leading-[14px] text-neutral-700 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 disabled:opacity-60"
+      title={`Open parent task: ${name}`}
+      aria-label={`Open parent task: ${name}`}
+      disabled={!parent?.name.trim()}
+      onKeyDown={event => event.stopPropagation()}
+      onClick={event => {
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenParentTask(parentId);
+      }}
+    >
+      <ListChecks
+        className="h-3 w-3 shrink-0"
+        style={{ color: parent?.color }}
+        aria-hidden="true"
+      />
+      <span className="min-w-0 break-words">{name}</span>
+    </button>
+  );
+}
 const CATEGORY_COLORS = [
   { backgroundColor: '#eef2ff', color: '#3730a3' },
   { backgroundColor: '#ecfdf5', color: '#065f46' },
@@ -28,11 +63,13 @@ export function TaskCompactMetadata({
   summary,
   project,
   requesterEmail,
+  parentTaskLabels,
   onOpenParentTask,
 }: {
   summary: P1ChatConversationSummary;
   project?: ProjectLabel;
   requesterEmail?: string;
+  parentTaskLabels?: Map<string, ParentTaskLabel>;
   onOpenParentTask?: (parentId: string) => void;
 }) {
   const context = summary.sessionContext;
@@ -92,19 +129,11 @@ export function TaskCompactMetadata({
         );
       })}
       {parentId && onOpenParentTask ? (
-        <button
-          type="button"
-          className="inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 hover:bg-neutral-100"
-          title={`Open parent task ${parentId}`}
-          aria-label={`Open parent task ${parentId}`}
-          onClick={event => {
-            event.preventDefault();
-            event.stopPropagation();
-            onOpenParentTask(parentId);
-          }}
-        >
-          <ListTree className="h-3 w-3" aria-hidden="true" />
-        </button>
+        <TaskParentCard
+          parentId={parentId}
+          parent={parentTaskLabels?.get(parentId)}
+          onOpenParentTask={onOpenParentTask}
+        />
       ) : null}
       {project ? (
         <span

@@ -43,6 +43,7 @@ import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import {
+  type ParentTaskLabel,
   TaskAssigneeAvatar,
   TaskCompactMetadata,
   getTaskAssigneeName,
@@ -79,6 +80,7 @@ type TaskBoardPanelProps = {
   visibleColumnIds?: TaskStatusBucket[];
   compactCards?: boolean;
   projectLabel?: { name: string; color: string };
+  parentTaskLabels?: Map<string, ParentTaskLabel>;
   assigneeNames?: Map<string, string>;
   onOpenParentTask?: (parentId: string) => void;
   loading?: boolean;
@@ -775,6 +777,7 @@ export function TaskBoardPanel({
   visibleColumnIds,
   compactCards = false,
   projectLabel,
+  parentTaskLabels,
   assigneeNames,
   onOpenParentTask,
   searchQuery = '',
@@ -1489,6 +1492,7 @@ export function TaskBoardPanel({
                             project={projectLabel?.name === 'No Project' ? undefined : projectLabel}
                             requesterEmail={requesterEmail ?? undefined}
                             onOpenParentTask={onOpenParentTask}
+                            parentTaskLabels={parentTaskLabels}
                           />
                         ) : null}
                         {!compactCards && blockedReason ? (

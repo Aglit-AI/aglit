@@ -2826,6 +2826,17 @@ export const TasksPage = React.memo(function TasksPage() {
     () => new Map((tasksQuery.data ?? []).map(task => [task.id, task])),
     [tasksQuery.data]
   );
+  const parentTaskLabels = React.useMemo(() => {
+    const labels = new Map<string, { name: string; color?: string }>(projectLabels);
+    for (const task of canonicalTasksById.values()) {
+      if (task.workspaceId !== selectedWorkspaceTaskScopeId) continue;
+      labels.set(task.id, {
+        name: task.name,
+        color: projectLabels.get(task.id)?.color,
+      });
+    }
+    return labels;
+  }, [canonicalTasksById, projectLabels, selectedWorkspaceTaskScopeId]);
   const visibleTaskSummaries = combinedTaskSummaries;
   const issueKeyBySummaryId = React.useMemo(
     () => buildTaskIssueKeyMap(visibleTaskSummaries, taskIssuePrefix),
@@ -3947,6 +3958,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 projectLabels={projectLabels}
                 assigneeNames={assigneeNames}
                 onOpenParentTask={handleOpenParentTask}
+                parentTaskLabels={parentTaskLabels}
                 onTaskClick={handleTaskClick}
                 onTaskSettings={handleOpenTaskSettings}
                 compactRows
@@ -3991,6 +4003,7 @@ export const TasksPage = React.memo(function TasksPage() {
                         projectLabel={{ name: group.name, color: group.color }}
                         assigneeNames={assigneeNames}
                         onOpenParentTask={handleOpenParentTask}
+                        parentTaskLabels={parentTaskLabels}
                         searchQuery=""
                         showHeader={false}
                         onNewTask={handleNewTask}
@@ -4031,6 +4044,7 @@ export const TasksPage = React.memo(function TasksPage() {
                       projectLabels={projectLabels}
                       assigneeNames={assigneeNames}
                       onOpenParentTask={handleOpenParentTask}
+                      parentTaskLabels={parentTaskLabels}
                       compactRows
                       loading={tasksLoading}
                     />

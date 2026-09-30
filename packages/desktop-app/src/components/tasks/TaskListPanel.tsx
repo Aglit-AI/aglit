@@ -5,7 +5,6 @@ import {
   CircleDot,
   Clock3,
   FolderKanban,
-  ListTree,
   Loader2,
   PauseCircle,
   Play,
@@ -19,8 +18,10 @@ import {
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import {
+  type ParentTaskLabel,
   TaskAssigneeAvatar,
   TaskCompactMetadata,
+  TaskParentCard,
   getTaskAssigneeName,
 } from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
@@ -38,6 +39,7 @@ type TaskListPanelProps = {
   issuePrefix?: string;
   issueKeyBySummaryId?: Map<string, string>;
   projectLabels?: Map<string, { name: string; color: string }>;
+  parentTaskLabels?: Map<string, ParentTaskLabel>;
   assigneeNames?: Map<string, string>;
   onOpenParentTask?: (parentId: string) => void;
   compactRows?: boolean;
@@ -191,6 +193,7 @@ export function TaskListPanel({
   issuePrefix = 'TASK',
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   projectLabels,
+  parentTaskLabels,
   assigneeNames,
   onOpenParentTask,
   compactRows = false,
@@ -320,6 +323,15 @@ export function TaskListPanel({
                       <span>{issueKey}</span>
                       <span>{status}</span>
                     </div>
+                    {parentId && onOpenParentTask ? (
+                      <div className="mt-1 max-w-64">
+                        <TaskParentCard
+                          parentId={parentId}
+                          parent={parentTaskLabels?.get(parentId)}
+                          onOpenParentTask={onOpenParentTask}
+                        />
+                      </div>
+                    ) : null}
                   </div>
                   {project ? (
                     <span
@@ -332,21 +344,6 @@ export function TaskListPanel({
                       />
                       <span className="truncate">{project.name}</span>
                     </span>
-                  ) : null}
-                  {parentId && onOpenParentTask ? (
-                    <button
-                      type="button"
-                      aria-label={`Open parent task ${parentId}`}
-                      title="Open parent task"
-                      className="hidden h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-400 hover:bg-neutral-100 sm:inline-flex"
-                      onClick={event => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        onOpenParentTask(parentId);
-                      }}
-                    >
-                      <ListTree className="h-3.5 w-3.5" />
-                    </button>
                   ) : null}
                   <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} />
                   {canRunTask ? (
@@ -481,6 +478,7 @@ export function TaskListPanel({
                       summary={summary}
                       project={project}
                       onOpenParentTask={onOpenParentTask}
+                      parentTaskLabels={parentTaskLabels}
                     />
                   ) : null}
                   {!compactRows && (isRunningTask || triggerTags.length > 0) ? (
