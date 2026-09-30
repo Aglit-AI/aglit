@@ -15,6 +15,7 @@ import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-ru
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { executeTool } from './useToolsAPI';
 import { useDocumentVisibility } from './useDocumentVisibility';
+import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 import { normalizeCreateTaskPayload, type CreateTaskMutationPayload } from './taskMutationPayload';
 import {
   getTaskRunAgentIdFromRunResponse,
@@ -177,7 +178,7 @@ const syncTaskListCaches = (queryClient: QueryClient, task?: Task): void => {
   }
   // A mutation result belongs to its authorized scope. Never insert it into every
   // employee cache; let each scoped query refresh its authoritative list.
-  queryClient.setQueryData(taskKeys.detail(task.id), task);
+  queryClient.invalidateQueries({ queryKey: taskKeys.detail(task.id) });
 };
 
 const normalizeTask = (
@@ -309,6 +310,17 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
       results.some(result => result.isLoading),
     isFetching: results.some(result => result.isFetching),
     error: results.find(result => result.error)?.error ?? null,
+    errors: results.flatMap((result, scopeIndex) =>
+      result.error
+        ? [
+            {
+              scopeIndex,
+              error: result.error,
+              retry: () => result.refetch({ cancelRefetch: false }),
+            },
+          ]
+        : []
+    ),
     refetch: () => Promise.all(results.map(result => result.refetch({ cancelRefetch: false }))),
   };
 }
@@ -324,6 +336,7 @@ export function useTasks(options?: {
   rangeEnd?: string;
   dateField?: 'activity' | 'created' | 'updated';
 }) {
+  const identity = useTaskQueryIdentity();
   const queryClient = useQueryClient();
   const live = options?.live === true;
   const workspaceId =
@@ -360,18 +373,22 @@ export function useTasks(options?: {
   const remoteRuntime = getRemoteRuntime();
   const remoteWorkspaceContext = hasRemoteWorkspaceContext(remoteRuntime);
   const remoteWorkspaceAuthReady =
-    !remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady;
+    identity.ready && (!remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady);
   const isVisible = useDocumentVisibility();
 
   // Seed last-known remote tasks from the device/workspace-scoped localStorage key immediately.
   // The strict workspace query still refreshes in the background, but scoped pages should not
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
+    if (!remoteWorkspaceAuthReady || !identity.principal || !agentId) return null;
     if (employeeScopes.length > 0 || options?.rangeStart || options?.rangeEnd) return null;
     if (!remoteWorkspaceContext && !deviceId && !workspaceId) return null;
-    return loadPersistedRemoteTasks(deviceId, workspaceId);
+    return loadPersistedRemoteTasks(deviceId, workspaceId, agentId, identity.principal);
   }, [
     deviceId,
+    agentId,
+    identity.principal,
+    remoteWorkspaceAuthReady,
     employeeScopes.length,
     remoteWorkspaceContext,
     workspaceId,
@@ -385,6 +402,7 @@ export function useTasks(options?: {
       : [{ deviceId: deviceId || '', workspaceId: workspaceId || '', agentId, agentName: null }];
   const scopeQueryKey = (scope: TaskEmployeeScope) => [
     ...taskKeys.list(scope.workspaceId, scope.agentId, scope.deviceId),
+    identity.key,
     options?.rangeStart ?? null,
     options?.rangeEnd ?? null,
     options?.dateField ?? 'activity',
@@ -456,7 +474,7 @@ export function useTasks(options?: {
               hasMore?: boolean;
               nextCursor?: string;
             };
-            signal.throwIfAborted();
+            if (signal.aborted) throw new DOMException('Task scope changed', 'AbortError');
             loadedTasks.push(
               ...(page.tasks ?? []).map(task => ({
                 ...normalizeTask(task, scope),
@@ -514,7 +532,9 @@ export function useTasks(options?: {
             (remoteWorkspaceContext || devId || wsId)
           ) {
             if (devId || wsId) {
-              persistRemoteTasks(devId, wsId, tasks);
+              if (identity.principal && scope.agentId) {
+                persistRemoteTasks(devId, wsId, tasks, scope.agentId, identity.principal);
+              }
             }
           }
 
@@ -525,7 +545,7 @@ export function useTasks(options?: {
       },
       enabled: isVisible && remoteWorkspaceAuthReady && (options?.enabled ?? true),
       retry: remoteWorkspaceContext ? false : undefined,
-      staleTime: live ? 0 : 60 * 1000,
+      staleTime: live || remoteTasksPersisted ? 0 : 60 * 1000,
       refetchInterval: live && isVisible ? LIVE_TASKS_POLL_INTERVAL_MS : false,
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
       // right away on mount/refresh instead of starting empty/loading. Query will still
@@ -539,7 +559,16 @@ export function useTasks(options?: {
     })),
     combine: combineTaskQueries,
   });
-  return remoteWorkspaceAuthReady ? result : { ...result, data: [] };
+  const scopedResult = {
+    ...result,
+    errors: result.errors.map(error => ({
+      ...error,
+      scope: scopesToLoad[error.scopeIndex],
+    })),
+  };
+  return remoteWorkspaceAuthReady
+    ? scopedResult
+    : { ...scopedResult, data: [], errors: [], error: null };
 }
 
 export function useCreateTask(scope?: TaskActionScope, ready = true) {
@@ -559,8 +588,11 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
       const { projectColor, ...toolPayload } = normalizedPayload;
       const result = await executeTool({
         toolName: 'p1_task',
-        args: { action: 'create', ...toolPayload,
-          ...(projectColor ? { project_color: projectColor } : {}) },
+        args: {
+          action: 'create',
+          ...toolPayload,
+          ...(projectColor ? { project_color: projectColor } : {}),
+        },
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Create task',
         x_aglit_ai_risk_score: 35,
@@ -630,7 +662,8 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
         typeof updateScope.workspaceId === 'string' && updateScope.workspaceId.trim().length > 0
           ? updateScope.workspaceId.trim()
           : undefined;
-      const { nextRunAt, priority, resolution, resolutionNote, projectColor, ...toolUpdates } = updates;
+      const { nextRunAt, priority, resolution, resolutionNote, projectColor, ...toolUpdates } =
+        updates;
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
@@ -804,8 +837,16 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
 }
 
 export function useTaskRuns(taskId: string | null) {
+  const identity = useTaskQueryIdentity();
+  const context = useRemoteScopeStore(state => state.activeContext);
   return useQuery({
-    queryKey: taskId ? taskKeys.runs(taskId) : ['tasks', 'runs', 'disabled'],
+    queryKey: [
+      ...(taskId ? taskKeys.runs(taskId) : ['tasks', 'runs', 'disabled']),
+      identity.key,
+      context?.deviceId,
+      context?.workspaceId,
+      context?.resolvedAgentId,
+    ],
     queryFn: async (): Promise<TaskRunListResponse> => {
       if (!taskId) {
         return { success: true, taskId: '', runs: [] };
@@ -826,7 +867,7 @@ export function useTaskRuns(taskId: string | null) {
         runs: (result.data.runs ?? []).map(normalizeTaskRun),
       };
     },
-    enabled: !!taskId,
+    enabled: !!taskId && identity.ready,
     staleTime: 30 * 1000,
   });
 }
@@ -837,27 +878,30 @@ export function useTaskRuns(taskId: string | null) {
 // while the query still runs to fetch fresh data per its lifecycle (staleTime etc).
 // Survives full page reloads; 24h expiry. Only for remote workspace contexts.
 
-const REMOTE_TASKS_STORAGE_KEY_PREFIX = 'aglit-remote-tasks-v2-';
+const REMOTE_TASKS_STORAGE_KEY_PREFIX = 'aglit-remote-tasks-v3-';
 
-function getRemoteTasksStorageKey(deviceId: string | null, workspaceId: string | null): string {
+function getRemoteTasksStorageKey(
+  deviceId: string | null,
+  workspaceId: string | null,
+  agentId: string,
+  principal: string
+): string {
   const d = deviceId ? deviceId.trim() : '';
   const w = workspaceId ? workspaceId.trim() : '';
-  return `${REMOTE_TASKS_STORAGE_KEY_PREFIX}${d}:${w}`;
+  return `${REMOTE_TASKS_STORAGE_KEY_PREFIX}${JSON.stringify([principal, d, w, agentId])}`;
 }
 
-function persistRemoteTasks(deviceId: string | null, workspaceId: string | null, tasks: Task[]) {
+function persistRemoteTasks(
+  deviceId: string | null,
+  workspaceId: string | null,
+  tasks: Task[],
+  agentId: string,
+  principal: string
+) {
   if (!deviceId && !workspaceId) return;
-  const key = getRemoteTasksStorageKey(deviceId, workspaceId);
+  const key = getRemoteTasksStorageKey(deviceId, workspaceId, agentId, principal);
   try {
     if (tasks.length === 0) {
-      const existing = localStorage.getItem(key);
-      if (!existing) return;
-      const parsed = JSON.parse(existing) as { tasks?: unknown } | null;
-      if (Array.isArray(parsed?.tasks) && parsed.tasks.length > 0) {
-        // A remote empty response can be a transient proxy/runtime failure. Keep the last known
-        // non-empty board; a later successful non-empty response will replace it normally.
-        return;
-      }
       localStorage.removeItem(key);
       return;
     }
@@ -875,10 +919,12 @@ function persistRemoteTasks(deviceId: string | null, workspaceId: string | null,
 
 function loadPersistedRemoteTasks(
   deviceId: string | null,
-  workspaceId: string | null
+  workspaceId: string | null,
+  agentId: string,
+  principal: string
 ): { tasks: Task[]; savedAt: number } | null {
   if (!deviceId && !workspaceId) return null;
-  const key = getRemoteTasksStorageKey(deviceId, workspaceId);
+  const key = getRemoteTasksStorageKey(deviceId, workspaceId, agentId, principal);
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return null;

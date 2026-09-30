@@ -19,8 +19,8 @@ jest.mock('./useToolsAPI', () => ({ executeTool: jest.fn() }));
 jest.mock('../api/runtime-api', () => ({ runtimeAPI: { checkAuth: jest.fn() } }));
 jest.mock('../config/api', () => ({ getRemoteDeviceId: () => 'worker-device' }));
 jest.mock('../config/remote-runtime', () => ({
-  getRemoteRuntime: () => ({}),
-  hasRemoteWorkspaceContext: () => false,
+  getRemoteRuntime: () => ({ authReady: true }),
+  hasRemoteWorkspaceContext: () => mockRemote,
 }));
 jest.mock('../stores/remoteScopeStore', () => ({ useRemoteScopeStore: jest.fn() }));
 jest.mock('../utils/touchId', () => ({
@@ -40,6 +40,14 @@ const workerScope: TaskActionScope = {
   agentId: 'worker-agent',
 };
 const mockExecute = executeTool as jest.Mock;
+let mockRemote = false;
+let mockIdentityState = {
+  authReady: true,
+  cacheEpoch: 0,
+  activeContext: { authenticatedEmail: 'first@example.com' } as {
+    authenticatedEmail: string;
+  } | null,
+};
 const clients: QueryClient[] = [];
 const wrapper = () => {
   const client = new QueryClient({
@@ -67,14 +75,103 @@ const invokeAll = async (actions: ReturnType<typeof useActions>) => {
 };
 
 beforeEach(() => {
+  mockRemote = false;
+  mockIdentityState = {
+    authReady: true,
+    cacheEpoch: 0,
+    activeContext: { authenticatedEmail: 'first@example.com' },
+  };
+  localStorage.clear();
   mockExecute.mockReset();
   (useRemoteScopeStore as unknown as jest.Mock).mockImplementation(selector =>
-    selector({ authReady: true })
+    selector(mockIdentityState)
   );
   (shouldRequireTouchId as jest.Mock).mockReturnValue(false);
   (requireTouchId as jest.Mock).mockReset();
 });
 afterEach(() => clients.splice(0).forEach(client => client.clear()));
+
+describe('authenticated task cache boundaries', () => {
+  const task = (id: string) => ({ id, name: id, status: 'active', trigger: [], sequence: {} });
+  it('publishes a successful employee while a second employee fails and retries only that scope', async () => {
+    mockRemote = true;
+    mockExecute.mockImplementation(async ({ deviceId }) =>
+      deviceId === 'worker-device'
+        ? { success: false, error: 'Forbidden' }
+        : { success: true, data: { tasks: [task('manager-task')] } }
+    );
+    const { result } = renderHook(() => useTasks({ scopes: [managerScope, workerScope] }), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.errors).toHaveLength(1));
+    expect(result.current.data.map(row => row.id)).toEqual(['manager-task']);
+    expect(result.current.errors[0].scope.deviceId).toBe('worker-device');
+    mockExecute.mockClear();
+    await act(async () => {
+      await result.current.errors[0].retry();
+    });
+    expect(mockExecute.mock.calls.map(([request]) => request.deviceId)).toEqual(['worker-device']);
+  });
+  it('does not publish a late old-scope response after a workspace switch', async () => {
+    let finishOld!: (value: unknown) => void;
+    mockExecute.mockImplementation(({ workspaceId }) =>
+      workspaceId === 'workspace-a'
+        ? new Promise(resolve => {
+            finishOld = resolve;
+          })
+        : Promise.resolve({ success: true, data: { tasks: [task('new-task')] } })
+    );
+    const { result, rerender } = renderHook(
+      ({ workspaceId }) => useTasks({ ...managerScope, workspaceId }),
+      {
+        initialProps: { workspaceId: 'workspace-a' },
+        wrapper: wrapper(),
+      }
+    );
+    await waitFor(() => expect(finishOld).toBeDefined());
+    rerender({ workspaceId: 'workspace-b' });
+    await waitFor(() => expect(result.current.data.map(row => row.id)).toEqual(['new-task']));
+    await act(async () => {
+      finishOld({ success: true, data: { tasks: [task('old-task')] } });
+    });
+    expect(result.current.data.map(row => row.id)).toEqual(['new-task']);
+  });
+  it('hides caches on signout and partitions account switches even with stale runtime authReady', async () => {
+    mockRemote = true;
+    mockExecute.mockResolvedValue({ success: true, data: { tasks: [task('first-account')] } });
+    const { result, rerender } = renderHook(() => useTasks(managerScope), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    mockIdentityState = { authReady: false, cacheEpoch: 1, activeContext: null };
+    rerender();
+    expect(result.current.data).toEqual([]);
+    mockExecute.mockImplementation(() => new Promise(() => {}));
+    mockIdentityState = {
+      authReady: true,
+      cacheEpoch: 2,
+      activeContext: { authenticatedEmail: 'second@example.com' },
+    };
+    rerender();
+    expect(result.current.data).toEqual([]);
+  });
+  it('does not hydrate persisted tasks before authenticated identity or retain an authoritative empty list', async () => {
+    mockRemote = true;
+    const key =
+      'aglit-remote-tasks-v3-' +
+      JSON.stringify(['first@example.com', 'manager-device', 'workspace-a', 'manager-agent']);
+    localStorage.setItem(key, JSON.stringify({ tasks: [task('persisted')], savedAt: Date.now() }));
+    mockIdentityState.activeContext = null;
+    mockIdentityState.authReady = false;
+    mockExecute.mockResolvedValue({ success: true, data: { tasks: [] } });
+    const { result, rerender } = renderHook(() => useTasks(managerScope), { wrapper: wrapper() });
+    expect(result.current.data).toEqual([]);
+    expect(mockExecute).not.toHaveBeenCalled();
+    mockIdentityState.activeContext = { authenticatedEmail: 'first@example.com' };
+    mockIdentityState.authReady = true;
+    rerender();
+    await waitFor(() => expect(localStorage.getItem(key)).toBeNull());
+    await waitFor(() => expect(result.current.data).toEqual([]));
+  });
+});
 
 describe('Tasks mutation directory readiness', () => {
   it.each(['loading', 'error'])('blocks every action while directory is %s', async () => {

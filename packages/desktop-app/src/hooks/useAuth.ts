@@ -19,6 +19,7 @@ import { rawApiCall } from '@/api/desktop-api';
 import { isBrowserHostedAppContext, isRemoteBrowserContext } from '@/config/app-execution-context';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
+import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 
 import { useSubscriptionClear } from './useUser';
 import { getRemotePublicApiAuthHeaders } from '../config/api';
@@ -51,7 +52,13 @@ const useAuthStore = create<AuthState>(set => ({
   user: null,
   isSigningIn: false,
   isAuthResolved: false,
-  setUser: user => set({ user }),
+  setUser: user =>
+    set(current => {
+      if (current.user?.email && current.user.email.toLowerCase() !== user?.email?.toLowerCase()) {
+        useRemoteScopeStore.getState().bumpCacheEpoch();
+      }
+      return { user };
+    }),
   setIsSigningIn: isSigningIn => set({ isSigningIn }),
   setIsAuthResolved: isAuthResolved => set({ isAuthResolved }),
 }));
@@ -497,6 +504,7 @@ export function useAuth(): UseAuthResult {
   }, [setIsSigningIn, signInWithProvider]);
 
   const signOut = useCallback(async () => {
+    useRemoteScopeStore.getState().bumpCacheEpoch();
     try {
       // Clear authentication via backend
       await callAuthApi({

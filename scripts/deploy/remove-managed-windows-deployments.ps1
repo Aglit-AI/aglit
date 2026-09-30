@@ -88,14 +88,14 @@ function Get-ProtectedDeploymentPaths {
       $paths += [string]$p.ExecutablePath
       # Windows can report an executable through 8.3 directory aliases. Compare
       # its expanded path too, or a live provider can look like an unused bundle.
-      $paths += [Aglit.DeploymentTreeRemoval]::LongPath([string]$p.ExecutablePath)
+      $paths += [Aglit.DeploymentTreeRemovalV2]::LongPath([string]$p.ExecutablePath)
     }
     if ($p.CommandLine) {
       $paths += [string]$p.CommandLine
       foreach ($argument in [regex]::Matches([string]$p.CommandLine, '"([^"\r\n]+)"|([^\s"]+)')) {
         $value = $argument.Value.Trim('"')
         if ($value -match '^(?:[A-Za-z]:\\|\\\\)') {
-          $paths += [Aglit.DeploymentTreeRemoval]::LongPath($value)
+          $paths += [Aglit.DeploymentTreeRemovalV2]::LongPath($value)
         }
       }
     }
@@ -105,7 +105,7 @@ function Get-ProtectedDeploymentPaths {
 
 # Delete links themselves, never their targets. .NET avoids the per-file
 # PowerShell overhead on large packaged node_modules trees.
-if (-not ('Aglit.DeploymentTreeRemoval' -as [type])) {
+if (-not ('Aglit.DeploymentTreeRemovalV2' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
 using System.IO;
@@ -113,7 +113,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 namespace Aglit {
-  public static class DeploymentTreeRemoval {
+  public static class DeploymentTreeRemovalV2 {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     private static extern uint GetLongPathName(string path, StringBuilder result, uint size);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -201,7 +201,7 @@ $results = @()
 foreach ($candidate in $candidates) {
   $path = $candidate.FullName
   try {
-    $aliases = @($path, [Aglit.DeploymentTreeRemoval]::ShortPath($path))
+    $aliases = @($path, [Aglit.DeploymentTreeRemovalV2]::ShortPath($path))
     $protected = @(Get-ProtectedDeploymentPaths)
     if (@($protected | Where-Object { $reference = $_; @($aliases | Where-Object { $reference.IndexOf($_ + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $reference -ieq $_ }).Count }).Count) {
       $results += [pscustomobject]@{path=$path;status='retained'}
@@ -212,7 +212,7 @@ foreach ($candidate in $candidates) {
     $protected = @(Get-ProtectedDeploymentPaths)
     if (@($protected | Where-Object { $reference = $_; @($aliases | Where-Object { $reference.IndexOf($_ + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $reference -ieq $_ }).Count }).Count) { throw 'Bundle acquired an owner; preserving it.' }
     if ($DryRun) { $results += [pscustomobject]@{path=$path;status='eligible'}; continue }
-    [Aglit.DeploymentTreeRemoval]::Remove($path)
+    [Aglit.DeploymentTreeRemovalV2]::Remove($path)
     if (Test-Path -LiteralPath $path) { throw 'Bundle removal was incomplete.' }
     $results += [pscustomobject]@{path=$path;status='removed'}
   } catch {

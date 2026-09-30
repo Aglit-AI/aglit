@@ -3519,6 +3519,9 @@ const path = require('path');
       $generationStage = Join-Path $appRoot ('.aglit-deploys\' + $generationId + '.stage')
       New-Item -ItemType Directory -Path $generationStage -ErrorAction Stop | Out-Null
       $excludedResources = @((Join-Path $generationBaselineRoot 'resources'), $liveResourcesDir, $stagedResourcesDir, (Join-Path $appRoot '.aglit-deploys')) + @($previousResourcesToRetire)
+      # Legacy provider homes and Git metadata belong to the baseline/user-data root,
+      # never to a disposable application generation.
+      $excludedResources += @('.codex', '.codex-home', 'codex-home', 'codex-proxy-home', '.git') | ForEach-Object { Join-Path $generationBaselineRoot $_ }
       & robocopy.exe $generationBaselineRoot $generationStage /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD $excludedResources /XF "$liveResourcesDir.managed-install.lock" | Out-Null
       if ($LASTEXITCODE -gt 7) { throw "Failed to stage the Windows executable and DLLs (robocopy $LASTEXITCODE); serving runtime preserved." }
       [System.IO.Directory]::Move($stagedResourcesDir, (Join-Path $generationStage 'resources'))
