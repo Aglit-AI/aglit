@@ -490,27 +490,10 @@ export class CloudflareRealtimeViewer {
     );
     this.sessionId = session.sessionId;
     this.options.onSession?.(session.sessionId);
-    let source: CloudflareRealtimeSource;
-    try {
-      source = await sourcePromise;
-    } catch (error) {
-      await this.options.api.closeSession?.(session.sessionId).catch(closeError => {
-        console.warn(
-          '[CloudflareRealtimeViewer] Failed to close abandoned viewer session',
-          closeError
-        );
-      });
-      if (this.sessionId === session.sessionId) {
-        this.sessionId = null;
-      }
-      throw error;
-    }
     const peer = this.createPeer({
       bundlePolicy: 'max-bundle',
       iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
     });
-    this.publisherSessionId = source.publisherSessionId;
-    this.inputChannelMode = source.inputChannelMode;
     this.peer = peer;
     this.options.onPeer?.(peer);
     this.watchConnection(peer);
@@ -536,8 +519,8 @@ export class CloudflareRealtimeViewer {
     // Cloudflare permits the DataChannel transport to be established once per provider session.
     // Do it while this shared visual peer is still fresh, before video negotiation. Re-establishing
     // SCTP after tracks are attached makes Cloudflare reject the combined SDP as decoding_error.
-    let inputTransportReady = false;
-    if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
+    const inputTransportPromise = (async (): Promise<boolean> => {
+      if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) return false;
       try {
         await this.withTimeout(
           establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId, {
@@ -547,20 +530,40 @@ export class CloudflareRealtimeViewer {
           NEGOTIATION_PHASE_TIMEOUT_MS,
           'establish viewer data transport'
         );
-        inputTransportReady = true;
+        return true;
       } catch (error) {
-        // Input is an optional capability of the visual session. A stale or exclusively-owned
-        // publisher DataChannel must not prevent the independently healthy desktop video track
-        // from attaching. Keep the peer/session and allow the normal control recovery path to
-        // retry later without replacing the publisher or capture.
-        console.warn('[CloudflareRealtimeViewer] Continuing without remote input control', {
-          correlationId: this.options.correlationId,
-          sessionId: session.sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        this.options.onInputStateChange?.(false);
+        if (peer === this.peer && !this.closed) {
+          console.warn('[CloudflareRealtimeViewer] Continuing without remote input control', {
+            correlationId: this.options.correlationId,
+            sessionId: session.sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          this.options.onInputStateChange?.(false);
+        }
+        return false;
       }
+    })();
+    // The viewer's SCTP offer/answer does not depend on the publisher identity. Run it
+    // while presence discovery is pending, retaining serialized SDP operations on this peer.
+    let source: CloudflareRealtimeSource;
+    try {
+      source = await sourcePromise;
+    } catch (error) {
+      await this.options.api.closeSession?.(session.sessionId).catch(closeError => {
+        console.warn(
+          '[CloudflareRealtimeViewer] Failed to close abandoned viewer session',
+          closeError
+        );
+      });
+      if (this.sessionId === session.sessionId) {
+        this.sessionId = null;
+      }
+      throw error;
     }
+    this.publisherSessionId = source.publisherSessionId;
+    this.inputChannelMode = source.inputChannelMode;
+    const inputTransportReady = await inputTransportPromise;
+    if (peer !== this.peer || this.closed) return;
     const tracksResponse = await this.withTimeout(
       this.options.api.addTracks({
         sessionId: session.sessionId,
@@ -596,7 +599,13 @@ export class CloudflareRealtimeViewer {
       'apply publisher video offer'
     );
     this.options.onStateChange?.('connected');
-    this.reconnectAttempt = 0;
+    if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) this.reconnectAttempt = 0;
+    if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED && !inputTransportReady) {
+      // SCTP cannot be established a second time on this SFU session. Keep the publisher
+      // warm and retry with a fresh subscriber instead of leaving a video-only dead end.
+      this.reconnectAttempt += 1;
+      this.scheduleReconnect(undefined, 'input-never-opened');
+    }
 
     // SCTP must precede video, but attaching the application input channel need
     // not. Finish the video SDP exchange first, then attach input without holding
@@ -622,6 +631,9 @@ export class CloudflareRealtimeViewer {
             error: error instanceof Error ? error.message : String(error),
           });
           this.options.onInputStateChange?.(false);
+          this.reconnectAttempt += 1;
+          this.emitDisconnectDiagnostic('input-never-opened', { peer, error });
+          this.scheduleReconnect(undefined, 'input-never-opened');
         })
         .finally(() => {
           if (this.inputAttachmentPeer === peer) this.inputAttachmentPeer = null;
@@ -1005,6 +1017,8 @@ export class CloudflareRealtimeViewer {
         this.inputControlHelloTimer = null;
       }
       this.inputControlProtocolEnabled = true;
+      // Video alone does not prove an interactive connection recovered.
+      this.reconnectAttempt = 0;
       this.noteHostMessage();
       console.info('[CloudflareRealtimeViewer] Input heartbeat protocol enabled', {
         correlationId: this.options.correlationId,

@@ -5214,7 +5214,7 @@ export class TaskSchedulerService {
         return { matchedTaskIds: [] };
       }
 
-      const mappedSessionId = this.emailRelayService.resolveSessionForInbound(emailInbound);
+      const mappedSessionId = await this.emailRelayService.resolveSessionForInbound(emailInbound);
       if (mappedSessionId) {
         if (await this.resolveEmailApprovalReply(mappedSessionId, emailInbound, 'email_webhook')) {
           return { matchedTaskIds: [] };
@@ -5444,7 +5444,7 @@ export class TaskSchedulerService {
             `📨 [TaskScheduler] Processing inbound email for task ${task.id}: messageId=${inbound.messageId} threadId=${inbound.threadId} from=${inbound.fromEmail} subject=${JSON.stringify(inbound.subject)} pickupLatencyMs=${pickupLatencyMs ?? 'unknown'}`
           );
 
-          const mappedSessionId = this.emailRelayService.resolveSessionForInbound(inbound);
+          const mappedSessionId = await this.emailRelayService.resolveSessionForInbound(inbound);
           if (mappedSessionId) {
             const mappedReplyMailboxEmail = this.resolveEmailReplyMailboxForAgent(
               eligibleTasks,
@@ -8451,7 +8451,7 @@ export class TaskSchedulerService {
       ? this.slackRelayService.resolveSessionForInbound(slackInbound)
       : null;
     const mappedEmailSessionId = emailInbound
-      ? this.emailRelayService.resolveSessionForInbound(emailInbound)
+      ? await this.emailRelayService.resolveSessionForInbound(emailInbound)
       : null;
     const runtimeExecutionContext = context.runtime?.toolExecutionContext ?? {};
     const runtimeExistingSessionId = coerceOptionalString(runtimeExecutionContext.sessionId);

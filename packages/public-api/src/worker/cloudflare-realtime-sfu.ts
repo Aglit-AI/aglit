@@ -1,4 +1,10 @@
 import { createHash } from 'node:crypto';
+import {
+  closeRealtimeSessionState,
+  readRealtimeSessionState,
+  writeRealtimeSessionState,
+  type RealtimeSessionStateEnv,
+} from './realtime-session-state';
 
 const CLOUDFLARE_REALTIME_API_ORIGIN = 'https://rtc.live.cloudflare.com/v1';
 const REALTIME_SESSION_KEY_PREFIX = 'remote-desktop-realtime-session:';
@@ -110,18 +116,19 @@ export type CloudflareRealtimeConfigEnv = {
   CLOUDFLARE_REALTIME_API_TOKEN?: string;
 };
 
-export type CloudflareRealtimeEnv = CloudflareRealtimeConfigEnv & {
-  USER_SESSIONS: {
-    get(key: string, type: 'text'): Promise<string | null>;
-    put(key: string, value: string, options?: any): Promise<void>;
-    delete(key: string): Promise<void>;
-    list(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<{
-      keys: Array<{ name: string }>;
-      list_complete?: boolean;
-      cursor?: string;
-    }>;
+export type CloudflareRealtimeEnv = CloudflareRealtimeConfigEnv &
+  RealtimeSessionStateEnv & {
+    USER_SESSIONS: {
+      get(key: string, type: 'text'): Promise<string | null>;
+      put(key: string, value: string, options?: any): Promise<void>;
+      delete(key: string): Promise<void>;
+      list(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<{
+        keys: Array<{ name: string }>;
+        list_complete?: boolean;
+        cursor?: string;
+      }>;
+    };
   };
-};
 
 export type CloudflareRealtimeSessionRecord = {
   realtimeSessionId: string;
@@ -376,6 +383,8 @@ export const storeCloudflareRealtimeSession = async (
   env: CloudflareRealtimeEnv,
   record: CloudflareRealtimeSessionRecord
 ): Promise<void> => {
+  // Complete the globally consistent write before exposing this session to another caller.
+  await writeRealtimeSessionState(env, record);
   const serialized = JSON.stringify(record);
   const writes = [
     env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
@@ -407,6 +416,8 @@ export const createCloudflareRealtimeSession = async (
   env: CloudflareRealtimeEnv,
   record: CloudflareRealtimeSessionRecord
 ): Promise<void> => {
+  // Complete the globally consistent write before exposing this session to another caller.
+  await writeRealtimeSessionState(env, record);
   const serialized = JSON.stringify(record);
   const writes = [
     env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
@@ -447,6 +458,11 @@ export const loadCloudflareRealtimeSession = async (
   realtimeSessionId: string,
   options: { readOnlyCache?: boolean; caller?: string } = {}
 ): Promise<CloudflareRealtimeSessionRecord | null> => {
+  // This state is the authorization and handshake source of truth. Per-colo caches and KV
+  // can lag a new viewer by 60 seconds, longer than the publisher's input-attachment deadline.
+  const consistent = await readRealtimeSessionState(env, realtimeSessionId);
+  if (consistent?.found) return consistent.record;
+  // Sessions created before this binding was deployed remain readable until they expire.
   const cached = await readCachedRealtimeSession(realtimeSessionId);
   if (cached) {
     logRealtimeKvMetric({
@@ -483,6 +499,7 @@ export const deleteCloudflareRealtimeSession = async (
   realtimeSessionId: string
 ): Promise<void> => {
   const record = await loadCloudflareRealtimeSession(env, realtimeSessionId);
+  await closeRealtimeSessionState(env, realtimeSessionId);
   const deletes: Promise<void>[] = [env.USER_SESSIONS.delete(sessionKey(realtimeSessionId))];
   if (record) {
     deletes.push(env.USER_SESSIONS.delete(scopeMembershipKey(record, realtimeSessionId)));

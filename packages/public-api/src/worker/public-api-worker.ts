@@ -44,7 +44,12 @@ import {
 } from './public-api-route-spec-validation';
 
 // Import Cloudflare Workers types
-import type { AnalyticsEngineDataset, KVNamespace, R2Bucket } from '@cloudflare/workers-types';
+import type {
+  AnalyticsEngineDataset,
+  DurableObjectNamespace,
+  KVNamespace,
+  R2Bucket,
+} from '@cloudflare/workers-types';
 import { createHash } from 'node:crypto';
 import {
   applyRemoteAccessApiRoutes,
@@ -68,6 +73,7 @@ import { authenticateEmployeeRequest } from './remote-access/employee-task-deleg
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  REALTIME_SESSION_STATE?: DurableObjectNamespace;
   PUSH_DEVICES: KVNamespace;
   ASSETS?: Fetcher;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
@@ -1188,3 +1194,6 @@ export class DevicePresenceDurableObject {
     return new Response(null, { status: 204 });
   }
 }
+
+// Private consistent state for cross-colo Realtime session authorization and handshakes.
+export { RealtimeSessionState } from './realtime-session-state';
