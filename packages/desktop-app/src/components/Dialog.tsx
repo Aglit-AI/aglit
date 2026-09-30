@@ -246,7 +246,10 @@ export const Dialog = memo(function Dialog({
         onPointerUp={event => event.stopPropagation()}
         onTouchStart={event => event.stopPropagation()}
         onTouchEnd={event => event.stopPropagation()}
-        onClick={event => event.stopPropagation()}
+        onClick={event => {
+          event.stopPropagation();
+          onClose();
+        }}
       >
         {/* Inner container for positioning content with topOffset */}
         <div

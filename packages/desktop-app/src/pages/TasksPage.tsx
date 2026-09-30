@@ -510,9 +510,10 @@ const taskToSummary = (
       ? taskRecord.__remoteAgentName.trim()
       : undefined;
   const chatSessionId =
-    typeof taskRecord.chatSessionId === 'string' && taskRecord.chatSessionId.trim()
+    task.chatTarget?.sessionId ||
+    (typeof taskRecord.chatSessionId === 'string' && taskRecord.chatSessionId.trim()
       ? taskRecord.chatSessionId.trim()
-      : undefined;
+      : undefined);
   const parentTaskId =
     typeof taskRecord.parentTaskId === 'string' && taskRecord.parentTaskId.trim()
       ? taskRecord.parentTaskId.trim()
@@ -2621,8 +2622,11 @@ export const TasksPage = React.memo(function TasksPage() {
   const authoritativeTaskChatEntries = React.useMemo(
     () =>
       combinedTaskSummaries.flatMap(summary => {
-        const delegation = canonicalTasksById.get(summary.id)?.delegatedExecution;
-        const sessionId = delegation ? delegation.sessionId : getSummaryChatSessionId(summary);
+        const canonicalTask = canonicalTasksById.get(summary.id);
+        const chatTarget = canonicalTask?.chatTarget;
+        const sessionId =
+          chatTarget?.sessionId ??
+          (canonicalTask?.delegatedExecution ? undefined : getSummaryChatSessionId(summary));
         if (!sessionId) {
           return [];
         }
@@ -2634,14 +2638,15 @@ export const TasksPage = React.memo(function TasksPage() {
             summary: {
               ...summary,
               id: sessionId,
-              ...(delegation ? { agentId: delegation.employeeAgentId } : {}),
+              ...(chatTarget ? { agentId: chatTarget.agentId } : {}),
               title: formatTaskConversationTitle(taskLabel, summary.title),
               sessionContext: {
                 ...context,
                 taskId,
                 ticketId: taskLabel,
                 chatSessionId: sessionId,
-                ...(delegation ? { deviceId: delegation.employeeDeviceId } : {}),
+                ...(chatTarget?.workspaceId ? { workspaceId: chatTarget.workspaceId } : {}),
+                ...(chatTarget ? { deviceId: chatTarget.deviceId } : {}),
               } as P1ChatConversationSummary['sessionContext'],
             },
             context: { source: 'custom' as const },
@@ -2699,18 +2704,19 @@ export const TasksPage = React.memo(function TasksPage() {
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);
       const taskId = getSummaryTaskId(summary);
-      const delegatedExecution = canonicalTasksById.get(taskId || summary.id)?.delegatedExecution;
-      if (delegatedExecution && !delegatedExecution.sessionId) return;
-      const sessionId =
-        delegatedExecution?.sessionId ??
-        getSummaryChatSessionId(summary) ??
-        (taskId ? sessionSummaryByTaskId.get(taskId)?.id?.trim() : undefined) ??
-        (!context?.task ? summary.id?.trim() : undefined);
+      const canonicalTask = canonicalTasksById.get(taskId || summary.id);
+      const delegatedExecution = canonicalTask?.delegatedExecution;
+      const chatTarget = canonicalTask?.chatTarget;
+      const sessionId = delegatedExecution
+        ? chatTarget?.sessionId
+        : (chatTarget?.sessionId ??
+          getSummaryChatSessionId(summary) ??
+          (taskId ? sessionSummaryByTaskId.get(taskId)?.id?.trim() : undefined) ??
+          (!context?.task ? summary.id?.trim() : undefined));
       if (!sessionId) {
         return;
       }
-      const resolvedAgentId =
-        delegatedExecution?.employeeAgentId || summary.agentId?.trim() || taskAgentId;
+      const resolvedAgentId = chatTarget?.agentId || summary.agentId?.trim() || taskAgentId;
       const resolvedAgentName =
         employeeDirectory.employees.find(
           employee => employee.employeeId === delegatedExecution?.employeeId
@@ -2719,11 +2725,11 @@ export const TasksPage = React.memo(function TasksPage() {
         tasksAgentName ||
         'Assistant';
       const resolvedWorkspaceId =
-        readTrimmedString(context?.workspaceId) || selectedWorkspaceTaskScopeId;
+        chatTarget?.workspaceId ||
+        readTrimmedString(context?.workspaceId) ||
+        selectedWorkspaceTaskScopeId;
       const resolvedDeviceId =
-        delegatedExecution?.employeeDeviceId ||
-        readTrimmedString(context?.deviceId) ||
-        taskDeviceId;
+        chatTarget?.deviceId || readTrimmedString(context?.deviceId) || taskDeviceId;
       // The manager dock is device-scoped and cannot display an employee-device chat.
       // Navigate delegated work to its explicit device/session instead of hiding a new dock entry.
       if (!delegatedExecution && typeof window !== 'undefined' && isFloatingChatViewport(window)) {

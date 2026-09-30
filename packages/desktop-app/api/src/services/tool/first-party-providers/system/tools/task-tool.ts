@@ -50,6 +50,7 @@ import {
 } from '../../../../task/task-image-context';
 
 import { compactTasksForList } from '../../../../task/task-list-output';
+import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
 import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { container } from 'tsyringe';
@@ -61,6 +62,7 @@ import {
 } from '../../../../workspace/workspace-service';
 import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
+import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
 import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import {
@@ -568,7 +570,11 @@ const extractTaskPreview = (task: Task): Record<string, string> | undefined => {
 
 const materializeTaskForOutput = (task: Task): Task => {
   const preview = extractTaskPreview(task);
-  return preview ? ({ ...task, preview } as Task) : task;
+  return withResolvedTaskChatTarget(
+    preview ? ({ ...task, preview } as Task) : task,
+    getLocalSessionDeviceId(),
+    getConfiguredTaskAgentId(task)
+  );
 };
 
 const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);

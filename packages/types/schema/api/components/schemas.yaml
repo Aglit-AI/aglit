@@ -2137,6 +2137,20 @@ components:
         reportedStatus:
           type: string
           enum: [progress, needs_input, completed]
+    TaskChatTarget:
+      type: object
+      additionalProperties: false
+      required: [sessionId, deviceId, agentId]
+      description: Resolved task chat navigation. Response-only routing metadata, not authorization.
+      properties:
+        sessionId:
+          type: string
+        deviceId:
+          type: string
+        agentId:
+          type: string
+        workspaceId:
+          type: string
     Task:
       type: object
       additionalProperties: true
@@ -2195,6 +2209,9 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        chatTarget:
+          readOnly: true
+          $ref: '#/components/schemas/TaskChatTarget'
         requestedByEmail:
           type: string
           format: email

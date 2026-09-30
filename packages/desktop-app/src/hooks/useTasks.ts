@@ -19,6 +19,7 @@ import {
   getTaskRunAgentIdFromRunResponse,
   getTaskRunSessionIdFromRunResponse,
 } from '../utils/taskRunSession';
+import { normalizeTaskChatTarget } from '../utils/taskChatTarget';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 const taskKeys = {
@@ -178,7 +179,10 @@ const syncTaskListCaches = (queryClient: QueryClient, task?: Task): void => {
   queryClient.setQueryData(taskKeys.detail(task.id), task);
 };
 
-const normalizeTask = (task: ApiTask): Task => task;
+const normalizeTask = (
+  task: ApiTask,
+  scope?: { deviceId?: string; agentId?: string | null }
+): Task => normalizeTaskChatTarget(task, scope);
 
 const isPublicWorkspaceLaunchContext = (): boolean => {
   if (typeof window === 'undefined') {
@@ -454,7 +458,7 @@ export function useTasks(options?: {
             signal.throwIfAborted();
             loadedTasks.push(
               ...(page.tasks ?? []).map(task => ({
-                ...normalizeTask(task),
+                ...normalizeTask(task, scope),
                 ...(scope.deviceId ? { __remoteDeviceId: scope.deviceId } : {}),
                 ...(scope.workspaceId ? { __remoteWorkspaceId: scope.workspaceId } : {}),
                 ...(scope.agentId ? { __remoteAgentId: scope.agentId } : {}),
@@ -563,7 +567,7 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
         throw new Error(result.error || 'Failed to create task');
       }
       // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types
-      return normalizeTask(result.data.task as ApiTask);
+      return normalizeTask(result.data.task as ApiTask, scope);
     },
     onSuccess: task => {
       syncTaskListCaches(queryClient, task);
@@ -627,7 +631,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
         throw new Error(result.error || 'Failed to update task');
       }
       // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types
-      return normalizeTask(updateData.task);
+      return normalizeTask(updateData.task, scope);
     },
     onSuccess: task => {
       syncTaskListCaches(queryClient, task);
@@ -807,7 +811,7 @@ export function useTaskRuns(taskId: string | null) {
 // while the query still runs to fetch fresh data per its lifecycle (staleTime etc).
 // Survives full page reloads; 24h expiry. Only for remote workspace contexts.
 
-const REMOTE_TASKS_STORAGE_KEY_PREFIX = 'aglit-remote-tasks-';
+const REMOTE_TASKS_STORAGE_KEY_PREFIX = 'aglit-remote-tasks-v2-';
 
 function getRemoteTasksStorageKey(deviceId: string | null, workspaceId: string | null): string {
   const d = deviceId ? deviceId.trim() : '';
