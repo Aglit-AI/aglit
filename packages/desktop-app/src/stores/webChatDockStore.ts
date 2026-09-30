@@ -468,7 +468,9 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         taskId: normalized.taskId || existing?.taskId || null,
         deviceId: normalized.deviceId || existing?.deviceId || null,
         workspaceId: normalized.workspaceId || existing?.workspaceId || null,
-        minimized: normalized.minimized === true,
+        // Notifications may suggest a minimized state for a newly opened chat,
+        // but never change the user's presentation choice for an existing one.
+        minimized: existing?.minimized ?? normalized.minimized === true,
       };
       const chats = mergeOpenedDockChat(state.chats, next);
       persistChats(chats, state.accountScopeKey);

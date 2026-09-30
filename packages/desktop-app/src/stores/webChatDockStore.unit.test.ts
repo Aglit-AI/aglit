@@ -380,7 +380,19 @@ describe('web chat dock persistence', () => {
     );
     expect(
       useWebChatDockStore.getState().chats.find(item => item.sessionId === 'delegated')?.minimized
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  it('preserves a manually minimized chat when a same-employee notification asks to expand it', () => {
+    const descriptor = chat('manual-minimized', 'device-a', 'workspace-a');
+    const store = useWebChatDockStore.getState();
+    store.openChat(descriptor);
+    store.updateChat(descriptor.sessionId, { minimized: true });
+    store.openAttentionChat(
+      { ...descriptor, minimized: false },
+      { eventKey: 'same-scope-update', occurredAt: Date.now() }
+    );
+    expect(useWebChatDockStore.getState().chats[0].minimized).toBe(true);
   });
 
   it('restores saved open or minimized state after refresh', () => {
