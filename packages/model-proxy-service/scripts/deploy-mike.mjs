@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import { copyManagedDeviceRegistry, copyModelProxyRuntime } from './deployment-bundle.mjs';
+import { expectedDisableFastPriority, promotionSmokeBody } from './promotion-policy.mjs';
 
 const packageJsonPath = new URL('../package.json', import.meta.url).pathname;
 const localServerPath = new URL('../dist/src/server.js', import.meta.url).pathname;
@@ -150,6 +151,13 @@ const scp = (...scpArgs) => run(scpBaseCommand[0], [...scpBaseCommand.slice(1), 
 
 // Promotion changes the existing connector's origin, never its process or an old model process.
 if (args.includes('--promote-existing')) {
+  const expectedDisableFast = expectedDisableFastPriority(disableFastPriorityServiceTier);
+  const smokeBody = promotionSmokeBody(
+    flagValue('--smoke-model') || process.env.MODEL_PROXY_SMOKE_MODEL || 'gpt-6.1-sol',
+    flagValue('--smoke-reasoning-effort') ||
+      process.env.MODEL_PROXY_SMOKE_REASONING_EFFORT ||
+      'medium'
+  );
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const tunnelId = process.env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -179,10 +187,10 @@ if (args.includes('--promote-existing')) {
   if (
     !health.ok ||
     health.trustedWorkerPublicKeyFingerprint !== fingerprint ||
-    health.codexDisableFastPriorityServiceTier !== true ||
+    health.codexDisableFastPriorityServiceTier !== expectedDisableFast ||
     health.codexForceReasoningEffort !== null
   ) {
-    throw new Error('Candidate health, signer, or normal-speed/task-reasoning policy failed.');
+    throw new Error('Candidate health, signer, or configured speed/task-reasoning policy failed.');
   }
   if (expectedPoolSize !== null && health.codexHomePoolSize !== expectedPoolSize) {
     throw new Error(
@@ -191,15 +199,7 @@ if (args.includes('--promote-existing')) {
   }
   const verifyResponse = async baseUrl => {
     const requestPath = '/v1/responses';
-    const body = JSON.stringify({
-      model: 'gpt-5.5',
-      instructions: 'Reply exactly OK.',
-      input: [
-        { role: 'user', content: [{ type: 'input_text', text: 'Connectivity check. Reply OK.' }] },
-      ],
-      stream: true,
-      store: false,
-    });
+    const body = JSON.stringify(smokeBody);
     const timestamp = new Date().toISOString();
     const nonce = randomUUID();
     const hash = createHash('sha256').update(body).digest('hex');
@@ -294,7 +294,7 @@ if (args.includes('--promote-existing')) {
       if (
         status?.ok &&
         (expectedPoolSize === null || status.codexHomePoolSize === expectedPoolSize) &&
-        status.codexDisableFastPriorityServiceTier === true &&
+        status.codexDisableFastPriorityServiceTier === expectedDisableFast &&
         status.codexForceReasoningEffort === null &&
         status.trustedWorkerPublicKeyFingerprint === fingerprint
       ) {
