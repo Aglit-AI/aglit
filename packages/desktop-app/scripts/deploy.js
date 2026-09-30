@@ -6295,18 +6295,32 @@ function materializeNpmPackageFromSpec({ packageName, spec, tempRoots }) {
 }
 
 function resolveRuntimePackageSourceDir({ packageName, searchRoots, tempRoots }) {
-  const installed = resolveInstalledPackageDirFromPaths(packageName, searchRoots);
-  if (installed) {
-    return installed;
+  // Package-local node_modules may outlive a hoisted dependency upgrade. Choose a
+  // source satisfying the app manifest, rather than accepting the first stale copy.
+  const manifest = readPackageJsonFromDir(DESKTOP_APP_DIR);
+  let requiredSpec = manifest?.dependencies?.[packageName] || manifest?.optionalDependencies?.[packageName];
+  let downloadSpec;
+  if (packageName.startsWith('@openai/codex-')) {
+    const codexSource = resolveRuntimePackageSourceDir({ packageName: '@openai/codex', searchRoots, tempRoots });
+    downloadSpec = codexSource && readPackageJsonFromDir(codexSource)?.optionalDependencies?.[packageName];
+    requiredSpec = typeof downloadSpec === 'string' ? downloadSpec.slice(downloadSpec.lastIndexOf('@') + 1) : undefined;
   }
-
-  const optionalSpec = resolveOptionalDependencySpecFromInstalledPackages(packageName, searchRoots);
-  if (!optionalSpec) {
-    return null;
+  const semver = require('semver');
+  const range = typeof requiredSpec === 'string' ? semver.validRange(requiredSpec) : null;
+  for (const root of searchRoots) {
+    const installed = resolveInstalledPackageDirFromPaths(packageName, [root]);
+    if (installed && (!range || semver.satisfies(readPackageJsonFromDir(installed)?.version || '', range))) {
+      return installed;
+    }
   }
-
-  log(`Downloading target runtime optional package ${packageName} (${optionalSpec})...`);
-  return materializeNpmPackageFromSpec({ packageName, spec: optionalSpec, tempRoots });
+  const spec = downloadSpec || (range ? requiredSpec : resolveOptionalDependencySpecFromInstalledPackages(packageName, searchRoots));
+  if (!spec) return null;
+  log(`Downloading required runtime package ${packageName} (${spec})...`);
+  const source = materializeNpmPackageFromSpec({ packageName, spec, tempRoots });
+  if (range && !semver.satisfies(readPackageJsonFromDir(source)?.version || '', range)) {
+    throw new Error(`Runtime package ${packageName} does not satisfy app requirement ${requiredSpec}.`);
+  }
+  return source;
 }
 
 function copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot, filter = undefined }) {
