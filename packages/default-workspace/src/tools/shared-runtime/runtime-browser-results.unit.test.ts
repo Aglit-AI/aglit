@@ -1,6 +1,11 @@
 jest.mock('./generated/args.js', () => ({ resolveToolInput: jest.fn(() => ({})) }));
 
-import { unwrapToolResult } from './runtime';
+import {
+  unwrapToolResult,
+  readToolResultString,
+  readToolResultArray,
+  readToolResultPath,
+} from './runtime';
 import { autoCompleteGoogleSignIn } from '../shared/google-login-auto';
 
 const nativeResult = (action: string, result: unknown, success = true) => ({
@@ -94,5 +99,23 @@ describe('custom tools consume native browser structured results', () => {
     expect(outcome.ready).toBe(true);
     expect(outcome.selectedEmail).toBe('user@example.com');
     expect(calls).toEqual(['execute_javascript', 'execute_javascript', 'click']);
+  });
+});
+
+describe('native result field validation', () => {
+  it('preserves empty and multiline strings while rejecting object text', () => {
+    expect(readToolResultString('')).toBe('');
+    expect(readToolResultString('  line\n')).toBe('  line\n');
+    expect(readToolResultString({ text: 'untrusted' })).toBeUndefined();
+    expect(readToolResultArray([false, 0, null])).toEqual([false, 0, null]);
+    expect(readToolResultArray({ 0: 'not an array' })).toBeUndefined();
+  });
+  it('reads nested OCR only through valid records without throwing on malformed payloads', () => {
+    expect(
+      readToolResultPath({ vision: { ocr: { text: 'observed' } } }, 'vision', 'ocr', 'text')
+    ).toBe('observed');
+    for (const vision of [null, false, [], 'text']) {
+      expect(readToolResultPath({ vision }, 'vision', 'ocr', 'text')).toBeUndefined();
+    }
   });
 });

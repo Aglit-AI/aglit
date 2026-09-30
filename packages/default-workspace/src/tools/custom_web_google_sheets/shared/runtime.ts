@@ -2198,22 +2198,38 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   }
 }
 
-const toolResultRecord = (value: unknown): Record<string, unknown> | undefined =>
+export const readToolResultRecord = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
 
+/** Validate scalar fields without trimming logs or coercing invalid values. */
+export const readToolResultString = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+export const readToolResultArray = (value: unknown): unknown[] | undefined =>
+  Array.isArray(value) ? value : undefined;
+
+/** Read optional nested fields; malformed records never become trusted OCR or text. */
+export function readToolResultPath(value: unknown, ...keys: string[]): unknown {
+  let current = value;
+  for (const key of keys) current = readToolResultRecord(current)?.[key];
+  return current;
+}
+
 /** Keep the complete MCP envelope while exposing its authoritative structured payload. */
 export function unwrapToolResult(response: unknown): Record<string, unknown> | null {
-  const envelope = toolResultRecord(response);
-  const result = toolResultRecord(toolResultRecord(envelope?.data)?.result ?? envelope?.result);
+  const envelope = readToolResultRecord(response);
+  const result = readToolResultRecord(
+    readToolResultRecord(envelope?.data)?.result ?? envelope?.result
+  );
   if (!result) return null;
   const merged: Record<string, unknown> = { ...result };
-  const meta = toolResultRecord(result._meta);
-  const structured = toolResultRecord(result.structuredContent);
+  const meta = readToolResultRecord(result._meta);
+  const structured = readToolResultRecord(result.structuredContent);
   // Native browser output lives in structuredContent. Metadata remains a legacy fallback;
   // content, hints, previews, and barge-in messages remain intact on the envelope.
-  for (const source of [structured, meta, toolResultRecord(meta?.result)]) {
+  for (const source of [structured, meta, readToolResultRecord(meta?.result)]) {
     if (!source) continue;
     for (const [key, value] of Object.entries(source)) {
       if (merged[key] === undefined) merged[key] = value;
@@ -2221,7 +2237,7 @@ export function unwrapToolResult(response: unknown): Record<string, unknown> | n
   }
   if (structured?.success === false) merged.success = false;
   if (structured?.action === 'execute_javascript') {
-    const execution = toolResultRecord(structured.result);
+    const execution = readToolResultRecord(structured.result);
     if (execution && Object.prototype.hasOwnProperty.call(execution, 'result')) {
       merged.returnValue = execution.result;
     }

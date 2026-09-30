@@ -99,6 +99,7 @@ test('pinned tooling includes shell helpers and repairs missing cached helpers',
   fs.mkdirSync(supportDir, { recursive: true });
   const names = [
     'managed-macos-tcc.py',
+    'managed-chrome-extension-version.cjs',
     'managed-macos-deploy-retention.py',
     'managed-production-access.cjs',
     'cloudflare-deploy-auth.cjs',
@@ -236,4 +237,35 @@ test('managed rollout includes committed fixes alongside unrelated dirty assets 
     getManagedRolloutChangedFiles({ previousCommitSha: 'missing-baseline', repoRoot }),
     null
   );
+});
+
+test('managed artifact signatures include custom-tool source and its type generator', t => {
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-custom-tool-cache-'));
+  t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+  runGit(repoRoot, ['init', '--quiet']);
+  runGit(repoRoot, ['config', 'user.email', 'managed-cache-test@aglit.invalid']);
+  runGit(repoRoot, ['config', 'user.name', 'Managed Cache Test']);
+  const toolPath = path.join(
+    repoRoot,
+    'packages/default-workspace/src/tools/shared-runtime/runtime.ts'
+  );
+  const generatorPath = path.join(repoRoot, 'scripts/tools/generate-action-tool-types.ts');
+  for (const file of [toolPath, generatorPath]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'export const revision = 1;\n');
+  }
+  runGit(repoRoot, ['add', '.']);
+  runGit(repoRoot, ['commit', '--quiet', '-m', 'fixture']);
+  const signature = () =>
+    computeManagedFastBuildSignature({
+      changedFiles: ['packages/default-workspace/src/tools/shared-runtime/runtime.ts'],
+      skipInterfaceSync: true,
+      repoRoot,
+    });
+  const initial = signature();
+  fs.writeFileSync(toolPath, 'export const revision = 2;\n');
+  const toolChanged = signature();
+  assert.notEqual(toolChanged, initial);
+  fs.writeFileSync(generatorPath, 'export const revision = 2;\n');
+  assert.notEqual(signature(), toolChanged);
 });

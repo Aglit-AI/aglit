@@ -766,6 +766,8 @@ const MANAGED_DESKTOP_TARGET_RULES = {
   'sync-interfaces': ['scripts/sync/', 'packages/desktop-app/api/src/'],
 };
 const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
+  'packages/default-workspace/',
+  'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
   'packages/desktop-app/api/src/',
   'packages/desktop-app/api/',
@@ -799,6 +801,9 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'scripts/sync/',
 ];
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
+  'scripts/sync/',
+  'packages/default-workspace/',
+  'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
   'packages/desktop-app/api/',
   'packages/desktop-app/electron/',
@@ -6298,27 +6303,45 @@ function resolveRuntimePackageSourceDir({ packageName, searchRoots, tempRoots })
   // Package-local node_modules may outlive a hoisted dependency upgrade. Choose a
   // source satisfying the app manifest, rather than accepting the first stale copy.
   const manifest = readPackageJsonFromDir(DESKTOP_APP_DIR);
-  let requiredSpec = manifest?.dependencies?.[packageName] || manifest?.optionalDependencies?.[packageName];
+  let requiredSpec =
+    manifest?.dependencies?.[packageName] || manifest?.optionalDependencies?.[packageName];
   let downloadSpec;
   if (packageName.startsWith('@openai/codex-')) {
-    const codexSource = resolveRuntimePackageSourceDir({ packageName: '@openai/codex', searchRoots, tempRoots });
-    downloadSpec = codexSource && readPackageJsonFromDir(codexSource)?.optionalDependencies?.[packageName];
-    requiredSpec = typeof downloadSpec === 'string' ? downloadSpec.slice(downloadSpec.lastIndexOf('@') + 1) : undefined;
+    const codexSource = resolveRuntimePackageSourceDir({
+      packageName: '@openai/codex',
+      searchRoots,
+      tempRoots,
+    });
+    downloadSpec =
+      codexSource && readPackageJsonFromDir(codexSource)?.optionalDependencies?.[packageName];
+    requiredSpec =
+      typeof downloadSpec === 'string'
+        ? downloadSpec.slice(downloadSpec.lastIndexOf('@') + 1)
+        : undefined;
   }
   const semver = require('semver');
   const range = typeof requiredSpec === 'string' ? semver.validRange(requiredSpec) : null;
   for (const root of searchRoots) {
     const installed = resolveInstalledPackageDirFromPaths(packageName, [root]);
-    if (installed && (!range || semver.satisfies(readPackageJsonFromDir(installed)?.version || '', range))) {
+    if (
+      installed &&
+      (!range || semver.satisfies(readPackageJsonFromDir(installed)?.version || '', range))
+    ) {
       return installed;
     }
   }
-  const spec = downloadSpec || (range ? requiredSpec : resolveOptionalDependencySpecFromInstalledPackages(packageName, searchRoots));
+  const spec =
+    downloadSpec ||
+    (range
+      ? requiredSpec
+      : resolveOptionalDependencySpecFromInstalledPackages(packageName, searchRoots));
   if (!spec) return null;
   log(`Downloading required runtime package ${packageName} (${spec})...`);
   const source = materializeNpmPackageFromSpec({ packageName, spec, tempRoots });
   if (range && !semver.satisfies(readPackageJsonFromDir(source)?.version || '', range)) {
-    throw new Error(`Runtime package ${packageName} does not satisfy app requirement ${requiredSpec}.`);
+    throw new Error(
+      `Runtime package ${packageName} does not satisfy app requirement ${requiredSpec}.`
+    );
   }
   return source;
 }
@@ -6638,26 +6661,45 @@ function stageManagedWindowsCodexRuntime(unpackedRootDir) {
   const tempRoots = [];
   try {
     fs.mkdirSync(unpackedRootDir, { recursive: true });
-    fs.copyFileSync(path.join(DESKTOP_APP_DIR, 'package.json'), path.join(unpackedRootDir, 'package.json'));
+    fs.copyFileSync(
+      path.join(DESKTOP_APP_DIR, 'package.json'),
+      path.join(unpackedRootDir, 'package.json')
+    );
     for (const packageName of ['@openai/codex', MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE]) {
       const sourceDir = resolveRuntimePackageSourceDir({ packageName, searchRoots, tempRoots });
-      if (!sourceDir || !isPackageCompatibleWithTarget(sourceDir, { targetPlatform: 'win32', targetArch: 'x64' })) {
+      if (
+        !sourceDir ||
+        !isPackageCompatibleWithTarget(sourceDir, { targetPlatform: 'win32', targetArch: 'x64' })
+      ) {
         throw new Error(`Missing compatible managed Windows Codex package: ${packageName}`);
       }
       copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot });
     }
     const cliRoot = path.join(nodeModulesRoot, '@openai', 'codex');
     const cli = JSON.parse(fs.readFileSync(path.join(cliRoot, 'package.json'), 'utf8'));
-    const required = JSON.parse(fs.readFileSync(path.join(DESKTOP_APP_DIR, 'package.json'), 'utf8')).dependencies['@openai/codex'];
-    const native = JSON.parse(fs.readFileSync(path.join(nodeModulesRoot, MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE, 'package.json'), 'utf8'));
+    const required = JSON.parse(fs.readFileSync(path.join(DESKTOP_APP_DIR, 'package.json'), 'utf8'))
+      .dependencies['@openai/codex'];
+    const native = JSON.parse(
+      fs.readFileSync(
+        path.join(nodeModulesRoot, MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE, 'package.json'),
+        'utf8'
+      )
+    );
     const nativeSpec = cli.optionalDependencies?.[MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE];
     const nativeVersion = typeof nativeSpec === 'string' ? nativeSpec.split('@').pop() : null;
-    if (!semver.satisfies(cli.version, required) || native.version !== nativeVersion ||
-        !fs.existsSync(path.join(cliRoot, 'bin', 'codex.js')) ||
-        !hasAnyRelativePath(nodeModulesRoot, MANAGED_WINDOWS_CODEX_NATIVE_BINARY_CANDIDATE_FILES)) {
-      throw new Error('Managed Windows Codex delta has mismatched versions or missing executables.');
+    if (
+      !semver.satisfies(cli.version, required) ||
+      native.version !== nativeVersion ||
+      !fs.existsSync(path.join(cliRoot, 'bin', 'codex.js')) ||
+      !hasAnyRelativePath(nodeModulesRoot, MANAGED_WINDOWS_CODEX_NATIVE_BINARY_CANDIDATE_FILES)
+    ) {
+      throw new Error(
+        'Managed Windows Codex delta has mismatched versions or missing executables.'
+      );
     }
-    log(`Staged managed Windows Codex ${cli.version} and matching native package without Electron/native addon repair.`);
+    log(
+      `Staged managed Windows Codex ${cli.version} and matching native package without Electron/native addon repair.`
+    );
   } finally {
     for (const tempRoot of tempRoots) fs.rmSync(tempRoot, { recursive: true, force: true });
   }
@@ -7210,7 +7252,9 @@ async function prepareManagedWindowsFastPayload({
       validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
     } else {
       stageManagedWindowsCodexRuntime(unpackedRootDir);
-      log('Preserved Windows Electron/native addon baseline while shipping the required Codex CLI delta.');
+      log(
+        'Preserved Windows Electron/native addon baseline while shipping the required Codex CLI delta.'
+      );
     }
     // Preserve the target's known-good SDK/types packages for ordinary app/API
     // deltas. Copying them into both runtime roots adds roughly twelve thousand
@@ -7695,7 +7739,9 @@ function preflightManagedRolloutTransports({ hosts }) {
       const result = spawnSync(
         'ssh',
         [
-          ...(process.env.AGLIT_MANAGED_SSH_JUMP_HOST ? ['-J', process.env.AGLIT_MANAGED_SSH_JUMP_HOST] : []),
+          ...(process.env.AGLIT_MANAGED_SSH_JUMP_HOST
+            ? ['-J', process.env.AGLIT_MANAGED_SSH_JUMP_HOST]
+            : []),
           '-o',
           'BatchMode=yes',
           '-o',
@@ -11179,18 +11225,28 @@ async function main() {
         for (const host of rolloutHosts.filter(entry => entry.platform === 'mac')) {
           const targetId = host.targetDeviceId || host.devices[0]?.deviceId;
           if (!targetId) throw new Error('Managed Mac rollout target has no device ID.');
-          const preflight = spawnSync(process.execPath, [
-            path.join(REPO_ROOT, 'scripts/deploy/prepare-managed-mac-deployer.mjs'),
-            ...(host.targetDeviceId ? ['--device-id', host.targetDeviceId] : ['--host-id', host.hostId || host.dns]), '--no-install', '--require-signing',
-            ...(managedFullBundle ? ['--require-pnpm12'] : []),
-          ], {
-            cwd: REPO_ROOT,
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-            timeout: 360_000,
-          });
+          const preflight = spawnSync(
+            process.execPath,
+            [
+              path.join(REPO_ROOT, 'scripts/deploy/prepare-managed-mac-deployer.mjs'),
+              ...(host.targetDeviceId
+                ? ['--device-id', host.targetDeviceId]
+                : ['--host-id', host.hostId || host.dns]),
+              '--no-install',
+              '--require-signing',
+              ...(managedFullBundle ? ['--require-pnpm12'] : []),
+            ],
+            {
+              cwd: REPO_ROOT,
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'pipe'],
+              timeout: 360_000,
+            }
+          );
           if (preflight.status !== 0) {
-            throw new Error(`Managed Mac deployer preflight failed for ${targetId}: ${String(preflight.stderr || preflight.error?.message || 'unknown error').trim()}`);
+            throw new Error(
+              `Managed Mac deployer preflight failed for ${targetId}: ${String(preflight.stderr || preflight.error?.message || 'unknown error').trim()}`
+            );
           }
           log(preflight.stdout.trim());
         }

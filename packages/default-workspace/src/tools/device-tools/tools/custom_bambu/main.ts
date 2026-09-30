@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { resolveToolInput } from './shared/args';
-import { runTool, unwrapToolResult } from './shared/runtime';
+import { runTool, unwrapToolResult, readToolResultString } from './shared/runtime';
 import { runListPrintersAction } from './actions/list-printers';
 import { runGetStatusAction } from './actions/get-status';
 import { runLightOnAction } from './actions/light-on';
@@ -792,9 +792,10 @@ const imageToStamp = async (input: ToolInput): Promise<StampResult> => {
         reason: 'Analyze image to find stamp design region',
       });
       const visionResult = unwrapToolResult(visionResponse);
-      if (visionResult?.text) {
+      const visionText = readToolResultString(visionResult?.text);
+      if (visionText) {
         try {
-          const match = visionResult.text.match(/\{[^}]+\}/);
+          const match = visionText.match(/\{[^}]+\}/);
           if (match) {
             const bbox = JSON.parse(match[0]);
             if (

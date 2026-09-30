@@ -519,3 +519,35 @@ describe('explicit runtime maintenance recovery', () => {
     expect(supervisor.recoverActiveGeneration).not.toHaveBeenCalled();
   });
 });
+
+describe('generation proxy cancellation ownership', () => {
+  it.each([true, false])(
+    'only aborts upstream when the client response is unfinished: finished=%s',
+    finished => {
+      const { EventEmitter } = require('node:events');
+      const upstream = Object.assign(new EventEmitter(), {
+        destroy: jest.fn(),
+        setTimeout: jest.fn(),
+        end: jest.fn(),
+      });
+      const request = jest.spyOn(http, 'request').mockReturnValue(upstream);
+      const req = Object.assign(new EventEmitter(), {
+        url: '/read',
+        method: 'GET',
+        headers: { host: '127.0.0.1' },
+        socket: { localPort: 1 },
+      });
+      const res = Object.assign(new EventEmitter(), { writableFinished: finished });
+      const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+      supervisor.options = { stableMainPort: 1 };
+      try {
+        supervisor.proxyHttp(req, res, { id: 'active', mainPort: 2, remotePort: 3 });
+        res.emit('close');
+        expect(upstream.destroy).toHaveBeenCalledTimes(finished ? 0 : 1);
+        expect(request).toHaveBeenCalledTimes(1);
+      } finally {
+        request.mockRestore();
+      }
+    }
+  );
+});

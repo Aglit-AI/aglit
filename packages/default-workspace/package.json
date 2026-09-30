@@ -13,7 +13,9 @@
     "deploy:dev": "AGLIT_ENV=development NODE_OPTIONS=--max-old-space-size=4096 node --experimental-strip-types scripts/deploy.ts",
     "deploy:prod": "AGLIT_ENV=production NODE_OPTIONS=--max-old-space-size=4096 node --experimental-strip-types scripts/deploy.ts",
     "dev": "node --experimental-strip-types scripts/watch.ts",
-    "smoke:tool": "node --experimental-strip-types scripts/smoke-tool.ts"
+    "smoke:tool": "node --experimental-strip-types scripts/smoke-tool.ts",
+    "prebuild": "node --experimental-strip-types ../../scripts/tools/generate-action-tool-types.ts && node --experimental-strip-types ../../scripts/sync/sync-action-tools.ts",
+    "prebuild:dev": "npm run prebuild"
   },
   "dependencies": {
     "@aglit-ai/types": "workspace:*",

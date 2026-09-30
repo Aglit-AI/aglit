@@ -1,3 +1,4 @@
+import { createGenerationProxyAgent } from './generation-proxy-agent';
 import { createLocalClient, resolveLocalSdkConfigPath } from '@aglit-ai/sdk';
 import {
   getProcessStartupReadiness,
@@ -235,23 +236,14 @@ const REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS = 5_000;
 // filled under one device and queued terminal/file proxy requests.
 export { GENERATION_PROXY_MAX_SOCKETS };
 export const SUPERVISOR_MAX_CONNECTIONS = DEFAULT_SUPERVISOR_MAX_CONNECTIONS;
-const generationProxyAgent = new http.Agent({
-  keepAlive: true,
-  maxSockets: Math.floor(GENERATION_PROXY_MAX_SOCKETS / 4),
-  maxFreeSockets: 64,
-  keepAliveMsecs: 5_000,
-  scheduling: 'lifo',
-});
-// SSE and long-running SDK calls hold a socket for their lifetime. They must not consume the
-// slots needed for authentication, chat pages, and stream negotiation. Keep the same combined
-// per-origin socket budget instead of raising limits whenever another client connects.
-const generationStreamProxyAgent = new http.Agent({
-  keepAlive: true,
-  maxSockets: GENERATION_PROXY_MAX_SOCKETS - Math.floor(GENERATION_PROXY_MAX_SOCKETS / 4),
-  maxFreeSockets: 16,
-  keepAliveMsecs: 5_000,
-  scheduling: 'lifo',
-});
+const generationProxyAgent = createGenerationProxyAgent(
+  Math.floor(GENERATION_PROXY_MAX_SOCKETS / 4)
+);
+// SSE and SDK calls retain their existing separate concurrency budget. Fresh localhost
+// sockets avoid idle reuse races without timing out approvals or replaying tool mutations.
+const generationStreamProxyAgent = createGenerationProxyAgent(
+  GENERATION_PROXY_MAX_SOCKETS - Math.floor(GENERATION_PROXY_MAX_SOCKETS / 4)
+);
 
 export const getGenerationProxyAgent = (): http.Agent => generationProxyAgent;
 const configuredPromoteTimeoutMs = Number.parseInt(
@@ -6587,8 +6579,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       clientClosed = true;
       upstream.destroy();
     };
-    res.on('close', abortUpstream);
-    req.on('aborted', abortUpstream);
+    res.once('close', () => {
+      // ServerResponse emits close after normal completion too. Only an unfinished
+      // client response owns cancellation; an old request must not destroy a socket
+      // that has already been released to the next queued request.
+      if (!res.writableFinished) abortUpstream();
+    });
+    req.once('aborted', abortUpstream);
     const method = (req.method || 'GET').toUpperCase();
     if (method === 'GET' || method === 'HEAD') {
       upstream.end();

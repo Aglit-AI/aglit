@@ -258,3 +258,17 @@ use the promoted supervisor target.
 The retirement guard has five focused regression checks. A real managed handoff preserving the
 same native PID and an outstanding MCP approval has not yet been validated; this change must
 not be claimed as deployment-verified from the supporting checks alone.
+
+### Local proxy socket ownership
+
+The supervisor opens a fresh localhost connection for each request, retaining the
+existing separate concurrency budgets for short requests and SDK/stream requests.
+It does not retain idle connections: a busy Electron event loop can otherwise
+reuse a socket after the backend closed it but before the close event was handled.
+An active stream or approval wait keeps its connection until it completes.
+
+A client close cancels the upstream request only while its response is unfinished.
+Normal response completion does not cancel another queued request's connection.
+Connection failures are reported without retrying mutations. The socket lifecycle
+test reproduces the stale-socket reset against a real HTTP worker and verifies
+one mutation per call; cancellation tests distinguish finished and aborted responses.

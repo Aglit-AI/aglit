@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const fs = require('fs');
+const { booleanSchemaType } = require('./boolean-schema-type');
 const { writeFileIfChanged } = require('./write-file-if-changed');
 const path = require('path');
 const yaml = require('yaml');
@@ -19,6 +20,8 @@ const disabledProviderSchemaFiles = new Set([]);
 const optional = (property, schema) => !(schema.required || []).includes(property);
 
 const buildType = (schema, schemas) => {
+  const booleanType = booleanSchemaType(schema);
+  if (booleanType) return booleanType;
   if (!schema) return 'unknown';
   if (Array.isArray(schema.type) && schema.type.length > 0) {
     const variants = Array.from(
@@ -398,6 +401,8 @@ const resolveObjectConstraintUnions = (schema, unionKey) => {
 };
 
 const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
+  const booleanType = booleanSchemaType(schema);
+  if (booleanType) return booleanType;
   if (!schema) return 'unknown';
 
   if (Array.isArray(schema.type) && schema.type.length > 0) {
