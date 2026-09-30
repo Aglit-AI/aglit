@@ -1,3 +1,5 @@
+import type { CSSProperties, ReactNode } from 'react';
+
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { CircleDot, FolderKanban, ListChecks } from 'lucide-react';
 
@@ -5,6 +7,45 @@ import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
 
 type ProjectLabel = { name: string; color: string };
 export type ParentTaskLabel = { name: string; color?: string };
+
+const TASK_METADATA_PILL_CLASS =
+  'inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-[10px] font-medium leading-[14px] text-neutral-700';
+
+export function TaskMetadataPill({
+  children,
+  title,
+  style,
+  onActivate,
+}: {
+  children: ReactNode;
+  title: string;
+  style?: CSSProperties;
+  onActivate?: () => void;
+}) {
+  if (onActivate) {
+    return (
+      <button
+        type="button"
+        className={`${TASK_METADATA_PILL_CLASS} text-left hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10`}
+        title={title}
+        style={style}
+        onKeyDown={event => event.stopPropagation()}
+        onClick={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          onActivate();
+        }}
+      >
+        {children}
+      </button>
+    );
+  }
+  return (
+    <span className={TASK_METADATA_PILL_CLASS} title={title} style={style}>
+      {children}
+    </span>
+  );
+}
 
 export function TaskParentCard({
   parentId,
@@ -19,7 +60,7 @@ export function TaskParentCard({
   return (
     <button
       type="button"
-      className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2 py-1 text-left text-[10px] leading-[14px] text-neutral-700 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 disabled:opacity-60"
+      className={`${TASK_METADATA_PILL_CLASS} text-left hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 disabled:opacity-60`}
       title={`Open parent task: ${name}`}
       aria-label={`Open parent task: ${name}`}
       disabled={!parent?.name.trim()}
@@ -63,12 +104,14 @@ export function TaskCompactMetadata({
   summary,
   project,
   requesterEmail,
+  issueKey,
   parentTaskLabels,
   onOpenParentTask,
 }: {
   summary: P1ChatConversationSummary;
   project?: ProjectLabel;
   requesterEmail?: string;
+  issueKey?: string;
   parentTaskLabels?: Map<string, ParentTaskLabel>;
   onOpenParentTask?: (parentId: string) => void;
 }) {
@@ -105,6 +148,12 @@ export function TaskCompactMetadata({
 
   return (
     <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] font-medium text-neutral-500">
+      {issueKey ? (
+        <TaskMetadataPill title={issueKey}>
+          <ListChecks className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="break-words">{issueKey}</span>
+        </TaskMetadataPill>
+      ) : null}
       {status ? (
         <span className="inline-flex shrink-0 items-center gap-1 capitalize" title={status}>
           <CircleDot className="h-3 w-3" aria-hidden="true" />
@@ -118,17 +167,12 @@ export function TaskCompactMetadata({
               CATEGORY_COLORS.length
           ];
         return (
-          <span
-            key={category}
-            className="max-w-20 shrink-0 truncate rounded border border-transparent px-1.5 py-0.5"
-            style={color}
-            title={category}
-          >
-            {category}
-          </span>
+          <TaskMetadataPill key={category} style={color} title={category}>
+            <span className="break-words">{category}</span>
+          </TaskMetadataPill>
         );
       })}
-      {parentId && onOpenParentTask ? (
+      {parentId && !project && onOpenParentTask ? (
         <TaskParentCard
           parentId={parentId}
           parent={parentTaskLabels?.get(parentId)}
@@ -136,17 +180,17 @@ export function TaskCompactMetadata({
         />
       ) : null}
       {project ? (
-        <span
-          className="inline-flex min-w-0 max-w-28 items-center gap-1 rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5"
+        <TaskMetadataPill
           title={project.name}
+          onActivate={parentId && onOpenParentTask ? () => onOpenParentTask(parentId) : undefined}
         >
           <FolderKanban
             className="h-3 w-3 shrink-0"
             style={{ color: project.color }}
             aria-hidden="true"
           />
-          <span className="truncate">{project.name}</span>
-        </span>
+          <span className="break-words">{project.name}</span>
+        </TaskMetadataPill>
       ) : null}
       {requester ? (
         <span

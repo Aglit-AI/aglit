@@ -2316,6 +2316,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
   const [selectedProjectId, setSelectedProjectId] = React.useState('all');
+  const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
   const [selectedCycleStartDate, setSelectedCycleStartDate] = React.useState('all');
   const [showTasksWithoutCycle, setShowTasksWithoutCycle] = React.useState(false);
   const [planningClock, setPlanningClock] = React.useState(() => Date.now());
@@ -3396,6 +3397,17 @@ export const TasksPage = React.memo(function TasksPage() {
         .reverse(),
     [visibleTaskSummaries]
   );
+  const availableTaskTags = React.useMemo(
+    () =>
+      [
+        ...new Set(
+          visibleTaskSummaries.flatMap(summary =>
+            normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories)
+          )
+        ),
+      ].sort((first, second) => first.localeCompare(second)),
+    [visibleTaskSummaries]
+  );
   const filteredTaskSummaries = React.useMemo(() => {
     const source =
       selectedProjectId === 'all'
@@ -3407,6 +3419,10 @@ export const TasksPage = React.memo(function TasksPage() {
     return source.filter(
       summary =>
         summaryMatchesSearch(summary, taskSearch) &&
+        (selectedTaskTag === 'all' ||
+          normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
+            selectedTaskTag
+          )) &&
         (selectedCycleStartDate === 'all' ||
           (selectedCycleStartDate === 'backlog'
             ? !readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate)
@@ -3424,6 +3440,7 @@ export const TasksPage = React.memo(function TasksPage() {
     selectedCycleStartDate,
     showTasksWithoutCycle,
     selectedProjectId,
+    selectedTaskTag,
     taskSearch,
     taskStatusScope,
     visibleTaskSummaries,
@@ -3781,7 +3798,8 @@ export const TasksPage = React.memo(function TasksPage() {
                 aria-label="Filter tasks"
                 title="Filter tasks"
                 aria-expanded={taskFiltersOpen}
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedProjectId !== 'all' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
+                aria-controls="task-filters"
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedProjectId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskDateScope !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
               >
                 <ListFilter className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -3798,6 +3816,178 @@ export const TasksPage = React.memo(function TasksPage() {
                   />
                 </label>
               ) : null}
+              <div
+                className={`${taskFiltersOpen ? 'flex' : 'hidden'} absolute right-0 top-full z-30 mt-2 max-h-[70vh] w-[min(28rem,calc(100vw-2rem))] flex-col items-stretch gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 shadow-lg`}
+                aria-label="Task filters"
+                id="task-filters"
+                onKeyDown={event => {
+                  if (event.key === 'Escape') setTaskFiltersOpen(false);
+                }}
+              >
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  Dates
+                  <select
+                    aria-label="Filter tasks by dates"
+                    value={taskDateScope}
+                    onChange={event => setTaskDateScope(event.target.value as 'all' | 'week')}
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="all">All dates</option>
+                    <option value="week">Selected week</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  Status
+                  <select
+                    aria-label="Filter tasks by status"
+                    value={taskStatusScope}
+                    onChange={event =>
+                      setTaskStatusScope(event.target.value as 'active' | 'completed' | 'all')
+                    }
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="active">Active</option>
+                    <option value="completed">Completed</option>
+                    <option value="all">All statuses</option>
+                  </select>
+                </label>
+                <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
+                  Project
+                  <select
+                    aria-label="Filter tasks by Project"
+                    value={selectedProjectId}
+                    disabled={
+                      projectsQuery.isLoading ||
+                      Boolean(projectsQuery.error && projects.length === 0)
+                    }
+                    onChange={event => setSelectedProjectId(event.target.value)}
+                    className="h-9 max-w-52 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="all">All tasks</option>
+                    <option value="unassigned">No project</option>
+                    {projects.map(project => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  Cycle
+                  <select
+                    aria-label="Filter tasks by cycle"
+                    value={selectedCycleStartDate}
+                    onChange={event => setSelectedCycleStartDate(event.target.value)}
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="all">All cycles</option>
+                    <option value="backlog">Backlog</option>
+                    <option value="current">Current week</option>
+                    {selectedCycleStartDate !== 'all' &&
+                    selectedCycleStartDate !== 'backlog' &&
+                    selectedCycleStartDate !== 'current' &&
+                    (!availableCycleStartDates.includes(selectedCycleStartDate) ||
+                      selectedCycleStartDate === currentCycleStartDate) ? (
+                      <option value={selectedCycleStartDate}>
+                        Week of {selectedCycleStartDate}
+                      </option>
+                    ) : null}
+                    {availableCycleStartDates
+                      .filter(date => date !== currentCycleStartDate)
+                      .map(date => (
+                        <option key={date} value={date}>
+                          Week of {date}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {selectedCycleStartDate !== 'all' && selectedCycleStartDate !== 'backlog' ? (
+                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
+                    <input
+                      type="checkbox"
+                      checked={showTasksWithoutCycle}
+                      onChange={event => setShowTasksWithoutCycle(event.target.checked)}
+                      className="h-4 w-4 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
+                    />
+                    Show tasks without a cycle
+                  </label>
+                ) : null}
+                {projectsQuery.isLoading ? (
+                  <span role="status" className="text-xs text-neutral-500">
+                    Loading Projects…
+                  </span>
+                ) : null}
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  Tag
+                  <select
+                    aria-label="Filter tasks by tag"
+                    value={selectedTaskTag}
+                    onChange={event => setSelectedTaskTag(event.target.value)}
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="all">All tags</option>
+                    {availableTaskTags.map(tag => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedProjectId('all');
+                    setSelectedTaskTag('all');
+                    setSelectedCycleStartDate('all');
+                    setShowTasksWithoutCycle(false);
+                    setTaskDateScope('all');
+                    setTaskStatusScope('all');
+                  }}
+                  className="rounded-lg border border-neutral-200 px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
+                >
+                  Clear filters
+                </button>
+                {projectsQuery.error ? (
+                  <span role="alert" className="flex items-center gap-2 text-xs text-red-700">
+                    Projects could not be loaded.
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void projectsQuery.refetch()}
+                    >
+                      Retry
+                    </button>
+                  </span>
+                ) : null}
+                {projects.some(project => project.id === selectedProjectId) ? (
+                  <button
+                    type="button"
+                    disabled={openProjectChatMutation.isPending}
+                    onClick={() => {
+                      const project = projects.find(entry => entry.id === selectedProjectId);
+                      if (!project) return;
+                      void openProjectChatMutation
+                        .mutateAsync(project.id)
+                        .then(readyProject => {
+                          handleTaskClick(
+                            taskToSummary(readyProject, {
+                              fallbackAgentId: taskAgentId,
+                              fallbackAgentName: tasksAgentName,
+                            })
+                          );
+                        })
+                        .catch(error =>
+                          showError(
+                            error instanceof Error ? error.message : 'Project chat unavailable'
+                          )
+                        );
+                    }}
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold"
+                  >
+                    Open Project chat
+                  </button>
+                ) : null}
+              </div>
               <nav
                 aria-label="Task views"
                 className="inline-flex h-9 shrink-0 items-center rounded-lg border border-neutral-200 bg-white p-0.5 sm:h-10"
@@ -3824,140 +4014,7 @@ export const TasksPage = React.memo(function TasksPage() {
               </nav>
             </div>
           </div>
-          <div
-            className={`${taskFiltersOpen ? 'mb-3 flex' : 'hidden'} flex-wrap items-center gap-2 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm`}
-            aria-label="Task filters"
-          >
-            <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-              Dates
-              <select
-                aria-label="Filter tasks by dates"
-                value={taskDateScope}
-                onChange={event => setTaskDateScope(event.target.value as 'all' | 'week')}
-                className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-              >
-                <option value="all">All dates</option>
-                <option value="week">Selected week</option>
-              </select>
-            </label>
-            <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-              Status
-              <select
-                aria-label="Filter tasks by status"
-                value={taskStatusScope}
-                onChange={event =>
-                  setTaskStatusScope(event.target.value as 'active' | 'completed' | 'all')
-                }
-                className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-              >
-                <option value="active">Active</option>
-                <option value="completed">Completed</option>
-                <option value="all">All statuses</option>
-              </select>
-            </label>
-            <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
-              Project
-              <select
-                aria-label="Filter tasks by Project"
-                value={selectedProjectId}
-                disabled={
-                  projectsQuery.isLoading || Boolean(projectsQuery.error && projects.length === 0)
-                }
-                onChange={event => setSelectedProjectId(event.target.value)}
-                className="h-9 max-w-52 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-              >
-                <option value="all">All tasks</option>
-                <option value="unassigned">No project</option>
-                {projects.map(project => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-              Cycle
-              <select
-                aria-label="Filter tasks by cycle"
-                value={selectedCycleStartDate}
-                onChange={event => setSelectedCycleStartDate(event.target.value)}
-                className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-              >
-                <option value="all">All cycles</option>
-                <option value="backlog">Backlog</option>
-                <option value="current">Current week</option>
-                {selectedCycleStartDate !== 'all' &&
-                selectedCycleStartDate !== 'backlog' &&
-                selectedCycleStartDate !== 'current' &&
-                (!availableCycleStartDates.includes(selectedCycleStartDate) ||
-                  selectedCycleStartDate === currentCycleStartDate) ? (
-                  <option value={selectedCycleStartDate}>Week of {selectedCycleStartDate}</option>
-                ) : null}
-                {availableCycleStartDates
-                  .filter(date => date !== currentCycleStartDate)
-                  .map(date => (
-                    <option key={date} value={date}>
-                      Week of {date}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            {selectedCycleStartDate !== 'all' && selectedCycleStartDate !== 'backlog' ? (
-              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
-                <input
-                  type="checkbox"
-                  checked={showTasksWithoutCycle}
-                  onChange={event => setShowTasksWithoutCycle(event.target.checked)}
-                  className="h-4 w-4 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
-                />
-                Show tasks without a cycle
-              </label>
-            ) : null}
-            {projectsQuery.isLoading ? (
-              <span role="status" className="text-xs text-neutral-500">
-                Loading Projects…
-              </span>
-            ) : null}
-            {projectsQuery.error ? (
-              <span role="alert" className="flex items-center gap-2 text-xs text-red-700">
-                Projects could not be loaded.
-                <button
-                  type="button"
-                  className="underline"
-                  onClick={() => void projectsQuery.refetch()}
-                >
-                  Retry
-                </button>
-              </span>
-            ) : null}
-            {projects.some(project => project.id === selectedProjectId) ? (
-              <button
-                type="button"
-                disabled={openProjectChatMutation.isPending}
-                onClick={() => {
-                  const project = projects.find(entry => entry.id === selectedProjectId);
-                  if (!project) return;
-                  void openProjectChatMutation
-                    .mutateAsync(project.id)
-                    .then(readyProject => {
-                      handleTaskClick(
-                        taskToSummary(readyProject, {
-                          fallbackAgentId: taskAgentId,
-                          fallbackAgentName: tasksAgentName,
-                        })
-                      );
-                    })
-                    .catch(error =>
-                      showError(error instanceof Error ? error.message : 'Project chat unavailable')
-                    );
-                }}
-                className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold"
-              >
-                Open Project chat
-              </button>
-            ) : null}
-          </div>
-          {recurringTaskSummaries.length > 0 ? (
+          {tasksView !== 'list' && recurringTaskSummaries.length > 0 ? (
             <section
               aria-label="Recurring Tasks"
               className="mb-3 max-h-56 shrink-0 overflow-y-auto rounded-lg border border-neutral-200 bg-white"
@@ -4029,42 +4086,23 @@ export const TasksPage = React.memo(function TasksPage() {
                 ))}
               </div>
             ) : tasksView === 'list' ? (
-              <div className="h-full overflow-y-auto" aria-label="Project List">
-                {boardProjectGroups.map(([projectId, group]) => (
-                  <section
-                    key={projectId}
-                    className="mb-5 min-w-0"
-                    aria-label={`${group.name} tasks`}
-                  >
-                    <div className="mb-2 flex items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="h-3 w-3 shrink-0 rounded-full"
-                        style={{ backgroundColor: group.color }}
-                      />
-                      <h2 className="min-w-0 truncate text-sm font-bold text-neutral-900">
-                        {group.name}
-                      </h2>
-                      <span className="text-xs text-neutral-500">{group.summaries.length}</span>
-                    </div>
-                    <TaskListPanel
-                      focusedTaskId={focusedTaskId}
-                      onTaskClick={handleTaskClick}
-                      onTaskSettings={handleOpenTaskSettings}
-                      onRunTask={handleRunTask}
-                      runningTaskId={runningTaskId}
-                      summaries={group.summaries}
-                      issuePrefix={taskIssuePrefix}
-                      issueKeyBySummaryId={issueKeyBySummaryId}
-                      projectLabels={projectLabels}
-                      assigneeNames={assigneeNames}
-                      onOpenParentTask={handleOpenParentTask}
-                      parentTaskLabels={parentTaskLabels}
-                      compactRows
-                      loading={tasksLoading}
-                    />
-                  </section>
-                ))}
+              <div className="h-full overflow-y-auto" aria-label="Task list">
+                <TaskListPanel
+                  focusedTaskId={focusedTaskId}
+                  onTaskClick={handleTaskClick}
+                  onTaskSettings={handleOpenTaskSettings}
+                  onRunTask={handleRunTask}
+                  runningTaskId={runningTaskId}
+                  summaries={statusFilteredTaskSummaries}
+                  issuePrefix={taskIssuePrefix}
+                  issueKeyBySummaryId={issueKeyBySummaryId}
+                  projectLabels={projectLabels}
+                  assigneeNames={assigneeNames}
+                  onOpenParentTask={handleOpenParentTask}
+                  parentTaskLabels={parentTaskLabels}
+                  compactRows
+                  loading={tasksLoading}
+                />
               </div>
             ) : (
               <div
