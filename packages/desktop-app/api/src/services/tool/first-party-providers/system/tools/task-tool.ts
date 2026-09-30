@@ -1309,6 +1309,18 @@ export class TaskTool extends BaseTool {
       callerConfig && callerSessionId
         ? await this.taskService.resolveTaskBySessionId(callerSessionId)
         : null;
+    const explicitParentId = parseOptionalNonEmptyString(args.parentTaskId);
+    const inheritedProjectId = callerTask?.kind === 'project'
+      ? callerTask.id
+      : callerTask?.parentTaskId
+        ? (await this.resolveAccessibleTask(callerTask.parentTaskId, args))?.kind === 'project'
+          ? callerTask.parentTaskId
+          : undefined
+        : undefined;
+    const requestedParentId = explicitParentId ?? inheritedProjectId;
+    if (requestedParentId && !(await this.resolveAccessibleTask(requestedParentId, args))) {
+      return this.createErrorResult(`Parent task not found or inaccessible: ${requestedParentId}`);
+    }
     const inheritedRequester =
       args._employeeTaskDelegation?.requestedByEmail ??
       parseOptionalNonEmptyString(callerConfig?.requestedByEmail) ??
@@ -1320,6 +1332,8 @@ export class TaskTool extends BaseTool {
       chatSessionId?: string;
     } = {
       name: String(name),
+      kind: args.kind ?? 'task',
+      ...(args.kind === 'project' ? { projectColor: args.projectColor ?? '#6366F1' } : {}),
       description: description ? String(description) : undefined,
       // Creating independent work does not bind it to the caller's provider session.
       // The scheduler assigns its owning session on run; set_chat_title handles chat conversion.
@@ -1335,9 +1349,7 @@ export class TaskTool extends BaseTool {
       source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
-      parentTaskId: args._employeeTaskDelegation
-        ? undefined
-        : parseOptionalNonEmptyString((args as Record<string, unknown>).parentTaskId),
+      parentTaskId: args._employeeTaskDelegation ? undefined : requestedParentId,
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
       requiredResources: Array.isArray((args as Record<string, unknown>).required_resources)
         ? ((args as Record<string, unknown>).required_resources as unknown[])
@@ -1854,6 +1866,9 @@ export class TaskTool extends BaseTool {
     const updateRequest: UpdateTaskRequest = {};
     if (cleanUpdates.complexity !== undefined) updateRequest.complexity = cleanUpdates.complexity;
     if (cleanUpdates.name !== undefined) updateRequest.name = String(cleanUpdates.name);
+    if (cleanUpdates.kind !== undefined) updateRequest.kind = cleanUpdates.kind;
+    if (cleanUpdates.projectColor !== undefined)
+      updateRequest.projectColor = cleanUpdates.projectColor;
     if (cleanUpdates.description !== undefined)
       updateRequest.description = String(cleanUpdates.description);
     if (Array.isArray(cleanUpdates.categories))
@@ -1864,10 +1879,13 @@ export class TaskTool extends BaseTool {
       updateRequest.isSystemTask = cleanUpdates.isSystemTask;
     if (cleanUpdates.systemTaskKey !== undefined)
       updateRequest.systemTaskKey = parseOptionalNonEmptyString(cleanUpdates.systemTaskKey);
-    if ((cleanUpdates as Record<string, unknown>).parentTaskId !== undefined)
-      (updateRequest as Record<string, unknown>).parentTaskId = parseOptionalNonEmptyString(
-        (cleanUpdates as Record<string, unknown>).parentTaskId
-      );
+    if ((cleanUpdates as Record<string, unknown>).parentTaskId !== undefined) {
+      const parentId = parseOptionalNonEmptyString(cleanUpdates.parentTaskId);
+      if (parentId && !(await this.resolveAccessibleTask(parentId, args))) {
+        return this.createErrorResult(`Parent task not found or inaccessible: ${parentId}`);
+      }
+      (updateRequest as Record<string, unknown>).parentTaskId = parentId ?? null;
+    }
     if ((cleanUpdates as Record<string, unknown>).blockedByTaskIds !== undefined)
       (updateRequest as Record<string, unknown>).blockedByTaskIds = readStringList(
         (cleanUpdates as Record<string, unknown>).blockedByTaskIds
@@ -2646,6 +2664,13 @@ export class TaskTool extends BaseTool {
   private async listTasks(args: TaskToolArgs): Promise<CallToolResult> {
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
+    const projectId = parseOptionalNonEmptyString(args.project_id);
+    if (projectId && projectId !== 'unassigned') {
+      const project = await this.resolveAccessibleTask(projectId, args);
+      if (!project || project.kind !== 'project') {
+        return this.createErrorResult(`Project not found or inaccessible: ${projectId}`);
+      }
+    }
 
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
@@ -2667,13 +2692,17 @@ export class TaskTool extends BaseTool {
       scopedSnapshots = new Map();
       this.taskListSnapshots.set(tasks, scopedSnapshots);
     }
-    const scope = JSON.stringify([scopedWorkspaceId, defaultWorkspaceId, strictWorkspaceScope]);
+    const scope = JSON.stringify([scopedWorkspaceId, defaultWorkspaceId, strictWorkspaceScope, args.kind, projectId]);
     let scopedTasks = scopedSnapshots.get(scope);
     if (!scopedTasks) {
       scopedTasks = tasks.filter(task =>
         isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
           strict: strictWorkspaceScope,
-        })
+        }) &&
+        (!args.kind || (task.kind ?? 'task') === args.kind) &&
+        (!projectId || (projectId === 'unassigned'
+          ? !task.parentTaskId && task.kind !== 'project'
+          : task.parentTaskId === projectId))
       );
       scopedSnapshots.set(scope, scopedTasks);
     }

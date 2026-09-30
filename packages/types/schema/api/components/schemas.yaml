@@ -2092,6 +2092,14 @@ components:
       additionalProperties: true
       required: [id, name, status, trigger, sequence, createdAt, updatedAt]
       properties:
+        kind:
+          type: string
+          enum: [task, project]
+          description: Project tasks share task identity, chat, and lifecycle. Omitted on legacy tasks means task.
+        projectColor:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: Stable accent color for project pill and chat header.
         complexity:
           type: string
           enum: [low, medium, high]
@@ -2274,6 +2282,12 @@ components:
       additionalProperties: true
       required: [name, trigger, sequence]
       properties:
+        kind:
+          type: string
+          enum: [task, project]
+        projectColor:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
         complexity:
           type: string
           enum: [low, medium, high]
@@ -2346,6 +2360,12 @@ components:
       type: object
       additionalProperties: true
       properties:
+        kind:
+          type: string
+          enum: [task, project]
+        projectColor:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
         complexity:
           type: string
           enum: [low, medium, high]
@@ -2383,6 +2403,7 @@ components:
             format: email
         parentTaskId:
           type: string
+          nullable: true
           description: Parent task identifier used for task hierarchy display.
         blockedByTaskIds:
           type: array
