@@ -184,10 +184,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
+  // Hydration/loading alone is not an executing task. The parent's onAbort handles
+  // the immediate pending-send interval before authoritative run state arrives.
   const activeSessionCanShowRunControls = useSessionStreamingStore(
-    state =>
-      state.getActivityState(sessionId, { optimisticRunActive: isLoadingOverride === true })
-        .canShowRunControls
+    state => state.getActivityState(sessionId).canShowRunControls
   );
   const pendingAttachments = useAttachmentStore(state =>
     normalizePendingAttachments(state.attachments[sessionId])
