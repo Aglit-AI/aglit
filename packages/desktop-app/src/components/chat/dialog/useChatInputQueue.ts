@@ -219,6 +219,7 @@ export const useChatInputQueue = (runtime: any) => {
         timestamp: now,
       };
       queueSubmittingRef.current[activeSessionId] = true;
+      setQueueSubmitting(true);
       useSessionStreamingStore.getState().clearLocalStoppedSession(activeSessionId);
       markSessionActive(activeSessionId, {
         agentId: activeAgentId ?? undefined,
@@ -242,6 +243,8 @@ export const useChatInputQueue = (runtime: any) => {
         ...(options.clientMessageId ? { clientMessageId: options.clientMessageId } : {}),
       };
       const clientMessageId = ensureClientMessageId(queuedMessage);
+      // This mounted composer owns delivery; rerenders must not replay its outbox entry.
+      replayedPersistedMessageIdsRef.current.add(clientMessageId);
       persistQueuedMessage({
         sessionId: activeSessionId,
         agentId: activeAgentId,
@@ -453,7 +456,10 @@ export const useChatInputQueue = (runtime: any) => {
         }
       };
 
-      setQueueSubmitting(true);
+      // Local acceptance is complete. Network acknowledgement must not lock the composer:
+      // a subsequent draft gets its own durable ID and may be submitted immediately.
+      queueSubmittingRef.current[activeSessionId] = false;
+      setQueueSubmitting(false);
       try {
         await deliverQueuedMessage();
         markQueuedMessageDelivered(options.toast);
@@ -513,9 +519,6 @@ export const useChatInputQueue = (runtime: any) => {
         console.error('❌ [ChatDialog] Failed to queue message:', error);
         failQueuedMessage(error);
         return false;
-      } finally {
-        queueSubmittingRef.current[activeSessionId] = false;
-        setQueueSubmitting(false);
       }
     },
     [

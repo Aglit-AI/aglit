@@ -32,97 +32,126 @@ jest.mock('../../../stores/voiceSessionStore', () => ({
   },
 }));
 
-it('sends one follow-up to restored Mike chat after selecting Agle, with no local session copy', async () => {
-  const sessionId = 'mike-chat';
-  const store = useSessionConversationStore.getState();
-  useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
-  useRemoteScopeStore.setState({ enabled: true, deviceId: 'mike-device' });
-  store.updateConversation(sessionId, {
-    id: sessionId,
-    agentId: 'aglit-mike-agent',
-    agentName: 'Mike',
-    sessionContext: { deviceId: 'mike-device' },
-    messages: [],
-    toolExecutions: [],
-    startTime: new Date(),
-    lastActivity: new Date(),
-    title: 'Projects',
-    sessionPath: '',
-  } as SessionConversation);
-  useRemoteScopeStore.setState({ deviceId: 'agle-device' });
-  jest.mocked(runtimeAPI.executeTool).mockResolvedValue({ result: { isError: false } } as never);
-  const showError = jest.fn();
-  const setMessage = jest.fn();
-  let queue!: ReturnType<typeof useChatInputQueue>;
-  const host = document.createElement('div');
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  const Harness = () => {
-    queue = useChatInputQueue({
-      deviceId: 'mike-device',
-      resolvedAgent: { id: 'aglit-agle-agent', name: 'Agle' },
-      currentSession: null,
-      resolvedApiAgent: null,
-      sessionId,
-      sessionIdRef: { current: sessionId },
-      showError,
-      info: jest.fn(),
-      markSessionActive: jest.fn(),
-      updateAwaitingUserMessageState: jest.fn(),
-      updateLocalSessionContext: jest.fn(),
-      appendMessageToSessionEvents: jest.fn(),
-      removeMessageFromSessionEvents: jest.fn(),
-      pendingClientMessagesRef: { current: {} },
-      queuedMessageStartRef: { current: {} },
-      lastQueuedMessageRef: { current: {} },
-      queueSubmittingRef: { current: {} },
-      setCurrentSession: jest.fn(),
-      setMessage,
-      setQueueSubmitting: jest.fn(),
-    });
-    return null;
-  };
-  try {
-    await act(async () => root.render(<Harness />));
-    await act(async () => {
-      await expect(
-        queue.queueMessageToSession('continue the project', {
-          clearInput: true,
-          toolReason: 'Cross-employee follow-up regression',
-        })
-      ).resolves.toBe(true);
-    });
-    expect(runtimeAPI.executeTool).toHaveBeenCalledTimes(1);
-    expect(runtimeAPI.executeTool).toHaveBeenCalledWith(
-      expect.objectContaining({
-        params: expect.objectContaining({
-          arguments: expect.objectContaining({
-            session_id: sessionId,
-            agent_id: 'aglit-mike-agent',
+it.each([1, 2])(
+  'accepts %i follow-ups to restored Mike chat with Agle selected before acknowledgement',
+  async messageCount => {
+    const sessionId = 'mike-chat';
+    const store = useSessionConversationStore.getState();
+    useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
+    useRemoteScopeStore.setState({ enabled: true, deviceId: 'mike-device' });
+    store.updateConversation(sessionId, {
+      id: sessionId,
+      agentId: 'aglit-mike-agent',
+      agentName: 'Mike',
+      sessionContext: { deviceId: 'mike-device' },
+      messages: [],
+      toolExecutions: [],
+      startTime: new Date(),
+      lastActivity: new Date(),
+      title: 'Projects',
+      sessionPath: '',
+    } as SessionConversation);
+    useRemoteScopeStore.setState({ deviceId: 'agle-device' });
+    jest.mocked(runtimeAPI.executeTool).mockReset();
+    const acknowledgements: Array<(value: unknown) => void> = [];
+    jest
+      .mocked(runtimeAPI.executeTool)
+      .mockImplementation(() => new Promise(resolve => acknowledgements.push(resolve)) as never);
+    const showError = jest.fn();
+    const setMessage = jest.fn();
+    const queueSubmittingRef = { current: {} as Record<string, boolean> };
+    const setQueueSubmitting = jest.fn();
+    let queue!: ReturnType<typeof useChatInputQueue>;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const Harness = () => {
+      queue = useChatInputQueue({
+        deviceId: 'mike-device',
+        resolvedAgent: { id: 'aglit-agle-agent', name: 'Agle' },
+        currentSession: null,
+        resolvedApiAgent: null,
+        sessionId,
+        sessionIdRef: { current: sessionId },
+        showError,
+        info: jest.fn(),
+        markSessionActive: jest.fn(),
+        updateAwaitingUserMessageState: jest.fn(),
+        updateLocalSessionContext: jest.fn(),
+        appendMessageToSessionEvents: jest.fn(),
+        removeMessageFromSessionEvents: jest.fn(),
+        pendingClientMessagesRef: { current: {} },
+        queuedMessageStartRef: { current: {} },
+        lastQueuedMessageRef: { current: {} },
+        queueSubmittingRef,
+        setCurrentSession: jest.fn(),
+        setMessage,
+        setQueueSubmitting,
+      });
+      return null;
+    };
+    try {
+      await act(async () => root.render(<Harness />));
+      const deliveries: Array<Promise<boolean>> = [];
+      for (let index = 0; index < messageCount; index += 1) {
+        await act(async () => {
+          deliveries.push(
+            queue.queueMessageToSession(`continue the project ${index}`, {
+              clearInput: true,
+              toolReason: 'Cross-employee follow-up regression',
+            })
+          );
+        });
+        // Accept another draft even while the previous response remains unresolved.
+        expect(queueSubmittingRef.current[sessionId]).toBe(false);
+        expect(setQueueSubmitting.mock.calls.at(-1)).toEqual([false]);
+        expect(setMessage).toHaveBeenCalledTimes(index + 1);
+        expect(runtimeAPI.executeTool).toHaveBeenCalledTimes(index + 1);
+        expect(store.getConversation(sessionId)?.messages).toHaveLength(index + 1);
+      }
+      // A composer rerender must not replay its own still-pending outbox entries.
+      await act(async () => root.render(<Harness />));
+      expect(runtimeAPI.executeTool).toHaveBeenCalledTimes(messageCount);
+      const requests = jest.mocked(runtimeAPI.executeTool).mock.calls;
+      expect(new Set(requests.map(([request]) => request.id)).size).toBe(messageCount);
+      await act(async () => {
+        acknowledgements.forEach(resolve => resolve({ result: { isError: false } }));
+        await expect(Promise.all(deliveries)).resolves.toEqual(Array(messageCount).fill(true));
+      });
+      expect(runtimeAPI.executeTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          params: expect.objectContaining({
+            arguments: expect.objectContaining({
+              session_id: sessionId,
+              agent_id: 'aglit-mike-agent',
+            }),
           }),
         }),
-      }),
-      'aglit-mike-agent',
-      'mike-device',
-      expect.anything()
-    );
-    expect(showError).not.toHaveBeenCalled();
-    expect(setMessage.mock.calls).toEqual([['']]);
-    expect(store.getConversation(sessionId)?.messages).toHaveLength(1);
-    expect(store.getConversation(sessionId)?.messages[0].status).toBe('sent');
-    const delivered = store.getConversation(sessionId)!;
-    // Hydration echoes the persisted turn with a server ID. It must replace,
-    // rather than duplicate, the optimistic row while the other employee is selected.
-    store.updateConversation(sessionId, {
-      ...delivered,
-      messages: [{ ...delivered.messages[0], id: 'persisted-message' }],
-    });
-    expect(store.getConversation(sessionId)?.messages).toHaveLength(1);
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    useRemoteScopeStore.setState({ enabled: false, deviceId: null });
-    useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
-    window.localStorage.clear();
+        'aglit-mike-agent',
+        'mike-device',
+        expect.anything()
+      );
+      expect(showError).not.toHaveBeenCalled();
+      expect(setMessage.mock.calls).toEqual(Array.from({ length: messageCount }, () => ['']));
+      expect(store.getConversation(sessionId)?.messages).toHaveLength(messageCount);
+      expect(store.getConversation(sessionId)?.messages[0].status).toBe('sent');
+      const delivered = store.getConversation(sessionId)!;
+      // Hydration echoes the persisted turn with a server ID. It must replace,
+      // rather than duplicate, the optimistic row while the other employee is selected.
+      store.updateConversation(sessionId, {
+        ...delivered,
+        messages: delivered.messages.map((message, index) => ({
+          ...message,
+          id: `persisted-${index}`,
+        })),
+      });
+      expect(store.getConversation(sessionId)?.messages).toHaveLength(messageCount);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      useRemoteScopeStore.setState({ enabled: false, deviceId: null });
+      useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
+      window.localStorage.clear();
+    }
   }
-});
+);
