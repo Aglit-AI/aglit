@@ -3,7 +3,10 @@ import path from 'path';
 
 describe('collapsed stream preview styles', () => {
   const indexCss = fs.readFileSync(path.resolve(__dirname, '../../../index.css'), 'utf8');
-  const previewSource = fs.readFileSync(path.resolve(__dirname, 'StreamPreviewThumbnailFrame.tsx'), 'utf8');
+  const previewSource = fs.readFileSync(
+    path.resolve(__dirname, 'StreamPreviewThumbnailFrame.tsx'),
+    'utf8'
+  );
 
   it('uses a neutral dark frame background without a tinted fallback gradient', () => {
     const frameRule = indexCss.match(/\.stream-preview-frame\s*\{([^}]+)\}/)?.[1] ?? '';
