@@ -1,7 +1,7 @@
 import React, { memo } from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { AlertCircle, Clock, Loader2 } from 'lucide-react';
+import { AlertCircle, Clock, Hourglass, Loader2 } from 'lucide-react';
 
 import { WaitPillLabel, isWaitPreviewExecution } from '../text/WaitPreviewBadge';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
@@ -152,7 +152,10 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
   const content = (
     <>
       {isWaitPreviewExecution(tool) ? (
-        <WaitPillLabel execution={tool} />
+        <>
+          <Hourglass className="h-3.5 w-3.5 shrink-0 text-neutral-950" aria-hidden="true" />
+          <WaitPillLabel execution={tool} />
+        </>
       ) : (
         <ToolPillDisplay
           model={pillModel}
