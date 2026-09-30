@@ -101,6 +101,82 @@ test('canonical task retains the signed original requester separately from the e
   assert.equal(task.delegatedExecution?.employeeAgentId, 'employee-agent');
 });
 
+test('Project reassignment keeps manager execution identity and run provenance', async () => {
+  const scope = setup();
+  delete scope.reference.parentTaskId;
+  scope.rows.set('project', {
+    id: 'project',
+    kind: 'project',
+    workspaceId: 'workspace',
+    sequence: { tool: { config: { agentId: 'manager-agent' } } },
+  });
+  const original = await ensureCanonicalManagerTask(scope.tasks, scope.reference, 'manager-agent');
+  scope.rows.set(original.id, {
+    ...original,
+    status: 'paused',
+    chatSessionId: 'manager-chat',
+    lastRunAt: '2026-09-10T00:00:00.000Z',
+    latestRunStatus: 'succeeded',
+    latestRunChatSessionId: 'original-session',
+    delegatedExecution: {
+      ...original.delegatedExecution,
+      runId: 'original-run',
+      sessionId: 'original-session',
+    },
+  });
+  await scope.tasks.updateTask(original.id, { parentTaskId: 'project' });
+  scope.reference.projectTaskId = 'project';
+  scope.reference.latestResult = {
+    success: true,
+    action: 'update',
+    task: {
+      id: original.id,
+      workspaceId: 'workspace',
+      parentTaskId: 'project',
+      status: 'paused',
+      delegatedExecution: { role: 'employee' },
+    },
+  };
+  const task = await syncCanonicalManagerTaskResult(scope.tasks, scope.reference, 'manager-agent');
+  assert.equal(task.parentTaskId, 'project');
+  assert.equal(task.status, 'paused');
+  assert.equal(task.chatSessionId, 'manager-chat');
+  assert.equal(task.lastRunAt, '2026-09-10T00:00:00.000Z');
+  assert.equal(task.latestRunStatus, 'succeeded');
+  assert.equal(task.latestRunChatSessionId, 'original-session');
+  assert.equal(task.delegatedExecution?.role, 'manager');
+  assert.equal(task.delegatedExecution?.runId, 'original-run');
+  assert.equal(task.delegatedExecution?.sessionId, 'original-session');
+  assert.deepEqual(task.sequence, original.sequence);
+});
+
+test('completed manager receipt preserves actual run metadata on historical employee update', async () => {
+  const scope = setup();
+  const original = await ensureCanonicalManagerTask(scope.tasks, scope.reference, 'manager-agent');
+  scope.rows.set(original.id, {
+    ...original,
+    status: 'completed',
+    lastRunAt: '2026-09-10T00:00:00.000Z',
+    latestRunStatus: 'succeeded',
+    latestRunChatSessionId: 'original-session',
+    latestRunSummary: 'Reviewed original run',
+    delegatedExecution: { ...original.delegatedExecution, runId: 'original-run', sessionId: 'original-session' },
+  });
+  scope.reference.latestResult = {
+    success: true,
+    action: 'update',
+    task: { id: original.id, workspaceId: 'workspace', status: 'active' },
+  };
+  const task = await syncCanonicalManagerTaskResult(scope.tasks, scope.reference, 'manager-agent');
+  assert.equal(task.status, 'completed');
+  assert.equal(task.lastRunAt, '2026-09-10T00:00:00.000Z');
+  assert.equal(task.latestRunStatus, 'succeeded');
+  assert.equal(task.latestRunChatSessionId, 'original-session');
+  assert.equal(task.latestRunSummary, 'Reviewed original run');
+  assert.equal(task.delegatedExecution?.runId, 'original-run');
+  assert.equal(task.delegatedExecution?.sessionId, 'original-session');
+});
+
 test('manager inbox delegation allocates a top-level employee task without a manager task', async () => {
   const s = setup();
   delete s.reference.parentTaskId;

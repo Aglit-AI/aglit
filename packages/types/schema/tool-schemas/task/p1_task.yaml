@@ -355,6 +355,10 @@ p1_task:
           parentTaskId:
             type: string
             description: Parent task/session ticket id or task id. Use this whenever creating a subtask for a larger user request so the Tasks page can group delegated work.
+          cycleStartDate:
+            type: string
+            format: date
+            description: Monday date identifying the task's seven-day planning cycle. Absence means Backlog.
           blockedByTaskIds:
             type: array
             items:

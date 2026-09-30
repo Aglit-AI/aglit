@@ -47,6 +47,11 @@ $defs:
         type: string
         nullable: true
         description: Parent task ID for hierarchy or project association; null clears it.
+      cycle_start_date:
+        type: string
+        format: date
+        nullable: true
+        description: Monday date for a seven-day planning cycle; null returns the task to Backlog.
       blockedByTaskIds:
         type: array
         items:

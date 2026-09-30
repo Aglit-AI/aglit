@@ -283,6 +283,25 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.getTaskForExecution(child.id))?.parentTaskId).toBeUndefined();
   });
 
+  it('persists weekly planning membership independently of execution and clears to Backlog', async () => {
+    const task = await taskService.createTask({
+      name: 'Plan release', workspaceId: 'ws_cycles', cycleStartDate: '2026-09-28',
+      trigger: [],
+    } as any);
+    expect(task.cycleStartDate).toBe('2026-09-28');
+    expect(task.trigger).toEqual([]);
+    await taskService.updateTask(task.id, { description: 'Keep planning' });
+    expect((await taskService.getTaskForExecution(task.id))?.cycleStartDate).toBe('2026-09-28');
+    await taskService.updateTask(task.id, { cycleStartDate: null });
+    expect((await taskService.getTaskForExecution(task.id))?.cycleStartDate).toBeUndefined();
+    await expect(taskService.updateTask(task.id, { cycleStartDate: '2026-09-29' })).rejects.toThrow('Monday');
+    await expect(taskService.updateTask(task.id, { cycleStartDate: '2026-02-30' })).rejects.toThrow('Monday');
+    expect((await taskService.getTaskForExecution(task.id))?.cycleStartDate).toBeUndefined();
+    await expect(taskService.createTask({
+      name: 'Project cannot cycle', kind: 'project', cycleStartDate: '2026-09-28',
+    } as any)).rejects.toThrow('Projects cannot belong to a cycle');
+  });
+
   it('allocates a persistent project chat on promotion without replacing an existing chat', async () => {
     const task = await taskService.createTask({ name: 'Plan onboarding', workspaceId: 'ws_one' } as any);
     expect(task.chatSessionId).toBeUndefined();
@@ -1086,6 +1105,110 @@ describe('TaskService email trigger runtime state', () => {
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
+  });
+
+  it('does not overwrite a persisted canonical manager replica with a colliding bundled employee task', async () => {
+    const taskId = `et-${'a'.repeat(40)}`;
+    const manager = createEmailTask({
+      id: taskId,
+      workspaceId: 'ws_manager',
+      delegatedExecution: {
+        role: 'manager',
+        taskId,
+        managerEmployeeId: 'manager',
+        managerDeviceId: 'manager-device',
+        managerAgentId: 'manager-agent',
+        employeeId: 'employee',
+        employeeDeviceId: 'employee-device',
+        employeeAgentId: 'employee-agent',
+        originSessionId: 'manager-session',
+      },
+      sequence: {
+        tool: {
+          id: 'delegate-task',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_employee',
+            agentId: 'manager-agent',
+            arguments: { action: 'run', employee_id: 'employee', taskId },
+          },
+        },
+      },
+    });
+    await storageManager.put('tasks', `task:${taskId}`, manager);
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-delegation-collision-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'employee-workspace',
+      workspaceId: 'ws_employee',
+      taskId,
+    });
+    const taskFile = path.join(bundleRoot, 'employee-workspace', 'tasks', 'tasks.json');
+    const templates = JSON.parse(fs.readFileSync(taskFile, 'utf8'));
+    templates[0].task.delegatedExecution = { role: 'employee', taskId };
+    fs.writeFileSync(taskFile, JSON.stringify(templates), 'utf8');
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+
+    expect((await taskService.getTaskForExecution(taskId, 'ws_manager'))?.delegatedExecution?.role).toBe('manager');
+    expect((await taskService.getTaskForLifecycle(taskId, 'ws_manager'))?.delegatedExecution?.role).toBe('manager');
+    const writes = jest.spyOn(storageManager, 'put');
+    expect(await taskService.getTaskForExecution(taskId, 'ws_employee')).toBeNull();
+    expect(await taskService.getTaskForLifecycle(taskId, 'ws_employee')).toBeNull();
+    expect(writes.mock.calls.some(([database, key]) => database === 'tasks' && key === `task:${taskId}`)).toBe(false);
+    writes.mockRestore();
+    const updated = await taskService.updateTask(taskId, { parentTaskId: null });
+    expect(updated.delegatedExecution?.role).toBe('manager');
+    expect((await storageManager.get<any>('tasks', `task:${taskId}`))?.delegatedExecution?.role).toBe('manager');
+
+    for (const change of [
+      { delegatedExecution: { ...manager.delegatedExecution, role: 'employee' } },
+      { delegatedExecution: { ...manager.delegatedExecution, taskId: 'wrong-task' } },
+      { sequence: { ...manager.sequence, tool: { ...manager.sequence.tool, config: {
+        ...manager.sequence.tool.config, agentId: 'wrong-agent',
+      } } } },
+      { sequence: { ...manager.sequence, tool: { ...manager.sequence.tool, config: {
+        ...manager.sequence.tool.config, arguments: {
+          ...manager.sequence.tool.config.arguments, employee_id: 'wrong-employee',
+        },
+      } } } },
+      { sequence: { ...manager.sequence, tool: { ...manager.sequence.tool, config: {
+        ...manager.sequence.tool.config, arguments: {
+          ...manager.sequence.tool.config.arguments, action: 'list',
+        },
+      } } } },
+      { sequence: { ...manager.sequence, tool: { ...manager.sequence.tool, config: {
+        ...manager.sequence.tool.config, arguments: {
+          ...manager.sequence.tool.config.arguments, taskId: 'wrong-task',
+        },
+      } } } },
+    ]) {
+      await storageManager.put('tasks', `task:${taskId}`, { ...manager, ...change });
+      const deniedWrites = jest.spyOn(storageManager, 'put');
+      const changedExecution = (change as { delegatedExecution?: { role?: string } }).delegatedExecution;
+      const validIdentity = !changedExecution ||
+        (changedExecution.role === 'manager' &&
+          (change as { delegatedExecution?: { taskId?: string } }).delegatedExecution?.taskId === taskId);
+      if (validIdentity) {
+        expect((await taskService.getTaskForLifecycle(taskId, 'ws_manager'))?.name).toBe(manager.name);
+      } else {
+        expect(await taskService.getTaskForLifecycle(taskId, 'ws_manager')).toBeNull();
+      }
+      expect(await taskService.getTaskForExecution(taskId, 'ws_manager')).toBeNull();
+      expect(deniedWrites).not.toHaveBeenCalled();
+      deniedWrites.mockRestore();
+    }
+    await storageManager.put('tasks', `task:${taskId}`, {
+      ...manager,
+      schemaVersion: 0,
+      sequence: { ...manager.sequence, tool: { ...manager.sequence.tool, config: {
+        ...manager.sequence.tool.config,
+        arguments: { ...manager.sequence.tool.config.arguments, unknownLegacyField: true },
+      } } },
+    });
+    const migrationWrites = jest.spyOn(storageManager, 'put');
+    expect((await taskService.getTaskForLifecycle(taskId, 'ws_manager'))?.name).toBe(manager.name);
+    expect(await taskService.getTaskForExecution(taskId, 'ws_manager')).toBeNull();
+    expect(migrationWrites).not.toHaveBeenCalled();
+    migrationWrites.mockRestore();
   });
 
   it('caches immutable bundled tasks until the package generation changes', async () => {

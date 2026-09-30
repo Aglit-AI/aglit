@@ -6041,6 +6041,10 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
+        cycleStartDate:
+          type: string
+          format: date
+          description: Optional Monday date identifying the task's seven-day planning cycle. Absence means Backlog; unrelated to execution triggers.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.
@@ -6200,6 +6204,10 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
+        cycleStartDate:
+          type: string
+          format: date
+          description: Optional Monday date identifying the task's seven-day planning cycle; omit for Backlog.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.
@@ -6280,6 +6288,11 @@ components:
           type: string
           nullable: true
           description: Parent task identifier used for task hierarchy display.
+        cycleStartDate:
+          type: string
+          format: date
+          nullable: true
+          description: Monday date identifying the task's seven-day planning cycle; null returns it to Backlog.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.

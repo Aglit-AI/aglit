@@ -1375,6 +1375,9 @@ export class TaskTool extends BaseTool {
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       parentTaskId: requestedParentId,
+      ...((args as Record<string, unknown>).cycle_start_date !== undefined
+        ? { cycleStartDate: (args as Record<string, unknown>).cycle_start_date as string }
+        : {}),
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
       requiredResources: Array.isArray((args as Record<string, unknown>).required_resources)
         ? ((args as Record<string, unknown>).required_resources as unknown[])
@@ -1894,6 +1897,8 @@ export class TaskTool extends BaseTool {
     if (cleanUpdates.kind !== undefined) updateRequest.kind = cleanUpdates.kind;
     if (cleanUpdates.project_color !== undefined)
       updateRequest.projectColor = cleanUpdates.project_color;
+    if ((cleanUpdates as Record<string, unknown>).cycle_start_date !== undefined)
+      updateRequest.cycleStartDate = (cleanUpdates as Record<string, unknown>).cycle_start_date as string | null;
     if (cleanUpdates.description !== undefined)
       updateRequest.description = String(cleanUpdates.description);
     if (Array.isArray(cleanUpdates.categories))
@@ -2698,6 +2703,18 @@ export class TaskTool extends BaseTool {
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
     const projectId = parseOptionalNonEmptyString(args.project_id);
+    const cycleFilter = parseOptionalNonEmptyString(args.cycle_start_date);
+    if (cycleFilter && cycleFilter !== 'backlog' &&
+      !/^\d{4}-\d{2}-\d{2}$/.test(cycleFilter)) {
+      return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
+    }
+    if (cycleFilter && cycleFilter !== 'backlog') {
+      const date = new Date(`${cycleFilter}T00:00:00.000Z`);
+      if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== cycleFilter ||
+        date.getUTCDay() !== 1) {
+        return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
+      }
+    }
     if (projectId && projectId !== 'unassigned') {
       const project = await this.resolveAccessibleTask(projectId, args);
       if (!project || project.kind !== 'project') {
@@ -2725,7 +2742,7 @@ export class TaskTool extends BaseTool {
       scopedSnapshots = new Map();
       this.taskListSnapshots.set(tasks, scopedSnapshots);
     }
-    const scope = JSON.stringify([scopedWorkspaceId, defaultWorkspaceId, strictWorkspaceScope, args.kind, projectId]);
+    const scope = JSON.stringify([scopedWorkspaceId, defaultWorkspaceId, strictWorkspaceScope, args.kind, projectId, cycleFilter]);
     let scopedTasks = scopedSnapshots.get(scope);
     if (!scopedTasks) {
       scopedTasks = tasks.filter(task =>
@@ -2733,6 +2750,9 @@ export class TaskTool extends BaseTool {
           strict: strictWorkspaceScope,
         }) &&
         (!args.kind || (task.kind ?? 'task') === args.kind) &&
+        (!cycleFilter || (cycleFilter === 'backlog'
+          ? !task.cycleStartDate && task.kind !== 'project'
+          : task.cycleStartDate === cycleFilter)) &&
         (!projectId || (projectId === 'unassigned'
           ? !task.parentTaskId && task.kind !== 'project'
           : task.parentTaskId === projectId))
