@@ -1126,6 +1126,7 @@ const run = () => {
   }
 
   const synced: string[] = [];
+  const failed: string[] = [];
   for (const pkg of activePackages) {
     if (!selectedTool && fs.existsSync(pkg.distToolsRoot)) {
       fs.rmSync(pkg.distToolsRoot, { recursive: true, force: true });
@@ -1159,6 +1160,7 @@ const run = () => {
       try {
         synced.push(syncSpec(specPath, pkg));
       } catch (error) {
+        failed.push(specPath);
         console.error(`Failed to sync ${specPath}:`, error);
       }
     }
@@ -1169,6 +1171,8 @@ const run = () => {
     if (!selectedTool) verifyNoBlockedToolArtifacts(pkg.distToolsRoot, pkg.id);
   }
 
+  if (failed.length) throw new Error(`Action tool generation failed for ${failed.length} spec(s): ${failed.join(', ')}`);
+  if (selectedTool && !synced.length) throw new Error(`No matching action tool spec: ${selectedTool}`);
   console.log(`Synced ${synced.length} action tool spec(s): ${synced.join(', ')}`);
 };
 
