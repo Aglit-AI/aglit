@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/mobile-app",
-  "version": "1.0.252",
+  "version": "1.0.253",
   "private": true,
   "main": "./index.js",
   "scripts": {
