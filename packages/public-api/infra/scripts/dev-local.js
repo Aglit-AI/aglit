@@ -32,6 +32,7 @@ const console = new Console({
   stderr: createBoundedDevLogOutput(2),
 });
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
+const { reconcileLegacyLocalRouting } = require('./local-routing-env');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
 const { proxyNamespacedViteHmr } = require('./local-vite-hmr-proxy');
 const { bindHttpProxyLifecycle, bindUpgradeProxyLifecycle } = require('./local-proxy-lifecycle');
@@ -71,6 +72,12 @@ const useRemoteKv = isProdMode;
 
 // Load env before deriving any host/port constants used by the local proxy.
 loadEnvironment();
+if (!isProdMode) {
+  reconcileLegacyLocalRouting(process.env, key =>
+    readEnvValue(`.env.development.${PLATFORM_SUFFIX}`, key) ||
+    readEnvValue('.env.development', key)
+  );
+}
 if (
   reconcileInheritedPackagedOrigin(process.env, key => {
     return (
@@ -489,6 +496,7 @@ function isLocalAppProxyHostname(hostname) {
   return (
     normalized === configured ||
     normalized === 'app.localhost' ||
+    normalized === 'console.aglit.app' ||
     normalized === 'console.aglit.test' ||
     normalized === `console.${configuredLocalDomainRoot()}`
   );

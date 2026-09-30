@@ -1,5 +1,9 @@
 # Shared development environment
 
+Local hosted validation uses `https://console.aglit.app/`. When migrating an existing development supervisor from the obsolete `aglit.dev` defaults, set the local domain root, app hostname, public origin, and demo domain root in `.env.development` to the canonical `.app` values. The local Public API loader refreshes only those known legacy defaults when the development file explicitly selects their canonical replacements; custom overrides and production mode retain their existing precedence. Restart only the supervised Public API owner to consume updated routing, preserving the model gateway and Vite services.
+
+The local workers consume compiled `@aglit-ai/types` origin helpers. If source and live OAuth origin validation disagree after an upstream update, refresh the shared artifact with `pnpm --filter @aglit-ai/types exec tsc --incremental` and verify the same canonical callback. Do not loosen authentication or callback validation to compensate for stale build output.
+
 Keep team development settings in Google Secret Manager's `aglit-env-development` bundle. Authenticate with an engineering account that has secret-version access; authentication alone (including a deployment service account) does not grant access. Use `gcloud auth login` to recover expired user authentication.
 
 Download only the approved settings needed for the feature into a new private file, then merge that explicit list into the checkout's `.env.development`:
