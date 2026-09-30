@@ -2317,6 +2317,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const [taskSearch, setTaskSearch] = React.useState('');
   const [selectedProjectId, setSelectedProjectId] = React.useState('all');
   const [selectedCycleStartDate, setSelectedCycleStartDate] = React.useState('all');
+  const [showTasksWithoutCycle, setShowTasksWithoutCycle] = React.useState(false);
   const [planningClock, setPlanningClock] = React.useState(() => Date.now());
   React.useEffect(() => {
     const timer = window.setInterval(() => setPlanningClock(Date.now()), 60_000);
@@ -3409,16 +3410,19 @@ export const TasksPage = React.memo(function TasksPage() {
         (selectedCycleStartDate === 'all' ||
           (selectedCycleStartDate === 'backlog'
             ? !readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate)
-            : readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate) ===
-              (selectedCycleStartDate === 'current'
-                ? currentCycleStartDate
-                : selectedCycleStartDate))) &&
+            : (showTasksWithoutCycle &&
+                !readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate)) ||
+              readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate) ===
+                (selectedCycleStartDate === 'current'
+                  ? currentCycleStartDate
+                  : selectedCycleStartDate))) &&
         (taskStatusScope === 'all' ||
           (getTaskStatusBucket(summary) === 'completed') === (taskStatusScope === 'completed'))
     );
   }, [
     currentCycleStartDate,
     selectedCycleStartDate,
+    showTasksWithoutCycle,
     selectedProjectId,
     taskSearch,
     taskStatusScope,
@@ -3898,6 +3902,17 @@ export const TasksPage = React.memo(function TasksPage() {
                   ))}
               </select>
             </label>
+            {selectedCycleStartDate !== 'all' && selectedCycleStartDate !== 'backlog' ? (
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
+                <input
+                  type="checkbox"
+                  checked={showTasksWithoutCycle}
+                  onChange={event => setShowTasksWithoutCycle(event.target.checked)}
+                  className="h-4 w-4 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
+                />
+                Show tasks without a cycle
+              </label>
+            ) : null}
             {projectsQuery.isLoading ? (
               <span role="status" className="text-xs text-neutral-500">
                 Loading Projects…
