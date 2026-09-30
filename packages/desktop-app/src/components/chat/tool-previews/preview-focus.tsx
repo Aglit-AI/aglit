@@ -68,7 +68,6 @@ export const focusToolPreviewTarget = async ({
         action: 'switch_tab',
         tabId: target.tabId,
         focus_window: true,
-        ...(target.windowId != null ? { windowId: String(target.windowId) } : {}),
       },
       'UI: Focus exact browser tab from tool preview',
       context
@@ -137,14 +136,13 @@ export const focusLiveStreamPreviewTarget = async ({
   const streamType = hasBrowserTab
     ? 'browser'
     : getVisualStreamType(stream.appId ?? '', stream.type);
-  const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } =
-    resolveBrowserStreamTarget({
-      appId: stream.appId,
-      streamId: stream.streamId,
-      windowId: stream.windowId,
-      tabId: stream.tabId,
-      streamType,
-    });
+  const { isExtensionBrowserStream, browserTabId } = resolveBrowserStreamTarget({
+    appId: stream.appId,
+    streamId: stream.streamId,
+    windowId: stream.windowId,
+    tabId: stream.tabId,
+    streamType,
+  });
   const context = buildFocusContext({
     agentId: stream.agentId ?? agentId,
     sessionId: stream.sessionId ?? sessionId,
@@ -161,7 +159,6 @@ export const focusLiveStreamPreviewTarget = async ({
         action: 'switch_tab',
         tabId: browserTabId,
         focus_window: true,
-        ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
       },
       'UI: Focus exact browser tab from live stream thumbnail',
       context
