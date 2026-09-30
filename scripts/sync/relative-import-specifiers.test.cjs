@@ -33,3 +33,19 @@ test('ignores bundled source comments, JSDoc import types, and quoted source exa
   ].join('\n');
   assert.deepEqual(collectRelativeImportSpecifiers(source), ['./real.cjs']);
 });
+
+test('checks complete constant paths emitted by SDK obfuscation', () => {
+  assert.deepEqual(
+    collectRelativeImportSpecifiers(
+      "const sdk = require('./tools-ex' + 'ecute'); const lazy = import(('./local-' + 'client.js'));"
+    ),
+    ['./tools-execute', './local-client.js']
+  );
+});
+
+test('does not mistake a dynamic path prefix for a complete module', () => {
+  assert.deepEqual(
+    collectRelativeImportSpecifiers("const dynamic = require('./tools-' + name);"),
+    []
+  );
+});
