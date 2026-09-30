@@ -13,7 +13,11 @@
  * receive updates via BroadcastChannel.
  */
 
-import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
+import {
+  isNativeApprovalPausedAction,
+  type P1ChatConversationSummary,
+  type SessionPausedAction,
+} from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { sessionEventsManager } from '../hooks/internal/sessionEventsManager';
@@ -40,6 +44,7 @@ interface ActiveSessionMetadata {
   streamingOutput?: string | null;
   streamingUpdatedAt?: number;
   isStreaming?: boolean;
+  providerProcessAlive?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
   showInRecentConversations?: boolean;
@@ -84,6 +89,9 @@ interface SessionStreamingState {
     metadata?: Partial<Omit<ActiveSessionEntry, 'startedAt' | 'status'>> & { startedAt?: number }
   ) => void;
 
+  // Fresh history is reconciled at the data boundary, never by a mounted view.
+  reconcileHistorySummaries: (summaries: P1ChatConversationSummary[]) => void;
+
   // Session lifecycle
   markSessionEnded: (sessionId: string) => void;
   markSessionStoppedLocally: (sessionId: string, options?: { suppressEnded?: boolean }) => void;
@@ -121,6 +129,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     agentName: session.agentName,
     title: session.title,
     provider: session.provider,
+    providerProcessAlive: session.providerProcessAlive,
     lastActivity: session.lastActivity,
     streamId: session.streamId,
     status: session.status,
@@ -342,6 +351,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           agentName: metadata?.agentName ?? existing?.agentName,
           title: metadata?.title ?? existing?.title,
           provider: metadata?.provider ?? existing?.provider,
+          providerProcessAlive: metadata?.providerProcessAlive ?? existing?.providerProcessAlive,
           lastActivity: metadata?.lastActivity ?? now,
           streamId: metadata?.streamId ?? existing?.streamId ?? null,
           status: nextStatus,
@@ -388,6 +398,38 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           endedSessions: nextEnded,
         };
       });
+    },
+
+    reconcileHistorySummaries: summaries => {
+      for (const summary of summaries) {
+        const context = summary.sessionContext as Record<string, unknown> | undefined;
+        const executionStatus =
+          summary.executionStatus ??
+          (typeof context?.executionStatus === 'string' ? context.executionStatus : undefined);
+        if (!isDurableExecutionStatus(executionStatus)) continue;
+        const lastActivity = new Date(summary.lastActivity).getTime();
+        // A history row is a snapshot, not evidence of a new turn. Never invent freshness.
+        if (!Number.isFinite(lastActivity)) continue;
+        const existing = get().activeSessions[summary.id];
+        if (existing && lastActivity < (existing.lastActivity ?? existing.startedAt)) continue;
+        // Provider liveness is authoritative even when durable history reports completion.
+        if (executionStatus === 'completed' && existing?.providerProcessAlive === true) continue;
+        const awaitingUserMessage =
+          summary.awaitingUserMessage === true || context?.awaitingUserMessage === true;
+        get().markSessionActive(summary.id, {
+          executionStatus,
+          agentId: summary.agentId,
+          agentName: summary.agentName,
+          title: summary.title,
+          lastActivity,
+          hasPendingApproval: summary.hasPendingApproval === true,
+          awaitingUserMessage,
+          // Durable task state must not manufacture model text streaming.
+          isStreaming: awaitingUserMessage ? false : (existing?.isStreaming ?? false),
+          showInRecentConversations: true,
+        });
+        if (executionStatus === 'completed') get().markSessionEnded(summary.id);
+      }
     },
 
     markSessionEnded: (sessionId: string) => {

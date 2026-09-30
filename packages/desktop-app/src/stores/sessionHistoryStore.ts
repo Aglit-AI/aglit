@@ -703,6 +703,11 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         if (!isCurrentRequest()) {
           return { success: false, skipped: true };
         }
+        // Only an accepted network response can update lifecycle state. Persisted recents
+        // remain a display cache; opening a dialog must not replay them as live status.
+        const { useSessionStreamingStore } = await import('./sessionStreamingStore');
+        if (!isCurrentRequest()) return { success: false, skipped: true };
+        useSessionStreamingStore.getState().reconcileHistorySummaries(data.summaries);
         set(state => {
           const shouldPreserveRemoteRows =
             isWorkspaceRemote &&

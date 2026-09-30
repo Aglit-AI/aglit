@@ -1009,50 +1009,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const isStoreSessionActive = useSessionStreamingStore(state => state.isActive);
-  const reconcileDurableSession = useSessionStreamingStore(state => state.markSessionActive);
-  const markDurableSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
+  const endedSessionsMap = useSessionStreamingStore(state => state.endedSessions);
+  const getStoreActivityState = useSessionStreamingStore(state => state.getActivityState);
   const conversations = useSessionConversationStore(state => state.conversations);
-  const reconciledDurableSessionKeysRef = React.useRef(new Map<string, string>());
-  React.useEffect(() => {
-    for (const summary of summaries) {
-      const context = summary.sessionContext as Record<string, unknown> | undefined;
-      const executionStatus =
-        summary.executionStatus ??
-        (typeof context?.executionStatus === 'string' ? context.executionStatus : undefined);
-      if (!executionStatus) {
-        continue;
-      }
-      const awaitingUserMessage =
-        summary.awaitingUserMessage === true || context?.awaitingUserMessage === true;
-      const reconciliationKey = [
-        executionStatus,
-        summary.agentId ?? '',
-        summary.agentName ?? '',
-        summary.title ?? '',
-        String(new Date(summary.lastActivity).getTime() || 0),
-        summary.hasPendingApproval === true ? 'approval' : '',
-        awaitingUserMessage ? 'awaiting' : '',
-      ].join(':');
-      if (reconciledDurableSessionKeysRef.current.get(summary.id) === reconciliationKey) {
-        continue;
-      }
-      reconciledDurableSessionKeysRef.current.set(summary.id, reconciliationKey);
-      reconcileDurableSession(summary.id, {
-        executionStatus,
-        agentId: summary.agentId,
-        agentName: summary.agentName,
-        title: summary.title,
-        lastActivity: new Date(summary.lastActivity).getTime() || Date.now(),
-        hasPendingApproval: summary.hasPendingApproval === true,
-        awaitingUserMessage,
-        isStreaming: awaitingUserMessage ? false : undefined,
-        showInRecentConversations: true,
-      });
-      if (executionStatus === 'completed') {
-        markDurableSessionEnded(summary.id);
-      }
-    }
-  }, [markDurableSessionEnded, reconcileDurableSession, summaries]);
   const [searchResults, setSearchResults] = React.useState<ConversationSearchResult[]>([]);
   const [taskPresentationBySessionId, setTaskPresentationBySessionId] = React.useState<
     Record<string, PersistedTaskPresentationMetadata>
@@ -1399,8 +1358,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         ...summary,
         title: taskTitle || resolveRowTitle(summary, summary.title),
       };
-      // Backend now provides status in conversation summaries - use it as a fallback
-      // when SSE stream hasn't delivered the session yet (timing issue)
+      // History supplies a display fallback only before the shared lifecycle store has a record.
       const summaryStatus = summary.status;
       const summaryContext = summary.sessionContext as Record<string, unknown> | undefined;
       const executionStatus =
@@ -1422,7 +1380,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }).isRunActive;
       entries.set(summary.id, {
         summary: normalizedSummary,
-        isActive: isActiveFromSummary,
+        isActive:
+          activeSessionsMap[summary.id] || endedSessionsMap[summary.id]
+            ? getStoreActivityState(summary.id).isRunActive
+            : isActiveFromSummary,
         isSynthetic: false,
         source: 'history',
       });
@@ -1443,8 +1404,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         // We'll get these from the existing summary if available
         const pausedAction = existing?.summary.pausedAction ?? undefined;
         const pendingFlag = Boolean(pausedAction && pausedAction.status === 'pending');
-        const isSessionActive =
-          isStoreSessionActive(sessionId) || isSessionEntryActive(activeEntry);
+        const isSessionActive = isStoreSessionActive(sessionId);
 
         const syntheticSummary: P1ChatConversationSummary = existing?.summary ?? {
           id: sessionId,
@@ -1568,6 +1528,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     customEntries,
     includeActiveSessions,
     includeRecentHistory,
+    activeSessionsMap,
+    endedSessionsMap,
+    getStoreActivityState,
     isStoreSessionActive,
     visibleStreamingSessionEntries,
     summaries,
