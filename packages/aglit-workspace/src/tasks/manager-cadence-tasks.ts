@@ -46,6 +46,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
   return {
     id,
     runMode: 'scheduled',
+    installOnManager: { teamId: manager.teamId, agentId: manager.agentId },
     task: {
       name: 'Sprint',
       description: 'Check manager progress, resolve bounded blockers, and review delivery lessons each hour.',

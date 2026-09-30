@@ -40,6 +40,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
     ],
     retiredEmployeeDeviceIds: ['fc9035e43a728bf5'],
+    retiredTaskIds: ['aglit-squad-weekly-retro', 'demo-team-weekly-retro'],
     employeeTeams: [
       {
         id: 'aglit-squad',

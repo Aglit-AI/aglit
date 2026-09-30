@@ -74,6 +74,7 @@ async function run(): Promise<void> {
       ),
     })),
     retiredEmployeeDeviceIds: AGLIT_AGLIT_PACKAGE.resources.retiredEmployeeDeviceIds ?? [],
+    retiredTaskIds: AGLIT_AGLIT_PACKAGE.resources.retiredTaskIds ?? [],
     employeeTeams: AGLIT_AGLIT_PACKAGE.resources.employeeTeams ?? [],
     toolHints: AGLIT_AGLIT_PACKAGE.resources.toolHints ?? [],
     employeeIds: AGLIT_AGLIT_PACKAGE.resources.employeeIds ?? [],

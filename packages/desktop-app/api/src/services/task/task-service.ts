@@ -29,6 +29,10 @@ import {
 } from '../workspace/workspace-service';
 import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import {
+  findRetiredPackageTaskCopy,
+  shouldInstallManagerTask,
+} from '../workspace/manager-task-installation';
+import {
   buildDelegatedRepairMonitorSnapshot,
   isDelegatedRepairTask,
   recordDelegatedRepairProviderQuota,
@@ -2960,6 +2964,33 @@ export class TaskService {
       taskCount: snapshot.tasks.length,
       elapsedMs: Math.round(snapshotLoadedAt - dedupedSystemTasksAt),
     });
+    const reconciledLocalTasks: Task[] = [];
+    for (const task of dedupedSystemTasks) {
+      const retirement = findRetiredPackageTaskCopy(
+        task as unknown as Record<string, unknown>,
+        snapshot.retiredTasks ?? [],
+        parsePackageSlugFromSourceUrl
+      );
+      if (!retirement || task.status !== 'active') {
+        reconciledLocalTasks.push(task);
+        continue;
+      }
+      const resolution = retirement.reason === 'retired' ? 'wont_do' : 'duplicate';
+      try {
+        const updated = await this.updateTask(task.id, {
+          status: 'completed',
+          resolution,
+          resolutionNote: 'Retired manager cadence schedule; run history preserved.',
+          trigger: [],
+          nextRunAt: null,
+        });
+        reconciledLocalTasks.push(updated);
+      } catch (error) {
+        console.warn('[TaskService] Failed to retire package task copy:', task.id, error);
+        // Never offer a known retired schedule to the scheduler during a storage failure.
+        reconciledLocalTasks.push({ ...task, status: 'paused', trigger: [], nextRunAt: undefined });
+      }
+    }
     const scopedManagedEntries = scopedWorkspaceId
       ? snapshot.tasks.filter(entry =>
           isTaskAccessibleForWorkspaceScope(entry.task, scopedWorkspaceId, defaultWorkspaceId)
@@ -2972,7 +3003,7 @@ export class TaskService {
       managedTaskCount: managedTasks.length,
     });
     const retainedLocalTasks = this.filterLegacyImportedTaskCopies(
-      dedupedSystemTasks,
+      reconciledLocalTasks,
       managedTasks
     );
     const retainedLocalTasksAt =
@@ -3302,12 +3333,34 @@ export class TaskService {
         if (!fs.existsSync(filePath)) continue;
         const templates = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
         if (!Array.isArray(templates)) continue;
+        const metadataPath = path.join(path.dirname(path.dirname(filePath)), 'metadata.json');
+        let metadata: Record<string, unknown> | null = null;
+        try {
+          if (fs.existsSync(metadataPath)) {
+            metadata = asRecord(JSON.parse(fs.readFileSync(metadataPath, 'utf8')));
+          }
+        } catch {
+          // A missing or malformed roster denies manager-scoped templates only.
+        }
+        const teams = Array.isArray(metadata?.employeeTeams)
+          ? metadata.employeeTeams as Array<{ id: string; managerDeviceId: string }>
+          : [];
+        const assignments = Array.isArray(metadata?.deviceAssignments)
+          ? metadata.deviceAssignments as Array<{ agentId: string; primaryLaptopDeviceId: string }>
+          : [];
         const bundleTimestamp = fs.statSync(filePath).mtime.toISOString();
         for (const value of templates) {
           const record = asRecord(value);
           const bundledTaskId = record ? toTrimmedString(record.id) : undefined;
           const task = record ? asRecord(record.task) : null;
-          if (!bundledTaskId || !task || tasksById.has(bundledTaskId)) continue;
+          if (!record || !bundledTaskId || !task || tasksById.has(bundledTaskId)) continue;
+          if (!shouldInstallManagerTask({
+            task: record,
+            localDeviceId: process.env.AGLIT_MANAGED_DEVICE_ID,
+            teams,
+            assignments,
+            selectedAgents: null,
+          })) continue;
           tasksById.set(bundledTaskId, {
             ...task,
             id: bundledTaskId,

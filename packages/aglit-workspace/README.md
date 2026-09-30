@@ -13,11 +13,16 @@ metadata. A managed device's user-facing agent name is always its device name. R
 startup and dev-process orchestration do not belong in this workspace package. Task templates are
 registered here; the local task runtime owns their active records, schedules, and run history.
 
-The template catalog defines one Hourly Standup per manager, starting at 09:00 in their configured
+The template catalog defines one hourly `Sprint` per configured manager, starting at 09:00 in their configured
 IANA timezone (currently `America/Los_Angeles` for both). There is no separate weekly retro; the
 hourly objective includes delivery lessons, recurring issues, and verified skill improvements. The
-templates have stable IDs for reconciliation. Provisioning must check each manager's existing
-active records and preserve matching schedules and run history instead of creating duplicates.
+two templates retain their stable standup IDs. `installOnManager` restricts each template to the
+primary device assigned to that team's manager; a missing or inconsistent assignment denies the
+installation. Both the managed-resource catalog and exact bundled-task execution lookup apply
+that gate. The removed weekly IDs are retained as retirement markers. On reload the task
+runtime resolves provenance-bearing local copies of denied or retired package tasks through its
+normal task update path, clears their triggers, and preserves run history. Owning-device readbacks
+must still confirm actual survivors and any independently created schedule copies before deletion.
 Standups review actual owner and provider progress since the prior check, inspect authorized
 employee-device screens, address visible dialogs and bounded device or task blockers through
 existing authorized paths, plan realistic dates, and close only

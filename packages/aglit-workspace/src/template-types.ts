@@ -15,12 +15,16 @@ import type {
 export interface AglitTaskTemplate {
   id: string;
   runMode: 'on_demand' | 'scheduled';
+  /** Install this template only on the configured manager's primary device. */
+  installOnManager?: { teamId: string; agentId: string };
   task: CreateTaskRequest;
 }
 
 export interface AglitRepoResources {
   /** Team display membership; authorization remains in deviceAssignments. */
   retiredEmployeeDeviceIds?: string[];
+  /** Stable package task IDs retired without deleting their run history. */
+  retiredTaskIds?: string[];
   employeeTeams?: WorkspaceEmployeeTeam[];
   toolHints?: WorkspaceToolHint[];
 
