@@ -27,10 +27,12 @@ export function TaskAssigneeAvatar({ name }: { name?: string }) {
 export function TaskCompactMetadata({
   summary,
   project,
+  requesterEmail,
   onOpenParentTask,
 }: {
   summary: P1ChatConversationSummary;
   project?: ProjectLabel;
+  requesterEmail?: string;
   onOpenParentTask?: (parentId: string) => void;
 }) {
   const context = summary.sessionContext;
@@ -48,7 +50,9 @@ export function TaskCompactMetadata({
       )
     : [];
   const parentId = typeof task?.parentTaskId === 'string' ? task.parentTaskId : '';
-  const requester = typeof task?.requestedByEmail === 'string' ? task.requestedByEmail.trim() : '';
+  const requester =
+    requesterEmail ??
+    (typeof task?.requestedByEmail === 'string' ? task.requestedByEmail.trim() : '');
   const taskStatus = typeof task?.status === 'string' ? task.status : '';
   const runStatus = typeof task?.latestRunStatus === 'string' ? task.latestRunStatus : '';
   const status =
@@ -63,7 +67,7 @@ export function TaskCompactMetadata({
             : 'Not Started';
 
   return (
-    <div className="mt-2 flex min-w-0 items-center gap-1.5 text-[10px] font-medium text-neutral-500">
+    <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] font-medium text-neutral-500">
       {status ? (
         <span className="inline-flex shrink-0 items-center gap-1 capitalize" title={status}>
           <CircleDot className="h-3 w-3" aria-hidden="true" />
@@ -117,11 +121,11 @@ export function TaskCompactMetadata({
       ) : null}
       {requester ? (
         <span
-          className="ml-auto min-w-0 truncate text-right text-neutral-500"
+          className="ml-auto shrink-0"
           title={`Requested by ${requester}`}
           aria-label={`Requested by ${requester}`}
         >
-          {requester}
+          <ChatParticipantAvatar name={requester} compact />
         </span>
       ) : null}
     </div>

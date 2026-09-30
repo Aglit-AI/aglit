@@ -1351,8 +1351,6 @@ export function TaskBoardPanel({
                     const previewParts = getTaskCardPreviewParts(summary, conversation);
                     const { description, agentUpdate, latestKind, latestIsReasoning } =
                       previewParts;
-                    const cardTask = asRecord(getSummaryContext(summary)?.task);
-                    const shortDescription = pickNonEmptyString(cardTask?.description);
                     const displayTitle = getTaskCardTitle(summary, previewParts);
                     const fallbackPreview = getSummaryPreview(summary);
                     const blockedReason =
@@ -1414,19 +1412,21 @@ export function TaskBoardPanel({
                               </span>
                             ) : null}
                           </span>
-                          {!compactCards ? <span>{formatRelativeActivity(summary)}</span> : null}
-                        </div>
-                        <div className="flex min-w-0 items-center gap-2">
-                          <div
-                            className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-2' : 'truncate'}`}
-                          >
-                            {displayTitle}
-                          </div>
                           {compactCards ? (
                             <TaskAssigneeAvatar
                               name={getTaskAssigneeName(summary, assigneeNames)}
                             />
-                          ) : null}
+                          ) : (
+                            <span>{formatRelativeActivity(summary)}</span>
+                          )}
+                        </div>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <div
+                            className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-3' : 'truncate'}`}
+                            title={displayTitle}
+                          >
+                            {displayTitle}
+                          </div>
                           {canRunTask ? (
                             <button
                               type="button"
@@ -1478,15 +1478,16 @@ export function TaskBoardPanel({
                             ))}
                           </div>
                         ) : null}
-                        {(compactCards ? shortDescription : description) ? (
+                        {!compactCards && description ? (
                           <div className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
-                            {compactCards ? shortDescription : description}
+                            {description}
                           </div>
                         ) : null}
                         {compactCards ? (
                           <TaskCompactMetadata
                             summary={summary}
-                            project={projectLabel}
+                            project={projectLabel?.name === 'No Project' ? undefined : projectLabel}
+                            requesterEmail={requesterEmail ?? undefined}
                             onOpenParentTask={onOpenParentTask}
                           />
                         ) : null}
