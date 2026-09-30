@@ -44,7 +44,7 @@ export function readableToolSummary(value: unknown, depth = 0): string | null {
     const summary = readableToolSummary(record[key], depth + 1);
     if (summary) return summary;
   }
-  for (const key of ['structuredContent', 'result', 'content']) {
+  for (const key of ['structuredContent', 'result', 'content', 'output']) {
     const summary = readableToolSummary(record[key], depth + 1);
     if (summary) return summary;
   }
@@ -107,3 +107,8 @@ export function readableToolSummary(value: unknown, depth = 0): string | null {
   }
   return null;
 }
+
+export const resolveToolResponsePreviewSummary = (
+  result: unknown,
+  presentationResult: unknown
+): string | null => readableToolSummary(result) ?? readableToolSummary(presentationResult);

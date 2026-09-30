@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FormattedToolRequestAndResponse } from './components/chat/FormattedToolRequestAndResponse';
 import { ToolPreviewPresentationProvider } from './components/chat/shared/ToolPreviewPresentation';
 import { TimelineToolPreviewProvider } from './components/chat/tool-previews/TimelineToolPreviewContext';
+import { readableToolSummary } from './components/chat/tool-previews/readable-tool-summary';
 import { ToolPreviewHeader } from './components/chat/tools/components/ToolPreviewHeader';
 import './i18n';
 import './index.css';
@@ -31,6 +32,14 @@ const queryClient = new QueryClient({
   const presentation = useToolPresentationStore
     .getState()
     .resolvePresentation({ execution: input.execution });
+  const auditedSummary =
+    input.phase === 'response' ? readableToolSummary(input.execution.result)?.slice(0, 160) : null;
+  const result = input.execution.result;
+  const hasDetailedText =
+    result !== null &&
+    typeof result === 'object' &&
+    ['content', 'output'].some(key => typeof (result as Record<string, unknown>)[key] === 'string');
+  const visibleSummary = hasDetailedText ? null : auditedSummary;
   flushSync(() =>
     root.render(
       <MemoryRouter>
@@ -39,6 +48,7 @@ const queryClient = new QueryClient({
             id="tool-preview-capture"
             className="w-[390px] bg-background p-3 text-foreground"
             data-preview-surface="notification"
+            data-audited-response={visibleSummary ?? ''}
           >
             {input.approvalRequest ? (
               <p className="mb-2 text-[11px] font-medium">{input.approvalRequest}</p>
@@ -53,6 +63,7 @@ const queryClient = new QueryClient({
             <ToolPreviewPresentationProvider presentation={presentation}>
               <ToolPreviewHeader title="Tool activity" />
             </ToolPreviewPresentationProvider>
+            {visibleSummary ? <p className="break-words text-xs">{visibleSummary}</p> : null}
             <TimelineToolPreviewProvider>
               <FormattedToolRequestAndResponse
                 execution={input.execution}
