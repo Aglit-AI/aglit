@@ -15,6 +15,7 @@ jest.mock('../../../stores/webChatDockStore', () => ({
 jest.mock('../../../api/runtime-api', () => ({
   runtimeAPI: {
     executeTool: jest.fn(),
+    instance: { getChat: jest.fn() },
     hasScopedRemoteContext: () => true,
     isSharedRemoteContext: () => false,
     isTransientRemoteTunnelError: () => false,
@@ -32,9 +33,13 @@ jest.mock('../../../stores/voiceSessionStore', () => ({
   },
 }));
 
-it.each([1, 2])(
-  'accepts %i follow-ups to restored Mike chat with Agle selected before acknowledgement',
-  async messageCount => {
+it.each([
+  { messageCount: 1, acceptedError: false },
+  { messageCount: 2, acceptedError: false },
+  { messageCount: 1, acceptedError: true },
+])(
+  'accepts $messageCount follow-ups to restored Mike chat with Agle selected before acknowledgement',
+  async ({ messageCount, acceptedError }) => {
     const sessionId = 'mike-chat';
     const store = useSessionConversationStore.getState();
     useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
@@ -43,7 +48,7 @@ it.each([1, 2])(
       id: sessionId,
       agentId: 'aglit-mike-agent',
       agentName: 'Mike',
-      sessionContext: { deviceId: 'mike-device' },
+      sessionContext: { deviceId: 'mike-device', workspaceId: 'mike-workspace' },
       messages: [],
       toolExecutions: [],
       startTime: new Date(),
@@ -57,6 +62,19 @@ it.each([1, 2])(
     jest
       .mocked(runtimeAPI.executeTool)
       .mockImplementation(() => new Promise(resolve => acknowledgements.push(resolve)) as never);
+    jest.mocked(runtimeAPI.instance.getChat).mockImplementation(
+      async () =>
+        ({
+          [acceptedError ? 'chat' : 'conversation']: {
+            ...store.getConversation(sessionId),
+            messages: store.getConversation(sessionId)?.messages.map((message, index) => ({
+              ...message,
+              id: `server-turn-${index}`,
+              status: 'sent',
+            })),
+          },
+        }) as never
+    );
     const showError = jest.fn();
     const setMessage = jest.fn();
     const queueSubmittingRef = { current: {} as Record<string, boolean> };
@@ -68,6 +86,7 @@ it.each([1, 2])(
     const Harness = () => {
       queue = useChatInputQueue({
         deviceId: 'mike-device',
+        workspaceId: 'agle-workspace',
         resolvedAgent: { id: 'aglit-agle-agent', name: 'Agle' },
         currentSession: null,
         resolvedApiAgent: null,
@@ -115,7 +134,16 @@ it.each([1, 2])(
       const requests = jest.mocked(runtimeAPI.executeTool).mock.calls;
       expect(new Set(requests.map(([request]) => request.id)).size).toBe(messageCount);
       await act(async () => {
-        acknowledgements.forEach(resolve => resolve({ result: { isError: false } }));
+        acknowledgements.forEach(resolve =>
+          resolve({
+            result: acceptedError
+              ? {
+                  isError: true,
+                  content: [{ text: 'Provider restart failed after queue acceptance' }],
+                }
+              : { isError: false },
+          })
+        );
         await expect(Promise.all(deliveries)).resolves.toEqual(Array(messageCount).fill(true));
       });
       expect(runtimeAPI.executeTool).toHaveBeenCalledWith(
@@ -131,6 +159,15 @@ it.each([1, 2])(
         'mike-device',
         expect.anything()
       );
+      if (acceptedError) {
+        expect(runtimeAPI.instance.getChat).toHaveBeenCalledWith(
+          sessionId,
+          'aglit-mike-agent',
+          expect.objectContaining({ includeToolExecutions: false }),
+          'mike-workspace',
+          'mike-device'
+        );
+      }
       expect(showError).not.toHaveBeenCalled();
       expect(setMessage.mock.calls).toEqual(Array.from({ length: messageCount }, () => ['']));
       expect(store.getConversation(sessionId)?.messages).toHaveLength(messageCount);
