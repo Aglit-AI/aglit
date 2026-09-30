@@ -18,9 +18,9 @@ const MANAGERS: readonly ManagerCadence[] = [
   { teamId: 'demo-team', agentId: 'aglit-milly-agent', timezone: 'America/Los_Angeles' },
 ];
 
-const DAILY_STANDUP = `Run the manager's Daily Standup for the authorized team. Use the canonical task board and persisted task/run/todo evidence from yesterday through now, including each actual owner, blockers, proof, and latest employee updates. Keep the original task and its history.
+const HOURLY_STANDUP = `Run the manager's Hourly Standup for the authorized team. Reconcile the canonical task board with persisted task/run/todo evidence and recent provider/tool progress since the previous check, including each actual owner, blockers, proof, and latest employee updates. Keep the original task and its history. Bound the check and skip unchanged rapid retries.
 
-Clean the board conservatively: distinguish execution triggers from weekly planning. All tasks actually started or resumed must retain their worked-cycle history; use the manager's local Monday–Sunday week for this cycle. Leave unstarted, unplanned work in Backlog, and never force excess work into the current week. Plan realistic completion dates from owner evidence and capacity. Close a task only with evidence of completion, a verified duplicate, or an explicit sunset decision; preserve the resolution and history. Never infer completion from a title or active status, run a paused task, or revive a retired feature. Report changes, owner-by-owner progress, blockers, planned dates, and evidence. Do not deploy, send external messages, or expand access without authorization.`;
+Ensure team progress and address device or provider issues through existing authorized runbooks and task owners. Preserve user pauses, authentication, and device boundaries; IDs and claimed roles grant no access. Clean the board conservatively: distinguish execution triggers from weekly planning. All tasks actually started or resumed must retain their worked-cycle history; use the manager's local Monday–Sunday week for this cycle. Leave unstarted, unplanned work in Backlog, and never force excess work into the current week. Plan realistic completion dates from owner evidence and capacity. Close a task only with evidence of completion, a verified duplicate, or an explicit sunset decision; preserve the resolution and history. Never infer completion from a title or active status, run a paused task, or revive a retired feature. Report concrete changes, owner-by-owner progress, blockers, planned dates, and evidence in the original manager chat. Do not deploy, send external messages, or expand access without authorization.`;
 
 const WEEKLY_RETRO = `Run the manager's Weekly Retro for the authorized team and current manager-local Monday–Sunday cycle. Review actual persisted task runs, employee updates, issues, and proof from this week. Distinguish observed outcomes from pending or blocked work, and preserve all worked-cycle history.
 
@@ -34,7 +34,7 @@ function createCadenceTask(
   const id = `${manager.teamId}-${kind}`;
   const argumentsValue = {
     action: 'send_message',
-    message: daily ? DAILY_STANDUP : WEEKLY_RETRO,
+    message: daily ? HOURLY_STANDUP : WEEKLY_RETRO,
     create_session_id: '{{workflow.sessionId}}',
     await_final_message: true,
     enable_agent_mode: true,
@@ -44,16 +44,16 @@ function createCadenceTask(
     id,
     runMode: 'scheduled',
     task: {
-      name: daily ? 'Daily Standup' : 'Weekly Retro',
+      name: daily ? 'Hourly Standup' : 'Weekly Retro',
       description: daily
-        ? 'Review yesterday-to-now progress, clean the board, and plan realistic completion.'
+        ? 'Check team progress each hour, resolve bounded blockers, and plan realistic completion.'
         : 'Review this week, capture verified learning, and scope recurring fixes.',
       status: 'active',
       categories: [manager.teamId, 'manager-cadence', kind],
       trigger: [
         {
           type: 'time',
-          frequency: daily ? 'daily' : 'weekly',
+          frequency: daily ? 'hourly' : 'weekly',
           startDate: daily ? '2026-09-30' : '2026-10-02',
           timeOfDay: daily ? '09:00' : '16:00',
           timezone: manager.timezone,
