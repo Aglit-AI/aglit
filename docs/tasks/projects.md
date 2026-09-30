@@ -4,7 +4,7 @@ Projects are ordinary task records with `kind: project`, a stable `projectColor`
 
 Task association uses `parentTaskId` set to the canonical Project task ID. Clearing it with `null` makes the task unassigned. The Project chat is not the child task's execution chat: child sessions and runs remain independent. A Project belongs to one workspace, and new associations require an existing Project in that workspace. Project IDs and parentage never authorize access; callers must pass the normal authenticated workspace scope.
 
-`p1_task` accepts `kind` and `projectColor` on create/update, and `kind` or `project_id` (`unassigned` for root tasks) on list. The task HTTP schema carries the same persisted fields. Consumers should filter canonical task records, not category labels or chat titles.
+`p1_task` accepts `kind` and `project_color` on create/update, and `kind` or `project_id` (`unassigned` for root tasks) on list. Task records and the HTTP schema retain `projectColor`; the UI maps that field to the tool input. Consumers should filter canonical task records, not category labels or chat titles.
 
 For delegated tasks, `p1_employee update` accepts `parentTaskId` or `null`. The assigned manager validates an existing Project in the delegated workspace, then sends a signed assertion for the exact parent ID to the employee owner. The employee rejects mismatched or unsigned associations, persists the same parent ID on its task, and the manager updates its canonical task copy only after a successful owner response. The assertion is request-scoped, not immutable task ownership; a legacy parent remains unchanged until explicitly reassigned. Project associations do not duplicate the Project on the employee device.
 

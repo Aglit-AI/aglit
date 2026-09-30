@@ -48,7 +48,7 @@ $defs:
         type: string
         enum: [task, project]
         description: Project creates a task-backed project with its own persistent chat.
-      projectColor:
+      project_color:
         type: string
         pattern: '^#[0-9A-Fa-f]{6}$'
         description: Stable project accent color.
