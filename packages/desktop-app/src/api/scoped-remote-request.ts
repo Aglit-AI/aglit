@@ -19,7 +19,7 @@ type Session = {
 };
 
 // Explicit request scopes cannot borrow the selected page's mutable credentials.
-// Keep one handshake per account/device; never commit it to page bootstrap state.
+// Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
 const sessions = new Map<string, Promise<Session>>();
 let sessionAccount: string | null = null;
 
@@ -46,7 +46,7 @@ async function responsePayload(response: Response): Promise<any> {
   return body;
 }
 
-async function authenticate(scope: Scope): Promise<Session> {
+async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Session> {
   const [encryption, signing] = await Promise.all([generateEncryptionKeyPair(), generateKeyPair()]);
   const clientInstanceId = crypto.randomUUID();
   const url = new URL(
@@ -62,6 +62,7 @@ async function authenticate(scope: Scope): Promise<Session> {
       ...publicHeaders(),
       'Content-Type': 'application/json',
       'X-Aglit-Client-Instance': clientInstanceId,
+      ...(runtimeSessionId ? { 'X-Aglit-Runtime-Session-Id': runtimeSessionId } : {}),
       'X-Aglit-Remote-Session': '',
       'X-Requested-With': 'XMLHttpRequest',
     },
@@ -111,17 +112,21 @@ async function requestScopedRemote<T>(
     sessionId?: string;
     cache?: RequestCache;
     rawResponse?: boolean;
-  }
+  },
+  authRecoveryAttempted = false
 ): Promise<T> {
   const account = getRemoteUserEmail();
   if (account !== sessionAccount) {
     sessions.clear();
     sessionAccount = account;
   }
-  const key = scope.deviceId;
+  // The supervisor can keep a running chat on an older generation during a swap.
+  // Authenticate on the same generation as its protected requests, including cold starts.
+  const runtimeSessionId = options?.sessionId?.trim() || undefined;
+  const key = JSON.stringify([scope.deviceId, runtimeSessionId ?? null]);
   let pending = sessions.get(key);
   if (!pending) {
-    pending = authenticate(scope);
+    pending = authenticate(scope, runtimeSessionId);
     sessions.set(key, pending);
     const ownPending = pending;
     void pending.catch(() => {
@@ -167,7 +172,18 @@ async function requestScopedRemote<T>(
     cache: options?.cache,
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
-  if (response.status === 401 && sessions.get(key) === pending) sessions.delete(key);
+  if (response.status === 401) {
+    if (sessions.get(key) === pending) sessions.delete(key);
+    if (!authRecoveryAttempted) {
+      if (options?.signal?.aborted) {
+        throw options.signal.reason ?? new DOMException('Request cancelled', 'AbortError');
+      }
+      await response.body?.cancel().catch(() => undefined);
+      // A rejected credential means this request was not accepted. Repair it and retry
+      // the same body once, preserving the caller's durable message/idempotency ID.
+      return requestScopedRemote<T>(scope, path, method, body, options, true);
+    }
+  }
   // SSE belongs to the same per-device encryption session as the request. Decode it
   // here so consumers never borrow the currently selected desktop's key.
   if (
