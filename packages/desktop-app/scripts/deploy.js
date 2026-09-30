@@ -6632,10 +6632,13 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
 // CLI upgrades are independent of Electron/native addon repair and must reach
 // every target, including guests that missed an earlier dependency rollout.
 function stageManagedWindowsCodexRuntime(unpackedRootDir) {
+  const semver = require('semver');
   const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
   const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
   const tempRoots = [];
   try {
+    fs.mkdirSync(unpackedRootDir, { recursive: true });
+    fs.copyFileSync(path.join(DESKTOP_APP_DIR, 'package.json'), path.join(unpackedRootDir, 'package.json'));
     for (const packageName of ['@openai/codex', MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE]) {
       const sourceDir = resolveRuntimePackageSourceDir({ packageName, searchRoots, tempRoots });
       if (!sourceDir || !isPackageCompatibleWithTarget(sourceDir, { targetPlatform: 'win32', targetArch: 'x64' })) {
