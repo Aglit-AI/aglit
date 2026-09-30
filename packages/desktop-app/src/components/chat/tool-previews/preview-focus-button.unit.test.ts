@@ -109,6 +109,36 @@ describe('tool preview focus', () => {
     expect(p1_desktopTools.desktop).not.toHaveBeenCalled();
   });
 
+  it('focuses a legacy Chrome app stream through its explicit extension tab ID', async () => {
+    await expect(
+      focusLiveStreamPreviewTarget({
+        stream: {
+          streamId: '694815873',
+          appId: 'com.google.Chrome',
+          type: 'app',
+          tabId: '694815873',
+          windowId: '694815649',
+          windowName: 'Mike | Aglit product owner and engineering manager',
+          sessionId: 'session-1',
+          agentId: 'agent-1',
+        } as any,
+        deviceId: 'mike',
+      })
+    ).resolves.toBe(true);
+
+    expect(p1_browserTools.browser).toHaveBeenCalledWith(
+      {
+        action: 'switch_tab',
+        tabId: 694815873,
+        focus_window: true,
+        windowId: '694815649',
+      },
+      'UI: Focus exact browser tab from live stream thumbnail',
+      expect.objectContaining({ deviceId: 'mike', sessionId: 'session-1' })
+    );
+    expect(p1_desktopTools.desktop).not.toHaveBeenCalled();
+  });
+
   it('also raises a native browser window id after switching the tab', async () => {
     await expect(
       focusLiveStreamPreviewTarget({

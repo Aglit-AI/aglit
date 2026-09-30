@@ -130,7 +130,13 @@ export const focusLiveStreamPreviewTarget = async ({
   workspaceId?: string | null;
   deviceId?: string | null;
 }): Promise<boolean> => {
-  const streamType = getVisualStreamType(stream.appId ?? '', stream.type);
+  // Legacy Chrome tab streams were labeled as apps. An explicit tab ID identifies
+  // the extension target; its window ID belongs to Chrome, not the native desktop.
+  const hasBrowserTab =
+    extractNumericId(stream.tabId) != null && getVisualStreamType(stream.appId ?? '') === 'browser';
+  const streamType = hasBrowserTab
+    ? 'browser'
+    : getVisualStreamType(stream.appId ?? '', stream.type);
   const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } =
     resolveBrowserStreamTarget({
       appId: stream.appId,
