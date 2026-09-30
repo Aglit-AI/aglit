@@ -1,4 +1,7 @@
-import { projectToolExecutionsForChat } from './tool-execution-projection';
+import {
+  projectToolExecutionsForChat,
+  resolveAuditedToolPreviewResult,
+} from './tool-execution-projection';
 
 describe('tool execution chat projection', () => {
   it('keeps full payloads only for explicit detail hydration', () => {
@@ -23,5 +26,28 @@ describe('tool execution chat projection', () => {
     });
 
     expect(projectToolExecutionsForChat([execution], true)[0]).toBe(execution);
+  });
+
+  it('recovers persisted audited progress but rejects presentation-only receipts', () => {
+    const execution = {
+      result: { success: true, action: 'get_run' },
+      metadata: { result: 'Verify provider progress' },
+      fullToolData: {
+        response: {
+          _meta: {
+            result: {
+              activity: { messages: [{ role: 'assistant', text: 'Provider is responding.' }] },
+              run: { status: 'running' },
+            },
+          },
+        },
+      },
+    } as any;
+    expect(resolveAuditedToolPreviewResult(execution)).toEqual(
+      execution.fullToolData.response._meta.result
+    );
+    expect(
+      resolveAuditedToolPreviewResult({ ...execution, fullToolData: undefined, metadata: {} })
+    ).toBeUndefined();
   });
 });

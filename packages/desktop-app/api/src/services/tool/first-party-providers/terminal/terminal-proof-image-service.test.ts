@@ -10,6 +10,7 @@ import {
   createTerminalSnapshotProofImage,
   terminalSnapshotLines,
   ensureFileProofImage,
+  getNonImagePreviewLines,
 } from './terminal-proof-image-service';
 
 jest.mock('child_process', () => ({ ...jest.requireActual('child_process'), execFile: jest.fn() }));
@@ -36,6 +37,24 @@ describe('terminal proof image service', () => {
 
   it('rejects oversized proof rather than silently losing evidence', () => {
     expect(() => terminalSnapshotLines('x'.repeat(100000), 1)).toThrow('Request fewer lines');
+  });
+
+  it('keeps a patch attachment intact while bounding its notification preview', async () => {
+    const directory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-patch-preview-'));
+    const source = path.join(directory, 'review.patch');
+    const patch = Array.from({ length: 14 }, (_, index) => `+${index}: ${'a'.repeat(240)}`).join(
+      '\n'
+    );
+    try {
+      await fsPromises.writeFile(source, patch);
+      const lines = await getNonImagePreviewLines(source);
+      expect(lines).toHaveLength(10);
+      expect(lines[0]).toMatch(/^\+0: a+…$/);
+      expect(lines.every(line => line.length <= 161)).toBe(true);
+      expect(await fsPromises.readFile(source, 'utf-8')).toBe(patch);
+    } finally {
+      await fsPromises.rm(directory, { recursive: true, force: true });
+    }
   });
 
   afterEach(() => {

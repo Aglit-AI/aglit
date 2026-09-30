@@ -167,55 +167,175 @@ describe('TodoTool', () => {
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
-  it.each(['p1_todo', 'p1_task', 'p1_system'])(
-    'rejects a %s completion/status execution as todo proof',
-    async toolName => {
+  it('rejects a header-only execution instead of turning it into proof', async () => {
+    const item = {
+      id: 'todo-empty-result',
+      content: 'Inspect the audit result',
+      status: 'pending',
+      type: 'todo',
+      createdAt: new Date(Date.now() - 10_000),
+    };
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(os.tmpdir()),
+      getItem: jest.fn().mockResolvedValue(item),
+      markTodoDone: jest.fn(),
+    };
+    const history = {
+      getConversationById: jest.fn().mockResolvedValue({
+        toolExecutions: [
+          {
+            id: 'empty-execution',
+            toolName: 'p1_employee',
+            timestamp: new Date(),
+            isError: false,
+            result: null,
+            metadata: { toolReason: 'Verify provider progress' },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    };
+    const tool = new TodoTool(todoService as any, history as any);
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId: item.id,
+        completionSummary: 'Reviewed.',
+        proof: { toolExecutionId: 'empty-execution' },
+      } as any,
+      { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
+    );
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain('no result to preview');
+    expect(todoService.markTodoDone).not.toHaveBeenCalled();
+  });
+
+  it('rejects an audited task completion update as source proof', async () => {
+    const item = {
+      id: 'todo-task-receipt',
+      content: 'Review the source patch',
+      status: 'pending',
+      type: 'todo',
+      createdAt: new Date(Date.now() - 10_000),
+    };
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(os.tmpdir()),
+      getItem: jest.fn().mockResolvedValue(item),
+      markTodoDone: jest.fn(),
+    };
+    const history = {
+      getConversationById: jest.fn().mockResolvedValue({
+        toolExecutions: [
+          {
+            id: 'task-completion-update',
+            toolName: 'p1_task',
+            timestamp: new Date(),
+            arguments: { action: 'update', status: 'completed' },
+            isError: false,
+            result: { task: { name: 'Reviewed source patch', status: 'completed' } },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    };
+    const capture = jest.spyOn(approvalPreview, 'captureToolPreviewImage');
+    try {
+      const tool = new TodoTool(todoService as any, history as any);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId: item.id,
+          completionSummary: 'Reviewed source patch.',
+          proof: { toolExecutionId: 'task-completion-update' },
+        } as any,
+        { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain('Completion receipts and task status');
+      expect(todoService.markTodoDone).not.toHaveBeenCalled();
+      expect(capture).not.toHaveBeenCalled();
+    } finally {
+      capture.mockRestore();
+    }
+  });
+
+  it.each(['get', 'get_run'])(
+    'accepts a read-only task %s execution as source proof',
+    async action => {
+      const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-task-read-proof-'));
+      const capture = jest
+        .spyOn(approvalPreview, 'captureToolPreviewImage')
+        .mockImplementation(async (_input, outputPath) => {
+          fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+          await sharp({ create: { width: 390, height: 120, channels: 3, background: '#ffffff' } })
+            .png()
+            .toFile(outputPath);
+          return true;
+        });
       const item = {
-        id: 'todo-proof-source',
-        content: 'Run focused checks',
+        id: 'todo-task-read',
+        content: 'Review the task result',
         status: 'pending',
         type: 'todo',
         createdAt: new Date(Date.now() - 10_000),
       };
       const todoService = {
+        getSessionPath: jest.fn().mockReturnValue(sessionPath),
         getItem: jest.fn().mockResolvedValue(item),
-        markTodoDone: jest.fn(),
+        list: jest.fn().mockResolvedValue([]),
+        getSummary: jest.fn().mockResolvedValue({ total: 1, pending: 0, completed: 1 }),
+        markTodoDone: jest.fn().mockImplementation(async (_agent, _session, _id, proof) => ({
+          ...item,
+          status: 'completed',
+          proof,
+        })),
       };
       const history = {
         getConversationById: jest.fn().mockResolvedValue({
           toolExecutions: [
             {
-              id: 'completion-execution',
-              toolName,
+              id: 'task-read-execution',
+              toolName: 'p1_task',
               timestamp: new Date(),
+              arguments: { action, taskId: 'task-1' },
               isError: false,
-              arguments: { action: toolName === 'p1_todo' ? 'mark_done' : 'update' },
-              result: { status: 'completed', content: item.content },
+              result: { task: { name: 'Reviewed task', status: 'active' } },
               toolExecutionContext: { status: 'completed' },
             },
           ],
         }),
       };
-      const capture = jest.spyOn(approvalPreview, 'captureToolPreviewImage');
+      const reviewer = jest
+        .fn()
+        .mockResolvedValue({ verdict: 'pass', reason: 'Observed task state' });
+      const notify = jest.fn();
       try {
-        const tool = new TodoTool(todoService as any, history as any);
+        const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
         const result = await tool.execute(
           {
             action: 'mark_done',
             todoId: item.id,
-            completionSummary: 'Focused checks passed.',
-            proof: { toolExecutionId: 'completion-execution' },
+            completionSummary: 'Inspected the task result.',
+            proof: { toolExecutionId: 'task-read-execution' },
           } as any,
           { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
         );
-        expect(result.isError).toBe(true);
-        expect(String((result.content as any[])?.[0]?.text)).toMatch(
-          /completion and system tool executions cannot be proof/i
+        expect(result.isError).not.toBe(true);
+        expect(todoService.markTodoDone.mock.calls[0][3]).toMatchObject({
+          id: 'task-read-execution',
+          toolName: 'p1_task',
+        });
+        expect(capture).toHaveBeenCalledWith(
+          expect.objectContaining({
+            execution: expect.objectContaining({
+              result: { task: { name: 'Reviewed task', status: 'active' } },
+            }),
+          }),
+          expect.any(String)
         );
-        expect(todoService.markTodoDone).not.toHaveBeenCalled();
-        expect(capture).not.toHaveBeenCalled();
       } finally {
         capture.mockRestore();
+        fs.rmSync(sessionPath, { recursive: true, force: true });
       }
     }
   );
@@ -258,7 +378,8 @@ describe('TodoTool', () => {
             timestamp: new Date(),
             isError: false,
             arguments: { action: 'type', text: 'pnpm test' },
-            result: { output: 'PASS focused checks' },
+            result: null,
+            fullToolData: { response: { _meta: { result: { output: 'PASS focused checks' } } } },
             toolExecutionContext: { status: 'completed' },
           },
         ],
@@ -295,7 +416,10 @@ describe('TodoTool', () => {
       expect(capture).toHaveBeenCalledWith(
         expect.objectContaining({
           phase: 'response',
-          execution: expect.objectContaining({ id: 'test-execution' }),
+          execution: expect.objectContaining({
+            id: 'test-execution',
+            result: { output: 'PASS focused checks' },
+          }),
         }),
         imagePath
       );

@@ -122,7 +122,7 @@ export async function createToolPreviewCapturePage(
       const candidate = path.resolve(dist, relativePath);
       // No runtime API, external websites, filesystem escape, or arbitrary file reads.
       if (
-        url.origin !== 'https://preview.aglit.invalid' ||
+        url.origin !== new URL('https://preview.aglit.invalid/').origin ||
         !candidate.startsWith(path.resolve(dist) + path.sep) ||
         !(relativePath === 'preview-capture.html' || relativePath.startsWith('assets/'))
       ) {
@@ -168,6 +168,26 @@ export async function createToolPreviewCapturePage(
     const preview = page.locator('#tool-preview-capture');
     if (!(await preview.innerText()).trim() && !(await preview.locator('img').count()))
       throw new Error('Empty tool preview');
+    if (input.phase === 'response' && !input.sourceImage) {
+      const result = input.execution.result;
+      const resultText =
+        result && typeof result === 'object' && !Array.isArray(result)
+          ? ((result as Record<string, unknown>).content ??
+            (result as Record<string, unknown>).output)
+          : null;
+      const auditedBody =
+        (await preview.getAttribute('data-audited-response'))?.trim() ||
+        (typeof resultText === 'string'
+          ? resultText.replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '').trim()
+          : '');
+      const visibleBody = (await preview.innerText()).replace(/\s+/gu, ' ').trim();
+      if (
+        !auditedBody ||
+        !visibleBody.includes(auditedBody.replace(/\s+/gu, ' ').trim().slice(0, 48))
+      ) {
+        throw new Error('Audited result is not visible in the tool preview');
+      }
+    }
     return page;
   } catch (error) {
     await context?.close().catch(() => {});

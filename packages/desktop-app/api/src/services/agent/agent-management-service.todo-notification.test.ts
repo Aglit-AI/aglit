@@ -57,6 +57,7 @@ describe('todo completion notification ownership', () => {
         expect.objectContaining({
           todoId: 'todo-1',
           todoContent: 'Verify delivery',
+          imageUrl: '/session-assets/aglit-mike-agent/existing-chat/proof.png',
           allowedNotificationRecipientEmails: ['owner@example.com'],
           deviceId: 'mike-device',
           workspaceId: 'team',
@@ -65,4 +66,28 @@ describe('todo completion notification ownership', () => {
       );
     }
   );
+
+  it('sends text only when a completion has no evidence thumbnail', async () => {
+    const { agentManagementService } = await createDesktopAppTestHarness();
+    const service = agentManagementService as any;
+    service.getCurrentUserAccessToken = jest.fn().mockResolvedValue('authenticated-token');
+    service.resolveNotificationTaskContext = jest.fn().mockResolvedValue({});
+    service.resolveNotificationSessionOwner = jest.fn().mockReturnValue({ agentId: 'agent' });
+    service.resolveNotificationRecipientEmails = jest.fn().mockResolvedValue(['owner@example.com']);
+    service.resolveNotificationAgentName = jest.fn().mockResolvedValue('Agent');
+    service.resolveNotificationSessionScope = jest.fn().mockReturnValue({});
+    const send = jest.fn().mockResolvedValue([{ success: true }]);
+    service.pushNotificationService = { sendTodoCompletedNotification: send };
+
+    await service.sendTodoCompletedPushNotification(
+      'agent',
+      'Agent',
+      'existing-chat',
+      'todo-2',
+      'Review artifact',
+      'Done'
+    );
+
+    expect(send.mock.calls[0][3].imageUrl).toBeUndefined();
+  });
 });

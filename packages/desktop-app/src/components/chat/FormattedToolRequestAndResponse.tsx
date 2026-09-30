@@ -54,7 +54,10 @@ import {
   ToolPreviewFocusProvider,
   resolveToolPreviewFocusTarget,
 } from './tool-previews/preview-focus';
-import { readableToolSummary } from './tool-previews/readable-tool-summary';
+import {
+  readableToolSummary,
+  resolveToolResponsePreviewSummary,
+} from './tool-previews/readable-tool-summary';
 import { normalizeToolIdentifier } from './toolIdentifiers';
 // New tool components - organized by provider and request/response
 import {
@@ -803,7 +806,7 @@ function FormattedToolRequestAndResponseComponent({
   const fallbackResponse = renderFallbackSummary(
     fallbackTitle,
     execution.isError,
-    previewMeta?.result ?? result
+    resolveToolResponsePreviewSummary(result, previewMeta?.result)
   );
 
   const legacyFileActionByToolId: Record<string, string> = {

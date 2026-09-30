@@ -45,6 +45,71 @@ afterAll(async () => {
 });
 
 describe('production tool preview capture', () => {
+  it('renders the audited run body and bounded patch content in the live preview component', async () => {
+    await fs.promises.mkdir(directory, { recursive: true });
+    const run = execution(
+      'p1_employee',
+      { action: 'get_run' },
+      {
+        success: true,
+        action: 'get_run',
+        activity: {
+          status: 'available',
+          messages: [{ role: 'assistant', text: 'Provider is responding.' }],
+        },
+        run: { status: 'running' },
+      }
+    );
+    run.metadata = { result: 'Verify provider progress' };
+    const page = await createToolPreviewCapturePage(browser, { execution: run, phase: 'response' });
+    try {
+      const preview = page.locator('#tool-preview-capture');
+      expect(await preview.innerText()).toContain('Provider is responding.');
+      expect(await preview.innerText()).not.toContain('Verify provider progress');
+      await preview.screenshot({ path: path.join(directory, 'audited-run-rendered.png') });
+    } finally {
+      await page.context().close();
+    }
+    const sourcePatch = process.env.AGLIT_NOTIFICATION_PATCH_PATH;
+    const patchContent = sourcePatch
+      ? fs.readFileSync(sourcePatch, 'utf8').split('\n').slice(0, 15).join('\n')
+      : 'diff --git a/original.ts b/original.ts\n+const auditedPatch = true;';
+    const patch = execution('p1_file', { action: 'view', path: sourcePatch || 'review.patch' }, {
+      content: patchContent,
+    });
+    const patchPage = await createToolPreviewCapturePage(browser, {
+      execution: patch,
+      phase: 'response',
+    });
+    try {
+      const preview = patchPage.locator('#tool-preview-capture');
+      expect(await preview.innerText()).toContain(
+        sourcePatch ? 'hasAuditedBody' : 'auditedPatch'
+      );
+      await preview.screenshot({ path: path.join(directory, 'patch-rendered.png') });
+      const metadata = await sharp(path.join(directory, 'patch-rendered.png')).metadata();
+      expect(metadata.width).toBe(780);
+      expect(metadata.height).toBeLessThan(1600);
+    } finally {
+      await patchPage.context().close();
+    }
+    const terminal = execution(
+      'p1_terminal',
+      { action: 'type' },
+      { output: '\u001b[32mPASS focused regression\u001b[0m' }
+    );
+    const terminalPage = await createToolPreviewCapturePage(browser, {
+      execution: terminal,
+      phase: 'response',
+    });
+    try {
+      expect(await terminalPage.locator('#tool-preview-capture').innerText()).toContain(
+        'PASS focused regression'
+      );
+    } finally {
+      await terminalPage.context().close();
+    }
+  }, 30000);
   it.each([
     [
       'terminal-request',

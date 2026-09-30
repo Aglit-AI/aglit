@@ -1,4 +1,4 @@
-import { readableToolSummary } from './readable-tool-summary';
+import { readableToolSummary, resolveToolResponsePreviewSummary } from './readable-tool-summary';
 
 describe('readable tool summaries', () => {
   it('extracts backend prose from serialized MCP results without internal fields', () => {
@@ -81,5 +81,34 @@ describe('readable tool summaries', () => {
         durable_state: { status: 'running' },
       })
     ).toBe('Running — The phone bridge is healthy.');
+  });
+
+  it('prioritizes audited progress over a presentation-only reason', () => {
+    expect(
+      resolveToolResponsePreviewSummary(
+        {
+          success: true,
+          action: 'get_run',
+          activity: {
+            status: 'available',
+            messages: [{ role: 'assistant', text: 'Provider is responding.' }],
+          },
+          run: { status: 'running' },
+        },
+        'Verify provider progress'
+      )
+    ).toBe('Running — Provider is responding.');
+    expect(
+      resolveToolResponsePreviewSummary(
+        { success: true, action: 'get_run' },
+        'Verify provider progress'
+      )
+    ).toBe('Verify provider progress');
+  });
+
+  it('reads terminal output instead of substituting a presentation reason', () => {
+    expect(
+      resolveToolResponsePreviewSummary({ output: 'PASS focused regression' }, 'Run tests')
+    ).toBe('PASS focused regression');
   });
 });

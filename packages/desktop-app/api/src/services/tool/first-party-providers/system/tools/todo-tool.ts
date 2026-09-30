@@ -23,6 +23,8 @@ import { normalizeProofBoundingBox } from '../../../proof-image-quality';
 import { readTerminalProofQualityWarnings } from '../../../terminal-proof-quality';
 import { resolveProofMedia } from '../../../proof-media-service';
 import { captureToolPreviewImage } from '../../../../agent/approval-notification-preview';
+import { resolveAuditedToolPreviewResult } from '../../../../chat/tool-execution-projection';
+import type { CompletionProofVerdict } from '../../../../task/completion-proof-verifier';
 
 // All valid actions for p1_todo
 type TodoAction = 'add' | 'mark_done' | 'view';
@@ -1193,19 +1195,22 @@ export class TodoTool extends BaseTool {
     if (new Date(execution.timestamp).getTime() <= todoCreatedAt) {
       return { proof: null, error: 'Tool execution predates this todo.' };
     }
-    if (['p1_todo', 'p1_task', 'p1_system'].includes(execution.toolName)) {
-      return {
-        proof: null,
-        error:
-          'Todo/task completion and system tool executions cannot be proof. Reference an earlier tool that directly observed the outcome, or attach inspected media.',
-      };
-    }
     if (asRecord(execution.arguments)?.sensitive_text === true) {
       return {
         proof: null,
         error:
           'A sensitive tool execution cannot be used in a todo notification. Attach a redacted proof instead.',
       };
+    }
+    const action = asRecord(execution.arguments)?.action;
+    if (
+      execution.toolName === 'p1_todo' ||
+      (execution.toolName === 'p1_system' && action === 'respond_to_user') ||
+      (execution.toolName === 'p1_task' &&
+        (action === 'complete' ||
+          (action === 'update' && asRecord(execution.arguments)?.status === 'completed')))
+    ) {
+      return { proof: null, error: 'Completion receipts and task status are not source evidence.' };
     }
 
     const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
@@ -1274,10 +1279,22 @@ export class TodoTool extends BaseTool {
           'This visual todo needs an image or video from the referenced execution. Capture the finished product and attach it, or reference that proof-producing tool execution.',
       };
     }
+    const result = resolveAuditedToolPreviewResult(execution);
+    if (result === undefined) {
+      return {
+        proof: null,
+        error: 'The referenced execution has no result to preview as evidence.',
+      };
+    }
     const name = `todo-${todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}-${executionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
     const relative = path.join('proofs', 'tool-executions', name);
     const imagePath = path.join(sessionPath, relative);
-    if (!(await captureToolPreviewImage({ execution, phase: 'response' }, imagePath))) {
+    if (
+      !(await captureToolPreviewImage(
+        { execution: { ...execution, result }, phase: 'response' },
+        imagePath
+      ))
+    ) {
       return { proof: null, error: 'Could not render the referenced tool execution as proof.' };
     }
     return this.resolveProof(

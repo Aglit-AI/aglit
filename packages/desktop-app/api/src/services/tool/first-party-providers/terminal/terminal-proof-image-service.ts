@@ -12,6 +12,7 @@ import {
 } from '../../terminal-proof-quality';
 const TERMINAL_PREVIEW_MAX_LINE_LENGTH = 110;
 const NON_IMAGE_PREVIEW_MAX_LINES = 10;
+const NON_IMAGE_PREVIEW_MAX_LINE_LENGTH = 160;
 const NON_IMAGE_TEXT_PREVIEW_MAX_BYTES = 256 * 1024;
 const ANSI_ESCAPE_SEQUENCE_REGEX = /\u001B\[[0-?]*[ -/]*[@-~]/g;
 const ANSI_SINGLE_CHAR_ESCAPE_REGEX = /\u001B[@-_]/g;
@@ -102,7 +103,9 @@ const sanitizeTerminalLine = (value: string): string =>
 // Preserve source indentation and Unicode; the shared component wraps text for its surface.
 const normalizeNonImagePreviewLine = (value: string): string => {
   const sanitized = sanitizeTerminalLine(value).trimEnd();
-  return sanitized.length > 2000 ? sanitized.slice(0, 2000) + '…' : sanitized;
+  return sanitized.length > NON_IMAGE_PREVIEW_MAX_LINE_LENGTH
+    ? sanitized.slice(0, NON_IMAGE_PREVIEW_MAX_LINE_LENGTH) + '…'
+    : sanitized;
 };
 
 const resolveSessionAssetPathToLocalPath = (
