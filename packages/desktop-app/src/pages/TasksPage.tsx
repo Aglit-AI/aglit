@@ -15,7 +15,6 @@ import {
   Plus,
   Repeat,
   Search,
-  Settings2,
   Upload,
   Webhook,
   X,
@@ -36,7 +35,6 @@ import {
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
-import { matchesTaskEmployee } from '../components/tasks/taskEmployeeFilter';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
@@ -92,8 +90,6 @@ import {
   isGenericConversationTitle,
 } from '../utils/conversationDisplayTitle';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
-
-const TASKS_ONLY_CURRENT_USER_STORAGE_KEY = 'aglit.tasks.only-current-user';
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -253,23 +249,6 @@ const getSummaryChatSessionId = (summary: P1ChatConversationSummary): string | u
       .find(Boolean) ??
     readTrimmedString((summary as unknown as Record<string, unknown>).chatSessionId)
   );
-};
-
-const getSummaryRequestedByEmail = (summary: P1ChatConversationSummary): string | undefined => {
-  const context = getSummaryContext(summary);
-  const contextTask =
-    context?.task && typeof context.task === 'object'
-      ? (context.task as Record<string, unknown>)
-      : null;
-  const summaryRecord = summary as unknown as Record<string, unknown>;
-  return (
-    readTrimmedString(context?.requestedByEmail) ??
-    readTrimmedString(context?.requestedBy) ??
-    readTrimmedString(contextTask?.requestedByEmail) ??
-    readTrimmedString(contextTask?.requestedBy) ??
-    readTrimmedString(summaryRecord.requestedByEmail) ??
-    readTrimmedString(summaryRecord.requestedBy)
-  )?.toLowerCase();
 };
 
 const isGenericTaskTitle = (title: string | undefined): boolean => {
@@ -1714,6 +1693,50 @@ const getTaskSettingsRecord = (summary: P1ChatConversationSummary): Record<strin
     : {};
 };
 
+const getTaskTriggerRows = (trigger: Record<string, unknown>): Array<[string, string]> => {
+  const value = (key: string): string | undefined => {
+    const entry = trigger[key];
+    if (typeof entry === 'string') return entry.trim() || undefined;
+    if (typeof entry === 'boolean') return entry ? 'Yes' : 'No';
+    if (Array.isArray(entry)) return entry.map(String).join(', ') || undefined;
+    return undefined;
+  };
+  const fields: Array<[string, string]> = [];
+  const add = (label: string, key: string) => {
+    const entry = value(key);
+    if (entry) fields.push([label, entry]);
+  };
+  if (trigger.type === 'email') {
+    add('Provider', 'provider');
+    add('Mailbox', 'mailbox');
+    add('Recipient', 'to');
+    add('Sender', 'from');
+    add('Allowed senders', 'allowedFromEmailPatterns');
+    add('Allowed recipients', 'allowedToEmailPatterns');
+    add('Access policy', 'allowPolicy');
+    add('Subject contains', 'subjectIncludes');
+  } else if (trigger.type === 'time') {
+    add('Frequency', 'frequency');
+    add('Start date', 'startDate');
+    add('Time', 'timeOfDay');
+    add('Time zone', 'timezone');
+    add('Days of week', 'daysOfWeek');
+    add('Cron expression', 'cronExpression');
+    add('Run after missed time', 'runOnNextAvailability');
+  } else if (trigger.type === 'webhook') {
+    add('Event type', 'eventType');
+  } else {
+    for (const [key, entry] of Object.entries(trigger)) {
+      if (/secret|token|password|credential|key/i.test(key)) continue;
+      if (key === 'type') continue;
+      if (typeof entry === 'string' || typeof entry === 'boolean' || Array.isArray(entry)) {
+        add(key, key);
+      }
+    }
+  }
+  return fields;
+};
+
 const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): TaskSettingsDraft => {
   const context = getSummaryContext(summary);
   const task = getTaskSettingsRecord(summary);
@@ -1782,6 +1805,14 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   }
   const isBusy = busyAction != null;
   const taskLabel = issueKey || summary.id;
+  const taskRecord = getTaskSettingsRecord(summary);
+  const isSystemTask = taskRecord.isSystemTask === true;
+  const triggers = Array.isArray(taskRecord.trigger)
+    ? taskRecord.trigger.filter(
+        (entry): entry is Record<string, unknown> =>
+          Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry)
+      )
+    : [];
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!draft.name.trim() || isBusy) {
@@ -1829,36 +1860,62 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-neutral-50 px-3 py-4 sm:px-6 sm:py-5">
             <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
-              <label className="block">
-                <NewTaskFieldLabel>Title</NewTaskFieldLabel>
-                <input
-                  autoFocus
-                  value={draft.name}
-                  onChange={event =>
-                    setDraft(current =>
-                      current ? { ...current, name: event.target.value } : current
-                    )
-                  }
-                  className="h-12 w-full rounded-lg border border-neutral-200 bg-white px-3 text-lg font-semibold text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                  disabled={isBusy}
-                />
-              </label>
-              <label className="mt-4 block">
-                <NewTaskFieldLabel>Description</NewTaskFieldLabel>
-                <textarea
-                  value={draft.description}
-                  onChange={event =>
-                    setDraft(current =>
-                      current ? { ...current, description: event.target.value } : current
-                    )
-                  }
-                  rows={5}
-                  className="w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2.5 text-sm leading-6 text-neutral-900 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                  placeholder="Describe the outcome and acceptance criteria"
-                  disabled={isBusy}
-                />
-              </label>
+              <NewTaskFieldLabel>Triggers</NewTaskFieldLabel>
+              {triggers.length === 0 ? (
+                <p className="mt-2 text-sm text-neutral-600">No automatic trigger.</p>
+              ) : (
+                <div className="mt-2 space-y-3">
+                  {triggers.map((trigger, index) => (
+                    <div key={index} className="rounded-lg border border-neutral-200 p-3">
+                      <p className="text-sm font-semibold capitalize text-neutral-950">
+                        {readTrimmedString(trigger.type) || 'Other'} trigger
+                      </p>
+                      <dl className="mt-2 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+                        {getTaskTriggerRows(trigger).map(([label, value]) => (
+                          <div key={label}>
+                            <dt className="text-xs font-medium text-neutral-500">{label}</dt>
+                            <dd className="break-words text-neutral-900">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
+            {!isSystemTask ? (
+              <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+                <label className="block">
+                  <NewTaskFieldLabel>Title</NewTaskFieldLabel>
+                  <input
+                    autoFocus
+                    value={draft.name}
+                    onChange={event =>
+                      setDraft(current =>
+                        current ? { ...current, name: event.target.value } : current
+                      )
+                    }
+                    className="h-12 w-full rounded-lg border border-neutral-200 bg-white px-3 text-lg font-semibold text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={isBusy}
+                  />
+                </label>
+                <label className="mt-4 block">
+                  <NewTaskFieldLabel>Description</NewTaskFieldLabel>
+                  <textarea
+                    value={draft.description}
+                    onChange={event =>
+                      setDraft(current =>
+                        current ? { ...current, description: event.target.value } : current
+                      )
+                    }
+                    rows={5}
+                    className="w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2.5 text-sm leading-6 text-neutral-900 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    placeholder="Describe the outcome and acceptance criteria"
+                    disabled={isBusy}
+                  />
+                </label>
+              </section>
+            ) : null}
             <section className="grid gap-4 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm sm:grid-cols-2">
               <label className="block">
                 <NewTaskFieldLabel>Status</NewTaskFieldLabel>
@@ -1876,133 +1933,145 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                 >
                   {TASK_STATUS_COLUMN_OPTIONS.map(option => (
                     <option key={option.id} value={option.id}>
-                      {option.label}
+                      {taskRecord.isSystemTask && option.id === 'paused'
+                        ? 'Paused'
+                        : taskRecord.isSystemTask && option.id === 'active'
+                          ? 'Active'
+                          : option.label}
                     </option>
                   ))}
                 </select>
               </label>
-              <label className="block">
-                <NewTaskFieldLabel>Priority</NewTaskFieldLabel>
-                <select
-                  value={draft.priority}
-                  onChange={event =>
-                    setDraft(current =>
-                      current
-                        ? { ...current, priority: event.target.value as TaskSettingsPriority }
-                        : current
-                    )
-                  }
-                  className={NEW_TASK_INPUT_CLASS}
-                  disabled={isBusy}
-                >
-                  <option value="">Default</option>
-                  <option value="p0">P0 — Urgent / blocking</option>
-                  <option value="p1">P1 — Important</option>
-                  <option value="p2">P2 — Normal follow-up</option>
-                </select>
-              </label>
-              {typeof getTaskSettingsRecord(summary).complexity === 'string' && (
-                <label className="block sm:col-span-2">
-                  <NewTaskFieldLabel>Complexity</NewTaskFieldLabel>
-                  <select
-                    value={draft.complexity}
-                    onChange={event =>
-                      setDraft(current =>
-                        current
-                          ? {
-                              ...current,
-                              complexity: event.target.value as TaskSettingsDraft['complexity'],
-                            }
-                          : current
-                      )
-                    }
-                    className={NEW_TASK_INPUT_CLASS}
+              {!isSystemTask ? (
+                <>
+                  <label className="block">
+                    <NewTaskFieldLabel>Priority</NewTaskFieldLabel>
+                    <select
+                      value={draft.priority}
+                      onChange={event =>
+                        setDraft(current =>
+                          current
+                            ? { ...current, priority: event.target.value as TaskSettingsPriority }
+                            : current
+                        )
+                      }
+                      className={NEW_TASK_INPUT_CLASS}
+                      disabled={isBusy}
+                    >
+                      <option value="">Default</option>
+                      <option value="p0">P0 — Urgent / blocking</option>
+                      <option value="p1">P1 — Important</option>
+                      <option value="p2">P2 — Normal follow-up</option>
+                    </select>
+                  </label>
+                  {typeof getTaskSettingsRecord(summary).complexity === 'string' && (
+                    <label className="block sm:col-span-2">
+                      <NewTaskFieldLabel>Complexity</NewTaskFieldLabel>
+                      <select
+                        value={draft.complexity}
+                        onChange={event =>
+                          setDraft(current =>
+                            current
+                              ? {
+                                  ...current,
+                                  complexity: event.target.value as TaskSettingsDraft['complexity'],
+                                }
+                              : current
+                          )
+                        }
+                        className={NEW_TASK_INPUT_CLASS}
+                        disabled={isBusy}
+                      >
+                        <option value="low">Low — Straightforward work (default)</option>
+                        <option value="medium">Medium — Complicated reasoning</option>
+                        <option value="high">High — Frontier research and novel concepts</option>
+                      </select>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Low covers routine features and summaries across websites. Medium covers
+                        difficult bugs and proofs. High is for original research. Split large
+                        projects into smaller tasks at every level.
+                      </p>
+                    </label>
+                  )}
+                  <label className="block sm:col-span-2">
+                    <NewTaskFieldLabel>Categories</NewTaskFieldLabel>
+                    <input
+                      value={draft.categoriesText}
+                      onChange={event =>
+                        setDraft(current =>
+                          current ? { ...current, categoriesText: event.target.value } : current
+                        )
+                      }
+                      placeholder="Comma-separated categories"
+                      className={NEW_TASK_INPUT_CLASS}
+                      disabled={isBusy}
+                    />
+                  </label>
+                  <label className="block">
+                    <NewTaskFieldLabel>Parent task</NewTaskFieldLabel>
+                    <input
+                      value={draft.parentTaskId}
+                      onChange={event =>
+                        setDraft(current =>
+                          current ? { ...current, parentTaskId: event.target.value } : current
+                        )
+                      }
+                      placeholder="Task or ticket ID"
+                      className={NEW_TASK_INPUT_CLASS}
+                      disabled={isBusy}
+                    />
+                  </label>
+                  <label className="block">
+                    <NewTaskFieldLabel>Blocked by</NewTaskFieldLabel>
+                    <input
+                      value={draft.blockedByTaskIdsText}
+                      onChange={event =>
+                        setDraft(current =>
+                          current
+                            ? { ...current, blockedByTaskIdsText: event.target.value }
+                            : current
+                        )
+                      }
+                      placeholder="Comma-separated task or ticket IDs"
+                      className={NEW_TASK_INPUT_CLASS}
+                      disabled={isBusy}
+                    />
+                  </label>
+                </>
+              ) : null}
+            </section>
+            {!isSystemTask ? (
+              <section className="rounded-lg border border-red-200 bg-red-50/70 p-4">
+                <NewTaskFieldLabel>Resolve task</NewTaskFieldLabel>
+                <p className="text-sm leading-5 text-neutral-600">
+                  Keep audit history while ending this task with an explicit resolution.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void onMarkDuplicate()}
                     disabled={isBusy}
+                    className="inline-flex h-9 items-center justify-center rounded-lg border border-neutral-300 bg-white px-3 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50"
                   >
-                    <option value="low">Low — Straightforward work (default)</option>
-                    <option value="medium">Medium — Complicated reasoning</option>
-                    <option value="high">High — Frontier research and novel concepts</option>
-                  </select>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Low covers routine features and summaries across websites. Medium covers
-                    difficult bugs and proofs. High is for original research. Split large projects
-                    into smaller tasks at every level.
-                  </p>
-                </label>
-              )}
-              <label className="block sm:col-span-2">
-                <NewTaskFieldLabel>Categories</NewTaskFieldLabel>
-                <input
-                  value={draft.categoriesText}
-                  onChange={event =>
-                    setDraft(current =>
-                      current ? { ...current, categoriesText: event.target.value } : current
-                    )
-                  }
-                  placeholder="Comma-separated categories"
-                  className={NEW_TASK_INPUT_CLASS}
-                  disabled={isBusy}
-                />
-              </label>
-              <label className="block">
-                <NewTaskFieldLabel>Parent task</NewTaskFieldLabel>
-                <input
-                  value={draft.parentTaskId}
-                  onChange={event =>
-                    setDraft(current =>
-                      current ? { ...current, parentTaskId: event.target.value } : current
-                    )
-                  }
-                  placeholder="Task or ticket ID"
-                  className={NEW_TASK_INPUT_CLASS}
-                  disabled={isBusy}
-                />
-              </label>
-              <label className="block">
-                <NewTaskFieldLabel>Blocked by</NewTaskFieldLabel>
-                <input
-                  value={draft.blockedByTaskIdsText}
-                  onChange={event =>
-                    setDraft(current =>
-                      current ? { ...current, blockedByTaskIdsText: event.target.value } : current
-                    )
-                  }
-                  placeholder="Comma-separated task or ticket IDs"
-                  className={NEW_TASK_INPUT_CLASS}
-                  disabled={isBusy}
-                />
-              </label>
-            </section>
-            <section className="rounded-lg border border-red-200 bg-red-50/70 p-4">
-              <NewTaskFieldLabel>Resolve task</NewTaskFieldLabel>
-              <p className="text-sm leading-5 text-neutral-600">
-                Keep audit history while ending this task with an explicit resolution.
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void onMarkDuplicate()}
-                  disabled={isBusy}
-                  className="inline-flex h-9 items-center justify-center rounded-lg border border-neutral-300 bg-white px-3 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50"
-                >
-                  {busyAction === 'duplicate' ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : null}
-                  Mark as duplicate
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onCancelTask()}
-                  disabled={isBusy}
-                  className="inline-flex h-9 items-center justify-center rounded-lg border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
-                >
-                  {busyAction === 'cancel' ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : null}
-                  Cancel task
-                </button>
-              </div>
-            </section>
+                    {busyAction === 'duplicate' ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : null}
+                    Mark as duplicate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onCancelTask()}
+                    disabled={isBusy}
+                    className="inline-flex h-9 items-center justify-center rounded-lg border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                  >
+                    {busyAction === 'cancel' ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : null}
+                    Cancel task
+                  </button>
+                </div>
+              </section>
+            ) : null}
           </div>
           <div className="flex items-center justify-end gap-2 border-t border-neutral-100 bg-white px-4 py-3 sm:px-6 sm:py-4">
             <button
@@ -2019,7 +2088,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
               className="inline-flex h-10 items-center justify-center rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
             >
               {busyAction === 'save' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              Save changes
+              {isSystemTask ? 'Save status' : 'Save changes'}
             </button>
           </div>
         </form>
@@ -2131,11 +2200,6 @@ export const TasksPage = React.memo(function TasksPage() {
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
-  const [tasksDisplaySettingsOpen, setTasksDisplaySettingsOpen] = React.useState(false);
-  const [showOnlyCurrentUserTasks, setShowOnlyCurrentUserTasks] = React.useState(() => {
-    if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem(TASKS_ONLY_CURRENT_USER_STORAGE_KEY) === 'true';
-  });
   const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
   const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
   const selectedWeekEndMs = React.useMemo(
@@ -2380,16 +2444,25 @@ export const TasksPage = React.memo(function TasksPage() {
   const remoteScopedAgentReady =
     !isRemoteScopedPage || Boolean(taskDeviceId && taskAgentId && selectedWorkspaceTaskScopeId);
   const shouldLoadTasks = remoteScopedAgentReady && employeeDirectory.ready;
+  const taskEmployeeScopes = React.useMemo(
+    () =>
+      isRemoteScopedPage && selectedWorkspaceTaskScopeId
+        ? employeeDirectory.employees.map(employee => ({
+            deviceId: employee.deviceId,
+            workspaceId: selectedWorkspaceTaskScopeId,
+            agentId: employee.agentId,
+            agentName: employee.name,
+          }))
+        : undefined,
+    [employeeDirectory.employees, isRemoteScopedPage, selectedWorkspaceTaskScopeId]
+  );
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
     live: true,
     workspaceId: selectedWorkspaceTaskScopeId,
-    // The manager runtime owns the canonical workspace collection. Employee
-    // selection filters its records; it must not fan out to worker task stores.
     agentId: isRemoteScopedPage ? taskAgentId : null,
     deviceId: taskDeviceId,
-    rangeStart: new Date(selectedWeekStartMs).toISOString(),
-    rangeEnd: new Date(selectedWeekEndMs).toISOString(),
+    scopes: taskEmployeeScopes,
     dateField: 'activity',
   });
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
@@ -2454,13 +2527,27 @@ export const TasksPage = React.memo(function TasksPage() {
     if (!shouldLoadTasks && !hasSnapshotTasks) {
       return [];
     }
-    return (tasksQuery.data ?? []).map(task =>
-      taskToSummary(task, {
-        fallbackAgentId: taskAgentId,
-        fallbackAgentName: tasksAgentName,
+    return (tasksQuery.data ?? [])
+      .filter(task => {
+        if (task.isSystemTask) return true;
+        const activityAt = Date.parse(task.lastRunAt || task.createdAt);
+        return activityAt >= selectedWeekStartMs && activityAt < selectedWeekEndMs;
       })
-    );
-  }, [employeeDirectory.ready, tasksAgentName, shouldLoadTasks, taskAgentId, tasksQuery.data]);
+      .map(task =>
+        taskToSummary(task, {
+          fallbackAgentId: taskAgentId,
+          fallbackAgentName: tasksAgentName,
+        })
+      );
+  }, [
+    employeeDirectory.ready,
+    selectedWeekEndMs,
+    selectedWeekStartMs,
+    tasksAgentName,
+    shouldLoadTasks,
+    taskAgentId,
+    tasksQuery.data,
+  ]);
   const taskDefinitionSessionIds = React.useMemo(
     () =>
       new Set(
@@ -2526,35 +2613,7 @@ export const TasksPage = React.memo(function TasksPage() {
     () => new Map((tasksQuery.data ?? []).map(task => [task.id, task])),
     [tasksQuery.data]
   );
-  const visibleTaskSummaries = React.useMemo(
-    () =>
-      combinedTaskSummaries.filter(summary => {
-        if (
-          showOnlyCurrentUserTasks &&
-          currentUserEmail &&
-          getSummaryRequestedByEmail(summary) !== currentUserEmail
-        ) {
-          return false;
-        }
-        if (!matchesTaskEmployee(canonicalTasksById.get(summary.id), selectedEmployeeId)) {
-          return false;
-        }
-        return true;
-      }),
-    [
-      combinedTaskSummaries,
-      currentUserEmail,
-      showOnlyCurrentUserTasks,
-      canonicalTasksById,
-      selectedEmployeeId,
-    ]
-  );
-  React.useEffect(() => {
-    window.localStorage.setItem(
-      TASKS_ONLY_CURRENT_USER_STORAGE_KEY,
-      showOnlyCurrentUserTasks ? 'true' : 'false'
-    );
-  }, [showOnlyCurrentUserTasks]);
+  const visibleTaskSummaries = combinedTaskSummaries;
   const issueKeyBySummaryId = React.useMemo(
     () => buildTaskIssueKeyMap(visibleTaskSummaries, taskIssuePrefix),
     [taskIssuePrefix, visibleTaskSummaries]
@@ -2838,6 +2897,7 @@ export const TasksPage = React.memo(function TasksPage() {
       const workspaceId =
         readTrimmedString(taskRecord.workspaceId) ?? readTrimmedString(context?.workspaceId);
       const deviceId = readTrimmedString(context?.deviceId);
+      const agentId = readTrimmedString(taskRecord.__remoteAgentId) ?? taskSettingsSummary.agentId;
       const categories = draft.categoriesText
         .split(',')
         .map(value => value.trim())
@@ -2850,18 +2910,24 @@ export const TasksPage = React.memo(function TasksPage() {
       try {
         await updateTaskMutation.mutateAsync({
           taskId,
-          updates: {
-            name: draft.name,
-            description: draft.description,
-            status: draft.status,
-            categories,
-            parentTaskId: draft.parentTaskId,
-            blockedByTaskIds,
-            ...(typeof taskRecord.complexity === 'string' ? { complexity: draft.complexity } : {}),
-            ...(draft.priority ? { priority: draft.priority } : {}),
-            ...(workspaceId ? { workspaceId } : {}),
-          },
+          updates:
+            taskRecord.isSystemTask === true
+              ? { status: draft.status }
+              : {
+                  name: draft.name,
+                  description: draft.description,
+                  status: draft.status,
+                  categories,
+                  parentTaskId: draft.parentTaskId,
+                  blockedByTaskIds,
+                  ...(typeof taskRecord.complexity === 'string'
+                    ? { complexity: draft.complexity }
+                    : {}),
+                  ...(draft.priority ? { priority: draft.priority } : {}),
+                  ...(workspaceId ? { workspaceId } : {}),
+                },
           ...(deviceId ? { deviceId } : {}),
+          ...(agentId ? { agentId } : {}),
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
@@ -3208,6 +3274,22 @@ export const TasksPage = React.memo(function TasksPage() {
       }}
     />
   );
+  const handleRecentEmployeeSelect = (deviceId: string, workspaceId: string) => {
+    if (workspaceId === selectedWorkspaceTaskScopeId && selectTaskEmployeeDevice(deviceId)) {
+      setChatsOpen(false);
+      return;
+    }
+    if (onSelectRemoteHeaderDeviceWorkspace) {
+      onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
+    } else {
+      onSelectRemoteHeaderDevice?.(deviceId);
+      onSelectRemoteHeaderWorkspace?.(workspaceId);
+    }
+    setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+    navigateHeaderSelectorDevice(deviceId, workspaceId);
+    setChatsOpen(false);
+  };
+
   return (
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
@@ -3218,6 +3300,10 @@ export const TasksPage = React.memo(function TasksPage() {
           chatsPanel={
             <RecentConversationsPanel
               hideHeader={true}
+              employeeStreams={headerSelectorDevices}
+              selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+              selectedEmployeeWorkspaceId={selectedHeaderWorkspaceId}
+              onEmployeeSelect={handleRecentEmployeeSelect}
               customEntries={authoritativeTaskChatEntries}
               includeTaskConversations={true}
               onConversationClick={handleRecentChatClick}
@@ -3337,45 +3423,6 @@ export const TasksPage = React.memo(function TasksPage() {
                     autoFocus
                   />
                 </label>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => setTasksDisplaySettingsOpen(open => !open)}
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition sm:h-10 sm:w-10 ${
-                  tasksDisplaySettingsOpen || showOnlyCurrentUserTasks
-                    ? 'border-neutral-950 bg-neutral-950 text-white'
-                    : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
-                }`}
-                aria-label="Task display settings"
-                aria-expanded={tasksDisplaySettingsOpen}
-                title="Task display settings"
-              >
-                <Settings2 className="h-4 w-4" aria-hidden="true" />
-              </button>
-              {tasksDisplaySettingsOpen ? (
-                <div
-                  className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-[min(20rem,calc(100vw-1.5rem))] rounded-xl border border-neutral-200 bg-white p-3 shadow-xl"
-                  role="dialog"
-                  aria-label="Task display settings"
-                >
-                  <label className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-neutral-50">
-                    <input
-                      type="checkbox"
-                      checked={showOnlyCurrentUserTasks}
-                      onChange={event => setShowOnlyCurrentUserTasks(event.target.checked)}
-                      disabled={!currentUserEmail}
-                      className="mt-0.5 h-4 w-4 rounded border-neutral-300 text-neutral-950 focus:ring-neutral-900"
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-neutral-900">
-                        Show only your tasks
-                      </span>
-                      <span className="mt-0.5 block text-xs leading-4 text-neutral-500">
-                        Limit tasks to those originated by your signed-in account.
-                      </span>
-                    </span>
-                  </label>
-                </div>
               ) : null}
               <a
                 href={tasksView === 'board' ? tasksListHref : tasksBoardHref}

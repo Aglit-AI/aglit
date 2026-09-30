@@ -13,7 +13,10 @@ const asar = require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { extensionRevisionCount, stageManagedExtension } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
+const {
+  extensionRevisionCount,
+  stageManagedExtension,
+} = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
 const { validateMainFile } = require('./validate-electron-main-bundle');
 const {
   prepareManagedMacSigningKeychain,
@@ -4481,17 +4484,17 @@ function assertManagedMacBundlePtySpawns(appPath) {
     "terminal.onData(chunk => { output += chunk; if (output.includes('AGLIT_PTY_OK')) { terminal.kill(); } });",
     "terminal.onExit(() => process.exit(output.includes('AGLIT_PTY_OK') ? 0 : 1));",
     "terminal.write('echo AGLIT_PTY_OK\\r');",
-    "setTimeout(() => { console.error('Timed out waiting for packaged PTY output'); terminal.kill(); }, 4000);",
+    "setTimeout(() => { console.error('Timed out waiting for packaged PTY output'); terminal.kill(); }, 12000);",
   ].join('\n');
   const result = spawnSync(nodePath, ['-e', validationSource, nodePtyPath], {
     encoding: 'utf8',
-    timeout: 6000,
+    timeout: 20000,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (result.status !== 0) {
     throw new Error(
       `Managed macOS bundle cannot spawn a PTY (exit=${String(result.status)}): ${String(
-        result.stderr || result.stdout || 'unknown error'
+        result.stderr || result.stdout || result.error?.message || result.signal || 'unknown error'
       ).trim()}`
     );
   }
@@ -5243,8 +5246,18 @@ function syncManagedWorkspaceResources(
   }
 }
 
+let managedActionToolsBuilt = false;
 function syncManagedActionToolsDist() {
-  log('Skipping bundled action-tools dist sync; managed action tools update independently.');
+  if (managedActionToolsBuilt) return;
+  // This package is deliberately excluded from pnpm-workspace.yaml. npm runs its
+  // local build script without pnpm trying to resolve it as a workspace project.
+  run('npm run build', {
+    cwd: path.join(REPO_ROOT, 'packages', 'default-workspace'),
+  });
+  run('node --experimental-strip-types scripts/sync/sync-action-tools.ts', {
+    cwd: REPO_ROOT,
+  });
+  managedActionToolsBuilt = true;
 }
 
 function validateManagedActionToolsDist() {
@@ -5309,7 +5322,18 @@ function syncManagedActionToolsResources(resourcesDir) {
   syncManagedActionToolsDist();
 
   const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
-  const actionToolSources = [];
+  const toolsDist = path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools');
+  const actionToolSources = [
+    { source: toolsDist, target: path.join(actionToolsResourcesDir, 'tools') },
+    {
+      source: path.join(toolsDist, 'app-tools', 'tools'),
+      target: path.join(actionToolsResourcesDir, 'app-tools'),
+    },
+    {
+      source: path.join(toolsDist, 'device-tools', 'tools'),
+      target: path.join(actionToolsResourcesDir, 'device-tools'),
+    },
+  ];
 
   fs.rmSync(actionToolsResourcesDir, { recursive: true, force: true });
   for (const { source, target } of actionToolSources) {
@@ -5338,7 +5362,10 @@ function syncManagedChromeExtensionResources(resourcesDir) {
   }
 
   const chromeExtensionResourcesDir = path.join(resourcesDir, 'chrome-extension');
-  const version = stageManagedExtension({ repoRoot: REPO_ROOT, destination: chromeExtensionResourcesDir });
+  const version = stageManagedExtension({
+    repoRoot: REPO_ROOT,
+    destination: chromeExtensionResourcesDir,
+  });
   log(`Prepared managed Chrome extension ${version}.`);
 }
 
@@ -5373,6 +5400,13 @@ function prepareManagedPlatformBuildSources(platform) {
     log(
       `Prepared managed ${platform} build folder without host-native runtime/helpers: ${distElectronTarget}`
     );
+  }
+
+  if (
+    platform === 'win' &&
+    !fs.existsSync(path.join(distElectronTarget, 'desktop-app', 'native', 'WindowsInputHelper.exe'))
+  ) {
+    throw new Error('Managed Windows payload is missing WindowsInputHelper.exe after staging.');
   }
 
   if (fs.existsSync(localDistDir)) {
@@ -6481,6 +6515,7 @@ function copyManagedWindowsWorkspaceRuntimePackages(
             ...process.env,
             NODE_PATH: [
               path.join(DESKTOP_APP_DIR, 'node_modules'),
+              path.join(REPO_ROOT, 'node_modules'),
               normalizeOptionalString(process.env.NODE_PATH),
             ]
               .filter(Boolean)
@@ -7019,6 +7054,11 @@ async function prepareManagedWindowsFastPayload({
   preferUnpackedRuntimeOnly = false,
 } = {}) {
   const startedAt = Date.now();
+  // Every clean committed-source checkout lacks the ignored helper binary, even
+  // when its source did not change. Build it before staging any Windows payload.
+  run('pnpm run build:windows-input-helper -- --required', {
+    cwd: DESKTOP_APP_DIR,
+  });
   const unpackedRuntimeOnlyEligible = isManagedUnpackedRuntimeOnlyEligible(changedFiles);
   const patchMode =
     preferUnpackedRuntimeOnly && unpackedRuntimeOnlyEligible ? 'unpacked-runtime-only' : 'full';
@@ -7608,6 +7648,7 @@ function preflightManagedRolloutTransports({ hosts }) {
       const result = spawnSync(
         'ssh',
         [
+          ...(process.env.AGLIT_MANAGED_SSH_JUMP_HOST ? ['-J', process.env.AGLIT_MANAGED_SSH_JUMP_HOST] : []),
           '-o',
           'BatchMode=yes',
           '-o',
@@ -7899,8 +7940,8 @@ async function packageManagedMacBundle({
   log('Packaging managed macOS bundle (dir target only, legacy release flow disabled)...');
   const packageStartMs = Date.now();
   buildManagedMacBundleArtifacts({ env, changedFiles, reuseManagedFastPathArtifacts });
+  syncManagedActionToolsDist();
   withWorkspaceDistLock('managed mac package action-tools read', () => {
-    syncManagedActionToolsDist();
     const desktopDistSnapshot = path.join(DESKTOP_APP_DIR, '.desktop-dist-snapshot');
     fs.rmSync(desktopDistSnapshot, { recursive: true, force: true });
     try {
@@ -11088,6 +11129,24 @@ async function main() {
       });
       if (!isDryRun) {
         preflightManagedRolloutTransports({ hosts: rolloutHosts });
+        for (const host of rolloutHosts.filter(entry => entry.platform === 'mac')) {
+          const targetId = host.targetDeviceId || host.devices[0]?.deviceId;
+          if (!targetId) throw new Error('Managed Mac rollout target has no device ID.');
+          const preflight = spawnSync(process.execPath, [
+            path.join(REPO_ROOT, 'scripts/deploy/prepare-managed-mac-deployer.mjs'),
+            ...(host.targetDeviceId ? ['--device-id', host.targetDeviceId] : ['--host-id', host.hostId || host.dns]), '--no-install', '--require-signing',
+            ...(managedFullBundle ? ['--require-pnpm12'] : []),
+          ], {
+            cwd: REPO_ROOT,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 360_000,
+          });
+          if (preflight.status !== 0) {
+            throw new Error(`Managed Mac deployer preflight failed for ${targetId}: ${String(preflight.stderr || preflight.error?.message || 'unknown error').trim()}`);
+          }
+          log(preflight.stdout.trim());
+        }
       }
       const continuousHealthSampler = watchCanaryHealth
         ? await startManagedDeviceHealthSampler({

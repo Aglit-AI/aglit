@@ -257,6 +257,27 @@ function port(name, fallback) {
   return value;
 }
 
+function isolateWindowsDevEnvironment(env, appData) {
+  const packagedUserData = path.join(appData, 'Aglit AI');
+  if (
+    env.AGLIT_USER_DATA_PATH &&
+    path.resolve(env.AGLIT_USER_DATA_PATH).toLowerCase() ===
+      path.resolve(packagedUserData).toLowerCase()
+  ) {
+    env.AGLIT_USER_DATA_PATH = path.join(appData, 'Aglit AI (Dev)');
+  }
+  for (const name of [
+    'AGLIT_DEPLOY_GENERATION_ID',
+    'AGLIT_REMOTE_ACCESS_DEVICE_ID',
+    'AGLIT_MANAGED_DEVICE_ID',
+  ]) {
+    delete env[name];
+  }
+  env.AGLIT_IS_PACKAGED = '0';
+  env.AGLIT_MANAGED_DEVICE = '0';
+  env.AGLIT_RUNTIME_MODE = 'development';
+}
+
 async function main() {
   if (process.platform !== 'win32') throw new Error('This launcher is for Windows.');
   const loaded = {};
@@ -267,6 +288,8 @@ async function main() {
   for (const [key, value] of Object.entries(loaded)) {
     if (process.env[key] === undefined) process.env[key] = value;
   }
+  const appData = process.env.APPDATA || path.join(require('os').homedir(), 'AppData', 'Roaming');
+  isolateWindowsDevEnvironment(process.env, appData);
   if (!fs.existsSync(path.join(root, '.env.development'))) {
     throw new Error('Provision the approved .env.development before starting development.');
   }
@@ -390,7 +413,13 @@ async function main() {
   );
 }
 
-module.exports = { parseListenerOutput, listeners, isExpectedListener, isServiceReady };
+module.exports = {
+  parseListenerOutput,
+  listeners,
+  isExpectedListener,
+  isServiceReady,
+  isolateWindowsDevEnvironment,
+};
 
 if (require.main === module) {
   main().catch(error => {

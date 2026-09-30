@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Parcel
+import android.os.Parcelable
 import android.util.Log
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.notifications.enums.NotificationPriority
@@ -155,7 +156,7 @@ private object AglitNotificationDecryptor {
   }
 }
 
-private class DecryptedRemoteNotificationContent(
+class DecryptedRemoteNotificationContent(
   private val data: Map<String, String>
 ) : INotificationContent {
   private val notificationData = NotificationData(data)
@@ -187,5 +188,25 @@ private class DecryptedRemoteNotificationContent(
 
   override fun writeToParcel(dest: Parcel, flags: Int) {
     dest.writeMap(data)
+  }
+
+  companion object {
+    @JvmField
+    val CREATOR: Parcelable.Creator<DecryptedRemoteNotificationContent> =
+      object : Parcelable.Creator<DecryptedRemoteNotificationContent> {
+        override fun createFromParcel(source: Parcel): DecryptedRemoteNotificationContent {
+          val restored = (source.readHashMap(String::class.java.classLoader) as? Map<*, *>)
+            ?.entries
+            ?.mapNotNull { (key, value) ->
+              if (key is String && value is String) key to value else null
+            }
+            ?.toMap()
+            .orEmpty()
+          return DecryptedRemoteNotificationContent(restored)
+        }
+
+        override fun newArray(size: Int): Array<DecryptedRemoteNotificationContent?> =
+          arrayOfNulls(size)
+      }
   }
 }

@@ -62,4 +62,21 @@ describe('FileViewResponse', () => {
     expect(markup).toContain('toolResponse.fileView');
     expect(markup).toContain('example.ts');
   });
+
+  it('shows one compact heading and a readable text preview', () => {
+    const markup = renderToStaticMarkup(
+      <FileViewResponse
+        args={{ action: 'view', file_path: '/tmp/49281-signer-documentation.md' }}
+        result={{ success: true, content: 'participant Direct as Direct HTTP/2 client' }}
+        sessionId="session"
+      />
+    );
+
+    expect(markup.match(/data-tool-preview-header-title/g)).toHaveLength(1);
+    expect(markup).not.toContain('<span>toolResponse.fileView</span>');
+    expect(markup).toContain('49281-signer-documentation.md');
+    expect(markup).toContain('participant Direct as Direct HTTP/2 client');
+    expect(markup).toContain('bg-neutral-50');
+    expect(markup).toContain('text-neutral-900');
+  });
 });

@@ -1,6 +1,7 @@
 import type { LiveStreamController, VisualFrame } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
+import sharp from 'sharp';
 import { container, inject, singleton } from 'tsyringe';
 
 import { BrowserProfileService } from '../../profile/browser-profile-service';
@@ -21,6 +22,7 @@ import {
   selectBrowserProvider,
 } from './browser-provider-interface';
 import { ChromeExtensionService } from './chrome-extension-service';
+import { getBrowserAppIcon } from './browser-app-icons';
 import { DesktopAutomationBrowserProvider } from './desktop-automation-browser-provider';
 import { SafariExtensionBridgeService } from './safari-extension-bridge-service';
 import {
@@ -37,7 +39,7 @@ import {
   CdpBrowserAutomationService,
   type CdpDispatchKeyEventParams,
 } from './cdp-browser-automation-service';
-import { ensureFinalExpressionReturns } from './javascript-expression-utils';
+import { ensureFinalExpressionReturns, wrapBrowserScript } from './javascript-expression-utils';
 
 interface DesktopSessionRecord {
   agentId: string;
@@ -71,7 +73,6 @@ interface ExtensionControllerMetadata {
 interface WebsiteStreamIdentity {
   displayName: string;
   host: string;
-  faviconUrl: string;
 }
 
 interface StandardBrowserSiteMetadata {
@@ -164,9 +165,6 @@ const resolveWebsiteIdentityFromUrl = (value: string): WebsiteStreamIdentity | n
   return {
     host,
     displayName: formatWebsiteDisplayName(resolveWebsiteTokenFromHost(host)),
-    faviconUrl: `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(
-      `https://${host}`
-    )}`,
   };
 };
 
@@ -641,12 +639,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         this.extensionAppIconCache = null;
       }
     }
-    const fallbackAppIcon = this.extensionAppIconCache ?? undefined;
+    const fallbackAppIcon = this.extensionAppIconCache || getBrowserAppIcon(browserType);
 
     return {
       appId,
       appName: this.getExtensionAppName(browserType),
-      appIcon: normalizedStandardFaviconUrl || websiteIdentity?.faviconUrl || fallbackAppIcon,
+      appIcon: normalizedStandardFaviconUrl || fallbackAppIcon,
       tabName: normalizedPageTitle || undefined,
       windowName:
         normalizedPageTitle ||
@@ -1466,16 +1464,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     windowId: string,
     code: string,
     tabId?: number,
-    timeoutMs?: number
+    timeoutMs?: number,
+    controlIndicatorMutation = false
   ): Promise<BrowserProviderJavaScriptResult | null> {
     if (!(await this.shouldUseChromeExtension(windowId))) {
       return null;
     }
 
     const normalized = ensureFinalExpressionReturns(code);
-    // Run inside an async IIFE so callers can safely use `await` inside injected scripts.
-    // (The extension side awaits returned Promises.)
-    const executableCode = `(async () => {\n${normalized.code}\n})()`;
+    const executableCode = wrapBrowserScript(normalized.code);
     if (normalized.addedImplicitReturn) {
       console.log(
         '[BrowserAutomationService] Auto-added return statement to capture script result.'
@@ -1574,6 +1571,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           this.withExtensionAvailability({
             tabId: targetTabId,
             ...(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) ? { timeoutMs } : {}),
+            ...(controlIndicatorMutation ? { controlIndicatorMutation: true } : {}),
             ...controllerMetadata,
           })
         )
@@ -1619,14 +1617,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     console.warn(
-      '⚠️ [BrowserAutomationService] Chrome extension execution failed; AppleScript fallback disabled:',
+      '⚠️ [BrowserAutomationService] Chrome extension execution failed:',
       extensionResult.error || 'unknown error'
     );
     return {
       success: false,
-      error:
-        (extensionResult.error || 'Chrome extension execution failed.') +
-        ' Skipped AppleScript fallback because Chrome extension automation is active for this target.',
+      error: extensionResult.error || 'Chrome extension execution failed.',
     };
   }
 
@@ -1634,13 +1630,20 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     windowId: string,
     code: string,
     tabId?: number,
-    timeoutMs?: number
+    timeoutMs?: number,
+    controlIndicatorMutation = false
   ): Promise<BrowserProviderJavaScriptResult | null> {
     const extensionBrowserType = this.getExtensionBrowserTypeForTarget(windowId);
     if (extensionBrowserType === 'safari') {
       return this.executeJavaScriptViaSafariExtension(windowId, code, tabId);
     }
-    return this.tryExecuteViaChromeExtension(windowId, code, tabId, timeoutMs);
+    return this.tryExecuteViaChromeExtension(
+      windowId,
+      code,
+      tabId,
+      timeoutMs,
+      controlIndicatorMutation
+    );
   }
 
   private trackDesktopSession(
@@ -4177,7 +4180,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       trimmedWindowId,
       code,
       options?.tabId,
-      options?.timeoutMs
+      options?.timeoutMs,
+      options?.controlIndicatorMutation === true
     );
     if (extensionResult) {
       if (extensionResult.success) {
@@ -4642,6 +4646,63 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return super.clickAtCoordinates(sessionId, x, y, options);
   }
 
+  async pressBrowserKey(
+    sessionId: string,
+    key: 'Tab' | 'Enter' | 'Escape',
+    options: { tabId?: number; abortSignal?: AbortSignal } = {}
+  ): Promise<{ success: boolean; error?: string; tabId?: number }> {
+    if (!this.isExtensionAutomationSession(sessionId)) {
+      return await super.typeWithSpecialKeys(sessionId, '', {
+        specialKeys: [key],
+        abortSignal: options.abortSignal,
+      });
+    }
+
+    const extensionSession = this.getExtensionSession(sessionId);
+    const tabId = options.tabId ?? extensionSession?.tabId;
+    if (typeof tabId !== 'number') {
+      return { success: false, error: 'Browser key press requires a tracked tabId' };
+    }
+    if (extensionSession?.browserType === 'safari') {
+      return { success: false, error: 'Safari extension key press is unsupported', tabId };
+    }
+
+    return await this.withExtensionTabTypingLock(tabId, async () => {
+      let resolvedTabId = tabId;
+      const controllerMetadata =
+        await this.buildExtensionControllerMetadataForSession(extensionSession);
+      try {
+        await CdpBrowserAutomationService.pressKeyViaCdp(key, async params => {
+          if (options.abortSignal?.aborted) {
+            throw options.abortSignal.reason instanceof Error
+              ? options.abortSignal.reason
+              : new Error('Browser key press cancelled');
+          }
+          const result = await this.chromeExtensionService.dispatchKeyEvent({
+            ...controllerMetadata,
+            tabId: resolvedTabId,
+            skipAvailabilityCheck: true,
+            ...params,
+          });
+          if (!result.success) {
+            throw new Error(result.error || `Failed to dispatch ${key}`);
+          }
+          if (typeof result.tabId === 'number') {
+            resolvedTabId = result.tabId;
+            if (extensionSession) this.updateExtensionSessionTab(sessionId, resolvedTabId);
+          }
+        });
+        return { success: true, tabId: resolvedTabId };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          tabId: resolvedTabId,
+        };
+      }
+    });
+  }
+
   async typeWithSpecialKeys(
     sessionId: string,
     text: string,
@@ -4807,22 +4868,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             throw new Error(result.error || `Failed to dispatch CDP key event (${params.type})`);
           }
         };
-        const dispatchText =
-          activeEditablePayload?.isEditable === true
-            ? async (textChunk: string): Promise<void> => {
-                throwIfAbortRequested();
-                const result = await this.chromeExtensionService.insertText({
-                  ...controllerMetadata,
-                  tabId: resolvedTabId,
-                  text: textChunk,
-                  skipAvailabilityCheck: true,
-                });
-                updateResolvedTabId(result.tabId);
-                if (!result.success) {
-                  throw new Error(result.error || 'Failed to insert text via CDP');
-                }
-              }
-            : undefined;
         const resolvedTypingDelayMs = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
         const keyDelayMs =
           Number.isFinite(resolvedTypingDelayMs) && resolvedTypingDelayMs >= 0
@@ -4842,7 +4887,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             specialKeys,
             throwIfCancelled: throwIfAbortRequested,
             dispatchKeyEvent,
-            dispatchText,
             keyDelayMs,
             keyDelayJitterMs,
           });
@@ -4850,7 +4894,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           return {
             success: true,
             typedText: text,
-            typingMethod: dispatchText ? 'cdp-insert-text' : 'cdp-dispatch',
+            typingMethod: 'cdp-dispatch',
             tabId: resolvedTabId,
           };
         } catch (error) {
@@ -4913,12 +4957,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       });
       let resolvedTabId: number | undefined = tabId ?? cdpResult.tabId;
       if (!cdpResult.success) {
+        if (options?.x !== undefined || options?.y !== undefined) {
+          throw new Error(cdpResult.error || 'Targeted mouse wheel dispatch failed');
+        }
         const code = `window.scrollBy(${deltaX}, ${deltaY});`;
         const jsResult = await this.chromeExtensionService.executeJavaScript(
           code,
           this.withExtensionAvailability({
             ...controllerMetadata,
             tabId,
+            controlIndicatorMutation: true,
           })
         );
         if (typeof resolvedTabId !== 'number') {
@@ -4994,10 +5042,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const { sessionId, agentId, windowId, tabId, screenshotPath, pageUrl, pageTitle } = options;
     const extensionSession = this.getExtensionSession(sessionId);
     const streamId = extensionSession ? this.getExtensionStreamId(tabId ?? windowId) : windowId;
+    const browserType = extensionSession?.browserType ?? 'chrome';
+    const standardSiteMetadata =
+      browserType === 'chrome' && typeof tabId === 'number'
+        ? await this.probeExtensionPagePresentation(tabId)
+        : await this.resolveStandardBrowserSiteMetadata(sessionId);
     const presentation = await this.resolveBrowserStreamPresentation({
-      browserType: extensionSession?.browserType ?? 'chrome',
+      browserType,
       pageUrl,
       pageTitle,
+      standardSiteName: standardSiteMetadata?.siteName,
+      standardFaviconUrl: standardSiteMetadata?.faviconUrl,
     });
     const timestamp = Date.now();
     const frames: VisualFrame[] = [
@@ -5245,11 +5300,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         }
 
         const browserType = extensionSession?.browserType ?? 'chrome';
+        const standardSiteMetadata =
+          browserType === 'chrome' && typeof extensionTabId === 'number'
+            ? await this.probeExtensionPagePresentation(extensionTabId)
+            : null;
         const { appId, appName, appIcon, tabName, windowName } =
           await this.resolveBrowserStreamPresentation({
             browserType,
             pageUrl,
             pageTitle,
+            standardSiteName: standardSiteMetadata?.siteName,
+            standardFaviconUrl: standardSiteMetadata?.faviconUrl,
           });
 
         const liveStreamController = container.resolve<LiveStreamControllerService>(
@@ -5529,6 +5590,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         this.chromeExtensionService.captureScreenshot({
           ...controllerMetadata,
           tabId: extensionTabId,
+          format: options?.format === 'png' || /\.png$/i.test(savePath) ? 'png' : 'jpeg',
           skipAvailabilityCheck: true,
           allowFocus: options?.allowFocus === true,
         });
@@ -5566,6 +5628,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           result = await this.chromeExtensionService.captureScreenshot({
             ...controllerMetadata,
             tabId: recoveredTabId,
+            format: options?.format === 'png' || /\.png$/i.test(savePath) ? 'png' : 'jpeg',
             skipAvailabilityCheck: true,
             allowFocus: options?.allowFocus === true,
           });
@@ -5578,7 +5641,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         };
       }
       const base64 = result.dataUrl.split(',')[1] ?? '';
-      await fs.promises.writeFile(savePath, Buffer.from(base64, 'base64'));
+      let image = Buffer.from(base64, 'base64');
+      const requestedPng = options?.format === 'png' || /\.png$/i.test(savePath);
+      if (requestedPng && image.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
+        image = await sharp(image).png().toBuffer();
+      }
+      await fs.promises.writeFile(savePath, image);
       return {
         success: true,
         screenshotPath: savePath,

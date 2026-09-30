@@ -1333,7 +1333,16 @@ function FormattedToolRequestAndResponseComponent({
               />
             );
           }
-          return <BrowserSelectFileRequest args={args} />;
+          return (
+            <BrowserSelectFileRequest
+              args={args}
+              screenshotUrl={
+                previewFrame && typeof previewFrame.path === 'string'
+                  ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+                  : extractScreenshotUrl(result, previewMeta)
+              }
+            />
+          );
         case 'download_file':
           return renderBrowserDownloadPreview();
         case 'check_download_progress':

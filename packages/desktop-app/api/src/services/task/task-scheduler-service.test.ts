@@ -231,6 +231,8 @@ describe('cross-generation task process discovery', () => {
       })
     );
     expect(invokeSpy.mock.calls[0]?.[0].query).toContain('Finish task recovery (AGLE-2001)');
+    expect(invokeSpy.mock.calls[0]?.[0].query).toContain('reconcile the current task board');
+    expect(invokeSpy.mock.calls[0]?.[0].query).toContain('fetch and compare upstream Git state');
     expect(invokeSpy.mock.calls[0]?.[0].query.toLowerCase()).not.toBe('continue');
     expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
     expect(service.pendingUserMessageService.queue).not.toHaveBeenCalled();
@@ -7664,6 +7666,48 @@ describe('TaskSchedulerService chat task session routing', () => {
     });
   });
 
+  it('pauses a due continuation after its durable run was cancelled', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-cancelled-continuation',
+      name: 'Cancelled continuation',
+      status: 'active',
+      nextRunAt: new Date(Date.now() - 60_000).toISOString(),
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-cancelled-continuation',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: { action: 'send_message', message: 'Finish the task' },
+          },
+        },
+      },
+    };
+    const cancelledRun = {
+      id: 'run-cancelled-continuation',
+      taskId: task.id,
+      sessionId: 'session-cancelled-continuation',
+      state: 'cancelled',
+    };
+    service.taskService.listTaskRuns.mockResolvedValue([]);
+    service.taskRunEnqueue = {
+      enqueue: jest.fn(async () => ({ run: cancelledRun, deduplicated: true })),
+    };
+    service.durableRuntime = { claim: jest.fn() };
+
+    const result = await service.startTaskExecution(task, { triggerSource: 'time' });
+    await result.completion;
+
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      status: 'paused',
+      nextRunAt: null,
+    });
+    expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+  });
+
   it('preserves a completed run when its existing chat receives a conversational follow-up', async () => {
     const service = createService() as any;
     const task = {
@@ -7685,7 +7729,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     };
     service.durableRuntime = {
       getActiveBySessionId: jest.fn(async () => null),
-      list: jest.fn(async () => [completedRun]),
+      getResumableBySessionId: jest.fn(async () => completedRun),
       claim: jest.fn(async () => resumedRun),
     };
     service.taskService.getTask.mockResolvedValue(task);
@@ -7695,25 +7739,76 @@ describe('TaskSchedulerService chat task session routing', () => {
     await expect(service.resumePausedTaskRunForSession(completedRun.sessionId)).resolves.toBeNull();
     expect(service.resumeTaskRun).not.toHaveBeenCalled();
     expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+    expect(service.durableRuntime.getResumableBySessionId).toHaveBeenCalledWith(
+      completedRun.sessionId
+    );
   });
 
   it('resumes a paused run and claims its lease for a composer follow-up without a banner action', async () => {
     const service = createService() as any;
     service.leaseOwnerId = 'test-owner';
     const task = { id: 'task-user-resume', name: 'User follow-up', status: 'paused' };
-    const run = { id: 'run-user-resume', taskId: task.id, sessionId: 'chat-user-resume', state: 'paused', updatedAt: Date.now() };
+    const run = {
+      id: 'run-user-resume',
+      taskId: task.id,
+      sessionId: 'chat-user-resume',
+      state: 'paused',
+      updatedAt: Date.now(),
+    };
     service.durableRuntime = {
       getActiveBySessionId: jest.fn(async () => null),
-      list: jest.fn(async () => [run]),
+      getResumableBySessionId: jest.fn(async () => run),
       claim: jest.fn(async () => ({ ...run, state: 'running', ownerId: 'test-owner' })),
     };
     service.taskService.getTask.mockResolvedValue(task);
     service.resumeTaskRun = jest.fn(async () => ({ ...run, state: 'queued' }));
     await expect(service.resumePausedTaskRunForSession(run.sessionId)).resolves.toEqual({
-      taskId: task.id, runId: run.id, ownerId: 'test-owner',
+      taskId: task.id,
+      runId: run.id,
+      ownerId: 'test-owner',
     });
     expect(service.resumeTaskRun).toHaveBeenCalledWith(task, run.id, { deferTick: true });
-    expect(service.durableRuntime.claim).toHaveBeenCalledWith(run.id, 'test-owner', expect.any(Number));
+    expect(service.durableRuntime.getResumableBySessionId).toHaveBeenCalledWith(run.sessionId);
+    expect(service.durableRuntime.claim).toHaveBeenCalledWith(
+      run.id,
+      'test-owner',
+      expect.any(Number)
+    );
+  });
+
+  it('reactivates a paused task projection when a user replies to its waiting run', async () => {
+    const service = createService() as any;
+    service.leaseOwnerId = 'test-owner';
+    const task = { id: 'task-waiting-reply', name: 'Waiting task', status: 'paused' };
+    const run = {
+      id: 'run-waiting-reply',
+      taskId: task.id,
+      sessionId: 'chat-waiting-reply',
+      state: 'waiting',
+      updatedAt: Date.now(),
+    };
+    service.durableRuntime = {
+      getActiveBySessionId: jest.fn(async () => null),
+      getResumableBySessionId: jest.fn(async () => run),
+      claim: jest.fn(async () => ({ ...run, state: 'starting', ownerId: 'test-owner' })),
+    };
+    service.taskService.getTask.mockResolvedValue(task);
+    service.taskService.updateTask = jest.fn(async () => ({ ...task, status: 'active' }));
+    service.resumeTaskRun = jest.fn();
+
+    await expect(service.resumePausedTaskRunForSession(run.sessionId)).resolves.toEqual({
+      taskId: task.id,
+      runId: run.id,
+      ownerId: 'test-owner',
+    });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      status: 'active',
+      nextRunAt: null,
+      waitingReason: null,
+      waitingResourceKey: null,
+      waitingCondition: null,
+    });
+    expect(service.resumeTaskRun).not.toHaveBeenCalled();
   });
 
   it('retains the same scheduler lease when a direct reply races its queued launch', async () => {
@@ -8077,9 +8172,9 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
-  it('disables email trigger polling on managed devices unless explicitly enabled', async () => {
+  it('never polls unrelated email tasks on managed devices even with the launcher flag', async () => {
     process.env.AGLIT_MANAGED_DEVICE = '1';
-    delete process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
+    process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED = '1';
 
     const service = createService();
     service.taskService.listTasks.mockResolvedValue([
@@ -8100,6 +8195,27 @@ describe('TaskSchedulerService chat task session routing', () => {
 
     expect(service.emailRelayService.listInboundMessages).not.toHaveBeenCalled();
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+  });
+
+  it('polls an explicit managed employee email task without a launcher flag', async () => {
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    delete process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
+
+    const service = createService();
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-managed-email',
+        name: 'Employee email',
+        status: 'active',
+        systemTaskKey: 'managed-employee-email:aglit-iris-agent',
+        trigger: [{ type: 'email', mailbox: 'allen@aglit.ai', to: 'iris@aglit.ai' }],
+      } as any,
+    ]);
+    service.emailRelayService.listInboundMessages.mockResolvedValue([]);
+
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+
+    expect(service.emailRelayService.listInboundMessages).toHaveBeenCalledTimes(1);
   });
 
   it('does not rerun an already processed email after restart', async () => {
@@ -8442,6 +8558,37 @@ describe('TaskSchedulerService chat task session routing', () => {
       { type: 'handoff', action: 'respond_to_user' },
       new Date()
     );
+  });
+
+  it('keeps an email-triggered task active after a successful reply handoff', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-email-handoff',
+      name: 'Handle Miki email',
+      trigger: [{ type: 'email', provider: 'gmail', mailbox: 'allen@aglit.ai' }],
+    } as any;
+    const run = {
+      id: 'run-email-handoff',
+      taskId: task.id,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+    } as any;
+
+    await (service as any).recordUserHandoffRunningTaskRun(
+      task,
+      run,
+      { type: 'handoff', action: 'respond_to_user' },
+      new Date()
+    );
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ status: 'succeeded' })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'active',
+    });
   });
 
   it('reconciles a timed-out chat node when its live provider later hands off canonically', async () => {

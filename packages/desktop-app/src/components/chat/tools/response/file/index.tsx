@@ -12,7 +12,7 @@ import { isTextProofPath } from '../../../../../../api/src/services/agent/file-t
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { sanitizeDiffDisplayText } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';
-import { FileTextPreview } from '../../../shared/FileTextPreview';
+import { FileTextContent } from '../../../shared/FileTextPreview';
 import { useIsTimelineToolPreview } from '../../../tool-previews/TimelineToolPreviewContext';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
@@ -33,13 +33,17 @@ function formatPath(path: string | undefined): string {
 const FilePathLabel = ({ filePath }: { filePath?: string }) => {
   const label = formatPath(filePath);
   if (!label) return null;
+  const suffixMatch = label.match(/^(.*?)(\.[^./\\]+)$/u);
+  const pathStem = suffixMatch?.[1] ?? label;
+  const suffix = suffixMatch?.[2] ?? '';
   return (
-    <div
-      className="truncate font-mono text-[11px] text-neutral-700"
+    <span
+      className="flex min-w-0 items-center rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/75"
       title={sanitizeDiffDisplayText(redactSessionPathForDisplay(filePath) ?? '')}
     >
-      {label}
-    </div>
+      <span className="min-w-0 truncate">{pathStem}</span>
+      {suffix ? <span className="shrink-0 font-semibold text-foreground">{suffix}</span> : null}
+    </span>
   );
 };
 
@@ -147,12 +151,12 @@ export const FileViewResponse = memo(
     }
 
     return (
-      <div className="min-w-0 space-y-2 text-foreground">
+      <div className="min-w-0 space-y-1 text-foreground">
         <ToolPreviewHeader
           icon={hasError ? <XCircle size={12} /> : <Eye size={12} />}
           title={t('toolResponse.fileView')}
         />
-        {!hasInlineTextPreview && <FilePathLabel filePath={displayFilePath} />}
+        <FilePathLabel filePath={displayFilePath} />
         <div
           className={`${isTimelinePreview ? 'hidden' : 'flex'} flex-wrap gap-2 text-[10px] text-muted-foreground`}
         >
@@ -171,11 +175,7 @@ export const FileViewResponse = memo(
             maxHeightClassName="max-h-[240px]"
           />
         ) : content && !show3dPreview ? (
-          <FileTextPreview
-            filePath={displayFilePath || 'File'}
-            content={content}
-            readLabel={t('toolResponse.fileView')}
-          />
+          <FileTextContent content={content} />
         ) : null}
         {show3dPreview && filePath && (
           <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />

@@ -4,7 +4,7 @@ import { useTypedTranslation } from '@/i18n';
 import React, { createContext, memo, useContext, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Sparkles, X } from 'lucide-react';
 
 import {
   RESPONSIVE_OVERLAY_BACKDROP_CLASS,
@@ -138,8 +138,9 @@ export const Dialog = memo(function Dialog({
   const isCompact = viewportSize.width < 980 || viewportSize.height < 760;
   const isNarrow = viewportSize.width < 640;
   const mobileEmbed = isMobileWebViewEmbed();
-  const compactFullscreen = isCompact && fullScreenOnCompact;
-  const mobileSheet = !compactFullscreen && (isNarrow || (mobileEmbed && isCompact));
+  const mobilePage = isNarrow || mobileEmbed;
+  const compactFullscreen = mobilePage || (isCompact && fullScreenOnCompact);
+  const mobileSheet = false;
   const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
     () => ({ isCompact }),
     [isCompact]
@@ -173,42 +174,49 @@ export const Dialog = memo(function Dialog({
     </button>
   ) : null;
 
-  const renderHeader =
+  const renderHeader = mobilePage ? (
     headerContent !== undefined ? (
-      headerContent ? (
-        <div className="relative">
-          {headerContent}
-          {closeButton ? <div className="absolute top-3 right-3 z-10">{closeButton}</div> : null}
-        </div>
-      ) : null
-    ) : title ? (
-      <div
-        className={`flex flex-shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-4 sm:px-6 ${
-          mobileSheet ? 'pb-3 pt-2' : 'py-4 sm:py-5'
-        }`}
-      >
-        <div className="flex min-w-0 items-center gap-3">
-          {showHeaderIcon ? (
-            <span
-              className={`inline-flex flex-none items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 ${
-                mobileSheet ? 'h-9 w-9' : 'h-10 w-10'
-              }`}
-            >
-              {headerIcon ?? <Sparkles className="h-[18px] w-[18px]" />}
-            </span>
-          ) : null}
-          <div className="flex min-w-0 flex-col gap-1">
-            <h2 className="break-words text-base sm:text-lg font-semibold leading-tight text-neutral-950">
-              {title}
-            </h2>
-            {description ? (
-              <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">{description}</p>
-            ) : null}
-          </div>
-        </div>
-        {closeButton}
+      headerContent
+    ) : description ? (
+      <p className="border-b border-neutral-200 px-4 py-3 text-sm text-neutral-600">
+        {description}
+      </p>
+    ) : null
+  ) : headerContent !== undefined ? (
+    headerContent ? (
+      <div className="relative">
+        {headerContent}
+        {closeButton ? <div className="absolute top-3 right-3 z-10">{closeButton}</div> : null}
       </div>
-    ) : null;
+    ) : null
+  ) : title ? (
+    <div
+      className={`flex flex-shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-4 sm:px-6 ${
+        mobileSheet ? 'pb-3 pt-2' : 'py-4 sm:py-5'
+      }`}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        {showHeaderIcon ? (
+          <span
+            className={`inline-flex flex-none items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 ${
+              mobileSheet ? 'h-9 w-9' : 'h-10 w-10'
+            }`}
+          >
+            {headerIcon ?? <Sparkles className="h-[18px] w-[18px]" />}
+          </span>
+        ) : null}
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="break-words text-base sm:text-lg font-semibold leading-tight text-neutral-950">
+            {title}
+          </h2>
+          {description ? (
+            <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">{description}</p>
+          ) : null}
+        </div>
+      </div>
+      {closeButton}
+    </div>
+  ) : null;
 
   const containerBaseClasses =
     variant === 'default'
@@ -232,26 +240,33 @@ export const Dialog = memo(function Dialog({
     <DialogLayoutContext.Provider value={dialogLayoutContextValue}>
       <div
         data-dialog-root="true"
-        className={`fixed inset-0 animate-fade-in-up ${overlayBaseClasses} ${overlayClassName ?? ''}`}
-        style={{ zIndex }}
+        className={`fixed inset-0 ${mobilePage ? 'bg-white' : `animate-fade-in-up ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
+        style={{ zIndex, backgroundColor: mobilePage ? '#ffffff' : undefined }}
+        onPointerDown={event => event.stopPropagation()}
+        onPointerUp={event => event.stopPropagation()}
+        onTouchStart={event => event.stopPropagation()}
+        onTouchEnd={event => event.stopPropagation()}
+        onClick={event => event.stopPropagation()}
       >
         {/* Inner container for positioning content with topOffset */}
         <div
           className={`absolute inset-0 flex justify-center ${
-            mobileSheet
-              ? 'items-end px-0 pt-[calc(env(safe-area-inset-top)+0.75rem)]'
-              : `items-center ${
-                  compactFullscreen
-                    ? 'px-0 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]'
-                    : overlayPadding
-                }`
+            mobilePage
+              ? 'items-stretch p-0'
+              : mobileSheet
+                ? 'items-end px-0 pt-[calc(env(safe-area-inset-top)+0.75rem)]'
+                : `items-center ${
+                    compactFullscreen
+                      ? 'px-0 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]'
+                      : overlayPadding
+                  }`
           }`}
-          style={{ top: mobileSheet ? 0 : (topOffset ?? 0) }}
+          style={{ top: mobilePage || mobileSheet ? 0 : (topOffset ?? 0) }}
         >
           <ResponsiveOverlaySurface
             mobileSheet={mobileSheet}
             unstyled={variant !== 'default'}
-            className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${
+            className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${mobilePage ? '!h-[100dvh] !max-h-[100dvh] !rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
               compactFullscreen
                 ? 'h-full max-w-none rounded-none'
                 : mobileSheet
@@ -275,9 +290,30 @@ export const Dialog = memo(function Dialog({
             onClick={e => e.stopPropagation()}
           >
             {mobileSheet ? <ResponsiveOverlayGrabber /> : null}
+            {mobilePage ? (
+              <div
+                className="flex flex-none items-center gap-3 border-b border-neutral-200 bg-white px-3 pb-3"
+                style={{
+                  paddingTop:
+                    'calc(var(--aglit-native-safe-area-top, env(safe-area-inset-top)) + 0.75rem)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-full text-neutral-800 hover:bg-neutral-100"
+                  aria-label="Back"
+                >
+                  <ArrowLeft className="h-5 w-5" />
+                </button>
+                <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-neutral-950">
+                  {title || 'Back'}
+                </h2>
+              </div>
+            ) : null}
             {/* Header */}
             {renderHeader}
-            {!renderHeader && closeButton ? (
+            {!mobilePage && !renderHeader && closeButton ? (
               <div className="absolute top-3 right-3 z-10">{closeButton}</div>
             ) : null}
 
@@ -286,6 +322,14 @@ export const Dialog = memo(function Dialog({
               className={`${contentScrollable ? 'overflow-y-auto' : 'overflow-hidden'} flex-1 min-h-0 ${
                 contentClassName ?? 'px-4 py-4 sm:px-6 sm:py-6'
               }`.trim()}
+              style={
+                mobilePage
+                  ? {
+                      paddingBottom:
+                        'calc(1rem + var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom)))',
+                    }
+                  : undefined
+              }
             >
               {children}
             </div>
@@ -294,7 +338,10 @@ export const Dialog = memo(function Dialog({
                 className={`flex-shrink-0 border-t border-neutral-200 bg-white ${
                   footerClassName ?? ''
                 }`.trim()}
-                style={{ paddingBottom: mobileSheet ? 'env(safe-area-inset-bottom)' : undefined }}
+                style={{
+                  paddingBottom:
+                    mobilePage || mobileSheet ? 'env(safe-area-inset-bottom)' : undefined,
+                }}
               >
                 {footer}
               </div>

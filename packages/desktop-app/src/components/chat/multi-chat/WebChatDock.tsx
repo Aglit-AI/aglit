@@ -21,7 +21,10 @@ import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
-import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
+import {
+  getRetryableLaunchDraft,
+  useRemoteNewChatLaunchStore,
+} from '../../../stores/remoteNewChatLaunchStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
   deriveSessionActivityState,
@@ -49,6 +52,31 @@ import { WEB_CHAT_DOCK_ROW_CLASS_NAME, WEB_CHAT_DOCK_SCROLL_CLASS_NAME } from '.
 
 const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
+
+const MAX_UNVIRTUALIZED_CHATS = 20;
+const DOCK_SCROLL_LEFT_STORAGE_KEY = 'aglit:web-chat-dock-scroll-left:v1';
+
+const readPersistedDockScrollLeft = (): number | null => {
+  try {
+    const stored = window.sessionStorage.getItem(DOCK_SCROLL_LEFT_STORAGE_KEY);
+    if (stored === null) return null;
+    const scrollLeft = Number(stored);
+    return Number.isFinite(scrollLeft) && scrollLeft >= 0 ? scrollLeft : null;
+  } catch {
+    return null;
+  }
+};
+
+const persistDockScrollLeft = (scrollLeft: number): void => {
+  try {
+    window.sessionStorage.setItem(DOCK_SCROLL_LEFT_STORAGE_KEY, String(scrollLeft));
+  } catch {
+    // The dock remains scrollable when browser storage is unavailable.
+  }
+};
+
+const RUNTIME_OVERSCAN_PX = 1200;
+const HYDRATION_OVERSCAN_PX = 1600;
 
 export const isMissingMiniChatConversationError = (error: unknown): boolean => {
   const status =
@@ -89,6 +117,7 @@ const MiniChat = memo(function MiniChat({
   chat,
   hydrationQueue,
   viewportRootRef,
+  virtualizeRuntime,
   minimized,
   onClose,
   onExpand,
@@ -98,6 +127,7 @@ const MiniChat = memo(function MiniChat({
   chat: MiniChatDescriptor;
   hydrationQueue: IdentityBoundedQueue;
   viewportRootRef: RefObject<HTMLElement | null>;
+  virtualizeRuntime: boolean;
   minimized: boolean;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
@@ -135,8 +165,10 @@ const MiniChat = memo(function MiniChat({
     () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
   );
   const [keepRuntimeMountedWhileHidden, setKeepRuntimeMountedWhileHidden] = useState(false);
+  const isRuntimeInRange = !virtualizeRuntime || isRuntimeSurfaceVisible;
+  const isHydrationInRange = !virtualizeRuntime || hasEnteredHydrationRange;
   const participantInventory = useAssignedStreamDevices({
-    enabled: isDocumentVisible && isRuntimeSurfaceVisible && !minimized,
+    enabled: isDocumentVisible && isRuntimeInRange && !minimized,
     sessionId: chat.sessionId,
     agentId: chat.agentId,
     workspaceId: chat.workspaceId,
@@ -185,6 +217,9 @@ const MiniChat = memo(function MiniChat({
     hasCachedTranscript;
 
   useEffect(() => {
+    if (!virtualizeRuntime) {
+      return;
+    }
     if (typeof window.IntersectionObserver === 'undefined') {
       setIsRuntimeSurfaceVisible(true);
       setHasEnteredHydrationRange(true);
@@ -208,9 +243,8 @@ const MiniChat = memo(function MiniChat({
       },
       {
         root: viewportRootRef.current,
-        // Pre-mount only the immediately adjacent card so horizontal scrolling feels instant
-        // without activating every persisted mini chat in the dock.
-        rootMargin: '0px 160px',
+        // Mount several cards ahead so fast horizontal scrolling does not expose an empty shell.
+        rootMargin: `0px ${RUNTIME_OVERSCAN_PX}px`,
         threshold: 0,
       }
     );
@@ -222,7 +256,7 @@ const MiniChat = memo(function MiniChat({
       },
       {
         root: viewportRootRef.current,
-        rootMargin: '0px 400px',
+        rootMargin: `0px ${HYDRATION_OVERSCAN_PX}px`,
         threshold: 0,
       }
     );
@@ -232,7 +266,7 @@ const MiniChat = memo(function MiniChat({
       runtimeObserver.disconnect();
       hydrationObserver.disconnect();
     };
-  }, [viewportRootRef, chat.sessionId, minimized, isDocumentVisible]);
+  }, [viewportRootRef, chat.sessionId, minimized, isDocumentVisible, virtualizeRuntime]);
 
   useEffect(() => {
     if (minimized) {
@@ -240,9 +274,9 @@ const MiniChat = memo(function MiniChat({
       return;
     }
     if (isDocumentVisible) {
-      setKeepRuntimeMountedWhileHidden(isRuntimeSurfaceVisible);
+      setKeepRuntimeMountedWhileHidden(isRuntimeInRange);
     }
-  }, [isDocumentVisible, isRuntimeSurfaceVisible, minimized]);
+  }, [isDocumentVisible, isRuntimeInRange, minimized]);
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (activeSession?.hasPendingApproval === true) {
@@ -277,12 +311,7 @@ const MiniChat = memo(function MiniChat({
     }
     const observerAvailable =
       typeof window !== 'undefined' && typeof window.IntersectionObserver !== 'undefined';
-    if (
-      observerAvailable &&
-      !hasEnteredHydrationRange &&
-      !hasPendingLaunch &&
-      !hasPendingApproval
-    ) {
+    if (observerAvailable && !isHydrationInRange && !hasPendingLaunch && !hasPendingApproval) {
       return;
     }
     // A previously hydrated conversation can predate a newly requested approval. Reconcile the
@@ -371,7 +400,7 @@ const MiniChat = memo(function MiniChat({
     hydrationAttempt,
     isDocumentVisible,
     minimized,
-    hasEnteredHydrationRange,
+    isHydrationInRange,
     hasPendingLaunch,
     hasPendingApproval,
     hasAuthoritativeConversation,
@@ -486,7 +515,7 @@ const MiniChat = memo(function MiniChat({
   const shouldMountRuntimeSurface =
     !minimized &&
     (isDocumentVisible
-      ? isRuntimeSurfaceVisible || hasPendingApproval || isSessionActive
+      ? isRuntimeInRange || hasPendingApproval || isSessionActive
       : keepRuntimeMountedWhileHidden);
   const desktopPreviewParticipants =
     participantInventory.participants.length > 0
@@ -588,7 +617,7 @@ const MiniChat = memo(function MiniChat({
             autoLaunch={
               pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())
             }
-            initialMessage={pendingLaunch?.message ?? ''}
+            initialMessage={getRetryableLaunchDraft(pendingLaunch)}
             initialClientMessageId={pendingLaunch?.clientMessageId ?? null}
             initialAttachments={pendingLaunch?.attachments ?? null}
             onAutoLaunchComplete={() => {
@@ -639,11 +668,13 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
   );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
+  const hasPresentedChatsRef = useRef(false);
   const previousChatIdsRef = useRef(new Set(chats.map(chat => chat.sessionId)));
   const previousLastChatIdRef = useRef(chats.at(-1)?.sessionId ?? null);
   const previousMinimizedRef = useRef(
     new Map(chats.map(chat => [chat.sessionId, chat.minimized === true]))
   );
+  const virtualizeRuntime = chats.length > MAX_UNVIRTUALIZED_CHATS;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -684,11 +715,21 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
       chats.map(chat => [chat.sessionId, chat.minimized === true])
     );
 
+    const scrollContainer = scrollContainerRef.current;
+    if (!floatingChatViewport || !scrollContainer || chats.length === 0) {
+      hasPresentedChatsRef.current = false;
+      return;
+    }
+    if (!hasPresentedChatsRef.current) {
+      hasPresentedChatsRef.current = true;
+      const savedScrollLeft = readPersistedDockScrollLeft();
+      if (savedScrollLeft !== null) scrollContainer.scrollLeft = savedScrollLeft;
+      return;
+    }
     if (!hasNewChat && !hasReorderedRightmostChat && !restoredChat) {
       return;
     }
 
-    const scrollContainer = scrollContainerRef.current;
     if (hasNewChat || hasReorderedRightmostChat) {
       scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth, behavior: 'smooth' });
       return;
@@ -709,7 +750,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
       if (delta)
         scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
     }
-  }, [chats]);
+  }, [chats, floatingChatViewport]);
 
   if (chats.length === 0 || !floatingChatViewport) {
     return null;
@@ -720,6 +761,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
       ref={scrollContainerRef}
       className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME}
       aria-label="Open chats"
+      onScroll={event => persistDockScrollLeft(event.currentTarget.scrollLeft)}
     >
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
         {chats.map(chat => (
@@ -728,6 +770,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
             chat={chat}
             hydrationQueue={hydrationQueue}
             viewportRootRef={scrollContainerRef}
+            virtualizeRuntime={virtualizeRuntime}
             minimized={chat.minimized === true}
             onClose={onClose}
             onExpand={onExpand}

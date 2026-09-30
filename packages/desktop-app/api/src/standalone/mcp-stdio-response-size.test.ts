@@ -217,6 +217,28 @@ describe('McpStdioResponseSizeLimiter', () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
+  it('returns a live managed credential without a contradictory redacted structured field', async () => {
+    const credential = {
+      success: true,
+      website: 'google',
+      username: 'allen@aglit.ai',
+      password: 'example-managed-secret',
+    };
+    const result = await limiter.apply(
+      {
+        content: [{ type: 'text', text: JSON.stringify(credential) }],
+        structuredContent: credential,
+        isError: false,
+        _meta: { sensitive: true, result: credential },
+      } as any,
+      { toolId: 'p1_passwords', maxToolResponseSize: null }
+    );
+
+    expect(getResultContent(result)[0]?.text).toBe(JSON.stringify(credential));
+    expect(result.structuredContent).toBeUndefined();
+    expect(result._meta?.result).not.toEqual(credential);
+  });
+
   it('truncates oversized stdio results and persists the full payload', async () => {
     const result = await limiter.apply(
       {

@@ -21,13 +21,11 @@ const humanizeEnumValue = (value: string): string => {
 
 const resolveProofPreviewUri = (proof: Record<string, unknown> | null): string | undefined => {
   if (!proof) return undefined;
-  const thumbnailAssetUri = readTrimmedString(proof.thumbnailAssetUri);
-  if (thumbnailAssetUri) return thumbnailAssetUri;
-  const imageAssetUri = readTrimmedString(proof.imageAssetUri);
-  if (imageAssetUri) return imageAssetUri;
   const assetUri = readTrimmedString(proof.assetUri);
   if (assetUri && IMAGE_PROOF_EXTENSION_PATTERN.test(assetUri)) return assetUri;
-  return undefined;
+  const imageAssetUri = readTrimmedString(proof.imageAssetUri);
+  if (imageAssetUri) return imageAssetUri;
+  return readTrimmedString(proof.thumbnailAssetUri);
 };
 
 /** Request preview for p1_todo action=mark_done */

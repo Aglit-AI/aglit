@@ -241,7 +241,7 @@
     }
   }
 
-  function syncActionIndicatorVisibility() {
+  function syncActionIndicatorVisibility(immediate = false) {
     const root = ensureActionIndicator();
     if (!root) {
       return;
@@ -255,7 +255,7 @@
       root.classList.add(ACTION_INDICATOR_VISIBLE_CLASS);
     } else {
       const elapsed = Date.now() - ACTION_INDICATOR.shownAtMs;
-      const delay = Math.max(0, ACTION_INDICATOR_MIN_VISIBLE_MS - elapsed);
+      const delay = immediate ? 0 : Math.max(0, ACTION_INDICATOR_MIN_VISIBLE_MS - elapsed);
       ACTION_INDICATOR.hideTimer = setTimeout(() => {
         ACTION_INDICATOR.hideTimer = null;
         if (ACTION_INDICATOR.activeCount <= 0) {
@@ -299,7 +299,7 @@
     } else {
       ACTION_INDICATOR.activeCount = Math.max(1, ACTION_INDICATOR.activeCount);
     }
-    syncActionIndicatorVisibility();
+    syncActionIndicatorVisibility(normalized === 'reset');
     return {
       ok: true,
       active: ACTION_INDICATOR.activeCount > 0,

@@ -1280,8 +1280,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     };
   }, [isFullscreenLike]);
   const usesViewportFullscreen = isFullscreenLike && !(isFullscreenOverride && onToggleFullscreen);
+  // The visual viewport shrinks when the keyboard opens and can briefly retain
+  // portrait dimensions during rotation. Use the layout viewport to decide
+  // whether the phone itself is landscape.
   const isPhysicalLandscapeViewport =
-    mobileClient && Boolean(viewportSize && viewportSize.width > viewportSize.height);
+    mobileClient && typeof window !== 'undefined' && window.innerWidth > window.innerHeight;
   const dockMediaAboveMobileKeyboardPanel =
     mobileClient && isFullscreenLike && !isPhysicalLandscapeViewport && mobileKeyboardPanelOpen;
   const isMobileDesktopStreamSurface = mobileClient && streamType === 'desktop' && !isPreview;

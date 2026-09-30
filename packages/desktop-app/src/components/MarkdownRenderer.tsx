@@ -798,7 +798,7 @@ const baseComponents: Components = {
     </div>
   ),
   thead: ({ className, children, ...props }) => (
-    <thead className={cn('bg-slate-100 dark:bg-slate-800/50', className)} {...props}>
+    <thead className={cn('bg-slate-800', className)} {...props}>
       {children}
     </thead>
   ),
@@ -821,7 +821,7 @@ const baseComponents: Components = {
   th: ({ className, children, ...props }) => (
     <th
       className={cn(
-        'px-4 py-2.5 text-left font-semibold !text-slate-900 dark:!text-slate-100 border-b border-slate-200 dark:border-slate-700/50 break-words',
+        'px-4 py-2.5 text-left font-semibold !bg-slate-800 !text-slate-100 border-b border-slate-700/50 break-words',
         className
       )}
       {...props}

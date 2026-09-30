@@ -21,6 +21,7 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
+import { readSessionConfig } from '../../../../chat/chat-history-service';
 import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { resolveUserGivenName } from '../../../../agent/user-display-name';
@@ -168,7 +169,7 @@ const emitTaskProgressNotification = async (
  * Get user info for variable substitution.
  * Returns timezone/locale from the system and user name/email from OAuth storage.
  */
-async function getUserInfoVariables(): Promise<UserInfoVariables> {
+async function getUserInfoVariables(recipientEmail?: string): Promise<UserInfoVariables> {
   const vars: UserInfoVariables = {};
 
   // Always available from the system
@@ -216,7 +217,9 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
     if (oauthStorage?.userSessions) {
       const sessions = Object.values(oauthStorage.userSessions);
       // Find the active session
-      const activeSession = sessions.find(s => s?.session?.isActive) || sessions[0];
+      const activeSession = recipientEmail
+        ? sessions.find(s => s?.user?.email?.trim().toLowerCase() === recipientEmail.toLowerCase())
+        : sessions.find(s => s?.session?.isActive) || sessions[0];
       if (activeSession?.user) {
         if (activeSession.user.firstName) vars.firstName = activeSession.user.firstName;
         if (activeSession.user.lastName) vars.lastName = activeSession.user.lastName;
@@ -229,6 +232,14 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
     }
   } catch {
     // Ignore errors - user info is optional
+  }
+
+  if (recipientEmail) {
+    vars.email = recipientEmail;
+    vars.firstName = resolveUserGivenName(vars);
+    if (vars.firstName || vars.lastName) {
+      vars.name = [vars.firstName, vars.lastName].filter(Boolean).join(' ');
+    }
   }
 
   // Try to get frontmost app (best-effort, optional)
@@ -274,13 +285,13 @@ const resolveFrontmostApp = async (desktopService: DesktopService): Promise<stri
  * If a variable doesn't exist and no fallback is provided, it's removed from the text.
  * Handles cleanup of surrounding whitespace/punctuation gracefully.
  */
-export async function substituteVariables(text: string): Promise<string> {
+export async function substituteVariables(text: string, recipientEmail?: string): Promise<string> {
   // Check if text contains any variable patterns
   if (!text.includes('${') || !KNOWLEDGE_VAR_RE.test(text)) {
     return text;
   }
 
-  const vars = await getUserInfoVariables();
+  const vars = await getUserInfoVariables(recipientEmail);
   let result = text;
 
   // Debug: Log input and vars for troubleshooting
@@ -1093,7 +1104,20 @@ export class AvatarTool extends BaseTool {
           break;
         case 'speak': {
           // Substitute variables in text (e.g., ${name} -> "John Doe", ${firstName || 'there'} -> "John")
-          const processedText = sanitizeDirectorSpeakText(await substituteVariables(text!));
+          const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: unknown } | undefined;
+          const currentRecipient =
+            context?.metadata?.userInitiated === true && typeof remoteAuth?.userEmail === 'string'
+              ? remoteAuth.userEmail.trim()
+              : '';
+          const sessionRecipient =
+            !currentRecipient && context?.sessionId
+              ? readSessionConfig(
+                  resolveCanonicalAvatarSessionPath(context.sessionId)
+                )?.remoteAuth?.userEmail?.trim()
+              : undefined;
+          const processedText = sanitizeDirectorSpeakText(
+            await substituteVariables(text!, currentRecipient || sessionRecipient)
+          );
           // Avatar speech is UI/audio output only. Email-bound sessions are delivered by
           // respond_to_user or final-message fallback so progress acknowledgements do not
           // become duplicate outbound emails.

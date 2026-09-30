@@ -49,9 +49,6 @@ export function TaskAdmissionBanner({
   workspaceId,
 }: Props) {
   const [reviewOpen, setReviewOpen] = useState(false);
-  const normalizedExecutionStatus = executionStatus?.trim().toLowerCase();
-  const hasAuthoritativeRecoveryStatus =
-    normalizedExecutionStatus === 'interrupted' || normalizedExecutionStatus === 'resuming';
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: taskId ? taskAdmissionKey(taskId, deviceId) : ['task-admission', 'disabled'],
@@ -93,9 +90,10 @@ export function TaskAdmissionBanner({
       const runs = Array.isArray(record(runsResult.data).runs)
         ? (record(runsResult.data).runs as Array<Record<string, any>>)
         : [];
-      const latestRun = [...runs].sort(
+      const sortedRuns = [...runs].sort(
         (left, right) => Date.parse(String(right.startedAt)) - Date.parse(String(left.startedAt))
-      )[0];
+      );
+      const latestRun = sortedRuns[0];
       let durableState: Record<string, any> = {};
       if (latestRun?.id) {
         const detail = await executeTool({
@@ -112,6 +110,8 @@ export function TaskAdmissionBanner({
         task,
         durableState,
         latestRunId: latestRun?.id ? String(latestRun.id) : null,
+        hasPreviousRun: runs.length > 1,
+        retryingAfterFailure: String(sortedRuns[1]?.status).toLowerCase() === 'failed',
         activeTasks: (Array.isArray(capacity.tasks) ? capacity.tasks : []) as ActiveTask[],
         activeProviderCount: Number(capacity.activeProviderCount) || 0,
         maxConcurrentProviders: Number(capacity.maxConcurrentProviders) || 0,
@@ -225,10 +225,12 @@ export function TaskAdmissionBanner({
     awaitingClarification: waitingForClarification,
     blockedForCapacity,
     blockedForResource,
+    retryingAfterFailure: query.data?.retryingAfterFailure ?? false,
+    hasPreviousRun: query.data?.hasPreviousRun ?? false,
     pauseReason: paused ? waitReason : null,
     pausedBy: paused ? pausedBy : null,
   });
-  if (!bannerState.visible || (query.isLoading && !hasAuthoritativeRecoveryStatus)) return null;
+  if (!bannerState.visible || query.isLoading) return null;
   const canPrioritize =
     queued &&
     task.priority !== 'p0' &&

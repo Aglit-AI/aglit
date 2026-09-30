@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server.node';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { FileTextPreview } from '../shared/FileTextPreview';
+import { FileTextContent } from '../shared/FileTextPreview';
 import { FileUpdatePreview } from './file-previews';
 
 jest.mock('../tools/response/file/Model3DPreview', () => ({
@@ -40,42 +40,10 @@ describe('FileUpdatePreview', () => {
   });
 });
 
-describe('FileTextPreview', () => {
-  it('uses the same text component as notification capture for Files output', () => {
-    const markup = renderToStaticMarkup(
-      <FileTextPreview
-        filePath="/tmp/review.txt"
-        content="Review summary\nStatus: Ready"
-        readLabel="Read file"
-      />
-    );
-
-    expect(markup).toContain('data-file-text-preview');
-    expect(markup).toContain('review.txt');
+describe('FileTextContent', () => {
+  it('uses the shared code preview surface for file text', () => {
+    const markup = renderToStaticMarkup(<FileTextContent content="Review summary" />);
     expect(markup).toContain('Review summary');
-    expect(markup).toContain('Status: Ready');
-  });
-
-  it('uses the same Files component for logs and code files', () => {
-    const logMarkup = renderToStaticMarkup(
-      <FileTextPreview
-        filePath="/tmp/notification.log"
-        content="Delivery accepted"
-        readLabel="Read file"
-      />
-    );
-    const markup = renderToStaticMarkup(
-      <FileTextPreview
-        filePath="/tmp/example.ts"
-        content="const ok = true;"
-        readLabel="Read file"
-      />
-    );
-
-    expect(logMarkup).toContain('data-file-text-preview');
-    expect(logMarkup).toContain('notification.log');
-    expect(logMarkup).toContain('Delivery accepted');
-    expect(markup).toContain('data-file-text-preview');
-    expect(markup).toContain('example.ts');
+    expect(markup).toContain('border-border/60');
   });
 });

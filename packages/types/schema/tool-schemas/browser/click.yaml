@@ -7,6 +7,9 @@ $defs:
         const: click
       selector:
         type: string
+      elementId:
+        type: string
+        description: Control ID from get_state. Use instead of selector or coordinates; tabId is optional.
       x:
         type: number
       y:
@@ -17,9 +20,11 @@ $defs:
           - type: string
             pattern: '^\\d+$'
         description: Exact browser tab identifier returned by open_tab or list_tabs.
+      skipPostActionPreview:
+        type: boolean
+        description: Skip the immediate screenshot for a predictable intermediate click. Use view to verify the resulting UI before relying on it.
     required:
       - action
-      - tabId
     additionalProperties: true
   P1BrowserClickOutput:
     type: object

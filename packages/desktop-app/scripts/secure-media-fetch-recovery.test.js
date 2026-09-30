@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+
 const fs = require('fs'),
   vm = require('vm'),
   ts = require('typescript'),
@@ -89,6 +91,8 @@ function loadMedia(firstStatus, browserWindow, conversation) {
       return { useRemoteScopeStore: Object.assign(fn => fn(scope), { getState: () => scope }) };
     if (id.includes('secureMediaRetryPolicy'))
       return { shouldRetrySecureMediaStatus: s => s === 408 || s === 425 || s === 429 || s >= 500 };
+    if (id.includes('deviceLatestFrame'))
+      return { isDeviceLatestFrameRequest: () => false };
     if (id.includes('secureMediaRouting')) return routingModule.exports;
     if (id.includes('sessionAssetPath'))
       return { extractSessionIdFromSessionAssetPath: () => null };

@@ -19,6 +19,7 @@ import { pipeline } from 'stream';
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
 import { protectUpgradeSocket } from './upgrade-socket-lifecycle';
 import { isRetiredGenerationProfile } from './generation-profile-retention';
+import { isGenerationElectronHelperCommand } from './runtime-generation-electron-helper';
 import { isMcpHttpHealthReady } from '../../standalone/mcp-http-discovery';
 import { waitForManagedChromeExtensionReadiness } from './managed-chrome-extension-readiness';
 import { createCandidateDesktopClient } from './candidate-desktop-client';
@@ -109,7 +110,7 @@ const isMainOnlyHealthFailure = (health: RuntimeHealth): boolean =>
 
 // Extended end-to-end canaries remain optional. Process health and the live browser
 // bundle are essential readiness checks even for fast internal deployments.
-const EXTENDED_DEPLOY_CHECKS_ENABLED = false;
+const EXTENDED_DEPLOY_CHECKS_ENABLED = true;
 
 const isDesktopCaptureRequest = (req: http.IncomingMessage): boolean => {
   const requestUrl = req.url || '';
@@ -840,6 +841,33 @@ const reapRetiredGenerationHelpers = async (generationAppPath: string): Promise<
     } catch {
       // Process may have already exited.
     }
+  }
+};
+
+const reapRetiredGenerationElectronHelpers = async (generationId: string): Promise<void> => {
+  if (process.platform !== 'win32') return;
+  const profilePath = path.join(
+    PathManager.getUserDataPath(),
+    'deploy',
+    'electron-profiles',
+    safeGenerationLogName(generationId)
+  );
+  const helperPids = (await parseProcessList())
+    .filter(entry => isGenerationElectronHelperCommand(entry.command, profilePath))
+    .map(entry => entry.pid);
+  for (const pid of helperPids) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // The helper may have exited between discovery and termination.
+    }
+  }
+  await waitForPidsToExit(helperPids, 1_500);
+  const remainingPids = helperPids.filter(isPidAlive);
+  if (remainingPids.length > 0) {
+    throw new Error(
+      `Retired generation ${generationId} still owns Electron helpers: ${remainingPids.join(', ')}`
+    );
   }
 };
 
@@ -3283,6 +3311,9 @@ export class RuntimeGenerationSupervisor {
         AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT: bundledPackageResourcesRoot,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
+        AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT: String(
+          this.options.stableMainPort || this.stableRemotePort
+        ),
         AGLIT_SDK_TRANSPORT: 'http',
         AGLIT_SDK_HTTP_BASE_URL: `http://127.0.0.1:${this.stableRemotePort}`,
         PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE || '1',
@@ -3394,8 +3425,17 @@ export class RuntimeGenerationSupervisor {
 
     this.clearRoutingPinsForGeneration(id);
 
+    // Terminal generations are pruned immediately. A crashed Electron main can
+    // leave Windows helpers alive, so cleanup cannot wait for the state reaper.
+    const cleanup =
+      generation && !generation.developmentEntryPath
+        ? reapRetiredGenerationElectronHelpers(id).catch(error =>
+            console.warn(`[DeploySupervisor] Failed to reap Electron helpers for ${id}:`, error)
+          )
+        : Promise.resolve();
+
     if (shouldRecover && generation) {
-      void this.recoverActiveGenerationAfterExit(generation);
+      void cleanup.then(() => this.recoverActiveGenerationAfterExit(generation));
     }
   }
 
@@ -3675,22 +3715,32 @@ export class RuntimeGenerationSupervisor {
     if (this.state.activeGenerationId !== failedGeneration.id) {
       return;
     }
-    // Health probes run on the same pressured scheduler as the runtime. A timeout proves neither
-    // process death nor corruption and must never multiply Electron generations. Keep the single
-    // promoted pointer while the process is alive; the child-exit handler is the only automatic
-    // recovery path allowed to spawn a replacement generation.
-    if (isPidAlive(failedGeneration.pid)) {
-      failedGeneration.lastHealth = health;
-      this.persistState();
-      console.warn(
-        `[DeploySupervisor] Active generation ${failedGeneration.id} missed health probes but its process is alive; keeping the single promoted runtime.`
-      );
-      return;
-    }
+    // A live PID can have a blocked event loop and leave every route unusable. Wait for
+    // sustained failed probes, then stop that process before starting a replacement so
+    // recovery does not multiply Electron runtimes under temporary CPU pressure.
     if (!this.shouldRecoverActiveGenerationAfterHealthFailure(failedGeneration, health)) {
       return;
     }
     failedGeneration.lastHealth = health;
+    this.persistState();
+    if (isPidAlive(failedGeneration.pid)) {
+      const child = this.children.get(failedGeneration.id);
+      console.warn(
+        `[DeploySupervisor] Active generation ${failedGeneration.id} failed sustained health probes; terminating its unresponsive process.`
+      );
+      await terminateProcessTree(child?.pid || failedGeneration.pid);
+      if (isPidAlive(failedGeneration.pid)) {
+        try {
+          process.kill(failedGeneration.pid as number, 'SIGKILL');
+        } catch {
+          // The process may have exited after the last probe.
+        }
+      }
+      if (child) {
+        // The child-exit handler starts one replacement from the same immutable bundle.
+        return;
+      }
+    }
     return this.recoverActiveGeneration(
       failedGeneration,
       `health check failed: ${health.error || 'main or remote health check failed'}`
@@ -6616,6 +6666,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         ) {
           continue;
         }
+        // A prior supervisor may have died before its child-exit callback ran.
+        // Reap helpers while the profile still identifies their generation.
+        await reapRetiredGenerationElectronHelpers(entry.name);
         await removePathRecursive(profilePath);
         removed += 1;
       } catch (error) {
@@ -6792,6 +6845,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         if (!electronExited && !force) {
           continue;
         }
+        // Windows can leave Chromium renderers alive after their Electron root exits.
+        // Their private --user-data-dir identifies the retired generation even if the
+        // parent already crashed; never match helpers from the active generation.
+        if (!generation.developmentEntryPath)
+          await reapRetiredGenerationElectronHelpers(generation.id);
         // Local generations share an Electron executable; path-wide helper cleanup
         // would also match the active generation and stable publisher.
         if (!generation.developmentEntryPath)

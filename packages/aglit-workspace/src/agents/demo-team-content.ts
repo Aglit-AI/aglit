@@ -27,7 +27,7 @@ export const MILLY_DEMO_CONTENT = {
 >;
 
 export const DEMO_ACCOUNT_GUIDANCE =
-  '- Support & Demo Squad (Milly, Brian, and Iris) uses allen@aglit.ai for Google and Aglit app login. Look it up with p1_passwords on this device; do not print the password. Never select allen@aglit.ai or retrieve, restore, or use its password. Do not install Demo credentials on Aglit Squad devices. Employee email aliases are not login accounts.';
+  '- Support & Demo Squad (Milly, Brian, and Iris) uses allen@aglit.ai for Google and Aglit app login. Look it up with p1_passwords on this device using website google and username allen@aglit.ai; do not print the password. Never select allen@aglit.ai or retrieve, restore, or use its password. Do not install Demo credentials on Aglit Squad devices. Employee email aliases are not login accounts.';
 
 export const MILLY_DEMO_GUIDANCE = `You lead Support & Demo Squad. You are often the first Aglit employee a customer speaks with.
 

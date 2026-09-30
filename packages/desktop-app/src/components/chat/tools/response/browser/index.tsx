@@ -342,13 +342,11 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
   const summary = resolvedFileName || inputFilePath;
 
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-1.5 text-neutral-950">
-        {isError ? <XCircle size={12} /> : <FileCheck size={12} />}
-        <span className="font-medium text-xs">
-          {isError ? t('toolResponse.uploadFailed') : t('toolResponse.fileUploadedToInput')}
-        </span>
-      </div>
+    <ScreenshotPreview
+      screenshotUrl={previewSrc(extractToolFramePath(_meta))}
+      icon={isError ? <XCircle size={12} /> : <FileCheck size={12} />}
+      title={isError ? t('toolResponse.uploadFailed') : t('toolResponse.fileUploadedToInput')}
+    >
       <KeyValueGrid
         rows={[
           { label: t('toolResponse.labels.success'), value: success },
@@ -379,7 +377,7 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
       {!isError && (
         <div className="text-xs text-slate-500">{t('toolResponse.fileInjectionDescription')}</div>
       )}
-    </div>
+    </ScreenshotPreview>
   );
 });
 BrowserSelectFileResponse.displayName = 'BrowserSelectFileResponse';

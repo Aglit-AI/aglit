@@ -129,6 +129,7 @@ export const ExpandableMediaDialogHost = memo(function ExpandableMediaDialogHost
 
 export interface ExpandableSecureImageProps extends SecureImageProps {
   dialogTitle?: string;
+  containerClassName?: string;
 }
 
 export const ExpandableSecureImage = memo(function ExpandableSecureImage({
@@ -136,6 +137,7 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
   alt,
   dialogTitle,
   className,
+  containerClassName,
   ...props
 }: ExpandableSecureImageProps) {
   const title = dialogTitle || alt || 'Image';
@@ -144,7 +146,7 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
     <button
       type="button"
       data-prevent-assistant-dialog
-      className="group relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg text-left"
+      className={`group relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg text-left ${containerClassName ?? ''}`}
       onClick={event => {
         event.preventDefault();
         event.stopPropagation();

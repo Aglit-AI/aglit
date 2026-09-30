@@ -292,6 +292,49 @@ describe('PushNotificationService notification image resolution', () => {
     }
   });
 
+  it('serves an encrypted image from a successor process without leaking it to a wrong token', () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-handoff-'));
+    const userDataPathSpy = jest
+      .spyOn(PathManager, 'getUserDataPath')
+      .mockReturnValue(userDataRoot);
+    const storageManager = createMockStorageManager(userDataRoot);
+    const proofPath = path.join(
+      userDataRoot,
+      'agents',
+      'agent-1',
+      'sessions',
+      'session-1',
+      'proof.png'
+    );
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    fs.writeFileSync(proofPath, Buffer.from('image-data'));
+    const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const device = {
+      deviceId: 'ios-device',
+      encryptionPublicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+    } as any;
+    try {
+      const sender = new PushNotificationService(storageManager as any);
+      const source = (sender as any).resolveLocalImageSource(
+        '/session-assets/agent-1/session-1/proof.png',
+        { deviceId: 'desktop-1' }
+      );
+      const url = new URL((sender as any).createEncryptedNotificationImageUrl(device, source));
+      const assetId = url.pathname.split('/').pop()!;
+      const token = url.searchParams.get('token')!;
+      const successor = new PushNotificationService(storageManager as any);
+      expect(successor.getEncryptedNotificationAsset(assetId, 'wrong-token')).toBeNull();
+      expect(successor.getEncryptedNotificationAsset(assetId, token)).toMatchObject({
+        _aglitEncryptedBlob: true,
+        mimeType: 'image/png',
+      });
+      expect(successor.getEncryptedNotificationAsset('../bad', token)).toBeNull();
+    } finally {
+      userDataPathSpy.mockRestore();
+      fs.rmSync(userDataRoot, { recursive: true, force: true });
+    }
+  });
+
   it('preserves the remote-access proxy prefix in encrypted attachment URLs', async () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-rich-prefix-'));
     const storageManager = createMockStorageManager(userDataRoot);
@@ -331,7 +374,7 @@ describe('PushNotificationService notification image resolution', () => {
       const encryptedUrl = (service as any).createEncryptedNotificationImageUrl(device, source);
 
       expect(encryptedUrl).toMatch(
-        /^https:\/\/app\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?deviceId=desktop-1&workspaceId=workspace-1&token=/
+        /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?deviceId=desktop-1&workspaceId=workspace-1&token=/
       );
     } finally {
       userDataPathSpy.mockRestore();
@@ -1152,7 +1195,7 @@ describe('PushNotificationService session completed notifications', () => {
     expect(sendRequestBody?.perDevicePayloads).toHaveLength(1);
     const nativePayload = sendRequestBody.perDevicePayloads[0].payload;
     expect(nativePayload.imageUrl).toMatch(
-      /^https:\/\/app\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
+      /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
     );
     expect(nativePayload.imageUrl).not.toContain('/session-assets/');
     expect(nativePayload.data.encryptedPayload).toBeDefined();
@@ -1161,7 +1204,7 @@ describe('PushNotificationService session completed notifications', () => {
       nativePayload.data.encryptedPayload
     );
     expect(decryptedPayload.imageUrl).toMatch(
-      /^https:\/\/app\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
+      /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
     );
     expect(decryptedPayload.proofImageUrl).toBe(
       'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png'

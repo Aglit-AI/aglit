@@ -3,6 +3,9 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
+import { FileUp } from 'lucide-react';
+
+import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
@@ -129,69 +132,37 @@ export const BrowserListWindowsRequest = memo(({ args }: ToolRequestProps) => {
 BrowserListWindowsRequest.displayName = 'BrowserListWindowsRequest';
 
 // p1_browser (action=select_file)
-export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const {
-    operation,
-    windowId,
-    url,
-    tabIndex,
-    code,
-    x_aglit_ai_tool_reason,
-    context,
-    timeout,
-    levels,
-    page,
-    pageSize,
-    search,
-    includeArguments,
-    forceOpenConsole,
-    filePath,
-    selector,
-    file_name,
-    sessionId,
-    streamId,
-  } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
-  const resolvedFilePath = typeof filePath === 'string' ? filePath : undefined;
-  const resolvedSelector = typeof selector === 'string' ? selector : undefined;
-  return (
-    <div className="space-y-1.5">
-      <RequestHeader title={t('toolRequest.uploadFileToInput')} reason={effectiveReason} />
-      {resolvedFilePath && (
-        <div className="text-[10px] text-slate-400 break-all">{resolvedFilePath}</div>
-      )}
-      <div className="text-[10px] text-slate-500">
-        {resolvedSelector
-          ? `Selector: ${resolvedSelector}`
-          : 'Targets <input type="file"> by default.'}
-      </div>
-      <div className="text-[10px] text-slate-400 italic">
-        Use this to attach files to upload fields without opening the native picker.
-      </div>
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.operation'), value: operation },
-          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
-          { label: t('toolRequest.labels.url'), value: url },
-          { label: t('toolRequest.labels.tab'), value: tabIndex },
-          { label: t('toolRequest.labels.code'), value: code, mono: true },
-          { label: t('toolRequest.labels.timeout'), value: timeout },
-          { label: t('toolRequest.labels.levels'), value: levels },
-          { label: t('toolRequest.labels.page'), value: page },
-          { label: t('toolRequest.labels.pageSize'), value: pageSize },
-          { label: t('toolRequest.labels.search'), value: search },
-          { label: t('toolRequest.labels.args'), value: includeArguments },
-          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
-          { label: t('toolRequest.labels.context'), value: context, mono: true },
-          { label: t('toolRequest.labels.fileName'), value: file_name },
-          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
-          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
-        ]}
-      />
-    </div>
-  );
-});
+export const BrowserSelectFileRequest = memo(
+  ({ args, screenshotUrl }: ToolRequestProps & { screenshotUrl?: string }) => {
+    const { t } = useTypedTranslation();
+    const { windowId, url, filePath, selector, x_aglit_ai_tool_reason } = args as Record<
+      string,
+      unknown
+    >;
+    const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
+    const resolvedFilePath = typeof filePath === 'string' ? filePath : undefined;
+    const resolvedSelector = typeof selector === 'string' ? selector : undefined;
+    return (
+      <ScreenshotPreview
+        screenshotUrl={screenshotUrl}
+        title={t('toolRequest.uploadFileToInput')}
+        icon={<FileUp size={12} />}
+        reason={effectiveReason}
+      >
+        {resolvedFilePath ? (
+          <div className="break-all text-[11px] text-neutral-700">{resolvedFilePath}</div>
+        ) : null}
+        <KeyValueGrid
+          rows={[
+            { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+            { label: t('toolRequest.labels.url'), value: url },
+            { label: t('toolRequest.labels.selector'), value: resolvedSelector },
+          ]}
+        />
+      </ScreenshotPreview>
+    );
+  }
+);
 BrowserSelectFileRequest.displayName = 'BrowserSelectFileRequest';
 
 // p1_browser (action=open_tab)

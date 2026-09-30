@@ -3,6 +3,10 @@ import path from 'node:path';
 
 describe('assistant final response card presentation', () => {
   const source = fs.readFileSync(path.join(__dirname, 'TextMessageItem.tsx'), 'utf8');
+  const reasoningToolRowSource = fs.readFileSync(
+    path.join(__dirname, '../AssistantReasoningToolRow.tsx'),
+    'utf8'
+  );
   const newChatSource = fs.readFileSync(
     path.join(__dirname, '../../../pages/NewChatPage.tsx'),
     'utf8'
@@ -19,7 +23,7 @@ describe('assistant final response card presentation', () => {
   it('renders the shared request and response preview on the nicer compact timeline card', () => {
     expect(source).toContain('showRequest={true}');
     expect(source).toContain('showResponse={true}');
-    expect(source).toContain('rounded-[14px] text-neutral-900');
+    expect(source).not.toContain('overflow-hidden rounded-[14px] text-neutral-900');
     expect(source).not.toContain(
       'rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm'
     );
@@ -27,7 +31,10 @@ describe('assistant final response card presentation', () => {
     expect(timelinePreviewContextSource).toContain(
       "TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS = 'max-h-[144px]'"
     );
-    expect(source).toContain('overflow-hidden rounded-[14px]');
+    expect(source).toContain('max-w-[56rem] overflow-hidden text-neutral-900');
+    expect(reasoningToolRowSource).toContain(
+      'w-full overflow-hidden ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}'
+    );
     expect(source).toContain('data-timeline-tool-preview-card');
     expect(source).not.toContain('aria-label="Open tool details"');
     expect(source).not.toContain('preferImageOnly');

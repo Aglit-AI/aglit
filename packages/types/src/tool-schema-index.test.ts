@@ -48,3 +48,10 @@ test('file view exposes the canonical Read File action label', () => {
     'Read File'
   );
 });
+
+test('browser scroll exposes viewport coordinates for nested containers', () => {
+  const schema = getToolActionInputSchema('p1_browser', 'scroll') as any;
+  assert.equal(schema.properties?.x?.type, 'number');
+  assert.equal(schema.properties?.y?.type, 'number');
+  assert.ok(schema.required.includes('tabId'));
+});

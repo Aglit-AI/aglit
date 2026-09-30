@@ -16,6 +16,15 @@ describe('ChatDialog collapsed stream order', () => {
     expect(injectedDesktopIndex).toBeGreaterThan(mappedStreamsIndex);
   });
 
+  it('does not send mini-chat browser thumbnails to an unmounted live surface', () => {
+    expect(chatDialogSource).toMatch(
+      /liveSurfaceTargetRef=\{[\s\S]*?stream\.streamId === livePublicPaneStream\?\.streamId &&\s*!suppressPublicStreamPaneResolved/
+    );
+    expect(chatDialogSource).toMatch(
+      /allowLiveWebRtcPreview=\{\s*!suppressPublicStreamPaneResolved/
+    );
+  });
+
   it('opens ended and failed stream thumbnails in the audit dialog', () => {
     expect(chatDialogSource).toContain(
       "if (stream.status === 'ended' || stream.status === 'error') {"

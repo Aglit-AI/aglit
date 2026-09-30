@@ -3,6 +3,7 @@ import { TEMPLATE_CLOUDFLARE_SECURITY_AGENT } from './agents/cloudflare-security
 import { CONVENTIONS } from './conventions/index';
 import { BROWSER_PROFILES, CONTAINER_PROFILES, DESKTOP_APP_PROFILES } from './profiles/index';
 import { TASKS } from './tasks/index';
+import { CUSTOM_TOOLS } from './tools/index';
 import type { AglitRepoPackageManifest } from './types';
 
 export const PACKAGE_MANIFEST: AglitRepoPackageManifest = {
@@ -20,7 +21,7 @@ export const PACKAGE_MANIFEST: AglitRepoPackageManifest = {
   resources: {
     agents: SPECIAL_RISK_AGENTS,
     tasks: TASKS,
-    customTools: [],
+    customTools: CUSTOM_TOOLS,
     widgets: [],
     browserProfiles: BROWSER_PROFILES,
     containerProfiles: CONTAINER_PROFILES,

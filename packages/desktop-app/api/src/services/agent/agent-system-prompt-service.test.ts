@@ -4,7 +4,7 @@ import { buildSystemPromptWithAssets } from './agent-system-prompt-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
 
 describe('agent system prompt tool approval guidance', () => {
-  it('keeps manager coordination unticketed without generic child-task instructions', () => {
+  it('tracks manager-owned consolidation without duplicate employee tasks', () => {
     const prompt = buildSystemPromptWithAssets({
       id: 'manager-agent',
       name: 'Manager Agent',
@@ -13,8 +13,9 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('set a descriptive title with createTask=false');
-    expect(prompt).toContain('Assign each independent outcome once through its employee task');
+    expect(prompt).toContain('Use createTask=true when you own substantial review or consolidation');
+    expect(prompt).toContain('false for a pure handoff');
+    expect(prompt).toContain('Assign independent outcomes once');
     expect(prompt).not.toContain('convert this chat into a Task');
     expect(prompt).not.toContain('split independently useful outcomes into child tasks');
   });
@@ -704,6 +705,11 @@ describe('agent system prompt identity and task creation', () => {
     expect(prompt).toContain(
       'firstName comes from the user name or email local-part; never hardcode a person name.'
     );
+    expect(prompt).toContain(
+      'A p1_system speak call also persists a visible assistant chat message.'
+    );
+    expect(prompt).toContain('Do not repeat the same acknowledgement in commentary');
+    expect(prompt).toContain('addressing the authenticated chat recipient');
     expect(prompt).not.toContain("${knowledge:firstName || 'Allen'}");
     expect(prompt).not.toContain("${knowledge:firstName || 'friend'}");
   });

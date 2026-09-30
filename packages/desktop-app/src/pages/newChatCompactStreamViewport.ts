@@ -13,3 +13,20 @@ export const shouldUseCompactStreamThumbnails = ({
   hasExpandedLiveStream: boolean;
   hasLiveStream: boolean;
 }): boolean => isCompactWindow && !hasExpandedLiveStream && !hasLiveStream;
+
+export const shouldShowConversationTextOnly = ({
+  hasActiveChat,
+  participantDesktopOpen,
+  hasStreamStageSurface,
+  isRemoteLaunchedDesktopView,
+  isAuditChatRoute = false,
+}: {
+  hasActiveChat: boolean;
+  participantDesktopOpen: boolean;
+  hasStreamStageSurface: boolean;
+  isRemoteLaunchedDesktopView: boolean;
+  isAuditChatRoute?: boolean;
+}): boolean =>
+  hasActiveChat &&
+  (isAuditChatRoute ||
+    (!participantDesktopOpen && !hasStreamStageSurface && !isRemoteLaunchedDesktopView));

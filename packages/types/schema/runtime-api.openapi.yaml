@@ -41,6 +41,8 @@ tags:
     description: Agent configuration
   - name: Auth
     description: Authentication
+  - name: Local Model Accounts
+    description: Local-host account metadata; never exposed through remote access
 
 # =============================================================================
 # Components (Shared across all schemas)
@@ -83,6 +85,42 @@ components:
       description: Private localhost SDK credential. Routing identifiers and loopback headers do not grant access.
 
   schemas:
+    LocalModelAccountReference:
+      type: object
+      additionalProperties: false
+      required: [id, provider, models]
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+          enum: [codex, grok]
+        models:
+          type: array
+          items:
+            type: string
+    LocalModelAccountList:
+      type: object
+      additionalProperties: false
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/LocalModelAccountReference'
+    LocalModelAccountEnrollment:
+      type: object
+      additionalProperties: false
+      required: [provider, loginSessionId]
+      properties:
+        provider:
+          type: string
+          enum: [codex, grok]
+        loginSessionId:
+          type: string
+          format: uuid
+          description: One-time local provider login result bound to this OAuth owner and provider; not an authorization grant.
     ChatViewedUpdateState:
       type: object
       additionalProperties: false
@@ -1060,6 +1098,55 @@ components:
 # =============================================================================
 
 paths:
+  /local-model-accounts:
+    get:
+      operationId: listLocalModelAccounts
+      tags: [Local Model Accounts]
+      summary: List protected local account references for the active OAuth owner
+      description: Local-host-only route. Requires both local SDK authorization and an active matching OAuth user session. Not mounted on remote access.
+      security:
+        - localSdk: []
+          oauth: []
+      responses:
+        '200':
+          description: Account references without credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalModelAccountList'
+        '401':
+          description: Missing or invalid local SDK authorization or OAuth session
+        '503':
+          description: Protected account storage unavailable
+    post:
+      operationId: enrollLocalModelAccount
+      tags: [Local Model Accounts]
+      summary: Consume a protected local provider login for the active OAuth owner
+      description: Local-host-only route. Requires both local SDK authorization and an active matching OAuth user session. Owner ID comes only from that session. The login result must be single-use and owner/provider bound. No owner ID or provider secret is accepted from the caller. Not mounted on remote access.
+      security:
+        - localSdk: []
+          oauth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalModelAccountEnrollment'
+      responses:
+        '200':
+          description: Account reference without credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalModelAccountReference'
+        '400':
+          description: Unknown or invalid input
+        '401':
+          description: Missing or invalid local SDK authorization or OAuth session
+        '403':
+          description: Login belongs to another owner or provider
+        '503':
+          description: Protected login or account storage unavailable
   /chats/{sessionId}/viewed-update:
     get:
       operationId: getChatViewedUpdate

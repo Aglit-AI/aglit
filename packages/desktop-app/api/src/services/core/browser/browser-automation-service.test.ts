@@ -5,6 +5,7 @@ import 'reflect-metadata';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import sharp from 'sharp';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import { container } from 'tsyringe';
@@ -57,6 +58,37 @@ const createService = (): PrivateBrowserAutomationService => {
 describe('BrowserAutomationService live stream presentation', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('uses the browser icon when a page has no declared favicon', async () => {
+    const service = createService();
+    service.windowManagementServiceRef = {
+      getAppIconBase64: jest.fn().mockResolvedValue('data:image/png;base64,chrome-icon'),
+    };
+
+    const presentation = await service.resolveBrowserStreamPresentation({
+      browserType: 'chrome',
+      pageUrl: 'https://app.aglit.dev/',
+      pageTitle: 'Aglit',
+    });
+
+    expect(presentation.appIcon).toBe('data:image/png;base64,chrome-icon');
+    expect(presentation.appName).toBe('Google Chrome');
+  });
+
+  it('uses the page favicon when one is declared', async () => {
+    const service = createService();
+    service.windowManagementServiceRef = {
+      getAppIconBase64: jest.fn().mockResolvedValue('data:image/png;base64,chrome-icon'),
+    };
+
+    const presentation = await service.resolveBrowserStreamPresentation({
+      browserType: 'chrome',
+      pageUrl: 'https://console.aglit.app/',
+      standardFaviconUrl: 'https://console.aglit.app/favicon.png',
+    });
+
+    expect(presentation.appIcon).toBe('https://console.aglit.app/favicon.png');
   });
 
   it.each(['screenshot', 'live frame'])(
@@ -113,7 +145,37 @@ describe('BrowserAutomationService live stream presentation', () => {
         format: 'png',
       });
       expect(service.chromeExtensionService.captureScreenshot).toHaveBeenCalledWith(
-        expect.objectContaining({ tabId: 42, allowFocus: false })
+        expect.objectContaining({ tabId: 42, allowFocus: false, format: 'png' })
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('saves PNG bytes when an older native host returns JPEG for a PNG capture', async () => {
+    const service = createService();
+    service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    const jpeg = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: '#ffffff' },
+    })
+      .jpeg()
+      .toBuffer();
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([{ id: 42, windowId: 17, active: false }]),
+      captureScreenshot: jest.fn().mockResolvedValue({
+        success: true,
+        dataUrl: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+      }),
+    };
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-png-capture-'));
+    const screenshotPath = path.join(tempDir, 'owned.png');
+    try {
+      await expect(
+        service.screenshot('session-1', screenshotPath, { format: 'png', tabId: 42 })
+      ).resolves.toEqual({ success: true, screenshotPath, format: 'png' });
+      expect(fs.readFileSync(screenshotPath).subarray(0, 8)).toEqual(
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
       );
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -308,7 +370,7 @@ describe('BrowserAutomationService live stream presentation', () => {
     service.toSessionAssetUri = jest
       .fn()
       .mockImplementation((hostPath: string) => `/session-assets/${path.basename(hostPath)}`);
-    service.resolveStandardBrowserSiteMetadata = jest.fn().mockResolvedValue({
+    service.probeExtensionPagePresentation = jest.fn().mockResolvedValue({
       siteName: 'ChatGPT',
       faviconUrl: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
     });
@@ -322,7 +384,7 @@ describe('BrowserAutomationService live stream presentation', () => {
 
     await service.captureExtensionLiveFrameNow('session-1', 'agent-1', '17', 'click');
 
-    expect(service.chromeExtensionService.executeJavaScript).not.toHaveBeenCalled();
+    expect(service.probeExtensionPagePresentation).toHaveBeenCalledWith(2001);
     expect(service.chromeExtensionService.getPageInfo).toHaveBeenCalledTimes(1);
     expect(service.getPageInfo).not.toHaveBeenCalled();
     expect(publishEvent).toHaveBeenCalledWith(
@@ -436,6 +498,10 @@ describe('BrowserAutomationService live stream presentation', () => {
       .fn()
       .mockReturnValue('/session-assets/agent-3/session-3/browsers/17/screenshots/view.png');
     service.toSharedPath = jest.fn().mockReturnValue('~/.aglit-ai/legacy-view.png');
+    service.probeExtensionPagePresentation = jest.fn().mockResolvedValue({
+      siteName: 'Aglit',
+      faviconUrl: 'https://console.aglit.app/favicon.png',
+    });
 
     const publishEvent = jest.fn().mockResolvedValue(undefined);
     const persistStreamSnapshot = jest.fn().mockResolvedValue(undefined);
@@ -455,11 +521,13 @@ describe('BrowserAutomationService live stream presentation', () => {
       pageTitle: 'Aglit',
     });
 
+    expect(service.probeExtensionPagePresentation).toHaveBeenCalledWith(2003);
     expect(publishEvent).toHaveBeenCalledWith(
       'agent-3',
       'session-3',
       expect.objectContaining({
         appName: 'Google Chrome',
+        appIcon: 'https://console.aglit.app/favicon.png',
         tabName: 'Aglit',
         frames: [
           expect.objectContaining({
@@ -1868,17 +1936,33 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(service.desktopProvider.executeJavaScript).not.toHaveBeenCalled();
   });
 
-  it('ignores the legacy AppleScript fallback setting for Chrome', async () => {
+  it('returns the Chrome extension timeout without adding fallback text', async () => {
     const service = createService();
-    service.storageManagerRef.get.mockResolvedValue({
-      browserControlSettings: {
-        appleScriptFallbackEnabled: true,
-      },
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: 'window-42',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 7,
     });
-    const result = await service.executeJavaScript('window-42', 'return 1 + 1');
+    service.chromeExtensionService = {
+      listTabs: jest
+        .fn()
+        .mockResolvedValue([{ id: 42, url: 'https://example.com', active: true, windowId: 7 }]),
+      executeJavaScript: jest.fn().mockResolvedValue({
+        success: false,
+        error: 'Native message "executeScript" timed out after 8000ms',
+      }),
+    };
 
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('No owned Chrome extension/CDP target');
+    const result = await service.executeJavaScript('window-42', 'location.pathname');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Native message "executeScript" timed out after 8000ms',
+    });
     expect(service.desktopProvider.executeJavaScript).not.toHaveBeenCalled();
   });
 
@@ -2097,7 +2181,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     service.extensionSessionsByTabId.set('42', 'session-1');
 
     const order: string[] = [];
-    let releaseFirst: (() => void) | null = null;
+    let releaseFirst: () => void = () => undefined;
     const firstSequenceGate = new Promise<void>(resolve => {
       releaseFirst = resolve;
     });
@@ -2134,7 +2218,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(order).toEqual(['first:start', 'first:end', 'second:start', 'second:end']);
   });
 
-  it('uses one native text insertion for editable extension typing', async () => {
+  it('dispatches full key events for editable extension typing', async () => {
     const service = createService();
     service.chromeExtensionService = {
       executeJavaScript: jest.fn().mockResolvedValue({
@@ -2174,12 +2258,13 @@ describe('BrowserAutomationService browser profile session modes', () => {
     const result = await service.typeWithSpecialKeys('session-1', 'ab', { tabId: 42 });
 
     expect(result.success).toBe(true);
-    expect(result.typingMethod).toBe('cdp-insert-text');
-    expect(service.chromeExtensionService.insertText).toHaveBeenCalledTimes(1);
-    expect(service.chromeExtensionService.insertText).toHaveBeenCalledWith(
-      expect.objectContaining({ tabId: 42, text: 'ab', skipAvailabilityCheck: true })
-    );
-    expect(service.chromeExtensionService.dispatchKeyEvent).not.toHaveBeenCalled();
+    expect(result.typingMethod).toBe('cdp-dispatch');
+    expect(service.chromeExtensionService.insertText).not.toHaveBeenCalled();
+    expect(
+      service.chromeExtensionService.dispatchKeyEvent.mock.calls.map(
+        ([event]: any[]) => `${event.type}:${event.key}`
+      )
+    ).toEqual(['rawKeyDown:a', 'char:a', 'keyUp:a', 'rawKeyDown:b', 'char:b', 'keyUp:b']);
     expect(service.chromeExtensionService.sendDebuggerCommand).not.toHaveBeenCalled();
   });
 
@@ -2260,7 +2345,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     service.extensionSessionsByTabId.set('43', 'session-b');
 
     const order: string[] = [];
-    let releaseFirst: (() => void) | null = null;
+    let releaseFirst: () => void = () => undefined;
     const firstSequenceGate = new Promise<void>(resolve => {
       releaseFirst = resolve;
     });
@@ -2339,7 +2424,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       url: 'https://chatgpt.com/c/example',
     });
 
-    let releaseForeground: (() => void) | null = null;
+    let releaseForeground: () => void = () => undefined;
     const foregroundGate = new Promise<void>(resolve => {
       releaseForeground = resolve;
     });
@@ -2396,6 +2481,22 @@ describe('BrowserAutomationService browser profile session modes', () => {
 describe('BrowserAutomationService extension-only input guards', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('reports a failed targeted wheel instead of scrolling the page root', async () => {
+    const service = createService();
+    service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    const executeJavaScript = jest.fn();
+    service.chromeExtensionService = {
+      dispatchMouseWheel: jest.fn().mockResolvedValue({ success: false, error: 'Unknown method' }),
+      executeJavaScript,
+    };
+
+    await expect(
+      service.scrollBy('session-1', { deltaX: 150 }, { tabId: 42, x: 789, y: 209 })
+    ).rejects.toThrow('Unknown method');
+    expect(executeJavaScript).not.toHaveBeenCalled();
   });
 
   it('refuses click, type, and scroll when only a desktop fallback session is addressable', async () => {

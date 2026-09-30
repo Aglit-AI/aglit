@@ -83,7 +83,7 @@ export const awaitNavigationPaint = async (
       documentState &&
       typeof documentState.url === 'string' &&
       (allowRedirect || canonicalUrl(documentState.url) === canonicalUrl(destinationUrl)) &&
-      documentState.readyState === 'complete' &&
+      (documentState.readyState === 'interactive' || documentState.readyState === 'complete') &&
       documentState.hasContent === true
     ) {
       if (readyUrl === documentState.url) {
@@ -654,9 +654,12 @@ export class NavigateTool extends BaseBrowserTool {
         routingParts.push(`windowId=${displayWindowId}`);
       }
       const routingSuffix = routingParts.length > 0 ? ` (${routingParts.join(', ')})` : '';
+      const redirected =
+        Boolean(navigationResult.url) &&
+        canonicalUrl(navigationResult.url!) !== canonicalUrl(args.url);
       const navigationSummary =
         navigationResult.url && navigationResult.url.trim().length > 0
-          ? `Navigated to ${navigationResult.url}${routingSuffix}`
+          ? `${redirected ? `Redirected from ${args.url} to` : 'Navigated to'} ${navigationResult.url}${routingSuffix}`
           : `Navigation completed.${routingSuffix}`;
       const structuredResponse = {
         success: navigationResult.success,
@@ -664,6 +667,8 @@ export class NavigateTool extends BaseBrowserTool {
         ...(typeof resolvedTabId === 'number' ? { tabId: String(resolvedTabId) } : {}),
         ...(displayWindowId ? { windowId: displayWindowId } : {}),
         runtime,
+        requestedUrl: args.url,
+        redirected,
         url: navigationResult.url ?? null,
         title: navigationResult.title ?? null,
         capturePath: capturePath ?? null,
@@ -711,6 +716,8 @@ export class NavigateTool extends BaseBrowserTool {
             ? { tabName: navigationResult.title.trim() }
             : {}),
           url: navigationResult.url,
+          requestedUrl: args.url,
+          redirected,
           title: navigationResult.title,
           toolReason,
           resources: summary.resources,

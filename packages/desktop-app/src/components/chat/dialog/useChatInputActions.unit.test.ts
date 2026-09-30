@@ -4,6 +4,7 @@ import {
   deriveChatInputRuntimeState,
   resolveChatInputRuntimeSessionIds,
   restoreChatDraftAfterFailedSend,
+  sendAutoLaunchMessage,
   shouldQueueFollowUpForSession,
 } from './chatInputRuntimeState';
 
@@ -294,5 +295,45 @@ describe('clearChatDraftAfterProgrammaticSend', () => {
     expect(clearChatDraftAfterProgrammaticSend('new follow-up', 'launch this chat')).toBe(
       'new follow-up'
     );
+  });
+});
+
+describe('sendAutoLaunchMessage', () => {
+  it('clears the sent launch prompt before a delayed tool result and keeps it clear on completion', async () => {
+    let draft = '  check CPU once  ';
+    const setMessage = jest.fn((next: string | ((current: string) => string)) => {
+      draft = typeof next === 'function' ? next(draft) : next;
+    });
+    let finishTurn: (() => void) | undefined;
+    const handleStream = jest.fn(
+      () =>
+        new Promise<void>(resolve => {
+          finishTurn = resolve;
+        })
+    );
+
+    const turn = sendAutoLaunchMessage({ message: 'check CPU once' }, setMessage, handleStream);
+    expect(draft).toBe('');
+    expect(handleStream).toHaveBeenCalledTimes(1);
+    finishTurn?.();
+    await turn;
+    expect(draft).toBe('');
+  });
+
+  it('restores a failed launch only if no newer draft replaced it', async () => {
+    let draft = 'check CPU once';
+    const setMessage = jest.fn((next: string | ((current: string) => string)) => {
+      draft = typeof next === 'function' ? next(draft) : next;
+    });
+    const handleStream = jest.fn(async (payload: { onDeliveryFailure?: () => void }) => {
+      payload.onDeliveryFailure?.();
+    });
+
+    await sendAutoLaunchMessage({ message: 'check CPU once' }, setMessage, handleStream);
+    expect(draft).toBe('check CPU once');
+
+    draft = 'a different follow-up';
+    await sendAutoLaunchMessage({ message: 'check CPU once' }, setMessage, handleStream);
+    expect(draft).toBe('a different follow-up');
   });
 });

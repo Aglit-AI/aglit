@@ -1,0 +1,54 @@
+$defs:
+  P1BrowserGetStateInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_state
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Browser tab identifier; omit to use the active owned tab.
+    required: [action]
+    additionalProperties: true
+  P1BrowserGetStateOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_state
+      success:
+        type: boolean
+      result:
+        type: object
+        properties:
+          url:
+            type: string
+          title:
+            type: string
+          headings:
+            type: array
+            items:
+              type: string
+          elements:
+            type: array
+            items:
+              type: object
+              properties:
+                id:
+                  type: string
+                role:
+                  type: string
+                name:
+                  type: string
+                value:
+                  type: string
+                disabled:
+                  type: boolean
+              required: [id, role, name]
+              additionalProperties: true
+        additionalProperties: true
+    required: [action, success]
+    additionalProperties: true

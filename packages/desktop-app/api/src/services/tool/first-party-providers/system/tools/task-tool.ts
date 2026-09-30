@@ -2616,12 +2616,8 @@ export class TaskTool extends BaseTool {
     const runningCount = visibleRuns.filter(run => run.state === 'running').length;
     const activeCount = startingCount + runningCount;
     const capacity = getAutomaticProviderCapacity('task-scheduler');
-    const shouldQueueNewTasks = capacity.availableSlots === 0;
-    const advisory = `${activeCount} task runs are starting or running. Task-provider admission uses ${capacity.activeCount} of ${capacity.maxConcurrent} slots, including resident providers and pending reservations. ${
-      shouldQueueNewTasks
-        ? 'Enqueue additional work until capacity is released; priority does not bypass this limit.'
-        : `${capacity.availableSlots} slots are currently available. A task launch still requires admission; this snapshot does not reserve a slot.`
-    }`;
+    const shouldQueueNewTasks = false;
+    const advisory = `${activeCount} task runs are starting or running. There is no configured task-provider slot limit; this read-only snapshot does not reserve a run.`;
 
     return this.createSuccessResult(
       {
@@ -2631,8 +2627,8 @@ export class TaskTool extends BaseTool {
         startingCount,
         runningCount,
         activeProviderCount: capacity.activeCount,
-        maxConcurrentProviders: capacity.maxConcurrent,
-        availableProviderSlots: capacity.availableSlots,
+        maxConcurrentProviders: Number.isFinite(capacity.maxConcurrent) ? capacity.maxConcurrent : null,
+        availableProviderSlots: Number.isFinite(capacity.availableSlots) ? capacity.availableSlots : null,
         shouldQueueNewTasks,
         tasks: visibleRuns.slice(0, 20),
         advisory,

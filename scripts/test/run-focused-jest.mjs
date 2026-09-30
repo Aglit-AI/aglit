@@ -24,6 +24,11 @@ if (testFiles.length === 0) {
 
 const projects = [
   {
+    name: 'desktop-api',
+    prefix: path.join(repoRoot, 'packages', 'desktop-app', 'api') + path.sep,
+    config: path.join(repoRoot, 'packages', 'desktop-app', 'api', 'jest.config.js'),
+  },
+  {
     name: 'desktop-app',
     prefix: path.join(repoRoot, 'packages', 'desktop-app') + path.sep,
     config: path.join(repoRoot, 'packages', 'desktop-app', 'jest.config.js'),
@@ -86,6 +91,9 @@ for (let index = 0; index < rawPassthroughOptions.length; index += 1) {
 }
 const require = createRequire(import.meta.url);
 const jestBin = require.resolve('jest/bin/jest');
+const hasExplicitWorkerChoice = passthroughOptions.some(
+  value => value === '--runInBand' || value.startsWith('--maxWorkers')
+);
 
 console.log(
   `[focused-jest] project=${selectedName} files=${absoluteTestFiles.length} runnerLimits=config`
@@ -94,9 +102,14 @@ console.log(
 const result = spawnSync(
   process.execPath,
   [
+    path.join(repoRoot, 'scripts', 'dev', 'low-resource-run.js'),
+    '--',
+    process.execPath,
     jestBin,
     '--config',
     config,
+    ...(hasExplicitWorkerChoice ? [] : ['--runInBand']),
+    '--no-watchman',
     ...passthroughOptions,
     '--runTestsByPath',
     ...absoluteTestFiles,

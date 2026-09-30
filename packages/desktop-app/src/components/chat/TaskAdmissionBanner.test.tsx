@@ -5,7 +5,7 @@ import { TaskAdmissionBanner } from './TaskAdmissionBanner';
 jest.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: jest.fn() }),
   useMutation: () => ({ mutate: jest.fn(), isPending: false, error: null }),
-  useQuery: () => ({
+  useQuery: jest.fn(() => ({
     isLoading: false,
     data: {
       task: {},
@@ -14,7 +14,7 @@ jest.mock('@tanstack/react-query', () => ({
       activeProviderCount: 1,
       maxConcurrentProviders: 1,
     },
-  }),
+  })),
 }));
 
 jest.mock('../../hooks/useToolsAPI', () => ({
@@ -22,6 +22,55 @@ jest.mock('../../hooks/useToolsAPI', () => ({
 }));
 
 describe('TaskAdmissionBanner', () => {
+  it('hides paused tasks in the chat even when the execution is interrupted', () => {
+    const { useQuery } = jest.requireMock('@tanstack/react-query');
+    useQuery.mockReturnValueOnce({
+      isLoading: false,
+      data: {
+        task: { status: 'paused' },
+        durableState: { status: 'paused', wait_reason: 'user_stop' },
+        activeTasks: [],
+      },
+    });
+
+    render(
+      <TaskAdmissionBanner
+        taskId="paused-task"
+        sessionId="session-id"
+        agentId="employee-agent"
+        executionStatus="interrupted"
+      />
+    );
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+  });
+
+  it('shows a retry wait when an earlier run failed', () => {
+    const { useQuery } = jest.requireMock('@tanstack/react-query');
+    useQuery.mockReturnValueOnce({
+      isLoading: false,
+      data: {
+        task: { status: 'active' },
+        durableState: { status: 'waiting' },
+        retryingAfterFailure: true,
+        activeTasks: [],
+      },
+    });
+
+    render(
+      <TaskAdmissionBanner
+        taskId="retry-task"
+        sessionId="session-id"
+        agentId="employee-agent"
+        executionStatus="queued"
+      />
+    );
+
+    expect(screen.getByText('Task waiting to continue')).toBeInTheDocument();
+    expect(screen.queryByText('This task has not started yet.')).not.toBeInTheDocument();
+  });
+
   it('keeps admission details behind the Review action', () => {
     render(
       <TaskAdmissionBanner
@@ -33,13 +82,13 @@ describe('TaskAdmissionBanner', () => {
     );
 
     expect(screen.getByText('Waiting for an employee task slot')).toBeInTheDocument();
-    expect(screen.queryByText('This task has not started yet.')).not.toBeInTheDocument();
+    expect(screen.getByText('This task has not started yet.')).toBeInTheDocument();
     expect(screen.queryByText('Currently working on')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
 
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('This task has not started yet.')).toBeInTheDocument();
+    expect(screen.getAllByText('This task has not started yet.')).toHaveLength(2);
     expect(screen.getByText('Currently working on')).toBeInTheDocument();
     expect(screen.getByText('Existing employee work')).toBeInTheDocument();
   });

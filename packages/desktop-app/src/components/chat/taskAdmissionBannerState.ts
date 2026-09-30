@@ -2,7 +2,7 @@ export type TaskAdmissionBannerState = {
   visible: boolean;
   title: string;
   description?: string;
-  kind?: 'queued' | 'paused';
+  kind?: 'queued' | 'paused' | 'retrying' | 'continuing';
 };
 
 const TERMINAL_TASK_STATUSES = new Set([
@@ -27,6 +27,8 @@ export const resolveTaskAdmissionBannerState = ({
   awaitingClarification,
   blockedForCapacity,
   blockedForResource,
+  retryingAfterFailure,
+  hasPreviousRun,
   pauseReason,
   pausedBy,
 }: {
@@ -38,6 +40,8 @@ export const resolveTaskAdmissionBannerState = ({
   awaitingClarification: boolean;
   blockedForCapacity: boolean;
   blockedForResource: boolean;
+  retryingAfterFailure?: boolean;
+  hasPreviousRun?: boolean;
   pauseReason?: string | null;
   pausedBy?: string | null;
 }): TaskAdmissionBannerState => {
@@ -45,12 +49,12 @@ export const resolveTaskAdmissionBannerState = ({
   const normalizedTaskStatus = taskStatus?.trim().toLowerCase();
   const normalizedPauseReason = pauseReason?.trim();
   const normalizedPausedBy = pausedBy?.trim();
-  const basePausedDescription =
-    normalizedPauseReason ||
-    'This task is paused and can continue when an employee runtime is available.';
-  const pausedDescription = normalizedPausedBy
-    ? `Paused by ${normalizedPausedBy}. ${basePausedDescription}`
-    : basePausedDescription;
+  const basePausedDescription = normalizedPauseReason
+    ? /[.!?]$/.test(normalizedPauseReason)
+      ? normalizedPauseReason
+      : `${normalizedPauseReason}.`
+    : 'This task was interrupted.';
+  const pausedDescription = `${normalizedPausedBy ? `Paused by ${normalizedPausedBy}. ` : ''}${basePausedDescription} Send a message here to continue.`;
   if (awaitingClarification) {
     return { visible: false, title: '' };
   }
@@ -59,24 +63,16 @@ export const resolveTaskAdmissionBannerState = ({
   if (normalizedPauseReason === 'respond_to_user completed') {
     return { visible: false, title: '' };
   }
-  // The task record is authoritative once the task has reached a terminal
-  // state. Session and durable admission state can lag behind completion and
-  // must not leave a stale paused card mounted in the finished conversation.
-  if (normalizedTaskStatus && TERMINAL_TASK_STATUSES.has(normalizedTaskStatus)) {
+  // The task record is authoritative for explicit pauses and terminal states.
+  // Session and durable admission state can lag behind those transitions.
+  if (
+    taskPaused ||
+    normalizedTaskStatus === 'paused' ||
+    (normalizedTaskStatus && TERMINAL_TASK_STATUSES.has(normalizedTaskStatus))
+  ) {
     return { visible: false, title: '' };
   }
-  if (normalizedStatus === 'paused' || normalizedStatus === 'interrupted') {
-    return {
-      visible: true,
-      title: 'Task paused',
-      description: pausedDescription,
-      kind: 'paused',
-    };
-  }
-  // Pausing a task intentionally stops/cancels its provider run. The task record
-  // remains authoritative for that transition so the paused banner survives the
-  // terminal execution status.
-  if (taskPaused && (normalizedStatus === 'stopped' || normalizedStatus === 'cancelled')) {
+  if (normalizedStatus === 'interrupted') {
     return {
       visible: true,
       title: 'Task paused',
@@ -89,16 +85,25 @@ export const resolveTaskAdmissionBannerState = ({
   if (normalizedStatus && normalizedStatus !== 'queued') {
     return { visible: false, title: '' };
   }
-  if (paused) {
-    return {
-      visible: true,
-      title: 'Task paused',
-      description: pausedDescription,
-      kind: 'paused',
-    };
-  }
+  if (paused || normalizedStatus === 'paused') return { visible: false, title: '' };
   if (!queued) {
     return { visible: false, title: '' };
+  }
+  if (retryingAfterFailure) {
+    return {
+      visible: true,
+      title: 'Task waiting to continue',
+      description: 'A previous attempt ran into an issue. Send a message here to continue.',
+      kind: 'retrying',
+    };
+  }
+  if (hasPreviousRun) {
+    return {
+      visible: true,
+      title: 'Task waiting to continue',
+      description: 'This task has already started. Send a message here to continue.',
+      kind: 'continuing',
+    };
   }
   return {
     visible: true,

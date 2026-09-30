@@ -40,7 +40,6 @@ import {
   coldStopResidentProviderProcessesForSession,
   readProviderProcessRows,
 } from '../chat/provider-process-tree-service';
-import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider-admission';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import {
@@ -962,13 +961,17 @@ function getEmailReplyMailboxForInbound(
   return null;
 }
 
-function shouldProcessEmailTaskTriggers(): boolean {
-  const configured = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED?.trim().toLowerCase();
-  if (configured) {
-    return ['1', 'true', 'yes', 'on'].includes(configured);
+function shouldProcessEmailTaskTriggers(task: Task): boolean {
+  // Managed employee VMs can see workspace-wide task definitions. Never let the
+  // launcher enable flag turn those other employees' email tasks into local pollers.
+  if (
+    process.env.AGLIT_MANAGED_DEVICE === '1' &&
+    task.systemTaskKey?.startsWith('managed-employee-email:') !== true
+  ) {
+    return false;
   }
-
-  return process.env.AGLIT_MANAGED_DEVICE !== '1';
+  const configured = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED?.trim().toLowerCase();
+  return !configured || ['1', 'true', 'yes', 'on'].includes(configured);
 }
 
 function getEmailTriggerDeniedAction(
@@ -2283,7 +2286,7 @@ export class TaskSchedulerService {
       void invokeSession({
         agentId,
         sessionId: run.sessionId,
-        query: `Resume durable task ${JSON.stringify(taskLabel)} from its persisted timeline and todos. Complete every unfinished acceptance criterion in this same task and session; do not create a replacement task or session.`,
+        query: `Resume durable task ${JSON.stringify(taskLabel)} from its persisted timeline and todos. First reconcile the current task board and recent manager/employee updates: status, owner, unfinished acceptance criteria, blockers, and any work another agent already completed, merged, deployed, or proved. For coding, fetch and compare upstream Git state with the shared checkout before making changes; coordinate integration without overwriting dirty edits or rebasing shared history. Keep the check bounded and skip it on rapid repeated retries when nothing changed. Complete only the remaining acceptance criteria in this same task and session; do not create a replacement task or session.`,
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isSubInvocation: true,
@@ -3924,7 +3927,7 @@ export class TaskSchedulerService {
   }
 
   private getMaxScheduledTaskRuns(): number {
-    return getAutomaticProviderConcurrencyLimit();
+    return Number.POSITIVE_INFINITY;
   }
 
   private getMaxScheduledTaskStartsPerTick(): number {
@@ -4450,22 +4453,15 @@ export class TaskSchedulerService {
         'The task continuation is already owned by another provider or expired lease.'
       );
     }
-    const run = (await this.durableRuntime.list(500))
-      .filter(
-        candidate =>
-          candidate.sessionId === normalizedSessionId &&
-          (candidate.state === 'waiting' ||
-            candidate.state === 'paused' ||
-            candidate.state === 'succeeded' ||
-            candidate.state === 'failed')
-      )
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    // A chat can outlive hundreds of newer task runs. Resolve its durable row
+    // directly instead of scanning a bounded global run list.
+    const run = await this.durableRuntime.getResumableBySessionId(normalizedSessionId);
     if (!run) return null;
     // A completed task may still receive ordinary conversation in its existing chat.
     // Reopening it here makes a clean assistant reply without a task handoff look like
     // a dead task provider, causing recovery to relaunch it on every scheduler tick.
     // Explicit task run/resume continues through resumeTaskRun instead.
-    if (run.state === 'succeeded') return null;
+    if (run.state === 'succeeded' || run.state === 'cancelled') return null;
     const task = await this.taskService.getTask(run.taskId);
     if (!task) return null;
     const resumedRun =
@@ -4475,6 +4471,17 @@ export class TaskSchedulerService {
             deferTick: true,
           });
     if (!resumedRun) return null;
+    if (run.state === 'waiting' && task.status === 'paused') {
+      // A user reply is an explicit continuation. Repair a lagging paused task
+      // projection before maintenance can put its waiting run back on hold.
+      await this.taskService.updateTask(task.id, {
+        status: 'active',
+        nextRunAt: null,
+        waitingReason: null,
+        waitingResourceKey: null,
+        waitingCondition: null,
+      });
+    }
     const admission = reserveAutomaticProviderStart({
       source: 'task-scheduler',
       reservationId: `task-scheduler:${resumedRun.id}:direct-continuation:${randomUUID()}`,
@@ -5355,12 +5362,9 @@ export class TaskSchedulerService {
   }
 
   private async processEmailTriggers(tasks: Task[]): Promise<void> {
-    if (!shouldProcessEmailTaskTriggers()) {
-      return;
-    }
-
     const eligibleTasks = tasks.filter(
       task =>
+        shouldProcessEmailTaskTriggers(task) &&
         !isTaskSchedulingDisabled(task) &&
         task.systemTaskKey !== 'default-email-router' &&
         getEmailTriggers(task.trigger).length > 0
@@ -6339,6 +6343,19 @@ export class TaskSchedulerService {
       // A repeated trigger is not readiness or explicit input. Paused rows must only be
       // reopened by continuation/resume or by a satisfied persisted wait condition.
       if (durableRun.state !== 'waiting') {
+        if (triggerSource === 'time' && durableRun.state === 'cancelled') {
+          // A cancelled durable run still owns this trigger identity. Without clearing the
+          // due task, every backfill tick tries to launch it again and immediately reuses
+          // the cancelled row. Preserve recurring schedules; stop one-time and explicit
+          // continuation tasks until someone resumes them.
+          const timeTrigger = getTimeTrigger(task.trigger);
+          if (timeTrigger && timeTrigger.frequency !== 'once') {
+            const nextRunAt = computeNextRunAt(timeTrigger, new Date())?.toISOString() ?? null;
+            await this.taskService.updateTask(task.id, { nextRunAt });
+          } else {
+            await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
+          }
+        }
         appendTaskSchedulerDebugLog('durable_runtime.single_flight_reused', {
           taskId: task.id,
           requestedRunId: runId,
@@ -7714,10 +7731,11 @@ export class TaskSchedulerService {
       });
       const timeTrigger = getTimeTrigger(task.trigger);
       const recurring = timeTrigger && timeTrigger.frequency !== 'once';
+      const retainsEmailTrigger = getEmailTriggers(task.trigger).length > 0;
       const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
       await this.taskService.updateTask(task.id, {
         nextRunAt: next?.toISOString() ?? null,
-        status: recurring ? 'active' : 'completed',
+        status: recurring || retainsEmailTrigger ? 'active' : 'completed',
       });
       return 'completed';
     } finally {
@@ -8282,7 +8300,8 @@ export class TaskSchedulerService {
         ...(runStatus === 'succeeded' && !isAsyncChatLaunchTask
           ? {
               status:
-                timeTrigger && timeTrigger.frequency !== 'once'
+                getEmailTriggers(task.trigger).length > 0 ||
+                (timeTrigger && timeTrigger.frequency !== 'once')
                   ? ('active' as const)
                   : ('completed' as const),
             }

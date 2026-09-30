@@ -81,8 +81,8 @@ export async function readEmployeeCapacity(
           ? metrics.system.diskTotalBytes - metrics.system.diskUsedBytes
           : null,
       active_provider_count: capacity.activeCount,
-      max_concurrent_providers: capacity.maxConcurrent,
-      available_provider_slots: capacity.availableSlots,
+      max_concurrent_providers: Number.isFinite(capacity.maxConcurrent) ? capacity.maxConcurrent : null,
+      available_provider_slots: Number.isFinite(capacity.availableSlots) ? capacity.availableSlots : null,
     },
     tasks: taskSummary,
     advisory:

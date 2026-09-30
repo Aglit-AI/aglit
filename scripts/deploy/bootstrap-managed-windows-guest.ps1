@@ -22,6 +22,7 @@ param(
   [string]$CandidatePublicApiUrl = '',
   [string]$CandidateNewSourceArchivePath = '',
   [string]$ExpectedCandidateCommit = '',
+  [switch]$MemoryPlanOnly,
   [int]$TargetDiskSizeGb = 200,
   [int]$TargetDisplayWidth = 1440,
   [int]$TargetDisplayHeight = 900
@@ -211,6 +212,73 @@ function Ensure-ManagedWindowsVmRunning {
   } while ((Get-Date) -lt $deadline)
 
   throw "VM $VmName did not become ready for PowerShell Direct bootstrap"
+}
+
+function Ensure-ManagedWindowsVmMemory {
+  param(
+    [string]$VmName,
+    [switch]$PlanOnly
+  )
+
+  $vm = Get-VM -Name $VmName -ErrorAction Stop
+  $memory = Get-VMMemory -VMName $VmName -ErrorAction Stop
+  $hostTotal = [int64](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory
+  $hostFree = [int64](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory * 1KB
+  # Keep room for the physical desktop, capture, and other host applications.
+  $hostReserve = [int64][Math]::Max(8GB, [Math]::Ceiling(($hostTotal * 0.20) / 1GB) * 1GB)
+  $startup = [int64]$memory.Startup
+  $budget = [int64][Math]::Floor(($hostFree + [int64]$vm.MemoryAssigned - $hostReserve) / 1GB) * 1GB
+  $maximum = [int64][Math]::Max($startup, $budget)
+  $projectedHostFree = $hostFree + [int64]$vm.MemoryAssigned - $maximum
+  if ($projectedHostFree -lt 4GB) {
+    throw "Host cannot provide VM startup memory while retaining 4GB free: VM=$VmName host-free=$([Math]::Round($hostFree / 1GB, 1))GB"
+  }
+
+  $useDynamic = $maximum -ge ($startup + 2GB)
+  $alreadyConfigured = if ($useDynamic) {
+    $memory.DynamicMemoryEnabled -and
+      [int64]$memory.Minimum -eq $startup -and
+      [Math]::Abs([int64]$memory.Maximum - $maximum) -le 1GB -and
+      [int]$memory.Buffer -eq 75
+  } else {
+    -not $memory.DynamicMemoryEnabled -and [int64]$memory.Startup -eq $startup
+  }
+  Write-Output ("[windows-bootstrap] memory host={0:n1}GB free={1:n1}GB reserve={2:n1}GB startup={3:n1}GB max={4:n1}GB dynamic={5}" -f
+    ($hostTotal / 1GB), ($hostFree / 1GB), ($hostReserve / 1GB), ($startup / 1GB), ($maximum / 1GB), $useDynamic)
+  if ($PlanOnly) { return }
+  if ($alreadyConfigured) { return }
+
+  $wasRunning = $vm.State -eq 'Running'
+  if ($wasRunning) {
+    Write-Output "[windows-bootstrap] shutting down VM to apply memory bounds"
+    Stop-VM -Name $VmName -Shutdown -ErrorAction Stop | Out-Null
+    $deadline = (Get-Date).AddMinutes(2)
+    while ((Get-VM -Name $VmName -ErrorAction Stop).State -ne 'Off' -and (Get-Date) -lt $deadline) {
+      Start-Sleep -Seconds 2
+    }
+    if ((Get-VM -Name $VmName -ErrorAction Stop).State -ne 'Off') {
+      throw "VM $VmName did not shut down for memory configuration"
+    }
+  }
+
+  try {
+    if ($useDynamic) {
+      Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $true -StartupBytes $startup `
+        -MinimumBytes $startup -MaximumBytes $maximum -Buffer 75 -ErrorAction Stop | Out-Null
+    } else {
+      Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $false -StartupBytes $startup -ErrorAction Stop | Out-Null
+    }
+  } catch {
+    if ($wasRunning -and (Get-VM -Name $VmName -ErrorAction SilentlyContinue).State -eq 'Off') {
+      Start-VM -Name $VmName -ErrorAction SilentlyContinue | Out-Null
+    }
+    throw
+  }
+}
+
+if ($MemoryPlanOnly) {
+  Ensure-ManagedWindowsVmMemory -VmName $VmName -PlanOnly
+  return
 }
 
 if (($InstallCandidateDependencies -or $StartCandidateApi -or $VerifyCandidateApi) -and -not $DevelopmentToolchainOnly) {
@@ -713,6 +781,7 @@ Set-VMVideo `
   -VerticalResolution $TargetDisplayHeight `
   -ErrorAction Stop
 
+Ensure-ManagedWindowsVmMemory -VmName $VmName
 Ensure-ManagedWindowsVmDiskSize -VmName $VmName -TargetSizeGb $TargetDiskSizeGb
 Ensure-ManagedWindowsVmRunning -VmName $VmName
 

@@ -1,8 +1,8 @@
 import { type ReactNode, memo, useState } from 'react';
 
 import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
-import { useIsTimelineToolPreview } from './TimelineToolPreviewContext';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
+import { useIsTimelineToolPreview } from './TimelineToolPreviewContext';
 
 interface ScreenshotPreviewProps {
   screenshotUrl?: string;
@@ -35,7 +35,13 @@ export const ScreenshotPreview = memo(
           <div className="text-xs text-muted-foreground">{description}</div>
         ) : null}
         {screenshotUrl && !imageError && (
-          <div className="h-40 overflow-hidden rounded-lg bg-background">
+          <div
+            className={
+              isTimelinePreview
+                ? 'h-40 overflow-hidden bg-background'
+                : 'h-40 overflow-hidden rounded-lg bg-background'
+            }
+          >
             <ExpandableSecureImage
               src={screenshotUrl}
               alt={title}

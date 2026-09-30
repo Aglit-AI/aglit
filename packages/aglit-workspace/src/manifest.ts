@@ -8,6 +8,7 @@ import {
   AGLIT_BASE_AGENT_ID,
 } from './agents/aglit-agle-agent';
 import { DEMO_TEAM_ACCOUNTING_TASKS } from './tasks/demo-team-accounting-tasks';
+import { SPREADSHEET_REPORT_SKILL } from './skills/spreadsheet-report';
 
 /**
  * Static Aglit workspace identity.
@@ -20,7 +21,6 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
   slug: 'aglit-workspace',
   displayName: 'Aglit',
-  taskIdPrefix: 'AGLI',
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
   companyLogoUrl: 'assets/company-logo.png',
@@ -43,7 +43,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       {
         id: 'aglit-squad',
         name: 'Aglit Squad',
-        taskIdPrefix: 'AGLE',
+        taskIdPrefix: 'AGLI',
         managerDeviceId: '17c125cde5b5f413',
         icDeviceIds: ['6274c588cc041450', '9ebc83c5d85d7b0e', 'ecc0ab8810cb1ebf'],
       },
@@ -116,6 +116,17 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS],
     tasks: DEMO_TEAM_ACCOUNTING_TASKS,
     customTools: [],
+    skills: [
+      {
+        ...SPREADSHEET_REPORT_SKILL,
+        agentIds: [
+          AGLIT_MIKE_AGENT.id,
+          AGLIT_MILLY_AGENT.id,
+          AGLIT_AGLE_AGENT.id,
+          ...AGLIT_ENGINEER_AGENTS.map(agent => agent.id),
+        ],
+      },
+    ],
     widgets: [],
     browserProfiles: [],
     containerProfiles: [],

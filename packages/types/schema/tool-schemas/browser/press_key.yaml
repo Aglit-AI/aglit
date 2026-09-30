@@ -1,0 +1,29 @@
+$defs:
+  P1BrowserPressKeyInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: press_key
+      key:
+        type: string
+        enum: [Tab, Enter, Escape]
+        description: Real browser key event. Use Tab after entering a field to trigger blur and validation without submitting the form.
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Exact browser tab identifier returned by open_tab or list_tabs.
+    required: [action, key, tabId]
+    additionalProperties: true
+  P1BrowserPressKeyOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: press_key
+      success:
+        type: boolean
+    required: [success, action]
+    additionalProperties: true

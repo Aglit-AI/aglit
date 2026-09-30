@@ -8,7 +8,8 @@ class SharedKeychainPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext) =
     listOf(
       SharedKeychainModule(reactContext),
-      MobileVoiceSessionModule(reactContext)
+      MobileVoiceSessionModule(reactContext),
+      MobileKeyboardModule(reactContext)
     )
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =

@@ -6,7 +6,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
-import { materializeCodexValidationSkillsAsync } from '../../skills/skills-service';
+import {
+  materializeCodexValidationSkillsAsync,
+  refreshCodexAgentSkills,
+} from '../../skills/skills-service';
 import { isSuccessfulTerminalSystemToolResult } from '../../chat/provider-finalization-policy';
 
 import { resolveProviderPlanInfo } from '../provider-plan-status';
@@ -66,6 +69,7 @@ export function redactCodexDiagnostic(value: string): string {
     .replace(/(AGLIT_PUBLIC_API_ACCESS_TOKEN=)[^\s]+/gi, '$1[REDACTED]')
     .replace(/(OPENAI_API_KEY=)[^\s]+/gi, '$1[REDACTED]')
     .replace(/\b(sk-[A-Za-z0-9_-]{12,})/g, '[REDACTED_OPENAI_KEY]')
+    .replace(/(\\"(?:password|token|secret)\\"\s*:\s*\\")[^"\\]*(\\")/gi, '$1[REDACTED]$2')
     .replace(/("password"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
     .replace(/("token"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
     .replace(/("secret"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
@@ -1318,7 +1322,13 @@ ${aglitModelProviderConfig}`;
       '.codex-home',
       `.aglit-prepared-${process.pid}`
     );
-    if (fs.existsSync(preparationMarker)) return;
+    if (fs.existsSync(preparationMarker)) {
+      await refreshCodexAgentSkills(
+        agentId,
+        path.join(_sessionPath, '.codex-home', '.codex', 'skills')
+      );
+      return;
+    }
 
     // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
     // and load cached model metadata (without copying large history/session files).
@@ -1375,6 +1385,7 @@ ${aglitModelProviderConfig}`;
         for (const dirName of seedDirectories) {
           await seedDirectoryFromSources(dirName, seedSourceDirs, sessionCodexDir);
         }
+        await refreshCodexAgentSkills(agentId, path.join(sessionCodexDir, 'skills'));
         await materializeCodexValidationSkillsAsync({
           projectRoot: workingDirectory,
           codexSkillsDirectory: path.join(sessionCodexDir, 'skills'),

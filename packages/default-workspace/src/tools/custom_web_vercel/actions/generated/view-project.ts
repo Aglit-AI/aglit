@@ -1,0 +1,6 @@
+import type { GeneratedActionContext, GeneratedActionResult } from './types';
+import { runToolAction } from './impl';
+
+export const runViewProjectAction = async (
+  context: GeneratedActionContext
+): Promise<GeneratedActionResult> => runToolAction(context);

@@ -13,6 +13,7 @@
  */
 
 import { Hono } from 'hono';
+import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 
 interface Env {
   APNS_KEY: string;
@@ -143,7 +144,7 @@ async function sendAPNsNotification(
   const url = `https://${host}/3/device/${deviceToken}`;
 
   try {
-    const jwt = await generateAPNsJWT(env);
+    const jwt = await getCachedAPNsProviderToken(env, () => generateAPNsJWT(env));
 
     const response = await fetch(url, {
       method: 'POST',

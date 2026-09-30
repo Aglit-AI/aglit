@@ -8,6 +8,40 @@ October 26, 2026 expiry, and rollout gates are documented in
 
 The public API owns auth, allowlisting, and quota. This service runs on a trusted device such as Mike, verifies public API dispatches signed by `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`, and forwards the raw provider-native request to a local upstream.
 
+## Customer-local account scope (opt-in)
+
+The existing public `/api/models/...` API and signed gateway remain the only harness inference route; this adds no HTTP route or manual client contract. A public API allowlist record with `modelAccountPoolId: "local:<userId>"` causes the gateway to sign v2 dispatches binding the authenticated user id and pool id to the request signature. Managed/default pools continue to use v1 unchanged. The proxy requires the signed v2 owner and an exact `local:<userId>` match before selecting local accounts; changing either header, using v1, or selecting another owner returns 401/403 without contacting a provider.
+Set `localModelAccountRequired: true` on the allowlist record for an unmanaged host/user. An absent, unknown, or mismatched local pool is rejected by the gateway before v1 signing, rather than falling back to the managed `default` pool. An unmanaged host must first obtain its own registered device identity and authenticated user token through the normal public API enrollment; it must not copy a managed fleet private key. The host proxy needs only the pinned public gateway signing key. The host enrollment and encrypted credential-vault materialization are separate integration responsibilities and are not implemented by this service.
+For an individual owner, use the allowlist key `model-user:<authenticatedUserId>` with `{ "userId": "<authenticatedUserId>", "email": "<authenticatedEmail>", "company": { "id": "...", "name": "..." }, "tier": "business", "modelAccountPoolId": "local:<authenticatedUserId>", "localModelAccountRequired": true }`. The gateway checks the user id and email against the authenticated principal; if a device id is present, its device allowlist must also include the same company. A malformed owner record is denied, not replaced by a company/default pool. Managed allowlist records remain unchanged.
+
+`MODEL_PROXY_LOCAL_ACCOUNT_OWNERS_JSON` maps authenticated user ids to `{ "codex": { "account-id": "/private/codex-home" }, "grok": { "account-id": "/private/grok-home" } }`. It contains paths, never tokens. Add any number of distinct accounts per provider. Each local home must resolve to an owner-owned directory inaccessible to group/others and contain an owner-owned `auth.json` inaccessible to group/others. Invalid/missing homes and credentials shared across owners fail closed; Windows local-account routing currently fails closed because Node's POSIX mode bits cannot attest Windows ACL ownership. The host account manager must protect credentials and supply this registry atomically; the proxy does not create OAuth sessions or fall back to a personal login, managed home, API key, GLM, or generic upstream. Do not enable a `local:` pool until that host storage and ACL path is available.
+
+`MODEL_PROXY_LOCAL_CODEX_MODELS` is a comma-separated list of enabled Codex model ids; it defaults to `gpt-6-astra`, matching the current workspace policy. The host should pass the supported explicit overrides from its current policy so existing session choices remain available. Only those ids and the implemented Grok model ids (`grok-4.6`, `grok-4.5`) are routed for local accounts; unavailable provider homes and unknown models fail closed. Local `/v1/models` returns only configured models with available protected homes. Anthropic is not offered because there is no tested local Anthropic backend. Account affinity and auth/quota cooldown continue to use the existing provider-specific rotation, restricted to the signed owner's homes.
+
+Flow: authenticated public request → allowlist selects local pool → gateway signs v2 owner/pool/body/path → proxy verifies signature → selects owner-protected homes → Codex or Grok backend. No customer credential or auth directory is sent by the public API. This is an opt-in backend contract for the host and UI owners, not a deployment instruction.
+`src/local-account-vault.ts` is a device-local storage primitive, not an active registry. It requires an externally provisioned 256-bit protected key and stores credentials with AES-256-GCM, binding the authenticated owner id, provider, opaque account id, and backend-registered models as associated data. Root and owner directories must be owner-owned and private, with no symlink; Windows fails closed until ACL ownership can be attested. The proxy does not generate or persist a vault key or connect these records to inference. Until OS-protected key provisioning, isolated provider login, and inference grant/transport are implemented, setup remains unavailable and knowing a vault reference never grants access.
+
+The unmounted local-host-only enrollment contract is `GET/POST /local-model-accounts` in `packages/types/schema/runtime-api.openapi.yaml`. Its router factory, `createLocalModelAccountsRouter`, lives in `packages/desktop-app/api/src/routers/local-model-accounts-router.ts`. The host must mount it **only on the local main API**, never the remote-access proxy or public API. It requires a loopback socket, the private local SDK authorization header, and an active OAuth bearer session whose `req.userId` equals `req.userSession.user.id`; a signed remote-worker email alone cannot enroll. POST accepts only `{ provider: 'codex' | 'grok', loginSessionId: UUID }`, passes the verified owner to an injected single-use provider-login consumer and protected vault, and returns only `{ id: UUID, provider, models }`. No caller-supplied email, owner, account ID, credential, or model list is accepted. The host must inject a login consumer that binds the login session to that owner/provider and consumes it once, and a vault backed by an OS-protected key and protected account homes. These dependencies are not provisioned here; do not mount the router with dummy credentials or expose a setup submit control. Guest-to-host private inference transport and a revocable, backend-bound owner/session/account/model grant are still required before any signed local stream can be claimed. The current v2 verifier also trusts the committed worker public key, which is insufficient as an exclusive local-host grant.
+
+Local pools reject Responses delta transport before cache decode; send the complete signed request body so an unverified cache key cannot access another owner's cached input.
+
+```mermaid
+sequenceDiagram
+  participant Harness
+  participant Gateway as Authenticated public gateway
+  participant Proxy as Customer-local proxy
+  participant Store as Protected owner homes
+  participant Provider as Codex or Grok backend
+  Harness->>Gateway: Existing /api/models request
+  Gateway->>Gateway: Authenticate and resolve local:<userId> allowlist
+  Gateway->>Proxy: v2 signature over owner, pool, path and body
+  Proxy->>Proxy: Verify signature before local cache or routing
+  Proxy->>Store: Select only signed owner's protected homes
+  Store-->>Proxy: Account credential
+  Proxy->>Provider: Route allowed model; rotate within owner pool
+  Provider-->>Harness: Stream through proxy and gateway
+```
+
 ## Run
 
 ```sh

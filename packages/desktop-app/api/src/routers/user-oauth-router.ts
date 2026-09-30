@@ -47,12 +47,12 @@ const GOOGLE_ADDITIONAL_TOOL_SCOPES = [
   'https://www.googleapis.com/auth/documents',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/presentations',
-  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.send',
 ];
 const GOOGLE_WORKSPACE_SCOPES = [...GOOGLE_LOGIN_SCOPES, ...GOOGLE_ADDITIONAL_TOOL_SCOPES];
 const GOOGLE_MONITORED_MAILBOX_SCOPES = [
-  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.send',
 ];
 const GOOGLE_MONITORED_MAILBOX_WITH_LOGIN_SCOPES = [
@@ -103,7 +103,14 @@ const hasAllScopes = (grantedScopes: string[], requiredScopes: string[]): boolea
     return true;
   }
   const granted = new Set(normalizeScopeList(grantedScopes));
-  return requiredScopes.every(scope => granted.has(scope));
+  // Gmail accepts gmail.modify for read operations. Treating scope strings as unrelated
+  // rejects the managed mailboxes, which are provisioned with modify + send.
+  return requiredScopes.every(
+    scope =>
+      granted.has(scope) ||
+      (scope === 'https://www.googleapis.com/auth/gmail.readonly' &&
+        granted.has('https://www.googleapis.com/auth/gmail.modify'))
+  );
 };
 
 const scopesMatchExactly = (left: string[], right: string[]): boolean => {
@@ -352,11 +359,12 @@ export class UserOAuthRouter {
   }
 
   /**
-   * Get the redirect URI dynamically based on SERVER_PORT.
-   * This is critical for bundled apps where the port may differ from dev (49117).
+   * Use the stable supervisor port for packaged runtimes so Google OAuth survives
+   * generation changes; standalone development uses its local server port.
    */
   public static get DEFAULT_REDIRECT_URI(): string {
-    const port = process.env.SERVER_PORT || '49117';
+    const port =
+      process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT || process.env.SERVER_PORT || '49117';
     return `http://localhost:${port}/oauth/google/callback`;
   }
 
@@ -415,7 +423,7 @@ export class UserOAuthRouter {
     credentialSource: GoogleOAuthCredentialSource;
     includeGrantedScopes: boolean;
   } {
-    const normalizedScopes = normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES);
+    const normalizedScopes = normalizeScopeList(scopes, GOOGLE_LOGIN_SCOPES);
     const isLoginOnlyScopeSet = scopesMatchExactly(normalizedScopes, GOOGLE_LOGIN_SCOPES);
     const isGmailCredentialScopeSet =
       scopesMatchExactly(normalizedScopes, GOOGLE_MONITORED_MAILBOX_SCOPES) ||
@@ -620,9 +628,13 @@ export class UserOAuthRouter {
    * Generate Google OAuth authorization URL.
    * Created lazily to ensure SERVER_PORT is set correctly (especially in bundled apps).
    */
-  private buildGoogleOAuthUrl(state: string, scopes: string[] = GOOGLE_WORKSPACE_SCOPES): string {
+  private buildGoogleOAuthUrl(
+    state: string,
+    scopes: string[] = GOOGLE_LOGIN_SCOPES,
+    preferredEmail = ''
+  ): string {
     const redirectUri = UserOAuthRouter.DEFAULT_REDIRECT_URI;
-    const normalizedScopes = normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES);
+    const normalizedScopes = normalizeScopeList(scopes, GOOGLE_LOGIN_SCOPES);
     const googleClientConfig = UserOAuthRouter.resolveGoogleOAuthClientConfig(normalizedScopes);
 
     const params = new URLSearchParams({
@@ -632,9 +644,11 @@ export class UserOAuthRouter {
       scope: normalizedScopes.join(' '),
       state,
       access_type: 'offline',
-      prompt: 'consent',
+      prompt: preferredEmail ? 'consent' : 'select_account consent',
       include_granted_scopes: googleClientConfig.includeGrantedScopes ? 'true' : 'false',
     });
+
+    if (preferredEmail) params.set('login_hint', preferredEmail);
 
     return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }
@@ -689,7 +703,7 @@ export class UserOAuthRouter {
 
   private resolveRequestedGoogleScopes(
     rawScopes: unknown,
-    fallbackScopes: string[] = GOOGLE_WORKSPACE_SCOPES
+    fallbackScopes: string[] = GOOGLE_LOGIN_SCOPES
   ): string[] {
     const parts = Array.isArray(rawScopes)
       ? rawScopes.flatMap(value =>
@@ -719,9 +733,9 @@ export class UserOAuthRouter {
   }
 
   private withGoogleIdentityScopesForOAuth(scopes: string[]): string[] {
-    const normalized = normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES);
+    const normalized = normalizeScopeList(scopes, GOOGLE_LOGIN_SCOPES);
     if (!hasAllScopes(normalized, GOOGLE_LOGIN_SCOPES)) {
-      return normalizeScopeList([...GOOGLE_LOGIN_SCOPES, ...normalized], GOOGLE_WORKSPACE_SCOPES);
+      return normalizeScopeList([...GOOGLE_LOGIN_SCOPES, ...normalized], GOOGLE_LOGIN_SCOPES);
     }
 
     return normalized;
@@ -735,12 +749,24 @@ export class UserOAuthRouter {
     const normalizedRequiredScopes = normalizeScopeList(requiredScopes);
     const requiredScopeKey = getRequiredGoogleScopeKey(normalizedRequiredScopes);
     const normalizedPreferredEmail = normalizeGoogleSessionEmail(preferredEmail);
-    return (
+    const activeGoogleEmails = new Set(
       Object.values(storage.userSessions)
         .filter(
           session =>
             session.session.isActive &&
+            normalizePublicApiRefreshProvider(session.user.provider) === 'google'
+        )
+        .map(session => normalizeGoogleSessionEmail(session.user.email))
+        .filter(Boolean)
+    );
+    return (
+      Object.values(storage.userSessions)
+        .filter(
+          session =>
             normalizePublicApiRefreshProvider(session.user.provider) === 'google' &&
+            (session.session.isActive ||
+              (activeGoogleEmails.has(normalizeGoogleSessionEmail(session.user.email)) &&
+                Boolean(session.tokens.refreshToken))) &&
             (normalizedRequiredScopes.length === 0 ||
               hasAllScopes(session.tokens.scopes, normalizedRequiredScopes))
         )
@@ -753,6 +779,9 @@ export class UserOAuthRouter {
             normalizedPreferredEmail.length > 0 && rightEmail === normalizedPreferredEmail;
           if (leftEmailMatch !== rightEmailMatch) {
             return leftEmailMatch ? -1 : 1;
+          }
+          if (a.session.isActive !== b.session.isActive) {
+            return a.session.isActive ? -1 : 1;
           }
           const leftExact =
             (a.tokens.scopeKey ?? buildGoogleScopeKey(a.tokens.scopes ?? [])) === requiredScopeKey;
@@ -1225,7 +1254,7 @@ export class UserOAuthRouter {
       const state = Math.random().toString(36).substring(7);
       const redirectUrl = req.query.redirect as string;
       const requestedScopes = this.withGoogleIdentityScopesForOAuth(
-        this.resolveRequestedGoogleScopes(req.query.scopes, GOOGLE_WORKSPACE_SCOPES)
+        this.resolveRequestedGoogleScopes(req.query.scopes, GOOGLE_LOGIN_SCOPES)
       );
 
       // Store session for callback validation
@@ -1242,7 +1271,9 @@ export class UserOAuthRouter {
       await this.pruneOAuthRequestSessions(maxAgeMs);
 
       // Generate OAuth URL locally (only needs client ID, not secret)
-      const authUrl = this.buildGoogleOAuthUrl(state, requestedScopes);
+      const preferredEmail =
+        typeof req.query.email === 'string' ? normalizeGoogleSessionEmail(req.query.email) : '';
+      const authUrl = this.buildGoogleOAuthUrl(state, requestedScopes, preferredEmail);
 
       res.json({ authUrl, scopes: requestedScopes });
     } catch (error) {
@@ -1305,6 +1336,59 @@ export class UserOAuthRouter {
       console.error('Failed to get Google mailbox status:', error);
       return res.status(500).json({ error: 'Failed to get Google mailbox status' });
     }
+  }
+
+  /**
+   * Handle Google OAuth callback
+   */
+  private async getGoogleWorkspaceToken(req: Request, res: Response) {
+    const remoteAddress = req.socket.remoteAddress || '';
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remoteAddress)) {
+      return res.status(403).json({ ok: false, reason: 'local_access_required' });
+    }
+
+    const requiredScopes = this.resolveRequestedGoogleScopes(req.query.scopes, []);
+    const preferredEmail =
+      typeof req.query.email === 'string' ? normalizeGoogleSessionEmail(req.query.email) : '';
+    const resolved = await UserOAuthRouter.getGoogleAccessTokensForScopes(
+      this.storageManager,
+      requiredScopes
+    );
+    if (!resolved.ok) {
+      return res.json({
+        ok: false,
+        reason: resolved.reason,
+        message: resolved.message,
+        tokenScopes: resolved.tokenScopes,
+      });
+    }
+
+    const accounts = resolved.tokens.map(token => token.email).filter(Boolean);
+    if (!preferredEmail && accounts.length > 1) {
+      return res.json({
+        ok: false,
+        reason: 'google_account_selection_required',
+        message: 'Select a Google account with userEmail.',
+        accounts,
+      });
+    }
+    const selected = preferredEmail
+      ? resolved.tokens.find(token => token.email === preferredEmail)
+      : resolved.tokens[0];
+    if (!selected) {
+      return res.json({
+        ok: false,
+        reason: 'google_oauth_required',
+        message: 'The requested Google account is not connected with the required scopes.',
+        accounts,
+      });
+    }
+    return res.json({
+      ok: true,
+      accessToken: selected.accessToken,
+      scopes: selected.scopes,
+      accountEmail: selected.email,
+    });
   }
 
   /**
@@ -3454,24 +3538,12 @@ export class UserOAuthRouter {
         tokenScopes: observedTokenScopes,
       };
     } catch (error) {
-      const singleToken = await UserOAuthRouter.getGoogleAccessTokenForScopes(
-        storageManager,
-        requiredScopes
-      );
-      if (singleToken.ok) {
-        return {
-          ok: true,
-          tokens: [
-            {
-              accessToken: singleToken.accessToken,
-              scopes: singleToken.scopes,
-              email: '',
-              sessionId: 'default',
-            },
-          ],
-        };
-      }
-      return singleToken;
+      return {
+        ok: false,
+        reason: 'google_oauth_required',
+        message: 'Google account storage could not be read.',
+        tokenScopes: [],
+      };
     }
   }
 
@@ -3690,6 +3762,13 @@ export function createUserOAuthRouter(
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['getGoogleMailboxStatus'](req, res);
+      },
+    },
+    {
+      path: '/google/workspace-token',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getGoogleWorkspaceToken'](req, res);
       },
     },
     {

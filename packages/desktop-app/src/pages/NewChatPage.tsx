@@ -156,6 +156,7 @@ import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import {
   isCompactStreamWindow,
+  shouldShowConversationTextOnly,
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
 
@@ -4312,6 +4313,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!sessionId) {
         return;
       }
+      setChatsDrawerOpen(false);
       const resolvedAgentId = summary.agentId?.trim() || agentId;
       const context = summary.sessionContext as Record<string, unknown> | undefined;
       const recentDeviceId =
@@ -4321,7 +4323,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           ? context.workspaceId
           : effectiveRemoteWorkspaceTaskScopeId;
       if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
-        setChatsDrawerOpen(false);
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
           agentId: resolvedAgentId,
@@ -6971,6 +6972,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
   const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
   const activeChatSessionId = concreteRouteSessionId;
+  const auditMode =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('audit')?.trim()
+      : null;
+  const isAuditChatRoute = Boolean(
+    activeChatSessionId && (auditMode === '1' || auditMode === 'full')
+  );
   const activeChatAgentId = activeChatSessionId
     ? (activeChatSessionId === activeRouteSessionId
         ? normalizeSessionAgentId(activeConversationAgentId)
@@ -7060,13 +7068,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const participantBaseStream = participantDesktopOpen
     ? compactDesktopStream
     : streamStagePrimaryStream;
-  const showConversationTextOnly = Boolean(
-    activeChatSessionId &&
-    !participantDesktopOpen &&
-    (shouldUseCompactStreamStage || !focusedLiveStreamId) &&
-    !fullscreenLiveStreamId &&
-    !isRemoteLaunchedDesktopView
-  );
+  const showConversationTextOnly = shouldShowConversationTextOnly({
+    hasActiveChat: Boolean(activeChatSessionId),
+    participantDesktopOpen,
+    hasStreamStageSurface: Boolean(participantBaseStream || streamStagePrimaryConfiguredStream),
+    isRemoteLaunchedDesktopView,
+    isAuditChatRoute,
+  });
   const selectedEmployeeDesktop =
     selectedDesktopParticipant &&
     selectedDesktopParticipant.deviceId !== headerSelectorSelectedDeviceId
@@ -7398,6 +7406,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
     />
   );
 
+  const handleRecentEmployeeSelect = (deviceId: string, workspaceId: string) => {
+    if (onSelectRemoteHeaderDeviceWorkspace) {
+      navigateHeaderSelectorDevice(deviceId, workspaceId, { routeManagedByBootstrap: true });
+      onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
+    } else {
+      onSelectRemoteHeaderDevice?.(deviceId);
+      onSelectRemoteHeaderWorkspace?.(workspaceId);
+      navigateHeaderSelectorDevice(deviceId, workspaceId);
+    }
+    setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+    setChatsDrawerOpen(false);
+  };
+
   if (isRouteDeviceUnavailable) {
     return (
       <div
@@ -7412,6 +7433,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
             chatsPanel={
               <RecentConversationsPanel
                 hideHeader={true}
+                employeeStreams={headerSelectorDevices}
+                selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                selectedEmployeeWorkspaceId={headerSelectorSelectedWorkspaceId}
+                onEmployeeSelect={handleRecentEmployeeSelect}
                 onConversationClick={summary => handleRecentConversationClick(summary)}
               />
             }
@@ -7485,6 +7510,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
             chatsPanel={
               <RecentConversationsPanel
                 hideHeader={true}
+                employeeStreams={headerSelectorDevices}
+                selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                selectedEmployeeWorkspaceId={headerSelectorSelectedWorkspaceId}
+                onEmployeeSelect={handleRecentEmployeeSelect}
                 onConversationClick={summary => handleRecentConversationClick(summary)}
               />
             }
@@ -7569,6 +7598,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
               chatsPanel={
                 <RecentConversationsPanel
                   hideHeader={true}
+                  employeeStreams={headerSelectorDevices}
+                  selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                  selectedEmployeeWorkspaceId={headerSelectorSelectedWorkspaceId}
+                  onEmployeeSelect={handleRecentEmployeeSelect}
                   onConversationClick={summary => handleRecentConversationClick(summary)}
                 />
               }
@@ -7617,6 +7650,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
             chatsPanel={
               <RecentConversationsPanel
                 hideHeader={true}
+                employeeStreams={headerSelectorDevices}
+                selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                selectedEmployeeWorkspaceId={headerSelectorSelectedWorkspaceId}
+                onEmployeeSelect={handleRecentEmployeeSelect}
                 onConversationClick={summary => handleRecentConversationClick(summary)}
               />
             }
@@ -7819,7 +7856,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       initializingSession={initializingSession}
                       activeSessionLaunch={draftSessionRunActive}
                       canSend={canSend}
-                      autoFocus
+                      autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen}
                     />
                   </div>
                 </div>

@@ -106,7 +106,9 @@ function resolveNativeMessageTimeoutMs(message) {
     case 'status':
       return 2000;
     case 'captureScreenshot':
-      return 4500;
+      return requestedTimeoutMs !== null
+        ? clampNativeMessageTimeout(requestedTimeoutMs + 1000)
+        : 8000;
     case 'executeScript':
     case 'evalRuntime':
       if (requestedTimeoutMs !== null) {
@@ -845,7 +847,7 @@ async function executeScriptViaDebuggerWithResult(tabId, expression) {
   }
 }
 
-async function executeScriptWithFallback(tabId, code) {
+async function executeScriptWithFallback(tabId, code, deadlineAt) {
   const shouldRetryWithDebugger = message => {
     if (!message || typeof message !== 'string') {
       return false;
@@ -862,7 +864,7 @@ async function executeScriptWithFallback(tabId, code) {
   };
 
   try {
-    const results = await executeScriptInTab(tabId, code);
+    const results = await executeScriptInTab(tabId, code, { deadlineAt });
     const first = Array.isArray(results) ? results[0] : null;
     const payload = first ? first.result : null;
     if (payload && payload.__aglit_error) {
@@ -1544,20 +1546,26 @@ function sendTabMessage(tabId, message) {
   });
 }
 
-function shouldShowBrowserActionIndicator(messageType) {
+function shouldShowBrowserActionIndicator(message) {
+  const messageType = message?.type;
   if (typeof messageType !== 'string' || messageType.trim().length === 0) {
     return false;
   }
   switch (messageType) {
     case 'executeScript':
+      return message?.controlIndicatorMutation === true;
+    case 'structuredDomAction':
+      return message?.action === 'type' || message?.action === 'click';
+    case 'sendDebuggerCommand':
+      return /^(Input\.dispatch|Input\.insertText|Page\.navigate$|DOM\.(set|remove|focus|scrollIntoViewIfNeeded))/.test(
+        message?.method || ''
+      );
     case 'setFileInputFiles':
     case 'navigateTab':
-    case 'switchTab':
     case 'dispatchMouseClick':
     case 'dispatchMouseWheel':
     case 'insertText':
     case 'dispatchKeyEvent':
-    case 'sendDebuggerCommand':
       return true;
     default:
       return false;
@@ -1678,8 +1686,7 @@ async function resetBrowserActionIndicators(exceptTabId = null) {
 }
 
 async function withBrowserActionIndicator(message, handler) {
-  const type = typeof message?.type === 'string' ? message.type : '';
-  if (!shouldShowBrowserActionIndicator(type)) {
+  if (!shouldShowBrowserActionIndicator(message)) {
     return await handler();
   }
   if (shouldSuppressBrowserActionIndicator(message)) {
@@ -1699,7 +1706,6 @@ async function withBrowserActionIndicator(message, handler) {
     return await handler();
   } finally {
     await sendBrowserActionIndicator(tabId, 'stop').catch(() => undefined);
-    state.indicatorTabIds.delete(tabId);
   }
 }
 
@@ -3034,7 +3040,8 @@ async function dispatchMouseWheel(tabId, params) {
         type: 'mouseMoved',
         ...coords,
       });
-      await sendDebuggerCommand(tabId, 'Input.dispatchMouseWheel', {
+      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
         deltaX,
         deltaY,
         ...coords,
@@ -3108,23 +3115,33 @@ function executeScriptInTab(tabId, code, options = {}) {
 
   const runInWorld = world =>
     new Promise((resolve, reject) => {
+      // Release the tab's action lane before the native caller's deadline.
+      // Chrome can omit executeScript's callback when a script navigates its frame.
+      const timeoutMs = Number.isFinite(options.deadlineAt)
+        ? Math.min(SCRIPT_EXECUTION_TIMEOUT_MS, options.deadlineAt - Date.now() - 250)
+        : SCRIPT_EXECUTION_TIMEOUT_MS;
+      if (timeoutMs <= 0) {
+        reject(new Error('Script expired before execution; no action was started.'));
+        return;
+      }
       let settled = false;
       const timeout = setTimeout(() => {
         if (settled) {
           return;
         }
         settled = true;
-        reject(new Error(`Script execution timed out after ${SCRIPT_EXECUTION_TIMEOUT_MS}ms`));
-      }, SCRIPT_EXECUTION_TIMEOUT_MS);
+        reject(new Error(`Script execution timed out after ${Math.ceil(timeoutMs)}ms`));
+      }, timeoutMs);
       chrome.scripting.executeScript(
         {
           target: target(),
           world,
-          func: async injectedCode => {
+          func: injectedCode => {
             try {
               // Use indirect eval to avoid scope issues.
-              const value = (0, eval)(injectedCode);
-              return await Promise.resolve(value);
+              // Return synchronous results before a click can unload this frame.
+              // Chrome awaits returned promises for genuinely async scripts.
+              return (0, eval)(injectedCode);
             } catch (error) {
               return {
                 __aglit_error: true,
@@ -3273,7 +3290,7 @@ async function handleExecuteScript(message) {
         error: 'Script expired while waiting for its tab; no action was started.',
       };
     }
-    return executeScriptWithFallback(tab.id, message.code);
+    return executeScriptWithFallback(tab.id, message.code, deadlineAt);
   });
   if (result.ok) {
     return { ok: true, tabId: tab.id, result: result.result };
@@ -3764,6 +3781,7 @@ async function handleCaptureScreenshot(message) {
   // Agent tabs run in the background. CDP `fromSurface: true` reads the GPU
   // compositor, which is empty for non-visible tabs and yields a black image.
   const fromSurface = typeof message?.fromSurface === 'boolean' ? message.fromSurface : false;
+  const captureFormat = message?.format === 'png' ? 'png' : 'jpeg';
   let captureError = 'CDP screenshot returned no image';
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -3779,8 +3797,8 @@ async function handleCaptureScreenshot(message) {
               return await captureDebuggerScreenshot(
                 tab.id,
                 {
-                  format: 'jpeg',
-                  quality: 82,
+                  format: captureFormat,
+                  ...(captureFormat === 'jpeg' ? { quality: 82 } : {}),
                   fromSurface,
                   captureBeyondViewport: false,
                 },
@@ -3793,7 +3811,7 @@ async function handleCaptureScreenshot(message) {
         remainingBudget()
       );
       if (result && result.data) {
-        return { ok: true, dataUrl: `data:image/jpeg;base64,${result.data}` };
+        return { ok: true, dataUrl: `data:image/${captureFormat};base64,${result.data}` };
       }
       captureError = 'CDP screenshot returned no image';
     } catch (error) {

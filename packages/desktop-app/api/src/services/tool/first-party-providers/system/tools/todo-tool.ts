@@ -7,6 +7,7 @@ import type {
   SessionTodoItem,
   SessionTodoItemStatus,
   SessionTodoProof,
+  ToolExecutionRecord,
 } from '@aglit-ai/types';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -21,6 +22,7 @@ import { BaseTool } from '../../base-tool';
 import { normalizeProofBoundingBox } from '../../../proof-image-quality';
 import { readTerminalProofQualityWarnings } from '../../../terminal-proof-quality';
 import { resolveProofMedia } from '../../../proof-media-service';
+import { captureToolPreviewImage } from '../../../../agent/approval-notification-preview';
 import type { CompletionProofVerdict } from '../../../../task/completion-proof-verifier';
 
 // All valid actions for p1_todo
@@ -285,12 +287,13 @@ export class TodoTool extends BaseTool {
       explicitProof?.imageAssetUri
     );
     const proofFilePath = pickFirstNonEmptyString(explicitProof?.filePath);
+    const proofToolExecutionId = pickFirstNonEmptyString(explicitProof?.toolExecutionId);
     const proofReference = proofFilePath || proofAssetUri;
     const proofMimeType = pickFirstNonEmptyString(explicitProof?.mimeType);
     const proofThumbnailAssetUri = pickFirstNonEmptyString(explicitProof?.thumbnailAssetUri);
     const proofCaption = pickFirstNonEmptyString(explicitProof?.caption);
     const proofBoundingBox = normalizeProofBoundingBox(explicitProof?.boundingBox);
-    const hasMediaProof = Boolean(proofReference);
+    const hasMediaProof = Boolean(proofReference || proofToolExecutionId);
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
     const trimmedCancellationReason = cancelledReason?.trim();
     const trimmedCompletionSummary = completionSummary?.trim();
@@ -301,9 +304,9 @@ export class TodoTool extends BaseTool {
         { windowId: 'system' }
       );
     }
-    if (explicitProof && !proofReference) {
+    if (explicitProof && !proofReference && !proofToolExecutionId) {
       return this.createErrorResult(
-        'proof.filePath or proof.assetUri is required when evidence is supplied.',
+        'proof.filePath, proof.assetUri, or proof.toolExecutionId is required when evidence is supplied.',
         {
           windowId: 'system',
         }
@@ -313,6 +316,12 @@ export class TodoTool extends BaseTool {
       return this.createErrorResult('Supply one absolute proof.filePath or one proof.assetUri.', {
         windowId: 'system',
       });
+    }
+    if (proofToolExecutionId && proofReference) {
+      return this.createErrorResult(
+        'Supply one proof.filePath, proof.assetUri, or proof.toolExecutionId.',
+        { windowId: 'system' }
+      );
     }
     if (proofAssetUri && !proofAssetUri.startsWith('/session-assets/')) {
       return this.createErrorResult(
@@ -395,6 +404,19 @@ export class TodoTool extends BaseTool {
       }
 
       if (
+        !hasCancellation &&
+        !hasMediaProof &&
+        requiresRenderedProductProof(existingTodo.content)
+      ) {
+        return this.createErrorResult(
+          requiresTimeVaryingVideoProof(existingTodo.content)
+            ? 'This visual todo needs a fresh screen recording attached as proof before completion.'
+            : 'This visual todo needs a fresh rendered screenshot or video attached as proof before completion.',
+          { windowId: 'system' }
+        );
+      }
+
+      if (
         hasCancellation &&
         trimmedCancellationReason &&
         this.isRepairableRuntimeBlockerCancellation(
@@ -462,19 +484,30 @@ export class TodoTool extends BaseTool {
       }
 
       // Handle completion with proof
-      const proof = hasMediaProof
-        ? await this.resolveProof(
+      const proof = proofToolExecutionId
+        ? await this.resolveExecutionProof(
             agentId,
             sessionId,
-            proofReference!,
+            todoId,
+            proofToolExecutionId,
             existingTodo.content,
             new Date(existingTodo.createdAt).getTime(),
             proofBoundingBox,
-            proofCaption,
-            proofMimeType,
-            proofThumbnailAssetUri
+            proofCaption
           )
-        : { proof: null, error: undefined };
+        : hasMediaProof
+          ? await this.resolveProof(
+              agentId,
+              sessionId,
+              proofReference!,
+              existingTodo.content,
+              new Date(existingTodo.createdAt).getTime(),
+              proofBoundingBox,
+              proofCaption,
+              proofMimeType,
+              proofThumbnailAssetUri
+            )
+          : { proof: null, error: undefined };
 
       if (hasMediaProof && !proof.proof) {
         return this.createErrorResult(
@@ -939,7 +972,8 @@ export class TodoTool extends BaseTool {
     boundingBox?: { x: number; y: number; width: number; height: number },
     caption?: string,
     mimeType?: string,
-    thumbnailAssetUri?: string
+    thumbnailAssetUri?: string,
+    auditedExecution?: ToolExecutionRecord
   ): Promise<ProofResolutionResult> {
     let assetUri = proofReference;
     const filePath = proofReference.startsWith('/session-assets/') ? undefined : proofReference;
@@ -967,7 +1001,7 @@ export class TodoTool extends BaseTool {
       let proofTimestamp = Date.now();
       // Explicit local files are ordinary attachments, not historical tool receipts.
       // Scoped legacy asset references retain their existing provenance checks.
-      if (!filePath) {
+      if (!filePath && !auditedExecution) {
         const allTodos =
           typeof this.todoService.list === 'function'
             ? await this.todoService.list(agentId, sessionId)
@@ -1060,6 +1094,12 @@ export class TodoTool extends BaseTool {
           };
         }
       }
+      if (auditedExecution) {
+        proofTimestamp = new Date(auditedExecution.timestamp).getTime();
+        if (!Number.isFinite(proofTimestamp) || proofTimestamp <= todoCreatedAt) {
+          return { proof: null, error: 'Tool execution predates this todo.' };
+        }
+      }
       if (filePath) {
         const stat = await fs.promises.stat(filePath);
         if (!stat.isFile()) {
@@ -1148,14 +1188,17 @@ export class TodoTool extends BaseTool {
 
       return {
         proof: {
-          id: media.assetUri,
+          id: auditedExecution?.id ?? media.assetUri,
           toolName:
-            filePath && media.kind === 'file'
+            auditedExecution?.toolName ??
+            (filePath && media.kind === 'file'
               ? 'file_review'
               : media.kind === 'image'
                 ? 'visual_proof'
-                : 'media_proof',
-          displayName: `${media.kind[0].toUpperCase()}${media.kind.slice(1)} proof`,
+                : 'media_proof'),
+          displayName:
+            auditedExecution?.presentation?.displayName ??
+            `${media.kind[0].toUpperCase()}${media.kind.slice(1)} proof`,
           timestamp: proofTimestamp,
           description: caption || (filePath ? `Attached ${filePath}` : undefined),
           success: true,
@@ -1174,6 +1217,142 @@ export class TodoTool extends BaseTool {
         error: `Failed to inspect explicit proof media: ${error instanceof Error ? error.message : String(error)}`,
       };
     }
+  }
+
+  private async resolveExecutionProof(
+    agentId: string,
+    sessionId: string,
+    todoId: string,
+    executionId: string,
+    todoContent: string,
+    todoCreatedAt: number,
+    boundingBox?: { x: number; y: number; width: number; height: number },
+    caption?: string
+  ): Promise<ProofResolutionResult> {
+    let offset = 0;
+    let execution: ToolExecutionRecord | undefined;
+    while (true) {
+      const page = await this.chatHistoryService.getConversationById(sessionId, agentId, {
+        includeMessages: false,
+        includeToolExecutions: true,
+        includeFullToolData: true,
+        toolExecutionLimit: 40,
+        toolExecutionOffset: offset,
+      });
+      execution = page?.toolExecutions?.find(item => item.id === executionId);
+      if (execution || !page?.sessionContext?.hasOlderToolExecutions) break;
+      const nextOffset = page.sessionContext.nextToolExecutionOffset;
+      if (!page.toolExecutions.length || typeof nextOffset !== 'number' || nextOffset <= offset)
+        break;
+      offset = nextOffset;
+    }
+    if (
+      !execution ||
+      execution.isError ||
+      (execution.toolExecutionContext?.status &&
+        execution.toolExecutionContext.status !== 'completed') ||
+      execution.metadata?.isExecuting === true
+    ) {
+      return {
+        proof: null,
+        error: 'proof.toolExecutionId must name a successful completed tool in this session.',
+      };
+    }
+    if (new Date(execution.timestamp).getTime() <= todoCreatedAt) {
+      return { proof: null, error: 'Tool execution predates this todo.' };
+    }
+    if (asRecord(execution.arguments)?.sensitive_text === true) {
+      return {
+        proof: null,
+        error:
+          'A sensitive tool execution cannot be used in a todo notification. Attach a redacted proof instead.',
+      };
+    }
+
+    const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
+    const scope = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/`;
+    const candidates = new Set<string>();
+    const collect = (value: unknown, depth = 0): void => {
+      if (depth > 6 || candidates.size >= 30) return;
+      if (typeof value === 'string') {
+        if (value.startsWith(scope)) candidates.add(value);
+        else if (
+          path.isAbsolute(value) &&
+          value.startsWith(`${path.resolve(sessionPath)}${path.sep}`)
+        ) {
+          const relative = path.relative(sessionPath, value);
+          candidates.add(scope + relative.split(path.sep).map(encodeURIComponent).join('/'));
+        }
+      } else if (Array.isArray(value)) {
+        value.slice(0, 30).forEach(item => collect(item, depth + 1));
+      } else if (value && typeof value === 'object') {
+        Object.values(value as Record<string, unknown>)
+          .slice(0, 30)
+          .forEach(item => collect(item, depth + 1));
+      }
+    };
+    collect(execution.result);
+    collect(execution.metadata?.result);
+    collect(execution.metadata?.latestFrame);
+    const fullToolData = asRecord((execution as unknown as Record<string, unknown>).fullToolData);
+    collect(fullToolData?.response);
+    const isVideo = (uri: string) => /\.(?:mp4|mov|webm|m4v)(?:[?#]|$)/i.test(uri);
+    const isImage = (uri: string) => /\.(?:png|jpe?g|webp|gif)(?:[?#]|$)/i.test(uri);
+    const ordered = [...candidates].sort((a, b) => {
+      const priority = (uri: string) =>
+        requiresTimeVaryingVideoProof(todoContent)
+          ? isVideo(uri)
+            ? 0
+            : isImage(uri)
+              ? 1
+              : 2
+          : isImage(uri)
+            ? 0
+            : isVideo(uri)
+              ? 1
+              : 2;
+      return priority(a) - priority(b);
+    });
+    for (const assetUri of ordered) {
+      const resolved = await this.resolveProof(
+        agentId,
+        sessionId,
+        assetUri,
+        todoContent,
+        todoCreatedAt,
+        boundingBox,
+        caption,
+        undefined,
+        undefined,
+        execution
+      );
+      if (resolved.proof) return resolved;
+    }
+    if (requiresRenderedProductProof(todoContent)) {
+      return {
+        proof: null,
+        error:
+          'This visual todo needs an image or video from the referenced execution. Capture the finished product and attach it, or reference that proof-producing tool execution.',
+      };
+    }
+    const name = `todo-${todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}-${executionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
+    const relative = path.join('proofs', 'tool-executions', name);
+    const imagePath = path.join(sessionPath, relative);
+    if (!(await captureToolPreviewImage({ execution, phase: 'response' }, imagePath))) {
+      return { proof: null, error: 'Could not render the referenced tool execution as proof.' };
+    }
+    return this.resolveProof(
+      agentId,
+      sessionId,
+      scope + relative.split(path.sep).map(encodeURIComponent).join('/'),
+      todoContent,
+      todoCreatedAt,
+      boundingBox,
+      caption,
+      undefined,
+      undefined,
+      execution
+    );
   }
 
   private valueContainsAssetUri(value: unknown, assetUri: string, depth = 0): boolean {

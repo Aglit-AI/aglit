@@ -10,6 +10,9 @@ import { PendingUserMessageService } from '../../../../chat/pending-user-message
 import { isInternalQueuedMessageSource } from '../../../../chat/hidden-user-message-projection';
 import { isPendingNativeApprovalRecord } from '../../../deferred-tool-result-contract';
 import { PathManager } from '../../../../../utils/path-manager';
+import { LocalTaskTrigger } from '../../../../triggers/local-task-trigger';
+import { EmployeeRunTrigger } from '../../../../triggers/employee-run-trigger';
+import { waitForTrigger } from '../../../../triggers/wait-for-trigger';
 
 const MAX_WAIT_SECONDS = 5 * 60; // 5 minutes max per invocation
 const DEFAULT_WAIT_SECONDS = 30;
@@ -196,11 +199,15 @@ export class WaitTool extends BaseTool {
       ? 'Wait interrupted'
       : receivedMessage
         ? 'New message received'
-        : stillExecuting
-          ? 'Waiting for the current action'
-          : output.mode === 'mailbox'
-            ? 'No new messages'
-            : 'Wait finished';
+        : output.mode === 'task' && output.timedOut === true
+          ? 'Task wait timed out'
+          : output.mode === 'task' && output.triggered === true
+            ? 'Task finished'
+            : stillExecuting
+              ? 'Waiting for the current action'
+              : output.mode === 'mailbox'
+                ? 'No new messages'
+                : 'Wait finished';
     const statusDetail = failed
       ? 'The wait could not complete.'
       : receivedMessage
@@ -209,9 +216,13 @@ export class WaitTool extends BaseTool {
           ? 'The action is still running. Its result will appear when ready.'
           : output.mode === 'tool_execution'
             ? 'The action has finished and its result is ready.'
-            : elapsed !== null
-              ? `Paused for ${elapsed.toFixed(1)} seconds. The assistant can continue.`
-              : 'The assistant can continue.';
+            : output.mode === 'task'
+              ? output.timedOut === true
+                ? 'The task is still running. The assistant can continue.'
+                : 'The task reached a final state. The assistant can continue.'
+              : elapsed !== null
+                ? `Paused for ${elapsed.toFixed(1)} seconds. The assistant can continue.`
+                : 'The assistant can continue.';
     return {
       ...response,
       // Compact chat history stores text; keep the same safe summary as its first paragraph.
@@ -270,7 +281,112 @@ export class WaitTool extends BaseTool {
     const sessionId = (context?.sessionId ?? '').trim();
     const agentId = (context?.agentId ?? '').trim();
 
-    // Mode 1: Wait for a specific tool execution to finish (success or error).
+    // Mode 1: Wait for a child task (local or authenticated employee run).
+    const taskId = typeof args.task_id === 'string' ? args.task_id.trim() : '';
+    if (taskId) {
+      const timeoutSeconds = Number(args.timeout_seconds);
+      if (
+        !Number.isFinite(timeoutSeconds) ||
+        timeoutSeconds < 1 ||
+        timeoutSeconds > MAX_WAIT_SECONDS
+      ) {
+        return this.createErrorResult(
+          `task_id requires timeout_seconds from 1 to ${MAX_WAIT_SECONDS}.`,
+          { windowId: 'system', taskId }
+        );
+      }
+      if (toolExecutionId) {
+        return this.createErrorResult('Pass task_id or tool_execution_id, not both.', {
+          windowId: 'system',
+          taskId,
+          toolExecutionId,
+        });
+      }
+      if (!sessionId || !agentId) {
+        return this.createErrorResult('Task wait requires an active agent session.', {
+          windowId: 'system',
+          taskId,
+        });
+      }
+      const employeeId = typeof args.employee_id === 'string' ? args.employee_id.trim() : '';
+      const runId = typeof args.run_id === 'string' ? args.run_id.trim() : '';
+      if (employeeId && !runId) {
+        return this.createErrorResult('run_id is required with employee_id.', {
+          windowId: 'system',
+          taskId,
+          employeeId,
+        });
+      }
+      if (runId && !employeeId) {
+        return this.createErrorResult('employee_id is required with run_id.', {
+          windowId: 'system',
+          taskId,
+          runId,
+        });
+      }
+      try {
+        const trigger = employeeId
+          ? new EmployeeRunTrigger(employeeId, taskId, runId, context!)
+          : await LocalTaskTrigger.create(sessionId, taskId);
+        const result = await waitForTrigger(trigger, {
+          sessionId,
+          timeoutSeconds,
+          signal: context?.abortSignal,
+        });
+        if (result.kind === 'aborted') {
+          return this.createErrorResult('Wait interrupted (session cancelled).', {
+            windowId: 'system',
+            taskId,
+          });
+        }
+        if (result.kind === 'message') {
+          const internalMessage = isInternalQueuedMessageSource(result.source);
+          const notice = formatUserInterruptNotice(result.message, internalMessage);
+          return {
+            content: [{ type: 'text', text: notice }],
+            isError: false,
+            _meta: {
+              windowId: 'system',
+              toolName: this.name,
+              ...(internalMessage
+                ? { x_aglit_agent_messages: [result.message] }
+                : { x_aglit_user_msg: result.message }),
+              x_aglit_ai_hint: notice,
+              result: {
+                action: 'wait',
+                mode: 'task',
+                taskId,
+                interruptedByUserMessage: !internalMessage,
+                interruptedByAgentMessage: internalMessage,
+              },
+            },
+          };
+        }
+        const timedOut = result.kind === 'timeout';
+        return this.createSuccessResult(
+          {
+            mode: 'task',
+            taskId,
+            ...(employeeId ? { employeeId, runId } : {}),
+            triggered: !timedOut,
+            ...(timedOut ? { timedOut: true } : {}),
+            status: result.state.status,
+            actualSeconds: result.elapsedSeconds,
+          },
+          'system',
+          timedOut
+            ? `Task ${taskId} did not finish within ${timeoutSeconds}s; last status: ${result.state.status}.`
+            : `Task ${taskId} finished with status ${result.state.status}.`
+        );
+      } catch (error) {
+        return this.createErrorResult(error instanceof Error ? error.message : String(error), {
+          windowId: 'system',
+          taskId,
+        });
+      }
+    }
+
+    // Mode 2: Wait for a specific tool execution to finish (success or error).
     if (toolExecutionId) {
       if (!sessionId || !agentId) {
         return this.createErrorResult(
@@ -535,7 +651,6 @@ export class WaitTool extends BaseTool {
           ? [
               `Tool status is still syncing after ${seconds}s.`,
               `tool_execution_id: ${toolExecutionId}`,
-              fallbackHint || null,
               'This is not a failure. Inspect the persisted result once with p1_system action="view_tool_result".',
             ]
           : [
@@ -548,7 +663,7 @@ export class WaitTool extends BaseTool {
               lastKnownIsExecuting
                 ? 'The execution still appears active. This is not a failure. Keep waiting on the same tool_execution_id and then call p1_system action="view_tool_result" again.'
                 : null,
-              !lastKnownIsExecuting ? fallbackHint || null : null,
+              !lastKnownIsExecuting && lastKnownIsError ? fallbackHint || null : null,
               lastKnownIsExecuting
                 ? 'Call p1_system wait again on the same execution to continue.'
                 : 'The execution no longer appears active. Do not call wait again; inspect the persisted result once with p1_system action="view_tool_result" or recover deliberately.',
@@ -597,7 +712,7 @@ export class WaitTool extends BaseTool {
       };
     }
 
-    // Mode 2: Resolve early on user follow-up message (otherwise acts like a sleep).
+    // Mode 3: Resolve early on user follow-up message (otherwise acts like a sleep).
     if (interruptOnUserMessage && sessionId) {
       const pendingService = container.resolve(PendingUserMessageService);
       let messageSource: string | undefined;

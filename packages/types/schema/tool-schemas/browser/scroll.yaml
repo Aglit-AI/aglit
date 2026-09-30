@@ -16,6 +16,12 @@ $defs:
         type: number
       deltaY:
         type: number
+      x:
+        type: number
+        description: Viewport x coordinate for the wheel event, used to target nested scroll containers.
+      y:
+        type: number
+        description: Viewport y coordinate for the wheel event, used to target nested scroll containers.
       tabId:
         oneOf:
           - type: integer

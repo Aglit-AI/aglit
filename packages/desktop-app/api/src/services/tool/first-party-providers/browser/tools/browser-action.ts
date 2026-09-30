@@ -8,6 +8,8 @@ import { BrowserDownloadTool } from './browser-download-tool';
 import { AddScriptTool } from './add-script';
 import { UpdateScriptTool } from './update-script';
 import { BrowserClickTool } from './click';
+import { BrowserPressKeyTool } from './press-key';
+import { BrowserSelectOptionTool } from './select-option';
 import { CloseTabTool } from './close-tab';
 import { ExecuteJavaScriptTool } from './execute-javascript';
 import { ListTabsTool } from './list-tabs';
@@ -22,10 +24,13 @@ import { BrowserViewTool } from './view';
 import { ViewBrowserLogsTool } from './view-logs';
 import { ViewAssetsTool } from './view-assets';
 import { QueryDomTool } from './query-dom';
+import { BrowserGetStateTool } from './get-state';
+import { BrowserVideoRecordingTool } from './browser-video-recording';
 
 type BrowserActionOperation =
   | 'execute_javascript'
   | 'query_dom'
+  | 'get_state'
   | 'add_script'
   | 'update_script'
   | 'list_windows'
@@ -35,6 +40,8 @@ type BrowserActionOperation =
   | 'close_tab'
   | 'switch_tab'
   | 'click'
+  | 'press_key'
+  | 'select_option'
   | 'scroll'
   | 'type_text'
   | 'view'
@@ -42,7 +49,9 @@ type BrowserActionOperation =
   | 'view_assets'
   | 'select_file'
   | 'download_file'
-  | 'check_download_progress';
+  | 'check_download_progress'
+  | 'start_video_recording'
+  | 'stop_video_recording';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected browser action operation: ${x}`);
@@ -52,9 +61,12 @@ function assertNever(x: never): never {
 export class BrowserActionTool extends BaseTool {
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
   private readonly queryDomTool: QueryDomTool;
+  private readonly getStateTool: BrowserGetStateTool;
   private readonly addScriptTool: AddScriptTool;
   private readonly updateScriptTool: UpdateScriptTool;
   private readonly clickTool: BrowserClickTool;
+  private readonly pressKeyTool: BrowserPressKeyTool;
+  private readonly selectOptionTool: BrowserSelectOptionTool;
   private readonly listWindowsTool: ListWindowsTool;
   private readonly listTabsTool: ListTabsTool;
   private readonly listHistoryTool: ListHistoryTool;
@@ -69,14 +81,18 @@ export class BrowserActionTool extends BaseTool {
   private readonly selectFileTool: BrowserSelectFileTool;
   private readonly downloadTool: BrowserDownloadTool;
   private readonly checkDownloadProgressTool: BrowserCheckDownloadProgressTool;
+  private readonly videoRecordingTool: BrowserVideoRecordingTool;
 
   constructor() {
     super();
     this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
     this.queryDomTool = container.resolve(QueryDomTool);
+    this.getStateTool = container.resolve(BrowserGetStateTool);
     this.addScriptTool = container.resolve(AddScriptTool);
     this.updateScriptTool = container.resolve(UpdateScriptTool);
     this.clickTool = container.resolve(BrowserClickTool);
+    this.pressKeyTool = container.resolve(BrowserPressKeyTool);
+    this.selectOptionTool = container.resolve(BrowserSelectOptionTool);
     this.listWindowsTool = container.resolve(ListWindowsTool);
     this.listTabsTool = container.resolve(ListTabsTool);
     this.listHistoryTool = container.resolve(ListHistoryTool);
@@ -91,6 +107,7 @@ export class BrowserActionTool extends BaseTool {
     this.selectFileTool = container.resolve(BrowserSelectFileTool);
     this.downloadTool = container.resolve(BrowserDownloadTool);
     this.checkDownloadProgressTool = container.resolve(BrowserCheckDownloadProgressTool);
+    this.videoRecordingTool = container.resolve(BrowserVideoRecordingTool);
   }
 
   get id(): string {
@@ -130,6 +147,8 @@ export class BrowserActionTool extends BaseTool {
         return await this.runTool(this.executeJavaScriptTool, args, context);
       case 'query_dom':
         return await this.runTool(this.queryDomTool, args, context);
+      case 'get_state':
+        return await this.runTool(this.getStateTool, args, context);
       case 'add_script':
         return await this.runTool(this.addScriptTool, args, context);
       case 'update_script':
@@ -148,6 +167,10 @@ export class BrowserActionTool extends BaseTool {
         return await this.runTool(this.switchTabTool, args, context);
       case 'click':
         return await this.runTool(this.clickTool, args, context);
+      case 'press_key':
+        return await this.runTool(this.pressKeyTool, args, context);
+      case 'select_option':
+        return await this.runTool(this.selectOptionTool, args, context);
       case 'scroll':
         return await this.runTool(this.scrollTool, args, context);
       case 'type_text':
@@ -164,6 +187,9 @@ export class BrowserActionTool extends BaseTool {
         return await this.runTool(this.downloadTool, args, context);
       case 'check_download_progress':
         return await this.runTool(this.checkDownloadProgressTool, args, context);
+      case 'start_video_recording':
+      case 'stop_video_recording':
+        return await this.runTool(this.videoRecordingTool, args, context);
       default:
         return assertNever(action);
     }

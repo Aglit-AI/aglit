@@ -1,6 +1,24 @@
-import { validateGeneratedToolInput } from './tool-input-schema-validation';
+import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
+  it('accepts restored custom browser navigation after normalizing legacy fields', () => {
+    const args: Record<string, unknown> = {
+      action: 'navigate',
+      url: 'https://accounts.google.com/',
+      openInBackground: false,
+      background: false,
+      active: true,
+      openInNewTab: true,
+      assetAgentId: 'aglit-milly-agent',
+      assetSessionId: 'test-session',
+      x_aglit_ai_tool_reason: 'Open Google OAuth',
+    };
+    expect(validateGeneratedToolInput('p1_browser', args).ok).toBe(false);
+    normalizeCustomBrowserToolInput(args);
+    expect(args.openInBackground).toBe(false);
+    expect(validateGeneratedToolInput('p1_browser', args)).toEqual({ ok: true });
+  });
+
   it('admits signed employee-only task handoff fields only in delegation scope', () => {
     const args = {
       action: 'create',
@@ -38,6 +56,36 @@ describe('generated tool input validation', () => {
         complexity,
       })
     ).toEqual({ ok: true });
+  });
+
+  it('accepts a complete email task action node and rejects unknown node fields', () => {
+    const sequence = {
+      tool: {
+        id: 'email-entry',
+        type: 'call-tool',
+        label: 'Create chat',
+        description: 'Start the assigned employee',
+        config: {
+          toolId: 'p1_chat',
+          agentId: 'aglit-milly-agent',
+          arguments: { action: 'send_message', message: 'Handle inbound email' },
+        },
+      },
+    };
+    expect(
+      validateGeneratedToolInput('p1_task', {
+        action: 'create',
+        name: 'Handle Milly email',
+        sequence,
+      })
+    ).toEqual({ ok: true });
+    expect(
+      validateGeneratedToolInput('p1_task', {
+        action: 'create',
+        name: 'Handle Milly email',
+        sequence: { tool: { ...sequence.tool, bogus: true } },
+      })
+    ).toMatchObject({ ok: false, unknownFields: ['sequence.tool.bogus'] });
   });
 
   it('accepts strict authenticated workspace task lists without a caller-supplied workspace', () => {

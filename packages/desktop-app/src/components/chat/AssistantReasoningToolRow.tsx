@@ -78,8 +78,8 @@ const LazyPreview = ({
 
   return (
     <div ref={containerRef} className="w-full" style={{ minHeight }}>
-      <div className="h-full w-full rounded-[14px] border border-neutral-200 bg-neutral-50">
-        <div className="h-full w-full animate-pulse rounded-[14px] bg-neutral-100" />
+      <div className="h-full w-full border border-neutral-200 bg-neutral-50">
+        <div className="h-full w-full animate-pulse bg-neutral-100" />
       </div>
     </div>
   );
@@ -179,9 +179,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const previewNode = hasFormatted ? (
     <LazyPreview minHeight={previewMinHeight}>
-      <div
-        className={`w-full overflow-hidden rounded-[14px] ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
-      >
+      <div className={`w-full overflow-hidden ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}>
         <TimelineToolPreviewProvider value={timelinePreviewValue}>
           <FormattedToolRequestAndResponse
             execution={row.tool}
@@ -209,7 +207,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     </LazyPreview>
   ) : canOpenStream ? (
     <LazyPreview minHeight={previewMinHeight}>
-      <div className="w-full rounded-[14px] border border-neutral-200 bg-white p-3 shadow-sm">
+      <div className="w-full border border-neutral-200 bg-white p-3 shadow-sm">
         <div className="py-2 text-center text-xs text-neutral-600">{row.toolDisplayName}</div>
         <div className="mt-2 border-t border-neutral-200 pt-2">
           <button
@@ -239,7 +237,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
       <span className="pointer-events-none absolute left-2 top-3 inline-flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center">
         <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
       </span>
-      <div className="rounded-[14px] border border-neutral-200 bg-white px-3 py-2.5 text-[11px] text-neutral-800 shadow-sm sm:text-xs">
+      <div className="border border-neutral-200 bg-white px-3 py-2.5 text-[11px] text-neutral-800 shadow-sm sm:text-xs">
         <div
           ref={summaryRef}
           className={

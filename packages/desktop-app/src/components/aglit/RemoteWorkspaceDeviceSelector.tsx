@@ -1,6 +1,6 @@
 /* eslint-disable max-lines */
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
-import { SecureImage } from '@/components/shared/SecureMedia';
+import { isDeviceLatestFrameRequest } from '@/components/shared/deviceLatestFrame';
 import { buildRemoteAccessViewPath, resolveWorkspaceIconUrl } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
@@ -25,6 +25,11 @@ import {
 } from 'lucide-react';
 
 import { DesktopPlatformIcon } from '../chat/shared/DesktopPlatformIcon';
+import {
+  EmployeeStreamThumbnail,
+  appendDevicePreviewVersionParam,
+  normalizeDevicePreviewSrc,
+} from './EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 
 interface RemoteWorkspaceDeviceSelectorProps {
@@ -185,76 +190,8 @@ const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => workspace.
 const toWorkspaceEmployeeName = (workspace: AglitWorkspace): string =>
   workspace.primaryAssistantName?.trim() || toPrimaryWorkspaceName(workspace);
 
-const normalizeDevicePreviewSrc = (
-  src: string,
-  options: { deviceId: string; workspaceId: string }
-): string => {
-  void options.workspaceId;
-  const trimmed = src.trim();
-  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
-    return trimmed;
-  }
-
-  try {
-    const baseOrigin =
-      typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local';
-    const url = new URL(trimmed, baseOrigin);
-    const devicesProxyMatch = url.pathname.match(
-      /^\/devices\/([^/]+)\/remote-access\/api\/session-assets\/(.+)$/i
-    );
-    if (devicesProxyMatch) {
-      const encodedRest = devicesProxyMatch[2] ?? '';
-      url.pathname = `/remote-access/api/session-assets/${encodedRest}`;
-      url.searchParams.set('deviceId', options.deviceId);
-    } else if (url.pathname.startsWith('/session-assets/')) {
-      url.pathname = `/remote-access/api${url.pathname}`;
-      url.searchParams.set('deviceId', options.deviceId);
-    } else if (url.pathname.startsWith('/remote-access/api/session-assets/')) {
-      url.searchParams.set('deviceId', options.deviceId);
-    }
-
-    if (
-      url.pathname ===
-      '/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png'
-    ) {
-      url.pathname =
-        '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png';
-      url.searchParams.set('agentId', 'root-agent');
-      url.searchParams.set('deviceId', options.deviceId);
-    }
-
-    return /^https?:\/\//i.test(trimmed)
-      ? url.toString()
-      : `${url.pathname}${url.search}${url.hash}`;
-  } catch {
-    return trimmed;
-  }
-};
-
-const appendDevicePreviewVersionParam = (
-  src: string,
-  version: string | null | undefined
-): string => {
-  const normalizedVersion = version?.trim();
-  if (!src || !normalizedVersion || src.startsWith('data:') || src.startsWith('blob:')) {
-    return src;
-  }
-  try {
-    const url = new URL(
-      src,
-      typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local'
-    );
-    url.searchParams.set('devicePreviewVersion', normalizedVersion);
-    return /^https?:\/\//i.test(src) ? url.toString() : `${url.pathname}${url.search}${url.hash}`;
-  } catch {
-    const joiner = src.includes('?') ? '&' : '?';
-    return `${src}${joiner}devicePreviewVersion=${encodeURIComponent(normalizedVersion)}`;
-  }
-};
-
 const isDeviceLatestFramePreviewSrc = (src: string | null | undefined): boolean =>
-  typeof src === 'string' &&
-  src.includes('/session-assets/sessions/device-latest-frame/desktop/latest.png');
+  typeof src === 'string' && isDeviceLatestFrameRequest(src);
 
 const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
   const scopeParts: string[] = [];
@@ -557,7 +494,7 @@ const getDeviceEmployeeAgentId = (
   return null;
 };
 
-const toEmployeeNameFromDevice = (device: RemoteHeaderDeviceOption): string => {
+export const toEmployeeNameFromDevice = (device: RemoteHeaderDeviceOption): string => {
   const normalizedName = device.deviceName.trim();
   if (!normalizedName) {
     return toFallbackDeviceLabel(device.deviceId);
@@ -1248,9 +1185,31 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
 
         {isOpen ? (
           <div
-            className={`absolute left-0 top-[calc(100%+0.6rem)] z-[1000] max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-white/80 bg-white/95 p-2 text-neutral-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_16px_40px_rgba(0,0,0,0.12)] backdrop-blur-xl backdrop-saturate-150 supports-[backdrop-filter]:bg-white/80 max-sm:left-2 max-sm:right-2 max-sm:top-20 max-sm:w-auto max-sm:max-w-none ${isOpen ? 'flex max-sm:fixed' : 'hidden'}`}
+            data-employee-selector-dialog="true"
+            className={`absolute left-0 top-[calc(100%+0.6rem)] z-[1000] max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-white/80 bg-white/95 p-2 text-neutral-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_16px_40px_rgba(0,0,0,0.12)] backdrop-blur-xl backdrop-saturate-150 supports-[backdrop-filter]:bg-white/80 max-sm:!fixed max-sm:!inset-0 max-sm:!h-[100dvh] max-sm:!max-h-[100dvh] max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-white max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
+            onPointerDown={event => event.stopPropagation()}
+            onPointerUp={event => event.stopPropagation()}
+            onClick={event => event.stopPropagation()}
           >
-            <div className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1">
+            <div
+              data-employee-selector-mobile-header="true"
+              className="hidden flex-none items-center gap-3 border-b border-neutral-200 px-3 pb-3 max-sm:flex"
+              style={{
+                paddingTop:
+                  'calc(var(--aglit-native-safe-area-top, env(safe-area-inset-top)) + 0.75rem)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-neutral-800"
+                aria-label="Back"
+              >
+                <ChevronRight className="h-5 w-5 rotate-180" />
+              </button>
+              <span className="text-base font-semibold">Employees</span>
+            </div>
+            <div className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
               {employeeSections.map(section => (
                 <section key={section.label} aria-label={section.label} className="space-y-1">
                   <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">
@@ -1347,37 +1306,18 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                                 : 'pr-3'
                           }`}
                         >
-                          <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
-                            {hasDevicePreviewSrc && visibleDevicePreviewSrc ? (
-                              <SecureImage
-                                src={visibleDevicePreviewSrc}
-                                alt=""
-                                className="h-full w-full object-cover"
-                                draggable={false}
-                                fallback={
-                                  <DevicePlatformBrandIcon
-                                    platform={device.platform}
-                                    className="h-5 w-5 text-neutral-500"
-                                  />
-                                }
-                                onError={() => {
-                                  setFailedDevicePreviewKeys(current => {
-                                    if (current.has(devicePreviewFailureKey)) {
-                                      return current;
-                                    }
-                                    const next = new Set(current);
-                                    next.add(devicePreviewFailureKey);
-                                    return next;
-                                  });
-                                }}
-                              />
-                            ) : (
-                              <DevicePlatformBrandIcon
-                                platform={device.platform}
-                                className="h-5 w-5 text-neutral-500"
-                              />
-                            )}
-                          </span>
+                          <EmployeeStreamThumbnail
+                            src={hasDevicePreviewSrc ? visibleDevicePreviewSrc : null}
+                            platform={device.platform}
+                            onError={() => {
+                              setFailedDevicePreviewKeys(current => {
+                                if (current.has(devicePreviewFailureKey)) return current;
+                                const next = new Set(current);
+                                next.add(devicePreviewFailureKey);
+                                return next;
+                              });
+                            }}
+                          />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[13px] font-semibold text-neutral-950">
                               {isPendingSelection ? (

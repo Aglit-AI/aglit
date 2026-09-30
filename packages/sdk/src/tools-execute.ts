@@ -124,12 +124,24 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
     throw new Error('x_aglit_ai_tool_reason is required to execute tools');
   }
 
+  const sessionId = params.request._meta?.sessionId?.trim() || process.env.AGLIT_SESSION_ID?.trim();
+  const request = sessionId
+    ? {
+        ...params.request,
+        _meta: {
+          sessionId,
+          conversationSessionId: sessionId,
+          ...params.request._meta,
+        },
+      }
+    : params.request;
+
   const versionPath = params.agentVersion ? `/${encodeURIComponent(params.agentVersion)}` : '';
   const result = await callLocalSdk(
     {
       method: 'POST',
       path: `/agents/${encodeURIComponent(params.agentId)}${versionPath}/tools/execute`,
-      body: params.request,
+      body: request,
       headers: params.headers,
     },
     { timeoutMs: params.timeoutMs }

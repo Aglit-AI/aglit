@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import { type ComponentProps, act } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
@@ -78,6 +78,12 @@ jest.mock('./TerminalStreamView', () => ({
     >
       {content}
     </div>
+  ),
+}));
+
+jest.mock('../dialog/ActivityStreamDialog', () => ({
+  ActivityStreamDialog: ({ stream }: { stream: LiveStream }) => (
+    <div data-testid="stream-audit-dialog" data-stream-id={stream.streamId} />
   ),
 }));
 
@@ -307,7 +313,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('marks ended stream thumbnails as closed while keeping the card clickable', async () => {
+  it('shows the audit action only on hover for ended non-desktop thumbnails', async () => {
     const endedStream = { ...buildMeridianStream(), status: 'ended' as const };
     mockLiveStreamState = {
       streams: {
@@ -317,18 +323,119 @@ describe('CollapsedStreamPreview', () => {
       },
     };
     const onExpand = jest.fn();
+    const onOpenAudit = jest.fn();
     const { container, getByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'meridian-stream',
       onExpand,
+      onOpenAudit,
     });
 
-    expect(getByTestId('closed-stream-label').textContent).toBe('Closed');
-    expect(getByTestId('closed-stream-label').className).toContain('text-slate-200/45');
-    expect(getByTestId('closed-stream-label').className).toContain('left-2 top-2');
+    const auditButton = getByTestId('open-stream-audit');
+    expect(auditButton.tagName).toBe('BUTTON');
+    expect(auditButton.getAttribute('aria-label')).toBe('Open stream audit');
+    expect(auditButton.className).toContain('opacity-0');
+    expect(auditButton.className).toContain('group-hover:opacity-100');
+    expect(auditButton.className).toContain('group-hover:pointer-events-auto');
+    expect(auditButton.className).toContain('bg-slate-950/70');
+    expect(auditButton.className).not.toContain('stream-preview-label');
+    expect(auditButton.querySelector('svg')).not.toBeNull();
+    expect(container.querySelector('[data-testid="terminated-stream-icon"]')).toBeNull();
+    expect(container.textContent).not.toContain('Closed');
+
+    auditButton.click();
+    expect(onOpenAudit).toHaveBeenCalledTimes(1);
+    expect(onExpand).not.toHaveBeenCalled();
     (container.querySelector('.stream-preview-card') as HTMLElement).click();
     expect(onExpand).toHaveBeenCalledTimes(1);
     await cleanup();
+  });
+
+  it('opens the audit dialog from ended desktop thumbnails', async () => {
+    const endedStream = { ...buildDesktopStream(), status: 'ended' as const };
+    mockLiveStreamState = {
+      streams: { 'session-1': { 'desktop-stream': endedStream } },
+    };
+    const onExpand = jest.fn();
+    const { container, getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      platform: 'mac',
+      onExpand,
+    });
+
+    expect(container.querySelector('[data-testid="terminated-stream-icon"]')).toBeNull();
+    flushSync(() => getByTestId('open-stream-audit').click());
+    expect(getByTestId('stream-audit-dialog').getAttribute('data-stream-id')).toBe(
+      'desktop-stream'
+    );
+    expect(onExpand).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="closed-stream-label"]')).toBeNull();
+    await cleanup();
+  });
+
+  it('shows no audit or pause icon for ended terminal thumbnails', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'terminal-stream': { ...buildTerminalStreamWithVisualFrame(), status: 'ended' },
+        },
+      },
+    };
+    const { queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'terminal-stream',
+    });
+
+    expect(queryByTestId('terminated-stream-icon')).toBeNull();
+    expect(queryByTestId('open-stream-audit')).toBeNull();
+    await cleanup();
+  });
+
+  it('keeps the audit action available through brief running status reversals', async () => {
+    jest.useFakeTimers();
+    const endedStream = { ...buildMeridianStream(), status: 'ended' as const };
+    mockLiveStreamState = {
+      streams: { 'session-1': { 'meridian-stream': endedStream } },
+    };
+    const props = { sessionId: 'session-1', streamId: 'meridian-stream' };
+    const { getByTestId, queryByTestId, rerender, cleanup } =
+      await renderCollapsedStreamPreview(props);
+
+    try {
+      mockLiveStreamState = {
+        streams: {
+          'session-1': {
+            'meridian-stream': { ...endedStream, status: 'running' },
+          },
+        },
+      };
+      rerender(props);
+      expect(getByTestId('open-stream-audit')).not.toBeNull();
+      act(() => jest.advanceTimersByTime(2500));
+      expect(getByTestId('open-stream-audit')).not.toBeNull();
+
+      mockLiveStreamState = {
+        streams: { 'session-1': { 'meridian-stream': endedStream } },
+      };
+      rerender(props);
+      act(() => jest.advanceTimersByTime(1000));
+      expect(getByTestId('open-stream-audit')).not.toBeNull();
+
+      mockLiveStreamState = {
+        streams: {
+          'session-1': {
+            'meridian-stream': { ...endedStream, status: 'running' },
+          },
+        },
+      };
+      rerender(props);
+      act(() => jest.advanceTimersByTime(3000));
+      expect(queryByTestId('open-stream-audit')).toBeNull();
+    } finally {
+      await cleanup();
+      jest.useRealTimers();
+    }
   });
 
   it('uses the terminal opening purpose and rejects filesystem paths as labels', async () => {
@@ -943,7 +1050,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('renders a live WebRTC preview for selected running browser streams without thumbnail frames', async () => {
+  it('shows a loading thumbnail for a running browser stream until its first frame arrives', async () => {
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -971,12 +1078,8 @@ describe('CollapsedStreamPreview', () => {
     });
 
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
-    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
-      'web-stream'
-    );
-    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-allow-preview-webrtc')).toBe(
-      'true'
-    );
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    expect(getByTestId('collapsed-preview-loading')).toBeTruthy();
     await cleanup();
   });
 
@@ -1010,6 +1113,37 @@ describe('CollapsedStreamPreview', () => {
 
     expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
     expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(remoteFramePath);
+    await cleanup();
+  });
+
+  it('keeps the selected browser thumbnail on its saved frame even with a live surface target', async () => {
+    const framePath = '/frames/browser-leftmost.png';
+    const browserSessionId = 'session-leftmost-browser';
+    mockLiveStreamState = {
+      streams: {
+        [browserSessionId]: {
+          'web-stream': {
+            ...buildMeridianStream(framePath, 600),
+            sessionId: browserSessionId,
+            streamId: 'web-stream',
+            appId: 'browser',
+            type: 'browser',
+            status: 'running',
+          } as LiveStream,
+        },
+      },
+    };
+    const liveSurfaceTargetRef = jest.fn();
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: browserSessionId,
+      streamId: 'web-stream',
+      selected: true,
+      liveSurfaceTargetRef,
+    });
+
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(framePath);
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    expect(liveSurfaceTargetRef).not.toHaveBeenCalled();
     await cleanup();
   });
 

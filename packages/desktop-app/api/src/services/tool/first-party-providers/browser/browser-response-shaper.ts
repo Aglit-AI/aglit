@@ -2,6 +2,8 @@ import type { CallToolResult } from '@aglit-ai/types';
 
 const SLIM_BROWSER_ACTIONS = new Set([
   'click',
+  'press_key',
+  'select_option',
   'type_text',
   'scroll',
   'open_tab',
@@ -27,6 +29,8 @@ const COMMON_META_KEYS = [
 
 const ACTION_META_KEYS: Record<string, readonly string[]> = {
   click: ['clickType', 'x', 'y', 'selector', 'matchIndex'],
+  press_key: ['key'],
+  select_option: ['selector', 'value', 'selectedLabel'],
   type_text: ['textLength', 'selector', 'matchIndex', 'pressEnter', 'clearBehavior', 'typed'],
   scroll: ['deltaX', 'deltaY'],
   open_tab: ['active', 'background', 'url', 'title', 'tabIndex', 'pageIndex'],
@@ -223,6 +227,7 @@ export const shapeBrowserActionResponse = (
   };
   copyDefined(meta, source, COMMON_META_KEYS);
   copyDefined(meta, source, ACTION_META_KEYS[action] ?? []);
+  copyDefined(meta, source, ['elementId', 'stateError']);
 
   if (action === 'open_tab') {
     meta.tabIndex ??= source.pageIndex;
@@ -264,6 +269,8 @@ export const shapeBrowserActionResponse = (
     ...(Object.keys(target).length > 0 ? { target } : {}),
     ...(proofUri ? { imageAssetUri: proofUri } : {}),
     ...(meta.frameError !== undefined ? { frameError: meta.frameError } : {}),
+    ...(source.browserStateAfter !== undefined ? { state: source.browserStateAfter } : {}),
+    ...(meta.stateError !== undefined ? { stateError: meta.stateError } : {}),
   };
 
   return {

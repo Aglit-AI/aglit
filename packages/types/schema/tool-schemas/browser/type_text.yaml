@@ -14,16 +14,21 @@ $defs:
       selector:
         type: string
         description: CSS selector for the target editable element. Required for sensitive_text.
+      elementId:
+        type: string
+        description: Editable control ID from get_state. Use instead of selector; tabId is optional.
       tabId:
         oneOf:
           - type: integer
           - type: string
             pattern: '^\\d+$'
         description: Exact browser tab identifier returned by open_tab or list_tabs.
+      skipPostActionPreview:
+        type: boolean
+        description: Skip the immediate screenshot for predictable intermediate typing. Use view to verify the resulting UI before relying on it.
     required:
       - action
       - text
-      - tabId
     additionalProperties: true
   P1BrowserTypeTextOutput:
     type: object

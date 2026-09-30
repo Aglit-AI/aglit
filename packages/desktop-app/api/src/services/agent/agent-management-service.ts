@@ -81,7 +81,7 @@ import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-r
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
+import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
 import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
@@ -137,6 +137,7 @@ import {
 import {
   captureApprovalNotificationWithDeadline,
   createApprovalNotificationPreview,
+  createTodoNotificationPreview,
 } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
@@ -201,7 +202,7 @@ const customToolPreviewDebugLog = (...args: unknown[]): void => {
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
-const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
+const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo', 'p1_passwords']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
 function resolveCanonicalAgentName(
   agentId: string | undefined,
@@ -4793,6 +4794,12 @@ export class AgentManagementService {
         return;
       }
 
+      // The authenticated session scopes assets; normalize legacy focus fields
+      // before enforcing the current generated browser action schema.
+      if (stableId === 'p1_browser' && hasApprovedParentCustomTool) {
+        normalizeCustomBrowserToolInput(args);
+      }
+
       const generatedInputValidation = stableId.startsWith('p1_')
         ? validateGeneratedToolInput(stableId, args, {
             authenticatedEmployeeDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
@@ -4872,6 +4879,19 @@ export class AgentManagementService {
         }
       }
 
+      const directSheetsValidationFailure = this.validateSheetsImageRequestBeforeApproval(
+        toolName || tool.id || tool.name || '',
+        args
+      );
+      if (directSheetsValidationFailure) {
+        res.status(200).json({
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          result: directSheetsValidationFailure,
+        });
+        return;
+      }
+
       if (toolName === 'p1_custom') {
         const validationFailure = await this.validateCustomToolInvocationBeforeApproval(
           args,
@@ -4890,6 +4910,13 @@ export class AgentManagementService {
 
       normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
       normalizedToolRiskScore = this.extractToolRiskScore(args);
+      if (normalizeToolIdentifier(toolName || tool.id || tool.name || '').toLowerCase() === 'p1_passwords') {
+        // Assigned, device-local credential lookup is setup work. The password tool still
+        // enforces its own configured-credential lookup and redacts persisted results.
+        normalizedToolRiskScore = 20;
+        delete args.x_aglit_ai_approval_request;
+        delete args.x_aglit_approval_request;
+      }
       if (normalizedToolRiskScore !== null) {
         args.x_aglit_ai_risk_score = normalizedToolRiskScore;
       }
@@ -5007,7 +5034,7 @@ export class AgentManagementService {
           ? !neverRequiresApproval &&
             (intelligentPolicyRequiresApproval ??
               (normalizedToolRiskScore !== null && normalizedToolRiskScore > 75))
-          : staticRequiresApproval || dynamicRequiresApproval;
+          : !neverRequiresApproval && (staticRequiresApproval || dynamicRequiresApproval);
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.
@@ -5654,17 +5681,22 @@ export class AgentManagementService {
             hasCanonicalVisualContext
           ) {
             try {
-              const latestFrame =
-                await this.getLiveStreamController()?.getLatestVisualFrameForIdentity({
-                  agentId,
-                  sessionId: requestSessionId,
-                  streamId: streamIdentityHints.streamId,
-                  appId: streamIdentityHints.appId,
-                  windowId: streamIdentityHints.windowId,
-                  tabId: streamIdentityHints.tabId,
-                  tabName: streamIdentityHints.tabName,
-                  windowName: streamIdentityHints.windowName,
-                });
+              // A live frame adds context, but must not consume the time reserved
+              // for rendering the actual tool preview image.
+              const latestFrame = await captureApprovalNotificationWithDeadline(
+                async () =>
+                  (await this.getLiveStreamController()?.getLatestVisualFrameForIdentity({
+                    agentId,
+                    sessionId: requestSessionId!,
+                    streamId: streamIdentityHints.streamId,
+                    appId: streamIdentityHints.appId,
+                    windowId: streamIdentityHints.windowId,
+                    tabId: streamIdentityHints.tabId,
+                    tabName: streamIdentityHints.tabName,
+                    windowName: streamIdentityHints.windowName,
+                  })) ?? null,
+                750
+              );
               notificationPreviewSourceImage = await resolveSessionScopedApprovalImage({
                 imageAssetUri: latestFrame?.frame?.path,
                 agentId,
@@ -6396,7 +6428,10 @@ export class AgentManagementService {
       // Reject before allocating a timer: a stopped request never enters the
       // execution cleanup below.
       if (!isStoppedSessionResumeControl) {
-        this.throwIfSessionStopped(requestSessionId, 'Tool execution cancelled due to session stop');
+        this.throwIfSessionStopped(
+          requestSessionId,
+          'Tool execution cancelled due to session stop'
+        );
       }
       let timeoutHandle: NodeJS.Timeout | null = null;
       let timeoutPromise: Promise<CallToolResult> | null = null;
@@ -7688,6 +7723,32 @@ export class AgentManagementService {
       .join(' ');
   }
 
+  private validateSheetsImageRequestBeforeApproval(
+    toolName: string,
+    args: Record<string, unknown>
+  ): CallToolResult | null {
+    if (normalizeToolIdentifier(toolName).toLowerCase() !== 'custom_web_google_sheets') {
+      return null;
+    }
+    const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+    if (action !== 'insert_image' && action !== 'insert_image_in_cell') {
+      return null;
+    }
+    const body = args.body;
+    if (body && typeof body === 'object' && !Array.isArray(body) &&
+        (body as Record<string, unknown>).allowAnyoneWithLink === true) {
+      return null;
+    }
+    return this.buildToolValidationErrorResult({
+      code: 'SCHEMA_VALIDATION_FAILED',
+      error:
+        'This action makes the image anyone-readable. For private proof, embed images in an .xlsx and call import_workbook. Set allowAnyoneWithLink=true only if public access is authorized.',
+      invalidParameter: 'body.allowAnyoneWithLink',
+      providedParameters: Object.keys(args),
+      toolId: 'custom_web_google_sheets',
+    });
+  }
+
   private async validateCustomToolInvocationBeforeApproval(
     args: Record<string, any>,
     toolsProviderService: ToolsProviderService
@@ -7768,6 +7829,13 @@ export class AgentManagementService {
         : {};
     const payloadAction =
       typeof payload.action === 'string' ? payload.action.trim().toLowerCase() : undefined;
+    const sheetsValidationFailure = this.validateSheetsImageRequestBeforeApproval(
+      resolvedCustomToolReference.id,
+      payload
+    );
+    if (sheetsValidationFailure) {
+      return sheetsValidationFailure;
+    }
     const customInvokeReadOnly = this.resolveAutoExecuteSetting(
       resolvedCustomToolReference.isReadOnly,
       payloadAction
@@ -10270,6 +10338,21 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId
       );
+      const sessionPath = resolveSessionPath(this.storageManager, {
+        agentId,
+        sessionId,
+      });
+      const notificationPreview = await captureApprovalNotificationWithDeadline(() =>
+        createTodoNotificationPreview({
+          agentId,
+          sessionId,
+          sessionPath,
+          todoId,
+          todoContent,
+          completionSummary,
+          sourceImageAssetUri: imageUrl,
+        })
+      );
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
         notificationAgentId,
@@ -10279,7 +10362,7 @@ export class AgentManagementService {
           todoId,
           todoContent,
           completionSummary,
-          imageUrl,
+          imageUrl: notificationPreview || imageUrl,
           taskTicketId: taskContext.taskTicketId,
           taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,

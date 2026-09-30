@@ -160,7 +160,14 @@ export const resolveSessionPath = (
     return ownedSessionPath;
   }
 
-  if (fs.existsSync(ownedSessionPath) && hasSessionConversationState(ownedSessionPath)) {
+  // Asset and timeline writers can create an ownerless global shell beside the real
+  // agent-owned transcript. Only a global session with a recorded owner may win before
+  // exact agent-path discovery.
+  if (
+    fs.existsSync(ownedSessionPath) &&
+    hasSessionConversationState(ownedSessionPath) &&
+    readSessionAgentIdFromPath(ownedSessionPath)
+  ) {
     rememberSessionPath(params.sessionId, {
       path: ownedSessionPath,
       found: true,
@@ -184,7 +191,12 @@ export const resolveSessionPath = (
         return cached.path;
       }
     }
-    if (cached.found && fs.existsSync(cached.path) && hasSessionConversationState(cached.path)) {
+    if (
+      cached.found &&
+      fs.existsSync(cached.path) &&
+      hasSessionConversationState(cached.path) &&
+      readSessionAgentIdFromPath(cached.path)
+    ) {
       return cached.path;
     }
     if (sessionPathCache.get(params.sessionId) === cached) {
@@ -222,6 +234,20 @@ export const resolveSessionPath = (
       });
       return matches[0];
     }
+  }
+
+  // Preserve legacy global sessions when no agent-owned transcript is present.
+  if (
+    !params.ensureDirectory &&
+    fs.existsSync(ownedSessionPath) &&
+    hasSessionConversationState(ownedSessionPath)
+  ) {
+    rememberSessionPath(params.sessionId, {
+      path: ownedSessionPath,
+      found: true,
+      expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+    });
+    return ownedSessionPath;
   }
 
   if (params.ensureDirectory) {

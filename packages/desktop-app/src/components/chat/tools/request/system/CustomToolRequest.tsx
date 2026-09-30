@@ -194,6 +194,39 @@ const getPreviewArgsRecord = (argsInput: Record<string, unknown>): Record<string
   return payload ?? argsInput;
 };
 
+const getSheetsImageRequestPreview = (
+  argsInput: Record<string, unknown>,
+  metaInput?: Record<string, unknown>
+): { message: string; asset: PreviewAsset | null } | null => {
+  if (getResolvedToolId(argsInput, metaInput).toLowerCase() !== 'custom_web_google_sheets') {
+    return null;
+  }
+  const args = getPreviewArgsRecord(argsInput);
+  if (!['insert_image', 'insert_image_in_cell'].includes(toOptionalString(args.action) ?? '')) {
+    return null;
+  }
+  const body = toRecord(args.body) ?? args;
+  const pathParams = toRecord(args.pathParams) ?? {};
+  const imagePath =
+    toOptionalString(body.imagePath) ??
+    toOptionalString(body.screenshotPath) ??
+    toOptionalString(args.imagePath) ??
+    toOptionalString(args.screenshotPath);
+  const sheet = toOptionalString(body.sheetName) ?? toOptionalString(args.sheetName);
+  const cell =
+    toOptionalString(body.cell) ??
+    toOptionalString(pathParams.range) ??
+    toOptionalString(args.range);
+  const target = [sheet, cell].filter(Boolean).join('!') || 'the selected cell';
+  const publicAccess = body.allowAnyoneWithLink === true;
+  return {
+    message: publicAccess
+      ? `Insert screenshot into ${target}. Anyone with the link can view the uploaded image.`
+      : `Private image requested for ${target}. Use workbook import to keep proof private.`,
+    asset: imagePath ? { kind: 'image', url: imagePath, label: 'Screenshot to insert' } : null,
+  };
+};
+
 const isViewPreviewRequest = (
   argsInput: Record<string, unknown>,
   metaInput?: Record<string, unknown> | undefined
@@ -244,6 +277,9 @@ export const hasRenderableCustomToolRequest = (
   argsInput: Record<string, unknown>,
   metaInput?: Record<string, unknown> | undefined
 ): boolean => {
+  if (getSheetsImageRequestPreview(argsInput, metaInput)) {
+    return true;
+  }
   const preview =
     toRecord(metaInput?.previewPayload) ??
     toRecord(metaInput?.preview) ??
@@ -292,6 +328,7 @@ export const hasRenderableCustomToolRequest = (
 export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
   const argsRecord = (args as Record<string, unknown>) ?? {};
   const metaRecord = toRecord(_meta) ?? undefined;
+  const sheetsImagePreview = getSheetsImageRequestPreview(argsRecord, metaRecord);
   const preview =
     toRecord(metaRecord?.previewPayload) ??
     toRecord(metaRecord?.preview) ??
@@ -345,6 +382,7 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
   );
   const resolvedPreviewAssets: ResolvedPreviewAsset[] = [
     ...previewAssets,
+    ...(sheetsImagePreview?.asset ? [sheetsImagePreview.asset] : []),
     ...(fallbackPreviewAsset ? [fallbackPreviewAsset] : []),
   ].map(asset => ({
     ...asset,
@@ -360,7 +398,7 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
     : resolvedPreviewAssets;
   const [selectedAsset, setSelectedAsset] = useState<ResolvedPreviewAsset | null>(null);
 
-  const messagePreview = previewMessage ?? previewMessageFromFields;
+  const messagePreview = sheetsImagePreview?.message ?? previewMessage ?? previewMessageFromFields;
   const hasRenderableRequestContent = Boolean(messagePreview) || resolvedPreviewAssets.length > 0;
   const previewTitle =
     toOptionalString(metaRecord?.displayName) ??

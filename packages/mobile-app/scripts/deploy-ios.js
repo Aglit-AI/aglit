@@ -1652,13 +1652,35 @@ async function findOrCreateAppStoreVersion(token, appId, versionString) {
       log(`App Store version ${versionString} was created by another retry; reusing it.`);
       return racedTarget;
     }
-    throw err;
+    const editable = versionsAfterConflict.filter(entry =>
+      entry?.id && entry?.attributes?.platform === 'IOS' &&
+      EDITABLE_APP_STORE_VERSION_STATES.has(entry.attributes.appStoreState)
+    );
+    if (editable.length !== 1) throw err;
+    const current = editable[0];
+    if (versionString.localeCompare(current.attributes.versionString, undefined, { numeric: true }) <= 0) {
+      throw err;
+    }
+    // ASC keeps a rejected version with an uploaded build as the platform's
+    // editable release slot. Advance that slot instead of creating a second one.
+    log(`Updating editable App Store version ${current.attributes.versionString} to ${versionString}...`);
+    const updated = await ascRequest(token, `/appStoreVersions/${current.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: { type: 'appStoreVersions', id: current.id, attributes: { versionString } },
+      }),
+    });
+    return updated.data;
   }
 }
 
 async function listCandidateBuilds(token, appId, versionString, buildNumber) {
   const buildNumberString = buildNumber == null ? null : String(buildNumber);
-  const buildsUrl = appendQuery(`/apps/${appId}/builds`, {
+  const buildsUrl = appendQuery('/builds', {
+    'filter[app]': appId,
+    'filter[version]': buildNumberString,
+    'filter[preReleaseVersion.version]': versionString,
+    sort: '-uploadedDate',
     'fields[builds]': 'version,processingState,uploadedDate',
     limit: 200,
   });
@@ -3060,6 +3082,8 @@ module.exports = {
   shouldCleanIosBuild,
   resolveSubmitForReview,
   requestHeavyDeployLeaseRelease,
+  findOrCreateAppStoreVersion,
+  listCandidateBuilds,
   clearSupersededPendingReleases,
   deleteSupersededEditableAppStoreVersions,
   cancelSupersededReviewSubmissions,

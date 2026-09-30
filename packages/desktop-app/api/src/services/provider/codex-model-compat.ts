@@ -1,6 +1,6 @@
 // Preserve supported explicit model choices. Role defaults belong to the agent,
 // and model fallback belongs to the model proxy.
-export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-6-sol';
+export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-6-astra';
 
 const CODEX_COMPATIBLE_MODELS = new Set([
   DEFAULT_CODEX_COMPATIBLE_MODEL,
@@ -32,8 +32,8 @@ export const normalizeCodexCompatibleModel = (
     return null;
   }
 
-  // Retire saved Astra overrides along with the old generic model alias.
-  if (trimmed === 'gpt-5.6' || trimmed === 'gpt-6-astra') return DEFAULT_CODEX_COMPATIBLE_MODEL;
+  // Retire the old generic model alias.
+  if (trimmed === 'gpt-5.6') return DEFAULT_CODEX_COMPATIBLE_MODEL;
 
   if (CODEX_COMPATIBLE_MODELS.has(trimmed)) {
     return trimmed;

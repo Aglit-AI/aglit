@@ -87,7 +87,11 @@ const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
-const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
+// Motion shares the ordered reliable channel with clicks. A 64 KiB motion backlog
+// can replay seconds of obsolete cursor positions before a click reaches the host.
+// Keep at most a few packets in flight and coalesce the rest to the latest position.
+const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 1024;
+const NATIVE_MOUSE_POINTER_MOVE_GRACE_MS = 64;
 
 const shouldSuppressHoverAfterRecentKeyboard = (lastKeyboardInputAt: number, now = Date.now()) =>
   lastKeyboardInputAt > 0 && now - lastKeyboardInputAt < KEYBOARD_HOVER_SUPPRESS_MS;
@@ -551,6 +555,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const pendingVolatilePayloadRef = useRef<Record<string, unknown> | null>(null);
   const pendingVolatileFlushTimerRef = useRef<number | null>(null);
   const lastPointerMoveSentAtRef = useRef(0);
+  const lastNativeMousePointerMoveAtRef = useRef(0);
   const lastCoordinateDebugLoggedAtRef = useRef(0);
   const pendingMoveEventRef = useRef<{
     x: number;
@@ -2246,6 +2251,15 @@ export const useWebRtcLiveStreamInteractions = ({
         pointerDragLastTargetRef.current = null;
         return;
       }
+      // Chrome emits a mousemove for the same physical motion after pointermove.
+      // The pointer handler already forwarded it; this handler is a fallback for
+      // browsers that stop producing pointer events.
+      if (
+        lastNativeMousePointerMoveAtRef.current > 0 &&
+        Date.now() - lastNativeMousePointerMoveAtRef.current < NATIVE_MOUSE_POINTER_MOVE_GRACE_MS
+      ) {
+        return;
+      }
       if (!mouseDragStartRef.current || event.buttons !== 1) {
         if (shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)) {
           return;
@@ -3122,6 +3136,9 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       lastPointerActivityRef.current = Date.now();
+      if (event.pointerType === 'mouse') {
+        lastNativeMousePointerMoveAtRef.current = Date.now();
+      }
       if (event.pointerType === 'touch') {
         if (suppressRemoteTouchPointerUntilReleaseRef.current) {
           preventDefaultIfAllowed(event);

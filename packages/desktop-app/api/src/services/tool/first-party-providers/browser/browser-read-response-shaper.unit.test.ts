@@ -127,6 +127,41 @@ describe('shapeBrowserReadResponse', () => {
     expect(structured.imageAssetUri).toBe(proofUri);
   });
 
+  it('makes a redirect visible without treating navigation as a failed tool call', () => {
+    const shaped = shapeBrowserReadResponse(
+      baseResult('navigate', {
+        requestedUrl: 'https://example.com/public',
+        url: 'https://example.com/login',
+        title: 'Login',
+        redirected: true,
+      }),
+      { action: 'navigate' }
+    );
+    expect((shaped.structuredContent as any).result).toMatchObject({
+      success: true,
+      requestedUrl: 'https://example.com/public',
+      url: 'https://example.com/login',
+      redirected: true,
+    });
+    expect((shaped.content?.[0] as { text: string }).text).toContain('Redirected to');
+  });
+
+  it('exposes the local screenshot path needed by p1_file view', () => {
+    const localScreenshotPath = '/Users/admin/Library/Application Support/Aglit AI/agents/agent/sessions/session/browsers/tab/frame-123.png';
+    const shaped = shapeBrowserReadResponse(
+      baseResult('view', { url: 'https://example.com/', localScreenshotPath }),
+      { action: 'view' }
+    );
+
+    expect(shaped.structuredContent).toMatchObject({
+      result: { imageAssetUri: proofUri, localScreenshotPath },
+    });
+    expect(shaped.content?.[0]).toEqual({
+      type: 'text',
+      text: 'Captured the browser view (tabId=42, windowId=window-1). Use localScreenshotPath with p1_file view; imageAssetUri is for proof links.',
+    });
+  });
+
   it('preserves errors exactly so diagnostic context is never lost', () => {
     const error: CallToolResult = {
       content: [{ type: 'text', text: 'Navigation failed: denied' }],
@@ -250,6 +285,23 @@ describe('shapeBrowserReadResponse', () => {
     expect(shaped.content?.[0]).toEqual({
       type: 'text',
       text: 'DOM query returned 1 match(es) (tabId=42, windowId=window-1).',
+    });
+  });
+
+  it('returns compact page state and keeps the browser target for live streams', () => {
+    const shaped = shapeBrowserReadResponse(
+      baseResult('get_state', {
+        browserState: {
+          url: 'https://example.com/', title: 'Example',
+          headings: ['Welcome'],
+          elements: [{ id: 'snapshot:1', role: 'button', name: 'Continue' }],
+        },
+      }),
+      { action: 'get_state' }
+    );
+    expect(shaped.structuredContent).toMatchObject({
+      action: 'get_state', target: { tabId: 42, windowId: 'window-1' },
+      result: { elements: [{ id: 'snapshot:1', name: 'Continue' }] },
     });
   });
 

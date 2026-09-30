@@ -30,12 +30,27 @@ describe('resolveTaskAdmissionBannerState', () => {
     ).toEqual({
       visible: true,
       title: 'Task paused',
-      description: 'This task is paused and can continue when an employee runtime is available.',
+      description: 'This task was interrupted. Send a message here to continue.',
       kind: 'paused',
     });
   });
 
-  it('shows who sent the pause before the recorded reason', () => {
+  it('makes an interrupted task with a service reason actionable', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'interrupted',
+        pauseReason: 'Service error',
+      })
+    ).toEqual({
+      visible: true,
+      title: 'Task paused',
+      description: 'Service error. Send a message here to continue.',
+      kind: 'paused',
+    });
+  });
+
+  it('hides an agent-recorded pause without a system interruption', () => {
     expect(
       resolveTaskAdmissionBannerState({
         ...defaults,
@@ -43,41 +58,38 @@ describe('resolveTaskAdmissionBannerState', () => {
         pausedBy: 'Mike',
         pauseReason: 'Waiting for manager review',
       })
-    ).toEqual({
-      visible: true,
-      title: 'Task paused',
-      description: 'Paused by Mike. Waiting for manager review',
-      kind: 'paused',
-    });
+    ).toEqual({ visible: false, title: '' });
   });
 
-  it.each(['stopped', 'cancelled'])('shows a task-record pause after execution is %s', status => {
-    expect(
-      resolveTaskAdmissionBannerState({
-        ...defaults,
-        executionStatus: status,
-        taskPaused: true,
-      })
-    ).toEqual({
-      visible: true,
-      title: 'Task paused',
-      description: 'This task is paused and can continue when an employee runtime is available.',
-      kind: 'paused',
-    });
-  });
+  it.each(['paused', 'interrupted', 'stopped', 'cancelled'])(
+    'hides a paused task-record banner after execution is %s',
+    status => {
+      expect(
+        resolveTaskAdmissionBannerState({
+          ...defaults,
+          executionStatus: status,
+          taskStatus: 'paused',
+          taskPaused: true,
+          paused: true,
+        })
+      ).toEqual({ visible: false, title: '' });
+    }
+  );
 
-  it('shows the recorded pause reason for delegated work', () => {
+  it('hides delegated pauses without a system interruption', () => {
     expect(
       resolveTaskAdmissionBannerState({
         ...defaults,
         paused: true,
         pauseReason: 'Waiting for manager review',
       })
-    ).toEqual({
-      visible: true,
-      title: 'Task paused',
-      description: 'Waiting for manager review',
-      kind: 'paused',
+    ).toEqual({ visible: false, title: '' });
+  });
+
+  it('hides a paused execution without task metadata', () => {
+    expect(resolveTaskAdmissionBannerState({ ...defaults, executionStatus: 'paused' })).toEqual({
+      visible: false,
+      title: '',
     });
   });
 
@@ -100,6 +112,72 @@ describe('resolveTaskAdmissionBannerState', () => {
         blockedForCapacity: true,
       }).title
     ).toBe('Waiting for an employee task slot');
+  });
+
+  it('shows a retry wait after a previous run failed', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'queued',
+        queued: true,
+        retryingAfterFailure: true,
+      })
+    ).toEqual({
+      visible: true,
+      title: 'Task waiting to continue',
+      description: 'A previous attempt ran into an issue. Send a message here to continue.',
+      kind: 'retrying',
+    });
+  });
+
+  it('does not call a later run an unstarted task', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'queued',
+        queued: true,
+        hasPreviousRun: true,
+      })
+    ).toEqual({
+      visible: true,
+      title: 'Task waiting to continue',
+      description: 'This task has already started. Send a message here to continue.',
+      kind: 'continuing',
+    });
+  });
+
+  it('never calls an earlier run unstarted when capacity is blocked', () => {
+    const state = resolveTaskAdmissionBannerState({
+      ...defaults,
+      executionStatus: 'queued',
+      queued: true,
+      hasPreviousRun: true,
+      blockedForCapacity: true,
+    });
+    expect(state.title).toBe('Task waiting to continue');
+    expect(state.description).not.toBe('This task has not started yet.');
+  });
+
+  it('shows admission for an AI-initiated queued task', () => {
+    expect(
+      resolveTaskAdmissionBannerState({ ...defaults, executionStatus: 'queued', queued: true })
+    ).toEqual({
+      visible: true,
+      title: 'Queued for employee runtime admission',
+      description: 'This task has not started yet.',
+      kind: 'queued',
+    });
+  });
+
+  it('hides a requested pause even if admission still looks queued', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'queued',
+        queued: true,
+        paused: true,
+      })
+    ).toEqual({ visible: false, title: '' });
   });
 
   it('stays hidden for ordinary running work', () => {

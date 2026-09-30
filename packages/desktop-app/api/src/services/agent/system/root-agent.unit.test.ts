@@ -8,12 +8,14 @@ describe('desktop root agent prompt identity', () => {
   });
 
   it('creates tasks for research and debug work', () => {
-    expect(BASE_SYSTEM_PROMPT).toMatch(
-      /Keep createTask false only for super-simple chats/i
-    );
-    expect(BASE_SYSTEM_PROMPT).toMatch(
-      /Create a Task for research, debugging, investigation/i
-    );
+    expect(BASE_SYSTEM_PROMPT).toMatch(/Keep createTask false only for super-simple chats/i);
+    expect(BASE_SYSTEM_PROMPT).toMatch(/Create a Task for research, debugging, investigation/i);
+  });
+
+  it('reconciles stale tracked work before continuing', () => {
+    expect(BASE_SYSTEM_PROMPT).toMatch(/provider interruption, device restart/);
+    expect(BASE_SYSTEM_PROMPT).toMatch(/refresh the canonical task board/);
+    expect(BASE_SYSTEM_PROMPT).toMatch(/fetch and compare upstream/);
   });
 
   it('describes Aglit product capabilities', () => {

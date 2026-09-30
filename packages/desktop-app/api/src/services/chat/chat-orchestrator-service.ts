@@ -157,13 +157,15 @@ import {
 } from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
-import {
-  automaticProviderAdmissionController,
-  deduplicateAutomaticProviderOwnerships,
-  getAutomaticProviderConcurrencyLimit,
-  type AutomaticProviderAdmissionResult,
-  type AutomaticProviderOwnership,
-} from './automatic-provider-admission';
+type AutomaticProviderOwnership = {
+  sessionIds?: readonly string[];
+  taskIds?: readonly string[];
+  priority?: 'p0' | 'p1' | 'p2';
+};
+
+type AutomaticProviderStartResult =
+  | { accepted: true; activeCount: number; reservation: { id: string; release: () => void } }
+  | { accepted: false; activeCount: number; reason: 'already_active' | 'max_concurrency' };
 
 import {
   DesktopService,
@@ -655,16 +657,19 @@ const getActiveAutomaticProviderOwnerships = (
   return ownerships;
 };
 
-/** Read the same capacity accounting used for admission without reserving a new slot. */
+/** Report live provider trees. There is no provider admission or slot ceiling. */
 export const getAutomaticProviderCapacity = (
   source: 'task-scheduler' | 'stale-recovery' | 'inactive-recovery' = 'task-scheduler'
-): { activeCount: number; maxConcurrent: number; availableSlots: number } =>
-  automaticProviderAdmissionController.inspectCapacity({
-    activeOwnerships: getActiveAutomaticProviderOwnerships(new Set()),
-    capacityScope: source === 'task-scheduler' ? 'task' : 'all',
-    maxConcurrent: getAutomaticProviderConcurrencyLimit(),
-  });
+): { activeCount: number; maxConcurrent: number; availableSlots: number } => {
+  void source;
+  return {
+    activeCount: getActiveAutomaticProviderOwnerships(new Set()).length,
+    maxConcurrent: Number.POSITIVE_INFINITY,
+    availableSlots: Number.POSITIVE_INFINITY,
+  };
+};
 
+/** Compatibility for callers that release a start reservation after dispatch. */
 export const reserveAutomaticProviderStart = (options: {
   source: 'task-scheduler' | 'stale-recovery' | 'inactive-recovery';
   reservationId: string;
@@ -676,31 +681,11 @@ export const reserveAutomaticProviderStart = (options: {
   reservationTtlMs?: number;
   releaseWhenActive?: boolean;
   interactiveUserMessage?: boolean;
-}): AutomaticProviderAdmissionResult => {
-  const p0TaskIds = new Set(
-    (options.p0TaskIds ?? []).map(taskId => taskId.trim().toLowerCase()).filter(Boolean)
-  );
-  const result = automaticProviderAdmissionController.reserve({
-    reservationId: options.reservationId,
-    reservationTtlMs: options.reservationTtlMs,
-    releaseWhenActive: options.releaseWhenActive,
-    interactiveUserMessage: options.interactiveUserMessage,
-    ownership: {
-      sessionIds: options.sessionIds,
-      taskIds: options.taskIds,
-      priority: options.priority,
-    },
-    activeOwnerships: getActiveAutomaticProviderOwnerships(p0TaskIds),
-    capacityScope: options.source === 'task-scheduler' ? 'task' : 'all',
-    maxConcurrent: getAutomaticProviderConcurrencyLimit(),
-  });
-  if (!result.accepted && options.suppressRejectionLog !== true) {
-    console.log(
-      `[AutomaticProviderAdmission] Skipping ${options.source} reservation=${options.reservationId} reason=${result.reason} active=${result.activeCount} max=${getAutomaticProviderConcurrencyLimit()}`
-    );
-  }
-  return result;
-};
+}): AutomaticProviderStartResult => ({
+  accepted: true,
+  activeCount: getAutomaticProviderCapacity().activeCount,
+  reservation: { id: options.reservationId, release: () => undefined },
+});
 const MAX_FINALIZE_RESTART_ATTEMPTS = parsePositiveIntOrFallback(
   process.env.AGLIT_MAX_FINALIZE_RESTART_ATTEMPTS,
   3
@@ -2763,12 +2748,18 @@ const discoverRecoverableInactiveCodexSessions = (
         continue;
       }
       const candidateOwnership = { sessionIds: [sessionId], taskIds };
-      const existingOwnerCount = deduplicateAutomaticProviderOwnerships(selectedOwnerships).length;
-      const mergedOwnerCount = deduplicateAutomaticProviderOwnerships([
-        ...selectedOwnerships,
-        candidateOwnership,
-      ]).length;
-      if (mergedOwnerCount === existingOwnerCount) {
+      const candidateKeys = new Set(
+        [...candidateOwnership.sessionIds, ...candidateOwnership.taskIds].map(value =>
+          value.trim().toLowerCase().replace(/^task:/, '')
+        )
+      );
+      if (
+        selectedOwnerships.some(ownership =>
+          [...(ownership.sessionIds ?? []), ...(ownership.taskIds ?? [])].some(value =>
+            candidateKeys.has(value.trim().toLowerCase().replace(/^task:/, ''))
+          )
+        )
+      ) {
         console.log(
           `[ProviderInvocationRegistry] Skipping inactive Codex candidate ${sessionId}; task/session ownership overlaps an active or selected candidate`
         );
@@ -3311,7 +3302,6 @@ export function registerProviderInvocation(
   // A short turn can otherwise exit before the next capacity poll and leave its
   // reservation blocking recovery until the startup timeout expires.
   if (entryWithStatus.pid && isProcessAlive(entryWithStatus.pid)) {
-    getAutomaticProviderCapacity();
   }
 
   if (options.persist !== false) {

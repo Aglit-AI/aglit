@@ -42,7 +42,7 @@ const TOOL_CONFIGS = [
     appId: 'google_sheets',
     title: 'Google Sheets Workspace API Tool',
     description:
-      'Direct Google Sheets Workspace API integration generated from official discovery schema.',
+      'Google Sheets API for scripted create, read, format, and batch updates; workbook import creates a new Sheet.',
     website: 'developers.google.com/workspace/sheets/api/reference/rest',
     discoveryUrl: 'https://sheets.googleapis.com/$discovery/rest?version=v4',
     categories: ['Web', 'Google', 'Workspace', 'Sheets', 'API'],

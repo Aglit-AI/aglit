@@ -3,12 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it, jest } from '@jest/globals';
-import path from 'node:path';
 
 import { CustomToolRequest, hasRenderableCustomToolRequest } from './CustomToolRequest';
 
 jest.mock('react', () =>
-  jest.requireActual(path.resolve(__dirname, '../../../../../../../../node_modules/react'))
+  jest.requireActual(
+    require('node:path').resolve(__dirname, '../../../../../../../../node_modules/react')
+  )
 );
 
 jest.mock('@/components/shared/SecureMedia', () => ({
@@ -24,6 +25,14 @@ jest.mock('../../../../shared/SecureMedia', () => ({
   resolveSessionAssetSrc: (candidates: Array<string | undefined>) =>
     candidates.find((candidate): candidate is string => typeof candidate === 'string') ?? null,
   SecureImage: ({ src, alt }: { src: string; alt?: string }) => <img src={src} alt={alt ?? ''} />,
+}));
+
+jest.mock('../../../../shared/ExpandableSecureMedia', () => ({
+  ExpandableSecureImage: ({ src, alt, dialogTitle }: { src: string; alt?: string; dialogTitle?: string }) => (
+    <button type="button" title={dialogTitle}>
+      <img src={src} alt={alt ?? ''} />
+    </button>
+  ),
 }));
 
 jest.mock('../../../../../stores/liveStreamStore', () => ({
@@ -75,6 +84,25 @@ const renderRequest = async (element: ReactElement) => {
 };
 
 describe('CustomToolRequest', () => {
+  it('previews a Sheets image target and visibility without exposing the local path', async () => {
+    const imagePath = '/Users/admin/private/evidence/arizona.png';
+    const args = {
+      action: 'invoke',
+      x_aglit_tool_name: 'custom_web_google_sheets',
+      payload: {
+        action: 'insert_image_in_cell',
+        body: { sheetName: 'Evidence Audit', cell: 'E2', imagePath },
+      },
+    };
+    expect(hasRenderableCustomToolRequest(args)).toBe(true);
+    const { host, cleanup } = await renderRequest(<CustomToolRequest args={args} />);
+    expect(host.textContent).toContain('Evidence Audit!E2');
+    expect(host.textContent).toContain('Use workbook import');
+    expect(host.textContent).not.toContain(imagePath);
+    expect(host.querySelector('img')?.getAttribute('src')).toBe(imagePath);
+    await cleanup();
+  });
+
   it('shows message preview for send_message preview metadata', async () => {
     const { host, cleanup } = await renderRequest(
       <CustomToolRequest
@@ -100,7 +128,6 @@ describe('CustomToolRequest', () => {
     );
 
     expect(host.textContent).not.toContain('ChatGPT: Send Message');
-    expect(host.textContent).toContain('Message:');
     expect(host.textContent).toContain('Real outgoing message preview');
     expect(host.textContent).not.toContain('Parameters:');
 

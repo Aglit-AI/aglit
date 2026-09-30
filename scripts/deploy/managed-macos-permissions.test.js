@@ -63,7 +63,8 @@ test('managed permission setup is canonical, signed, idempotent, and verified', 
   assert.match(permissionScript, /"kTCCServiceAudioCapture"/);
   assert.match(permissionScript, /"kTCCServiceAccessibility"/);
   assert.match(permissionScript, /"kTCCServicePostEvent"/);
-  assert.match(permissionScript, /INPUT_CONTROL_CLIENT_IDS = \(HELPER_BUNDLE_ID,\)/);
+  assert.match(permissionScript, /INPUT_CONTROL_CLIENT_IDS = CAPTURE_CLIENT_IDS/);
+  assert.match(permissionScript, /grant_system_permissions\(system_tcc_db, grants\)/);
   assert.match(
     permissionScript,
     /values \(\?, \?, 0, 2, 3, 1, \?, NULL, 0, 'UNUSED'/
@@ -82,7 +83,7 @@ test('managed permission setup is canonical, signed, idempotent, and verified', 
   assert.match(permissionScript, /os\.kill\(pid, 9\)/);
   assert.match(
     permissionScript,
-    /verify_permissions\(tcc_db, grants\)[\s\S]*dismiss_stale_permission_dialogs\(ignore_pids=permission_dialog_baseline\)/
+    /verify_permissions\(tcc_db, verified_user_grants\)[\s\S]*dismiss_stale_permission_dialogs\(ignore_pids=permission_dialog_baseline\)/
   );
 });
 
@@ -95,7 +96,7 @@ test('screen capture helper packaging reuses one stable signed app identity', ()
 
 test('managed LaunchAgent repair writes the canonical supervisor identity without bootout', () => {
   const repairBody = macDeployScript.match(
-    /def repair_guest_managed_launch_agent_plist_if_needed[\s\S]*?(?=\ndef promote_supervised_generation)/
+    /def repair_guest_managed_launch_agent_plist_if_needed[\s\S]*?(?=\ndef verify_guest_managed_capture_identity)/
   )?.[0];
   assert.ok(repairBody, 'missing managed LaunchAgent repair function');
   assert.match(repairBody, /canonical_app = os\.path\.join\(os\.sep, 'Applications', 'Aglit AI\.app'\)/);
@@ -129,10 +130,12 @@ test('managed screen permission requests never invoke interactive Electron permi
 });
 
 
-test('normal deployment preserves privacy grants and enables capture readiness', () => {
+test('normal deployment repairs privacy grants before capture readiness', () => {
   assert.match(macDeployScript, /SKIP_DESKTOP_CAPTURE_READY_GATE="\$\{AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:-0\}"/);
   const checks = [...macDeployScript.matchAll(/def verify_guest_managed_capture_identity[\s\S]*?(?=\ndef )/g)];
   assert.equal(checks.length, 2);
   for (const [body] of checks) assert.match(body, /args = \['--app', target_app, '--verify-only'\]/);
-  assert.doesNotMatch(macDeployScript, /repair_guest_managed_capture_permissions/);
+  assert.equal((macDeployScript.match(/ensure_guest_managed_permissions\(vm_name, remote_port\)/g) || []).length, 4);
+  assert.match(macDeployScript, /'--grant-system-services'/);
+  assert.match(macDeployScript, /status\.get\('systemGrants'\) != status\.get\('expectedSystemGrants'\)/);
 });

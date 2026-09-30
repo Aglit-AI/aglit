@@ -39,9 +39,13 @@ const GMAIL_API_BASE_URL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const DEFAULT_GMAIL_MAX_RESULTS = 250;
 const GMAIL_API_TIMEOUT_MS = 10_000;
 const GMAIL_POLL_ACCESS_TOKEN_CACHE_TTL_MS = 60_000;
-const GMAIL_POLL_RESULT_CACHE_TTL_MS = 2_000;
-const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60_000;
-const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 10 * 60_000;
+const GMAIL_POLL_RESULT_CACHE_TTL_MS = 60_000;
+const GMAIL_MESSAGE_CACHE_TTL_MS = 24 * 60 * 60_000;
+const GMAIL_MESSAGE_CACHE_MAX_ENTRIES = 1_000;
+const GMAIL_POLL_MAX_NEW_MESSAGE_DETAILS = 20;
+const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 8 * 60 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS = 60_000;
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
@@ -49,7 +53,7 @@ const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
 const INBOUND_SESSION_RESOLUTION_CACHE_TTL_MS = 30_000;
 const DEFAULT_DEMO_GMAIL_EMAIL = 'allen@aglit.ai';
 const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
-  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.send',
 ];
 const GMAIL_SEND_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
@@ -72,6 +76,16 @@ type GmailListResponse = {
   messages?: Array<{ id?: string; threadId?: string }>;
 };
 
+type GmailHistoryResponse = {
+  historyId?: string;
+  history?: Array<{ id?: string }>;
+  nextPageToken?: string;
+};
+
+type GmailProfileResponse = {
+  historyId?: string;
+};
+
 type GmailMessageBody = {
   data?: string;
   attachmentId?: string;
@@ -88,6 +102,7 @@ type GmailMessagePart = {
 type GmailMessageResponse = {
   id?: string;
   threadId?: string;
+  historyId?: string;
   snippet?: string;
   internalDate?: string;
   payload?: GmailMessagePart;
@@ -1926,10 +1941,85 @@ export class TaskEmailRelayService {
       backoffUntil: number | null;
       consecutive429Count: number;
       inbound: EmailInboundMessage[];
+      historyId?: string | null;
+      hasPendingDetails?: boolean;
     }
+  >();
+  private readonly gmailMailboxRateLimit = new Map<
+    string,
+    { backoffUntil: number; consecutive429Count: number }
+  >();
+  private readonly gmailMessageCache = new Map<
+    string,
+    { expiresAt: number; message: EmailInboundMessage }
   >();
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+
+  private gmailMailboxRateLimitPath(mailbox: string): string | null {
+    const userDataPath = this.storageManager?.userDataPath;
+    if (typeof userDataPath !== 'string' || !userDataPath) return null;
+    const mailboxHash = crypto.createHash('sha256').update(mailbox).digest('hex');
+    return path.join(userDataPath, 'email-relay-state', `gmail-rate-limit-${mailboxHash}.json`);
+  }
+
+  private readPersistedGmailMailboxRateLimit(
+    mailbox: string
+  ): { backoffUntil: number; consecutive429Count: number } | null {
+    const filePath = this.gmailMailboxRateLimitPath(mailbox);
+    if (!filePath) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>;
+      if (
+        typeof parsed.backoffUntil !== 'number' ||
+        !Number.isFinite(parsed.backoffUntil) ||
+        typeof parsed.consecutive429Count !== 'number' ||
+        !Number.isInteger(parsed.consecutive429Count) ||
+        parsed.consecutive429Count < 0
+      ) {
+        return null;
+      }
+      return {
+        backoffUntil: parsed.backoffUntil,
+        consecutive429Count: parsed.consecutive429Count,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private persistGmailMailboxRateLimit(
+    mailbox: string,
+    rateLimit: { backoffUntil: number; consecutive429Count: number }
+  ): void {
+    const filePath = this.gmailMailboxRateLimitPath(mailbox);
+    if (!filePath) return;
+    const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const previous = this.readPersistedGmailMailboxRateLimit(mailbox);
+      const latest = previous && previous.backoffUntil > rateLimit.backoffUntil
+        ? previous
+        : rateLimit;
+      fs.writeFileSync(temporaryPath, JSON.stringify(latest), 'utf8');
+      fs.renameSync(temporaryPath, filePath);
+    } catch (error) {
+      try { fs.rmSync(temporaryPath, { force: true }); } catch { /* best effort */ }
+      console.warn('[TaskEmailRelay] Failed to persist Gmail retry deadline:', error);
+    }
+  }
+
+  private clearPersistedGmailMailboxRateLimit(mailbox: string): void {
+    const filePath = this.gmailMailboxRateLimitPath(mailbox);
+    if (!filePath) return;
+    const persisted = this.readPersistedGmailMailboxRateLimit(mailbox);
+    if (persisted && persisted.backoffUntil > Date.now()) return;
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch (error) {
+      console.warn('[TaskEmailRelay] Failed to clear Gmail retry deadline:', error);
+    }
+  }
 
   private async getGooglePollTargets(): Promise<GooglePollTarget[]> {
     const now = Date.now();
@@ -1949,11 +2039,15 @@ export class TaskEmailRelayService {
       throw new Error(tokenResult.message);
     }
 
-    const targets = tokenResult.tokens.map(token => ({
-      accessToken: token.accessToken,
-      email: normalizeEmailAddress(token.email),
-      sessionId: token.sessionId,
-    }));
+    const seenMailboxes = new Set<string>();
+    const targets = tokenResult.tokens.flatMap(token => {
+      const email = normalizeEmailAddress(token.email);
+      if (!email || seenMailboxes.has(email)) {
+        return [];
+      }
+      seenMailboxes.add(email);
+      return [{ accessToken: token.accessToken, email, sessionId: token.sessionId }];
+    });
 
     this.cachedGooglePollTargets = {
       targets,
@@ -2060,7 +2154,10 @@ export class TaskEmailRelayService {
     processedMessageIds: string[]
   ): Promise<EmailInboundMessage[]> {
     const startedAt = Date.now();
-    const pollTargets = await this.getGooglePollTargets();
+    const configuredMailbox = normalizeEmailAddress(trigger.mailbox);
+    const pollTargets = (await this.getGooglePollTargets()).filter(
+      target => !configuredMailbox || target.email === configuredMailbox
+    );
     const seenProcessed = new Set(processedMessageIds);
     const now = Date.now();
 
@@ -2071,97 +2168,184 @@ export class TaskEmailRelayService {
       const query = buildGmailSearchQuery(trigger, target.email);
       const cacheKey = `${target.sessionId}:${mailbox}::${query}`;
       const cachedPoll = this.gmailPollQueryCache.get(cacheKey);
+      const inMemoryRateLimit = this.gmailMailboxRateLimit.get(mailbox);
+      const persistedRateLimit = this.readPersistedGmailMailboxRateLimit(mailbox);
+      const mailboxRateLimit =
+        persistedRateLimit &&
+        (!inMemoryRateLimit || persistedRateLimit.backoffUntil > inMemoryRateLimit.backoffUntil)
+          ? persistedRateLimit
+          : inMemoryRateLimit;
+      if (mailboxRateLimit) this.gmailMailboxRateLimit.set(mailbox, mailboxRateLimit);
       let mailboxInbound = cachedPoll?.inbound ?? [];
 
-      if (cachedPoll && cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) {
-        this.appendDebugLog('gmailPollBackoffCache', {
-          mailbox,
-          query,
-          cachedMessages: cachedPoll.inbound.length,
-          remainingBackoffMs: cachedPoll.backoffUntil - now,
-        });
-        console.log(
-          `📬 [TaskEmailRelay] Using backoff cache mailbox=${mailbox} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length} remainingBackoffMs=${cachedPoll.backoffUntil - now}`
-        );
-      } else if (cachedPoll && cachedPoll.expiresAt > now) {
-        this.appendDebugLog('gmailPollWarmCache', {
-          mailbox,
-          query,
-          cachedMessages: cachedPoll.inbound.length,
-        });
-        console.log(
-          `📬 [TaskEmailRelay] Using warm poll cache mailbox=${mailbox} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length}`
-        );
-      } else {
+      const reuseCachedPoll =
+        (mailboxRateLimit && mailboxRateLimit.backoffUntil > now) ||
+        (cachedPoll &&
+          ((cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) || cachedPoll.expiresAt > now));
+      if (!reuseCachedPoll) {
         try {
-          const listResponse = await this.fetchGmailJson<GmailListResponse>(
-            `/messages?q=${encodeURIComponent(query)}&maxResults=${DEFAULT_GMAIL_MAX_RESULTS}`,
-            target.accessToken
-          );
-          const messages = listResponse.messages ?? [];
-          mailboxInbound = [];
-
-          for (const message of messages) {
-            const messageId = toNonEmptyString(message.id);
-            if (!messageId) {
-              continue;
-            }
-            const details = await this.fetchGmailJson<GmailMessageResponse>(
-              `/messages/${encodeURIComponent(messageId)}?format=full`,
-              target.accessToken
-            );
-            const normalized = this.normalizeGmailMessage(details);
-            if (
-              normalized &&
-              target.email &&
-              !normalizeEmailAddress(trigger.to) &&
-              !normalized.toEmails.some(email => normalizeEmailAddress(email) === target.email)
-            ) {
-              normalized.toEmails = [...normalized.toEmails, target.email];
-            }
-            if (normalized) {
-              mailboxInbound.push(normalized);
+          let baselineHistoryId = cachedPoll?.historyId ?? null;
+          let mailboxChanged = true;
+          let historyExpired = false;
+          if (baselineHistoryId && !cachedPoll?.hasPendingDetails) {
+            try {
+              const history = await this.fetchGmailJson<GmailHistoryResponse>(
+                `/history?startHistoryId=${encodeURIComponent(baselineHistoryId)}&maxResults=1`,
+                target.accessToken
+              );
+              mailboxChanged =
+                Boolean(history.history?.length) ||
+                Boolean(history.nextPageToken) ||
+                (Boolean(history.historyId) && history.historyId !== baselineHistoryId);
+              if (mailboxChanged) {
+                baselineHistoryId = history.historyId ?? baselineHistoryId;
+              }
+            } catch (error) {
+              if (!(error instanceof GmailApiError) || error.status !== 404) {
+                throw error;
+              }
+              // Gmail history cursors expire. Rebuild from the current inbox.
+              baselineHistoryId = null;
+              historyExpired = true;
             }
           }
 
-          mailboxInbound.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
-          this.gmailPollQueryCache.set(cacheKey, {
-            expiresAt: Date.now() + GMAIL_POLL_RESULT_CACHE_TTL_MS,
-            backoffUntil: null,
-            consecutive429Count: 0,
-            inbound: mailboxInbound,
-          });
-          this.appendDebugLog('gmailPollFetched', {
-            mailbox,
-            query,
-            gmailListMessageCount: messages.length,
-            fetchedMessages: mailboxInbound.length,
-            processedIds: processedMessageIds.length,
-            durationMs: Date.now() - startedAt,
-          });
-          console.log(
-            `📬 [TaskEmailRelay] Gmail poll mailbox=${mailbox} query=${JSON.stringify(query)} fetchedMessages=${mailboxInbound.length} processedIds=${processedMessageIds.length} durationMs=${Date.now() - startedAt}`
-          );
+          if (!mailboxChanged) {
+            this.gmailPollQueryCache.set(cacheKey, {
+              ...cachedPoll!,
+              expiresAt: Date.now() + GMAIL_POLL_RESULT_CACHE_TTL_MS,
+              backoffUntil: null,
+            });
+            this.appendDebugLog('gmailPollUnchanged', { mailbox, query });
+          } else {
+            if (historyExpired) {
+              const profile = await this.fetchGmailJson<GmailProfileResponse>(
+                '/profile',
+                target.accessToken
+              );
+              baselineHistoryId = toNonEmptyString(profile.historyId);
+            }
+            const listResponse = await this.fetchGmailJson<GmailListResponse>(
+              `/messages?q=${encodeURIComponent(query)}&maxResults=${DEFAULT_GMAIL_MAX_RESULTS}`,
+              target.accessToken
+            );
+            const messages = listResponse.messages ?? [];
+            mailboxInbound = [];
+            let newMessageDetailCount = 0;
+            let hasPendingDetails = false;
+
+            for (const message of messages) {
+              const messageId = toNonEmptyString(message.id);
+              if (!messageId || seenProcessed.has(messageId)) {
+                continue;
+              }
+              const messageCacheKey = `${mailbox}::${messageId}`;
+              const cachedMessage = this.gmailMessageCache.get(messageCacheKey);
+              let normalized =
+                cachedMessage?.expiresAt && cachedMessage.expiresAt > Date.now()
+                  ? cachedMessage.message
+                  : null;
+              if (normalized) {
+                // Refresh insertion order so active unread messages survive the size bound.
+                this.gmailMessageCache.delete(messageCacheKey);
+                this.gmailMessageCache.set(messageCacheKey, cachedMessage!);
+              } else {
+                if (newMessageDetailCount >= GMAIL_POLL_MAX_NEW_MESSAGE_DETAILS) {
+                  hasPendingDetails = true;
+                  continue;
+                }
+                newMessageDetailCount += 1;
+                const details = await this.fetchGmailJson<GmailMessageResponse>(
+                  `/messages/${encodeURIComponent(messageId)}?format=full`,
+                  target.accessToken
+                );
+                baselineHistoryId ??= toNonEmptyString(details.historyId);
+                normalized = this.normalizeGmailMessage(details);
+                if (normalized) {
+                  this.gmailMessageCache.delete(messageCacheKey);
+                  this.gmailMessageCache.set(messageCacheKey, {
+                    expiresAt: Date.now() + GMAIL_MESSAGE_CACHE_TTL_MS,
+                    message: normalized,
+                  });
+                  if (this.gmailMessageCache.size > GMAIL_MESSAGE_CACHE_MAX_ENTRIES) {
+                    const oldestKey = this.gmailMessageCache.keys().next().value;
+                    if (oldestKey) this.gmailMessageCache.delete(oldestKey);
+                  }
+                }
+              }
+              if (
+                normalized &&
+                target.email &&
+                !normalizeEmailAddress(trigger.to) &&
+                !normalized.toEmails.some(email => normalizeEmailAddress(email) === target.email)
+              ) {
+                normalized = { ...normalized, toEmails: [...normalized.toEmails, target.email] };
+              }
+              if (normalized) {
+                mailboxInbound.push(normalized);
+              }
+            }
+
+            mailboxInbound.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
+            this.gmailPollQueryCache.set(cacheKey, {
+              expiresAt: Date.now() + GMAIL_POLL_RESULT_CACHE_TTL_MS,
+              backoffUntil: null,
+              consecutive429Count: 0,
+              inbound: mailboxInbound,
+              historyId: baselineHistoryId,
+              hasPendingDetails,
+            });
+            this.appendDebugLog('gmailPollFetched', {
+              mailbox,
+              query,
+              gmailListMessageCount: messages.length,
+              fetchedMessages: mailboxInbound.length,
+              newMessageDetailCount,
+              processedIds: processedMessageIds.length,
+              durationMs: Date.now() - startedAt,
+            });
+            console.log(
+              `📬 [TaskEmailRelay] Gmail poll mailbox=${mailbox} query=${JSON.stringify(query)} fetchedMessages=${mailboxInbound.length} processedIds=${processedMessageIds.length} durationMs=${Date.now() - startedAt}`
+            );
+          }
+          this.gmailMailboxRateLimit.delete(mailbox);
+          this.clearPersistedGmailMailboxRateLimit(mailbox);
         } catch (error) {
           if (error instanceof GmailApiError && error.status === 429) {
-            const consecutive429Count = (cachedPoll?.consecutive429Count ?? 0) + 1;
+            const consecutive429Count =
+              (mailboxRateLimit?.consecutive429Count ?? cachedPoll?.consecutive429Count ?? 0) + 1;
             const backoffMs = Math.min(
               GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS * 2 ** (consecutive429Count - 1),
               GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS
             );
+            // Honor Google's retry deadline when supplied. Use exponential backoff
+            // only when the response has no usable deadline.
+            const serverRetryAfterMs = error.retryAfterMs && error.retryAfterMs > now
+              ? error.retryAfterMs
+              : null;
             const retryAfterMs =
-              error.retryAfterMs && error.retryAfterMs > now ? error.retryAfterMs : now + backoffMs;
+              (serverRetryAfterMs ?? now + backoffMs) +
+              GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
+            const rateLimit = { backoffUntil: retryAfterMs, consecutive429Count };
+            this.gmailMailboxRateLimit.set(mailbox, rateLimit);
+            this.persistGmailMailboxRateLimit(mailbox, rateLimit);
             this.gmailPollQueryCache.set(cacheKey, {
               expiresAt: Date.now() + GMAIL_POLL_RESULT_CACHE_TTL_MS,
               backoffUntil: retryAfterMs,
               consecutive429Count,
               inbound: cachedPoll?.inbound ?? [],
+              historyId: cachedPoll?.historyId ?? null,
+              hasPendingDetails: cachedPoll?.hasPendingDetails ?? false,
             });
             this.appendDebugLog('gmailPollRateLimited', {
               mailbox,
               query,
               consecutive429Count,
               cachedMessages: cachedPoll?.inbound.length ?? 0,
+              serverRetryAfter: serverRetryAfterMs
+                ? new Date(serverRetryAfterMs).toISOString()
+                : null,
+              fallbackBackoffMs: serverRetryAfterMs ? null : backoffMs,
               backoffUntil: new Date(retryAfterMs).toISOString(),
             });
             console.warn(

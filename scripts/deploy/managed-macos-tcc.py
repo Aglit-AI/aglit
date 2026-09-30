@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import base64
 import json
 import os
 import plistlib
@@ -27,7 +28,49 @@ CAPTURE_CLIENT_IDS = (
     HELPER_BUNDLE_ID,
     RENDERER_HELPER_BUNDLE_ID,
 )
-INPUT_CONTROL_CLIENT_IDS = (HELPER_BUNDLE_ID,)
+INPUT_CONTROL_CLIENT_IDS = CAPTURE_CLIENT_IDS
+
+SYSTEM_GRANT_WRITER = r'''
+import base64, json, sqlite3, sys, time
+db = sys.argv[1]
+grants = json.load(sys.stdin)
+connection = sqlite3.connect(db, timeout=10)
+try:
+    columns = {row[1] for row in connection.execute("pragma table_info(access)")}
+    required = {"service", "client", "client_type", "auth_value", "auth_reason", "auth_version", "csreq", "indirect_object_identifier_type", "indirect_object_identifier", "flags", "last_modified", "boot_uuid", "last_reminded"}
+    if required - columns:
+        raise RuntimeError("unsupported system TCC schema: " + ", ".join(sorted(required - columns)))
+    connection.execute("begin immediate")
+    changed = False
+    for service, client, encoded in grants:
+        requirement = base64.b64decode(encoded)
+        current = connection.execute("select auth_value, auth_reason, csreq from access where service=? and client=? and client_type=0 and indirect_object_identifier='UNUSED'", (service, client)).fetchone()
+        if current and current[0] == 2 and current[1] == 3 and bytes(current[2] or b'') == requirement:
+            continue
+        changed = True
+        connection.execute("delete from access where service=? and client=? and client_type=0 and indirect_object_identifier='UNUSED'", (service, client))
+        now = int(time.time())
+        connection.execute("insert into access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified, boot_uuid, last_reminded) values (?, ?, 0, 2, 3, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)", (service, client, requirement, now, now))
+    connection.commit()
+    for service, client, encoded in grants:
+        expected = base64.b64decode(encoded)
+        row = connection.execute("select auth_value, auth_reason, csreq from access where service=? and client=? and client_type=0 and indirect_object_identifier='UNUSED'", (service, client)).fetchone()
+        if not row or row[0] != 2 or row[1] != 3 or bytes(row[2] or b'') != expected:
+            raise RuntimeError("system TCC grant failed verification for " + client + "/" + service)
+    print(json.dumps({"success": True, "changed": changed, "grants": len(grants)}))
+finally:
+    connection.close()
+'''
+
+
+def grant_system_permissions(system_tcc_db, grants):
+    payload = json.dumps([(service, client, base64.b64encode(requirement).decode('ascii'))
+                          for service, client, requirement in grants])
+    result = subprocess.run(
+        ["sudo", "-n", "/usr/bin/python3", "-c", SYSTEM_GRANT_WRITER, str(system_tcc_db)],
+        input=payload, capture_output=True, text=True, check=True, timeout=30,
+    )
+    return json.loads(result.stdout)
 
 
 def build_grants(requirements_by_client):
@@ -362,16 +405,23 @@ def main():
         default=str(Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"),
     )
     parser.add_argument(
+        "--system-tcc-db",
+        default="/Library/Application Support/com.apple.TCC/TCC.db",
+    )
+    parser.add_argument(
         "--launch-agent-plist",
         default=str(Path.home() / "Library/LaunchAgents/ai.aglit.desktop.managed.plist"),
     )
     parser.add_argument("--no-reload-tccd", action="store_true")
+    parser.add_argument("--grant-system-services", action="store_true",
+                        help="For managed Tart guests with passwordless sudo, grant capture and input to the system TCC database.")
     parser.add_argument("--verify-only", action="store_true", help="Read-only deployment signing continuity check; never changes privacy grants or processes.")
     args = parser.parse_args()
 
     app_path = Path(args.app)
     signing_app_path = Path(args.signing_app) if args.signing_app else app_path
     tcc_db = Path(args.tcc_db)
+    system_tcc_db = Path(args.system_tcc_db)
     launch_agent_plist = Path(args.launch_agent_plist)
     if app_path != Path("/Applications/Aglit AI.app"):
         raise RuntimeError(f"managed TCC grants require the canonical app path: {app_path}")
@@ -386,6 +436,8 @@ def main():
         return
     if not tcc_db.is_file():
         raise RuntimeError(f"user TCC database is missing: {tcc_db}")
+    if args.grant_system_services and not system_tcc_db.is_file():
+        raise RuntimeError(f"system TCC database is missing: {system_tcc_db}")
 
     team_id, app_csreq = signing_details(signing_app_path, APP_BUNDLE_ID)
     helper_requirements = set()
@@ -408,13 +460,25 @@ def main():
         RENDERER_HELPER_BUNDLE_ID: renderer_helper_csreq,
     }
     grants = build_grants(requirements_by_client)
+    capture_grants = [grant for grant in grants if grant[0] in CAPTURE_SERVICES]
 
     permission_dialog_baseline = permission_dialog_pids(os.getuid())
-    permissions_changed = grant_permissions(tcc_db, grants)
+    if args.grant_system_services:
+        user_changed = grant_permissions(tcc_db, capture_grants)
+        system_result = grant_system_permissions(system_tcc_db, grants)
+        permissions_changed = user_changed or system_result['changed']
+        verified_user_grants = capture_grants
+    else:
+        permissions_changed = grant_permissions(tcc_db, grants)
+        system_result = {"changed": False, "grants": 0}
+        verified_user_grants = grants
     reloaded_user_tccd = permissions_changed and not args.no_reload_tccd
     if reloaded_user_tccd:
+        if args.grant_system_services:
+            subprocess.run(["sudo", "-n", "/usr/bin/pkill", "-TERM", "-x", "tccd"],
+                           capture_output=True, text=True, check=False, timeout=10)
         reload_user_tccd()
-    verify_permissions(tcc_db, grants)
+    verify_permissions(tcc_db, verified_user_grants)
     stale_permission_dialog_cleanup = (
         dismiss_stale_permission_dialogs(ignore_pids=permission_dialog_baseline)
         if reloaded_user_tccd
@@ -428,6 +492,8 @@ def main():
                 "signingApp": str(signing_app_path),
                 "teamId": team_id,
                 "services": list(CAPTURE_SERVICES + INPUT_CONTROL_SERVICES),
+                "systemGrants": system_result['grants'],
+                "expectedSystemGrants": len(grants) if args.grant_system_services else 0,
                 "clients": list(CAPTURE_CLIENT_IDS),
                 "inputControlClients": list(INPUT_CONTROL_CLIENT_IDS),
                 "permissionsChanged": permissions_changed,

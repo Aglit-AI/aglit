@@ -1,6 +1,14 @@
 import { type RefObject, useEffect, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
+  NativeModules,
+  Platform,
+  Text,
+  View,
+} from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
 
 import { buildMobileWebViewInstanceKey } from '../../utils/mobileWebViewRuntimeRecovery';
@@ -13,6 +21,7 @@ type WebViewNavigationEvent = Parameters<NonNullable<WebViewProps['onLoadStart']
 
 type MobileAuthenticatedWebViewStyles = {
   mobileWebShellLoading: StyleProp<ViewStyle>;
+  mobileWebShellLoadingOverlay: StyleProp<ViewStyle>;
   mobileWebShellLoadingText: StyleProp<TextStyle>;
   mobileWebShellWebView: StyleProp<ViewStyle>;
   mobileWebShellDebugOverlay?: StyleProp<ViewStyle>;
@@ -22,6 +31,7 @@ type MobileAuthenticatedWebViewStyles = {
 type MobileAuthenticatedWebViewPageProps = {
   styles: MobileAuthenticatedWebViewStyles;
   source: WebViewSource | null;
+  ready: boolean;
   webViewRef: RefObject<WebView | null>;
   bridgeScript: string;
   reloadKey: number;
@@ -38,6 +48,7 @@ type MobileAuthenticatedWebViewPageProps = {
 export function MobileAuthenticatedWebViewPage({
   styles,
   source,
+  ready,
   webViewRef,
   bridgeScript,
   reloadKey,
@@ -51,6 +62,25 @@ export function MobileAuthenticatedWebViewPage({
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
+  const handleMessage = (event: WebViewMessageEvent) => {
+    if (Platform.OS === 'android' || Platform.OS === 'ios') {
+      try {
+        const message = JSON.parse(event.nativeEvent.data) as { type?: string };
+        if (message.type === 'mobileNewChatKeyboardRequest') {
+          webViewRef.current?.requestFocus();
+          if (Platform.OS === 'android') {
+            (
+              NativeModules.MobileKeyboard as { showForFocusedWebView?: () => void } | undefined
+            )?.showForFocusedWebView?.();
+          }
+          return;
+        }
+      } catch {
+        // Other bridge messages are handled by the shared message handler.
+      }
+    }
+    onMessage(event);
+  };
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const show = Keyboard.addListener('keyboardDidShow', () => setNativeKeyboardVisible(true));
@@ -79,7 +109,7 @@ export function MobileAuthenticatedWebViewPage({
     }
     html.aglit-mobile-webview-embed,
     html.aglit-mobile-webview-embed body {
-      background: #000 !important;
+      background: #f3f4f7 !important;
     }
     html.aglit-stream-fullscreen-active,
     body.aglit-stream-fullscreen-active,
@@ -180,13 +210,17 @@ export function MobileAuthenticatedWebViewPage({
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"
-        // The remote shell already owns durable/session asset caching. Letting the native
-        // WebView also cache its HTML and hashed module graph can resurrect a retained old
-        // bundle after a reload or deploy, producing a mixed-version UI/API session. Always
-        // revalidate this authenticated shell; stream frames and media keep their own caches.
-        cacheEnabled={false}
+        // On iOS, disabling this also selects an ephemeral WKWebView data store. Keep
+        // cookies and hashed assets across launches; the shell URL has a launch nonce
+        // so its HTML is refreshed. Android keeps its existing no-cache behavior.
+        cacheEnabled={Platform.OS === 'ios'}
         cacheMode="LOAD_NO_CACHE"
         bounces={false}
+        // The web app scrolls its own panels. Prevent iOS from panning the entire
+        // page behind the keyboard while the composer moves above it.
+        scrollEnabled={Platform.OS !== 'ios'}
+        keyboardDisplayRequiresUserAction={false}
+        hideKeyboardAccessoryView={Platform.OS === 'ios'}
         scalesPageToFit={false}
         originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
         allowUniversalAccessFromFileURLs={true}
@@ -203,12 +237,25 @@ export function MobileAuthenticatedWebViewPage({
         pullToRefreshEnabled={false}
         allowsBackForwardNavigationGestures
         allowsLinkPreview={false}
-        onMessage={onMessage}
+        onMessage={handleMessage}
         onLoadStart={onLoadStart}
-        onLoadEnd={onLoadEnd}
+        onLoadEnd={event => {
+          // Android skips before-content injection after some authenticated redirects.
+          // Reapply the guarded bridge to the final document so it can report readiness.
+          if (Platform.OS === 'android') {
+            webViewRef.current?.injectJavaScript(`${bridgeScript}\n${safeAreaScript}`);
+          }
+          onLoadEnd?.(event);
+        }}
         onError={onError}
         onHttpError={onHttpError}
       />
+      {!ready ? (
+        <View pointerEvents="none" style={styles.mobileWebShellLoadingOverlay}>
+          <ActivityIndicator color="#111827" />
+          <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
+        </View>
+      ) : null}
       {debugLabel ? (
         <View pointerEvents="none" style={styles.mobileWebShellDebugOverlay}>
           <Text style={styles.mobileWebShellDebugText}>{debugLabel}</Text>

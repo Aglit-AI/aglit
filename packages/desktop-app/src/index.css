@@ -1630,36 +1630,6 @@ h6 {
   }
 }
 
-@keyframes chat-dialog-wave {
-  0% {
-    transform: rotate(0deg) translateX(0) translateY(0);
-  }
-  15% {
-    transform: rotate(3deg) translateX(6px) translateY(-6px);
-  }
-  30% {
-    transform: rotate(-3deg) translateX(-6px) translateY(6px);
-  }
-  45% {
-    transform: rotate(2.5deg) translateX(4px) translateY(-4px);
-  }
-  60% {
-    transform: rotate(-2deg) translateX(-4px) translateY(4px);
-  }
-  75% {
-    transform: rotate(1.25deg) translateX(2px) translateY(-2px);
-  }
-  100% {
-    transform: rotate(0deg) translateX(0) translateY(0);
-  }
-}
-
-/* Triggered when a user message includes "67" */
-.chat-dialog-wave {
-  animation: chat-dialog-wave 3.6s ease-in-out;
-  transform-origin: 50% 50%;
-}
-
 /* Button shine animation */
 @keyframes shine-horizontal {
   0% {
@@ -2843,7 +2813,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     min-height: 84px !important;
-    border-radius: 22px !important;
+    border-radius: 12px !important;
     padding: 8px !important;
   }
 
@@ -3167,7 +3137,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   body.aglit-mobile-webview-embed .aglit-new-chat-composer {
     display: block;
     min-height: 56px !important;
-    border-radius: 18px !important;
+    border-radius: 12px !important;
     padding: 6px !important;
   }
 
@@ -3302,18 +3272,12 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 .aglit-header-chat-panel [data-testid='recent-conversation-row'] {
   display: flex;
   width: 100%;
-  min-height: 0;
+  min-height: 80px;
   margin: 0;
-  padding: 6px 8px;
+  padding: 10px 12px;
   border-bottom: 0;
   border-radius: 8px;
   line-height: 1.25;
-}
-
-.aglit-header-chat-panel [data-testid='recent-conversation-row'] img {
-  max-height: 36px;
-  max-width: 36px;
-  object-fit: cover;
 }
 
 .aglit-header-chat-panel [data-testid='recent-conversation-row']:hover {
@@ -4373,4 +4337,166 @@ textarea:focus {
 .truncate-start > * {
   direction: ltr;
   unicode-bidi: bidi-override;
+}
+
+html.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame:not(.has-stream-surface),
+html.aglit-mobile-webview-embed
+  .aglit-new-chat-desktop-frame:not(.has-stream-surface)
+  .aglit-new-chat-stream-stage {
+  background: #f3f4f7 !important;
+}
+
+/* The native WebView fills the screen behind the system navigation area.
+   Reserve only the native safe inset; it drops to zero as Android opens its
+   keyboard, keeping the flex composer directly above the keys. */
+@media (max-width: 960px) {
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
+    padding-bottom: var(--aglit-native-safe-area-bottom, 0px);
+  }
+
+  /* Keep the composer inside the visible iOS WebView above the home bar. */
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios']
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
+    padding-bottom: 104px;
+  }
+
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
+    padding-bottom: 0;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
+    .aglit-new-chat-composer-dock {
+    bottom: calc(var(--aglit-native-safe-area-bottom, 0px) + 4px) !important;
+  }
+
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
+    .aglit-new-chat-composer-dock {
+    bottom: 4px !important;
+  }
+
+  /* Align the dock to WKWebView's visual viewport when the keyboard opens. */
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
+    .aglit-new-chat-composer-dock {
+    transform: translateY(var(--aglit-new-chat-composer-offset, 0px));
+  }
+
+  /* Fit the desktop preview to its video while the iOS keyboard is open. */
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']:not(
+      [data-aglit-mobile-stream-fullscreen='true']
+    )
+    .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop):not(
+      .is-chat-open
+    ):not(.is-mobile-stream-expanded)
+    .aglit-new-chat-stream-stage {
+    flex: 0 0 var(--aglit-new-chat-stream-keyboard-height, auto) !important;
+    height: var(--aglit-new-chat-stream-keyboard-height, auto) !important;
+    max-height: var(--aglit-new-chat-stream-keyboard-height, none) !important;
+  }
+
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-stream-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream.is-chat-open:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-stream-stage {
+    position: absolute !important;
+    inset: 0 !important;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream.is-chat-open:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-drawer {
+    flex: 1 1 auto;
+    border-radius: inherit !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer {
+    border-radius: 14px !important;
+    border-color: rgba(255, 255, 255, 0.72) !important;
+    background: rgba(248, 251, 255, 0.88) !important;
+    -webkit-backdrop-filter: blur(22px) saturate(1.25);
+    backdrop-filter: blur(22px) saturate(1.25);
+    box-shadow:
+      0 14px 40px rgba(15, 23, 42, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+  }
+}
+
+/* Give the phone composer room for two lines without hiding its actions. */
+@media (max-width: 960px) and (orientation: portrait) {
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer {
+    display: block;
+    min-height: 92px !important;
+    padding: 8px !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input,
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-dock
+    .aglit-new-chat-composer-input:empty {
+    min-height: 76px !important;
+    max-height: 8rem !important;
+    padding: 14px 6.75rem 14px 16px !important;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-dock
+    .aglit-new-chat-composer-input:empty {
+    height: 76px !important;
+    max-height: 76px !important;
+    overflow: hidden !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
+    position: absolute !important;
+    right: 8px !important;
+    bottom: 12px !important;
+    margin-top: 0 !important;
+  }
+}
+
+@media (max-width: 960px) and (orientation: landscape) {
+  html.aglit-mobile-webview-embed .aglit-new-chat-main-shell {
+    padding-inline: 0 !important;
+    padding-top: 0 !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-main-shell > main {
+    padding-top: 0 !important;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
+    border-radius: 0 !important;
+  }
+}
+
+/* The native WebView stays a phone surface after rotating to landscape. */
+html.aglit-mobile-webview-embed [data-employee-selector-dialog='true'] {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  max-width: none !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: white !important;
+}
+
+html.aglit-mobile-webview-embed [data-employee-selector-mobile-header='true'] {
+  display: flex !important;
 }

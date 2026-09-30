@@ -1,7 +1,22 @@
 /** @jest-environment jsdom */
 /// <reference types="jest" />
 
-import { useRemoteNewChatLaunchStore } from './remoteNewChatLaunchStore';
+import { getRetryableLaunchDraft, useRemoteNewChatLaunchStore } from './remoteNewChatLaunchStore';
+
+describe('getRetryableLaunchDraft', () => {
+  it('does not turn a dispatched prompt into a follow-up draft', () => {
+    expect(
+      getRetryableLaunchDraft({ dispatchState: 'dispatching', message: 'check CPU once' })
+    ).toBe('');
+    expect(getRetryableLaunchDraft(null)).toBe('');
+  });
+
+  it('preserves a failed launch for explicit retry', () => {
+    expect(getRetryableLaunchDraft({ dispatchState: 'retryable', message: 'check CPU once' })).toBe(
+      'check CPU once'
+    );
+  });
+});
 
 describe('remoteNewChatLaunchStore', () => {
   beforeEach(() => {

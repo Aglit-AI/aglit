@@ -101,6 +101,8 @@ $defs:
               - assetUri
           - required:
               - imageAssetUri
+          - required:
+              - toolExecutionId
         properties:
           filePath:
             type: string
@@ -114,6 +116,10 @@ $defs:
             type: string
             minLength: 1
             description: Deprecated image-only alias for assetUri. Same agent/session-scoped URI rules as assetUri.
+          toolExecutionId:
+            type: string
+            minLength: 1
+            description: ID of a successful completed tool execution in this session. Its image or video output is used as proof when available; for nonvisual outcomes the tool preview is rendered to an image automatically. Supply this instead of filePath or assetUri.
           mimeType:
             type: string
             minLength: 1

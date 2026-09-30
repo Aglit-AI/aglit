@@ -1,0 +1,113 @@
+import { SecureImage } from '@/components/shared/SecureMedia';
+
+import { MonitorSmartphone } from 'lucide-react';
+
+import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
+
+export const normalizeDevicePreviewSrc = (
+  src: string,
+  options: { deviceId: string; workspaceId: string }
+): string => {
+  const trimmed = src.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+
+  try {
+    const baseOrigin =
+      typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local';
+    const url = new URL(trimmed, baseOrigin);
+    const devicesProxyMatch = url.pathname.match(
+      /^\/devices\/([^/]+)\/remote-access\/api\/session-assets\/(.+)$/i
+    );
+    if (devicesProxyMatch) {
+      const encodedRest = devicesProxyMatch[2] ?? '';
+      url.pathname = `/remote-access/api/session-assets/${encodedRest}`;
+      url.searchParams.set('deviceId', options.deviceId);
+      url.searchParams.set('workspaceId', options.workspaceId);
+    } else if (url.pathname.startsWith('/session-assets/')) {
+      url.pathname = `/remote-access/api${url.pathname}`;
+      url.searchParams.set('deviceId', options.deviceId);
+      url.searchParams.set('workspaceId', options.workspaceId);
+    } else if (url.pathname.startsWith('/remote-access/api/session-assets/')) {
+      url.searchParams.set('deviceId', options.deviceId);
+      url.searchParams.set('workspaceId', options.workspaceId);
+    }
+
+    if (
+      url.pathname ===
+      '/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png'
+    ) {
+      url.pathname =
+        '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png';
+      url.searchParams.set('agentId', 'root-agent');
+      url.searchParams.set('deviceId', options.deviceId);
+      url.searchParams.set('workspaceId', options.workspaceId);
+    }
+
+    return /^https?:\/\//i.test(trimmed)
+      ? url.toString()
+      : `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return trimmed;
+  }
+};
+
+export const appendDevicePreviewVersionParam = (
+  src: string,
+  version: string | null | undefined
+): string => {
+  const normalizedVersion = version?.trim();
+  if (!src || !normalizedVersion || src.startsWith('data:') || src.startsWith('blob:')) {
+    return src;
+  }
+  try {
+    const url = new URL(
+      src,
+      typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local'
+    );
+    url.searchParams.set('devicePreviewVersion', normalizedVersion);
+    return /^https?:\/\//i.test(src) ? url.toString() : `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    const joiner = src.includes('?') ? '&' : '?';
+    return `${src}${joiner}devicePreviewVersion=${encodeURIComponent(normalizedVersion)}`;
+  }
+};
+
+type EmployeeStreamThumbnailProps = {
+  src?: string | null;
+  platform?: RemoteHeaderDeviceOption['platform'];
+  className?: string;
+  onError?: () => void;
+};
+
+function PlatformFallback({ platform }: { platform?: RemoteHeaderDeviceOption['platform'] }) {
+  const label = platform === 'mac' ? 'Mac' : platform === 'win' ? 'Windows' : 'Desktop';
+  return <MonitorSmartphone className="h-5 w-5 text-neutral-500" aria-label={label} />;
+}
+
+export function EmployeeStreamThumbnail({
+  src,
+  platform,
+  className = 'h-12 w-16 rounded-[10px]',
+  onError,
+}: EmployeeStreamThumbnailProps) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden border border-neutral-200 bg-neutral-100 text-neutral-800 ${className}`}
+    >
+      {src ? (
+        <SecureImage
+          src={src}
+          alt=""
+          className="h-full w-full object-cover"
+          draggable={false}
+          fallback={<PlatformFallback platform={platform} />}
+          onError={onError}
+        />
+      ) : (
+        <PlatformFallback platform={platform} />
+      )}
+    </span>
+  );
+}

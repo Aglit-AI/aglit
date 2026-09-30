@@ -21,15 +21,6 @@ export interface VmExecutionConfig {
   workerMode?: boolean;
 }
 
-export interface BrowserControlSettings {
-  /**
-   * When enabled, browser control can use AppleScript/JXA fallback paths when
-   * extension/Playwright execution is unavailable.
-   * Default: false
-   */
-  appleScriptFallbackEnabled?: boolean;
-}
-
 export interface SystemSettings {
   providerSettings?: ProviderModelSettings;
   enableAnywhereAccess?: boolean;
@@ -135,10 +126,6 @@ export interface SystemSettings {
    * Default: false
    */
   voiceBasedApprovalsEnabled?: boolean;
-  /**
-   * Browser-control runtime behavior.
-   */
-  browserControlSettings?: BrowserControlSettings;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   /** ISO timestamp of when the app was first installed (set once, never overwritten). */
@@ -468,15 +455,6 @@ export class SystemSettingsService {
     return setting === true;
   }
 
-  /**
-   * Check if browser AppleScript fallback is enabled.
-   * Default: false
-   */
-  async isBrowserAppleScriptFallbackEnabled(): Promise<boolean> {
-    const setting = await this.getSetting<BrowserControlSettings>('browserControlSettings');
-    return setting?.appleScriptFallbackEnabled === true;
-  }
-
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
@@ -654,20 +632,6 @@ export class SystemSettingsService {
     if ('voiceBasedApprovalsEnabled' in updates) {
       const val = updates.voiceBasedApprovalsEnabled;
       result.voiceBasedApprovalsEnabled = typeof val === 'boolean' ? val : undefined;
-    }
-
-    if ('browserControlSettings' in updates) {
-      const val = updates.browserControlSettings;
-      if (val && typeof val === 'object') {
-        result.browserControlSettings = {
-          appleScriptFallbackEnabled:
-            typeof val.appleScriptFallbackEnabled === 'boolean'
-              ? val.appleScriptFallbackEnabled
-              : undefined,
-        };
-      } else {
-        result.browserControlSettings = undefined;
-      }
     }
 
     if ('runInVirtualMachine' in result) {

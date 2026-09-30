@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +19,7 @@ const MANAGED_DEVICE_REGISTRY_PATH = path.resolve(
   'src/worker/managed-device-registry.json'
 );
 const WRANGLER_CWD = PACKAGE_DIR;
+const require = createRequire(import.meta.url);
 const KV_BINDING = 'MODEL_COMPANY_ALLOWLIST';
 const COMPANY_KEY_PREFIX = 'company:';
 const DEMO_ACCOUNT_KEY_PREFIX = 'demo-account:';
@@ -57,7 +59,12 @@ const runWrangler = args => {
   for (let attempt = 1; attempt <= WRANGLER_MAX_ATTEMPTS; attempt += 1) {
     try {
       if (process.platform === 'win32') {
-        return execFileSync('pnpm.cmd', ['exec', 'wrangler', ...args], {
+        const wranglerPackagePath = require.resolve('wrangler/package.json');
+        const wranglerBin = require(wranglerPackagePath).bin.wrangler;
+        return execFileSync(process.execPath, [
+          path.resolve(path.dirname(wranglerPackagePath), wranglerBin),
+          ...args,
+        ], {
           cwd: WRANGLER_CWD,
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'pipe'],

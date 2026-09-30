@@ -239,7 +239,7 @@ const normalizeRemoteDesktopDevice = (
     organizationId: typeof device?.organizationId === 'string' ? device.organizationId : undefined,
     teamId: typeof device?.teamId === 'string' ? device.teamId : undefined,
     tags: Array.isArray(device?.tags)
-      ? device.tags.filter((tag): tag is string => typeof tag === 'string')
+      ? device.tags.filter((tag: unknown): tag is string => typeof tag === 'string')
       : undefined,
     registeredAt: typeof device?.registeredAt === 'string' ? device.registeredAt : undefined,
     lastSeen: typeof device?.lastSeen === 'string' ? device.lastSeen : undefined,
@@ -270,7 +270,6 @@ export function useMobileRemoteDevices(props: any) {
     remoteSessionByDeviceRef,
     persistRemoteSessionMap,
     applyRemoteSessionForDevice,
-    setWebViewReloadKey,
   } = props;
 
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
@@ -403,9 +402,6 @@ export function useMobileRemoteDevices(props: any) {
           currentWorkspaceId === 'default')
       ) {
         useMobileRemoteSelectionStore.getState().setSelectedWorkspaceId(firstManagedWorkspaceId);
-        if (typeof setWebViewReloadKey === 'function') {
-          setWebViewReloadKey((value: number) => value + 1);
-        }
       }
 
       if (resolvedNextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
@@ -436,7 +432,6 @@ export function useMobileRemoteDevices(props: any) {
     refreshAccessTokenSafely,
     remoteAuthBootstrapReady,
     remoteSessionByDeviceRef,
-    setWebViewReloadKey,
   ]);
 
   useEffect(() => {

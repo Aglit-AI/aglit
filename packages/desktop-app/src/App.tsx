@@ -56,8 +56,8 @@ import {
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
-import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useUserNotificationAttention } from './hooks/useUserNotificationAttention';
+import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
@@ -311,6 +311,11 @@ function HostedLoginHandoff() {
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
   const remote = useRemoteAppBootstrap();
+  const retainedChatDock =
+    remote.remoteAuthenticated &&
+    (remote.status === 'authenticated' || remote.status === 'booting') ? (
+      <UniversalChatDock />
+    ) : null;
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
   const shouldRedirectBrowserHostedRemoteLogin =
@@ -360,30 +365,33 @@ function RemoteScopedApp() {
 
   if (remote.status !== 'authenticated') {
     return (
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
-        {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
-          <RemoteMobileAppDownloadHint
-            bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
-            downloadAppLabel={t('home.anywhereAccess.downloadApp')}
-            downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
-            orLabel={t('home.anywhereAccess.or')}
-            onDownloadClick={remote.onDownloadClick}
-          />
-        ) : null}
-        {remote.showLoginDialog && !shouldRedirectBrowserHostedRemoteLogin ? (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
-            <CompanyEmailLoginDialog
-              isOpen={remote.showLoginDialog}
-              onSuccess={remote.onLoginSuccess}
+      <>
+        <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
+          {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
+            <RemoteMobileAppDownloadHint
+              bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
+              downloadAppLabel={t('home.anywhereAccess.downloadApp')}
+              downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
+              orLabel={t('home.anywhereAccess.or')}
+              onDownloadClick={remote.onDownloadClick}
             />
-          </div>
-        ) : null}
-        {!remote.showLoginDialog && !remote.shouldShowMobileAppHint ? (
-          <div className="flex flex-1 items-center justify-center">
-            <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+          {remote.showLoginDialog && !shouldRedirectBrowserHostedRemoteLogin ? (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
+              <CompanyEmailLoginDialog
+                isOpen={remote.showLoginDialog}
+                onSuccess={remote.onLoginSuccess}
+              />
+            </div>
+          ) : null}
+          {!remote.showLoginDialog && !remote.shouldShowMobileAppHint ? (
+            <div className="flex flex-1 items-center justify-center">
+              <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
+            </div>
+          ) : null}
+        </div>
+        {retainedChatDock}
+      </>
     );
   }
 
@@ -392,6 +400,7 @@ function RemoteScopedApp() {
   return (
     <>
       <AppShell remoteScoped={true} />
+      {retainedChatDock}
       {shouldRenderShellForUnavailableDevice && remote.error ? (
         <div className="pointer-events-none fixed inset-x-0 top-0 z-[70] flex justify-center p-4">
           <div className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-950/90 px-4 py-3 text-sm text-amber-100 shadow-lg">
@@ -407,6 +416,29 @@ function RemoteScopedApp() {
         </div>
       ) : null}
     </>
+  );
+}
+
+function UniversalChatDock() {
+  const dockChats = useWebChatDockStore(state => state.chats);
+  const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
+  const visibleDockChats = useMemo(
+    () => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
+    [dockChats, remoteRouteSessionId]
+  );
+  const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
+    closeMiniChat(chat);
+  }, []);
+  const handleExpandDockChat = useCallback((chat: MiniChatDescriptor) => {
+    expandMiniChat(chat);
+  }, []);
+
+  return (
+    <WebChatDock
+      chats={visibleDockChats}
+      onClose={handleCloseDockChat}
+      onExpand={handleExpandDockChat}
+    />
   );
 }
 
@@ -457,15 +489,7 @@ function AppShell({
     : onRemoteAccountLogout;
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
-  const dockChats = useWebChatDockStore(state => state.chats);
-  const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
-    closeMiniChat(chat);
-  }, []);
-  const handleExpandDockChat = useCallback((chat: MiniChatDescriptor) => {
-    expandMiniChat(chat);
-  }, []);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
-  const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
@@ -490,13 +514,6 @@ function AppShell({
     deviceId: dockEmployeeDeviceId,
     workspaceId: dockEmployeeWorkspaceId,
   });
-  // The dock belongs to the user, not the employee selected in the main view.
-  // Each chat retains its own explicit device/workspace scope for all requests.
-  const visibleDockChats = useMemo(
-    () => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
-    [dockChats, remoteRouteSessionId]
-  );
-
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
   const shellForcedReferenceId = remoteScoped
     ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null
@@ -718,7 +735,9 @@ function AppShell({
   } = useAuth();
   const isAuthenticated = remoteScoped ? storeRemoteRuntimeAuthReady : storeIsAuthenticated;
   const isAuthResolved = remoteScoped ? storeRemoteAuthResolved : storeIsAuthResolved;
-  useUserNotificationAttention(remoteScoped && isAuthenticated && isAuthResolved && !isElectronDesktopContext());
+  useUserNotificationAttention(
+    remoteScoped && isAuthenticated && isAuthResolved && !isElectronDesktopContext()
+  );
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
   const lastAglitSyncIdentityRef = useRef<string | null>(null);
   useWebPushNotifications(!isElectronDesktopContext() && isAuthResolved && isAuthenticated);
@@ -3159,11 +3178,7 @@ function AppShell({
         </main>
       </div>
 
-      <WebChatDock
-        chats={visibleDockChats}
-        onClose={handleCloseDockChat}
-        onExpand={handleExpandDockChat}
-      />
+      {!remoteScoped ? <UniversalChatDock /> : null}
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />

@@ -40,6 +40,7 @@ import {
   getTerminalClearLineSequence,
 } from './terminal-shell-bootstrap';
 import { assessTerminalCommandResourceRisk } from './terminal-resource-guard';
+import { resolveTerminalSdkModulePath } from './terminal-sdk-module-path';
 import type { DesktopAutomationTerminalProvider } from './desktop-automation-terminal-provider';
 import type {
   ExternalTerminalWindow,
@@ -1214,7 +1215,14 @@ export class TerminalService {
     if (!normalizedAgentId) {
       throw new Error('agentId is required when creating or retrieving a terminal session.');
     }
-    const { environmentVariables = {}, executionMode: requestedExecutionMode, profileId } = options;
+    const { executionMode: requestedExecutionMode, profileId } = options;
+    const sdkModulePath = resolveTerminalSdkModulePath(require.resolve('@aglit-ai/sdk'));
+    const environmentVariables = {
+      ...options.environmentVariables,
+      AGLIT_AGENT_ID: normalizedAgentId,
+      AGLIT_SESSION_ID: sessionId,
+      AGLIT_SDK_MODULE_PATH: sdkModulePath,
+    };
     const hasCommandRestrictions = this.hasCommandRestrictions(options.allowedCommands);
     const hasReadRestrictions = this.hasDirectoryRestrictions(options.allowedReadDirectories);
     const hasWriteRestrictions = this.hasDirectoryRestrictions(options.allowedWriteDirectories);
@@ -1245,7 +1253,7 @@ export class TerminalService {
         existingSession.displayName = options.displayName.trim();
       }
       if (existingSession.sessionId !== sessionId) {
-        existingSession.sessionId = sessionId;
+        throw new Error('This terminal belongs to another chat session. Open a new terminal.');
       }
 
       const incomingPrivacy = options.privacyMode;
@@ -1259,12 +1267,10 @@ export class TerminalService {
         existingSession.profileId = profileId;
       }
 
-      if (options.environmentVariables) {
-        existingSession.environmentVariables = {
-          ...existingSession.environmentVariables,
-          ...options.environmentVariables,
-        };
-      }
+      existingSession.environmentVariables = {
+        ...existingSession.environmentVariables,
+        ...environmentVariables,
+      };
 
       if (!existingSession.agentId) {
         existingSession.agentId = normalizedAgentId;

@@ -32,7 +32,6 @@ interface SelectorResolution {
   id?: string;
   className?: string;
   obstructed?: boolean;
-  activated?: boolean;
 }
 
 @singleton()
@@ -82,7 +81,6 @@ export class BrowserClickTool extends BaseBrowserTool {
     selector: string;
     matchIndex: number;
     visibleOnly: boolean;
-    activate: boolean;
   }): string {
     const payload = JSON.stringify(params);
     return `(() => {
@@ -113,11 +111,18 @@ export class BrowserClickTool extends BaseBrowserTool {
         const index = Number.isInteger(params.matchIndex) ? params.matchIndex : 0;
         const target = candidates[index];
         if (!target) {
+          const sampleMatches = allMatches.slice(0, 5).map((element) => ({
+            tagName: (element.tagName || '').toLowerCase(),
+            visible: isVisible(element),
+            disabled: 'disabled' in element && Boolean(element.disabled),
+            withinSelect: element.tagName === 'OPTION' && Boolean(element.closest('select')),
+          }));
           return {
             ok: false,
             error: 'No matching element found for selector',
             totalMatched: allMatches.length,
             candidateCount: candidates.length,
+            sampleMatches,
           };
         }
 
@@ -198,27 +203,6 @@ export class BrowserClickTool extends BaseBrowserTool {
         const y = clickablePoint?.y ?? candidatePoints[0].y;
         const obstructed = !clickablePoint;
 
-        if (params.activate && !obstructed) {
-          try {
-            if (!(target instanceof HTMLElement)) {
-              return {
-                ok: false,
-                error: 'Target element cannot be activated',
-                totalMatched: allMatches.length,
-                candidateCount: candidates.length,
-              };
-            }
-            target.click();
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-              totalMatched: allMatches.length,
-              candidateCount: candidates.length,
-            };
-          }
-        }
-
         return {
           ok: true,
           x,
@@ -232,7 +216,6 @@ export class BrowserClickTool extends BaseBrowserTool {
           id: target.id || '',
           className: typeof target.className === 'string' ? target.className : '',
           obstructed,
-          activated: params.activate && !obstructed,
         };
       } catch (error) {
         return {
@@ -249,13 +232,11 @@ export class BrowserClickTool extends BaseBrowserTool {
     selector: string;
     matchIndex: number;
     visibleOnly: boolean;
-    activate: boolean;
   }): Promise<{ ok: true; resolution: SelectorResolution } | { ok: false; error: string }> {
     const script = this.buildSelectorResolutionScript({
       selector: options.selector,
       matchIndex: options.matchIndex,
       visibleOnly: options.visibleOnly,
-      activate: options.activate,
     });
     const jsResult = await this.browserService.executeJavaScript(options.windowId, script, {
       tabId: options.tabId,
@@ -269,12 +250,45 @@ export class BrowserClickTool extends BaseBrowserTool {
 
     const payload = (jsResult.returnValue || {}) as Record<string, unknown>;
     if (payload.ok !== true) {
+      const totalMatched =
+        typeof payload.totalMatched === 'number' && Number.isFinite(payload.totalMatched)
+          ? payload.totalMatched
+          : undefined;
+      const candidateCount =
+        typeof payload.candidateCount === 'number' && Number.isFinite(payload.candidateCount)
+          ? payload.candidateCount
+          : undefined;
+      const noVisibleMatch =
+        options.visibleOnly &&
+        totalMatched !== undefined &&
+        totalMatched > 0 &&
+        candidateCount === 0;
+      const sampleMatches = Array.isArray(payload.sampleMatches)
+        ? payload.sampleMatches.slice(0, 5).flatMap(sample => {
+            if (!sample || typeof sample !== 'object') return [];
+            const match = sample as Record<string, unknown>;
+            if (typeof match.tagName !== 'string' || !/^[a-z][a-z0-9-]*$/.test(match.tagName)) {
+              return [];
+            }
+            return [
+              `<${match.tagName}> (${match.visible === true ? 'visible' : 'hidden'}${
+                match.disabled === true ? ', disabled' : ''
+              }${match.withinSelect === true ? ', inside <select>' : ''})`,
+            ];
+          })
+        : [];
+      const detail = sampleMatches.length > 0 ? `; first matches: ${sampleMatches.join(', ')}` : '';
       return {
         ok: false,
-        error:
-          typeof payload.error === 'string' && payload.error.trim().length > 0
-            ? payload.error
-            : 'No matching element found for selector',
+        error: noVisibleMatch
+          ? `Selector matched ${totalMatched} element(s), but none are visible${detail}`
+          : candidateCount !== undefined &&
+              candidateCount > 0 &&
+              options.matchIndex >= candidateCount
+            ? `Selector has ${candidateCount} candidate(s), but matchIndex ${options.matchIndex} is out of range${detail}`
+            : typeof payload.error === 'string' && payload.error.trim().length > 0
+              ? payload.error
+              : 'No matching element found for selector',
       };
     }
 
@@ -308,7 +322,6 @@ export class BrowserClickTool extends BaseBrowserTool {
         id: typeof payload.id === 'string' ? payload.id : undefined,
         className: typeof payload.className === 'string' ? payload.className : undefined,
         obstructed: typeof payload.obstructed === 'boolean' ? payload.obstructed : undefined,
-        activated: typeof payload.activated === 'boolean' ? payload.activated : undefined,
       },
     };
   }
@@ -407,7 +420,6 @@ export class BrowserClickTool extends BaseBrowserTool {
         selector,
         matchIndex,
         visibleOnly,
-        activate: clickType === 'left',
       });
       if (!resolved.ok) {
         const result: CallToolResult = {
@@ -479,12 +491,10 @@ export class BrowserClickTool extends BaseBrowserTool {
 
     let clickResult: any;
     try {
-      clickResult = selectorResolution?.activated
-        ? { success: true, tabId: resolvedTabId, deliveryMethod: 'selector-dom-activation' }
-        : await this.browserService.clickAtCoordinates(sessionId, x, y, {
-            tabId: resolvedTabId,
-            clickType,
-          });
+      clickResult = await this.browserService.clickAtCoordinates(sessionId, x, y, {
+        tabId: resolvedTabId,
+        clickType,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const result: CallToolResult = {
@@ -577,6 +587,7 @@ export class BrowserClickTool extends BaseBrowserTool {
       result,
       sessionId,
       captureUrl: session?.page?.url() ?? undefined,
+      skipAutomaticCapture: args?.skipPostActionPreview === true,
     };
   }
 }

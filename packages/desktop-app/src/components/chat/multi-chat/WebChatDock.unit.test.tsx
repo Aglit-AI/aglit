@@ -691,7 +691,46 @@ describe('WebChatDock presentation handoff', () => {
     expect(mockDialogMountCount).toBe(2);
   });
 
-  it('mounts heavyweight chat runtimes only for cards intersecting the dock viewport', async () => {
+  it('keeps up to 20 chat runtimes mounted without viewport virtualization', async () => {
+    mockConversation = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{ id: 'cached-message', role: 'assistant', content: 'Cached reply' }],
+      sessionContext: {},
+      title: 'Persistent stream chat',
+    };
+    const originalIntersectionObserver = window.IntersectionObserver;
+    const observe = jest.fn();
+    class TestIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '0px';
+      readonly thresholds = [0];
+      disconnect = jest.fn();
+      observe = observe;
+      takeRecords = () => [];
+      unobserve = jest.fn();
+    }
+    window.IntersectionObserver = TestIntersectionObserver;
+    const chats = Array.from({ length: 20 }, (_, index) => ({
+      ...chat,
+      sessionId: `session-${index + 1}`,
+    }));
+    const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    try {
+      expect(observe).not.toHaveBeenCalled();
+      expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(3);
+      expect(view.container.querySelectorAll('[data-chat-runtime-mounted="true"]')).toHaveLength(
+        20
+      );
+    } finally {
+      view.unmount();
+      window.IntersectionObserver = originalIntersectionObserver;
+    }
+  });
+
+  it('virtualizes chat runtimes only when more than 20 chats are open', async () => {
     mockConversation = {
       id: 'session-1',
       agentId: 'agent-1',
@@ -718,11 +757,14 @@ describe('WebChatDock presentation handoff', () => {
       unobserve = jest.fn();
     }
     window.IntersectionObserver = TestIntersectionObserver;
-    const chats = [chat, { ...chat, sessionId: 'session-2' }, { ...chat, sessionId: 'session-3' }];
+    const chats = Array.from({ length: 21 }, (_, index) => ({
+      ...chat,
+      sessionId: `session-${index + 1}`,
+    }));
     const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     try {
-      expect(observed).toHaveLength(6);
+      expect(observed).toHaveLength(42);
       expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(0);
 
       act(() => {
@@ -882,7 +924,7 @@ describe('WebChatDock presentation handoff', () => {
       unobserve = jest.fn();
     }
     window.IntersectionObserver = TestIntersectionObserver;
-    const chats = Array.from({ length: 13 }, (_, index) => ({
+    const chats = Array.from({ length: 21 }, (_, index) => ({
       ...chat,
       sessionId: `session-${index + 1}`,
       title: `Chat ${index + 1}`,
@@ -890,13 +932,13 @@ describe('WebChatDock presentation handoff', () => {
     const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     try {
-      expect(observed).toHaveLength(26);
+      expect(observed).toHaveLength(42);
       expect(mockGetChat).not.toHaveBeenCalled();
 
-      const nearby = observed.filter(entry => entry.rootMargin === '0px 400px');
-      const runtime = observed.filter(entry => entry.rootMargin === '0px 160px');
-      expect(nearby).toHaveLength(13);
-      expect(runtime).toHaveLength(13);
+      const nearby = observed.filter(entry => entry.rootMargin === '0px 1600px');
+      const runtime = observed.filter(entry => entry.rootMargin === '0px 1200px');
+      expect(nearby).toHaveLength(21);
+      expect(runtime).toHaveLength(21);
       act(() => {
         nearby[11].callback(
           [{ isIntersecting: true, target: nearby[11].target } as IntersectionObserverEntry],
@@ -990,7 +1032,11 @@ describe('WebChatDock presentation handoff', () => {
     }
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     window.IntersectionObserver = TestIntersectionObserver;
-    const view = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    const chats = Array.from({ length: 21 }, (_, index) => ({
+      ...chat,
+      sessionId: `session-${index + 1}`,
+    }));
+    const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     try {
       act(() => {
@@ -1034,6 +1080,25 @@ describe('WebChatDock presentation handoff', () => {
         Object.defineProperty(document, 'visibilityState', originalVisibility);
       }
     }
+  });
+
+  it('restores the horizontal dock scroll after a refresh remount', () => {
+    const first = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    const dock = first.getByRole('region', { name: 'Open chats' });
+    dock.scrollLeft = 420;
+    fireEvent.scroll(dock);
+    expect(window.sessionStorage.getItem('aglit:web-chat-dock-scroll-left:v1')).toBe('420');
+
+    first.unmount();
+    const restored = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    expect(restored.getByRole('region', { name: 'Open chats' }).scrollLeft).toBe(420);
+  });
+
+  it('restores saved scroll when chats appear after the dock mounts', () => {
+    window.sessionStorage.setItem('aglit:web-chat-dock-scroll-left:v1', '320');
+    const view = render(<WebChatDock chats={[]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    view.rerender(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    expect(view.getByRole('region', { name: 'Open chats' }).scrollLeft).toBe(320);
   });
 
   it('reveals a newly appended chat at the right edge of the dock', () => {

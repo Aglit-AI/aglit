@@ -16,14 +16,14 @@ export type ToolPreviewCaptureInput = {
 let captureBrowser: Promise<import('playwright').Browser> | null = null;
 let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Cold Chromium startup on a busy managed VM can exceed three seconds.
-// Keep notification delivery bounded while allowing the real preview to finish.
-export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 8_000;
+// Cold Chromium startup, page load, and screenshot capture on a managed VM can
+// exceed eight seconds. Give the real tool preview time to finish before sending.
+export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 25_000;
 
-export async function captureApprovalNotificationWithDeadline(
-  capture: () => Promise<string | null>,
+export async function captureApprovalNotificationWithDeadline<T>(
+  capture: () => Promise<T | null>,
   timeoutMs = APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS
-): Promise<string | null> {
+): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -31,7 +31,10 @@ export async function captureApprovalNotificationWithDeadline(
         .then(capture)
         .catch(() => null),
       new Promise<null>(resolve => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
+        timer = setTimeout(() => {
+          console.warn(`[tool-preview-capture] Timed out after ${timeoutMs}ms`);
+          resolve(null);
+        }, timeoutMs);
       }),
     ]);
   } finally {
@@ -156,7 +159,8 @@ export async function createToolPreviewCapturePage(
 /** Render the actual timeline component and production CSS; never reimplement tool markup. */
 export async function captureToolPreviewImage(
   input: ToolPreviewCaptureInput,
-  outputPath: string
+  outputPath: string,
+  notificationImagePath?: string
 ): Promise<boolean> {
   let browser: import('playwright').Browser | null = null;
   let page: import('playwright').Page | null = null;
@@ -167,6 +171,50 @@ export async function captureToolPreviewImage(
     await page
       .locator('#tool-preview-capture')
       .screenshot({ path: outputPath, animations: 'disabled', timeout: 5000 });
+    if (notificationImagePath) {
+      try {
+        // The full preview remains available in the session. iOS displays its
+        // attachment at roughly icon size, so use the visual proof area of that
+        // same rendered preview for the push attachment. Text-only previews
+        // need a saturated square so the thumbnail stays visible on the lock screen.
+        if (input.sourceImage) {
+          const visualProof = await page
+            .locator('#tool-preview-capture > img')
+            .screenshot({ animations: 'disabled', timeout: 5000 });
+          await sharp(visualProof)
+            .trim({ background: '#ffffff', threshold: 12 })
+            .resize(780, 780, { fit: 'cover', position: 'attention' })
+            .png()
+            .toFile(notificationImagePath);
+        } else {
+          const textPreview = await sharp(outputPath)
+            .flatten({ background: '#ffffff' })
+            .trim({ background: '#ffffff', threshold: 12 })
+            .negate()
+            .resize(740, 740, { fit: 'inside' })
+            .png()
+            .toBuffer();
+          const { width = 740, height = 740 } = await sharp(textPreview).metadata();
+          await sharp({
+            create: { width: 780, height: 780, channels: 3, background: '#3477b8' },
+          })
+            .composite([
+              {
+                input: textPreview,
+                left: Math.floor((780 - width) / 2),
+                top: Math.floor((780 - height) / 2),
+              },
+            ])
+            .png()
+            .toFile(notificationImagePath);
+        }
+      } catch (error) {
+        console.warn(
+          '[tool-preview-capture] Notification crop failed:',
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
     return true;
   } catch (error) {
     console.warn('[tool-preview-capture] Failed:', error instanceof Error ? error.message : error);
@@ -289,16 +337,82 @@ export async function createApprovalNotificationPreview(input: {
         } as ToolExecutionRecord)
       : input.execution;
     const name = `approval-${input.toolExecutionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
+    const notificationName = name.replace(/\.png$/, '-notification.png');
+    const notificationPath = path.join(
+      input.sessionPath,
+      'approval-notifications',
+      notificationName
+    );
     const ok = await captureToolPreviewImage(
       { execution, phase: 'request', approvalRequest: input.approvalRequest, sourceImage },
-      path.join(input.sessionPath, 'approval-notifications', name)
+      path.join(input.sessionPath, 'approval-notifications', name),
+      notificationPath
     );
     return ok
-      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(name)}`
+      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(fs.existsSync(notificationPath) ? notificationName : name)}`
       : null;
   } catch (error) {
     console.warn(
       '[tool-preview-capture] Approval failed:',
+      error instanceof Error ? error.message : error
+    );
+    return null;
+  }
+}
+
+export async function createTodoNotificationPreview(input: {
+  agentId: string;
+  sessionId: string;
+  sessionPath: string;
+  todoId: string;
+  todoContent: string;
+  completionSummary: string;
+  sourceImageAssetUri?: string | null;
+}): Promise<string | null> {
+  try {
+    const sourcePath = resolveScopedAssetPath({
+      imageAssetUri: input.sourceImageAssetUri,
+      agentId: input.agentId,
+      sessionId: input.sessionId,
+      sessionPath: input.sessionPath,
+    });
+    const sourceImage = sourcePath
+      ? `data:image/png;base64,${(await sharp(sourcePath).resize(780, 512, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()).toString('base64')}`
+      : undefined;
+    const name = `todo-${input.todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
+    const outputPath = path.join(input.sessionPath, 'todo-notifications', name);
+    const notificationName = name.replace(/\.png$/, '-notification.png');
+    const notificationPath = path.join(input.sessionPath, 'todo-notifications', notificationName);
+    const execution = {
+      id: input.todoId,
+      toolName: 'p1_todo',
+      isError: false,
+      timestamp: new Date(),
+      filePath: '',
+      presentation: createToolPresentation({
+        toolName: 'p1_todo',
+        displayName: 'Todo completed',
+        actionLabel: input.todoContent,
+      }),
+      arguments: { action: 'mark_done', todoId: input.todoId },
+      result: { todo: input.todoContent, completionSummary: input.completionSummary },
+      metadata: {
+        displayName: 'Todo completed',
+        actionLabel: input.todoContent,
+        result: { completionSummary: input.completionSummary },
+      },
+    } as ToolExecutionRecord;
+    const captured = await captureToolPreviewImage(
+      { execution, phase: 'response', sourceImage },
+      outputPath,
+      notificationPath
+    );
+    return captured
+      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(fs.existsSync(notificationPath) ? notificationName : name)}`
+      : null;
+  } catch (error) {
+    console.warn(
+      '[tool-preview-capture] Todo failed:',
       error instanceof Error ? error.message : error
     );
     return null;

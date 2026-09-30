@@ -1326,14 +1326,21 @@ function handleMessage(message) {
     typeof message?.clientRequestId === 'string' ? message.clientRequestId.trim() : '';
   let forwardedOk = true;
   const forwardMessage = payload => {
+    const indicatorMetadata = {
+      ...(message.suppressControlIndicator === true ? { suppressControlIndicator: true } : {}),
+      ...(typeof message.controllerName === 'string'
+        ? { controllerName: message.controllerName }
+        : {}),
+    };
     let ok = false;
     if (clientRequestId) {
       ok = sendMessage({
+        ...indicatorMetadata,
         ...payload,
         clientRequestId,
       });
     } else {
-      ok = sendMessage(payload);
+      ok = sendMessage({ ...indicatorMetadata, ...payload });
     }
     if (!ok) {
       forwardedOk = false;
@@ -1379,6 +1386,7 @@ function handleMessage(message) {
         code: message.code,
         tabId: message.tabId,
         timeoutMs: message.timeoutMs,
+        controlIndicatorMutation: message.controlIndicatorMutation === true,
         requestId: message.requestId,
         auth: createMessageAuth('executeScript'),
       });
@@ -1472,6 +1480,7 @@ function handleMessage(message) {
       forwardMessage({
         type: 'captureScreenshot',
         tabId: message.tabId,
+        format: message.format,
         timeoutMs: message.timeoutMs,
         allowFocus: message.allowFocus,
         fromSurface: message.fromSurface,

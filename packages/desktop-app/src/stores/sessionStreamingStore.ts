@@ -525,6 +525,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         // a provider handoff cannot make unfinished work disappear from the Tasks UI.
         for (const [sessionId, existing] of Object.entries(currentState.activeSessions)) {
           if (!isDurablyUnfinishedExecutionStatus(existing.executionStatus)) {
+            if (
+              !reconciledActiveSessions[sessionId] &&
+              deriveSessionActivityState(existing).isEnded
+            ) {
+              nextEnded[sessionId] = true;
+            }
             continue;
           }
           const snapshot = reconciledActiveSessions[sessionId];

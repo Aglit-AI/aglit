@@ -12,7 +12,7 @@ import {
 } from 'react';
 
 import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { Files, Loader2, MonitorSmartphone } from 'lucide-react';
+import { Files, Loader2, MonitorSmartphone, Search } from 'lucide-react';
 
 import {
   type SessionStreamMap,
@@ -27,6 +27,7 @@ import {
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
+import { ActivityStreamDialog } from '../dialog/ActivityStreamDialog';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { ToolIcon } from '../shared/ToolIcon';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -50,6 +51,7 @@ interface CollapsedStreamPreviewProps {
   streamId: string;
   stream?: NonNullable<SessionStreamMap[string]> | null;
   onExpand: () => void;
+  onOpenAudit?: () => void;
   displayName?: string | null;
   emphasized?: boolean;
   selected?: boolean;
@@ -66,10 +68,16 @@ interface CollapsedStreamPreviewProps {
 function StreamPreviewInteractiveCard({
   children,
   onExpand,
+  onOpenAudit,
+  closed,
+  showAuditAction = true,
   selected,
 }: {
   children: ReactNode;
   onExpand: () => void;
+  onOpenAudit?: () => void;
+  closed?: boolean;
+  showAuditAction?: boolean;
   selected: boolean;
 }) {
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -101,6 +109,21 @@ function StreamPreviewInteractiveCard({
       className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
     >
       {children}
+      {closed && showAuditAction ? (
+        <button
+          type="button"
+          data-testid="open-stream-audit"
+          className="pointer-events-none absolute left-1 top-1.5 z-20 inline-flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/70 text-slate-100/80 opacity-0 transition-opacity hover:bg-slate-900/85 hover:text-slate-100 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+          title="Open stream audit"
+          aria-label="Open stream audit"
+          onClick={event => {
+            event.stopPropagation();
+            (onOpenAudit ?? onExpand)();
+          }}
+        >
+          <Search className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -135,6 +158,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   streamId,
   stream,
   onExpand,
+  onOpenAudit,
   displayName,
   emphasized = false,
   selected = false,
@@ -189,6 +213,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const [failedPreviewFrameSrc, setFailedPreviewFrameSrc] = useState<string | null>(null);
   const [stableTerminalFramePath, setStableTerminalFramePath] = useState<string | null>(null);
   const [terminalContent, setTerminalContent] = useState<string | null>(null);
+  const [localAuditOpen, setLocalAuditOpen] = useState(false);
   const stablePreviewFrameSrcRef = useRef<string | null>(null);
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
 
@@ -303,7 +328,26 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
-  const isClosedPreview = displayEntry?.status === 'ended' || displayEntry?.status === 'error';
+  const rawClosedPreview = displayEntry?.status === 'ended' || displayEntry?.status === 'error';
+  // Brief status reversals during hydration should not flash the controls on and off.
+  const [closedPreviewKey, setClosedPreviewKey] = useState<string | null>(
+    rawClosedPreview ? stableCacheKey : null
+  );
+  useEffect(() => {
+    if (rawClosedPreview) {
+      setClosedPreviewKey(stableCacheKey);
+      return;
+    }
+    if (closedPreviewKey !== stableCacheKey) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setClosedPreviewKey(current => (current === stableCacheKey ? null : current));
+    }, 3000);
+    return () => window.clearTimeout(timeout);
+  }, [closedPreviewKey, rawClosedPreview, stableCacheKey]);
+  const isClosedPreview = rawClosedPreview || closedPreviewKey === stableCacheKey;
+  const showAuditAction = Boolean(displayEntry && !isTerminalStream(displayEntry));
   const previewDisplayName = previewImageSrc
     ? normalizeCollapsedPreviewDisplayName(displayName)
     : getCollapsedPreviewDisplayName(displayEntry, displayName);
@@ -359,13 +403,102 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     allowLiveWebRtcPreview && displayEntry
       ? shouldUseCollapsedWebRtcPreview(displayEntry, selected)
       : false;
+  // Browser cards are navigation thumbnails. The persistent viewer can be connected without
+  // having decoded a video frame, and its black surface otherwise covers a valid audit image.
+  // Keep the browser viewer mounted for the expanded pane, but paint its collapsed card from
+  // the saved frame (or the explicit loading state until one arrives).
+  const useLivePreviewSurface =
+    displayEntry && !isBrowserPreviewStream(displayEntry)
+      ? shouldRenderLiveWebRtcPreview || Boolean(liveSurfaceTargetRef)
+      : false;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const frameStyle = { width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT };
+  const openAudit = onOpenAudit ?? (() => setLocalAuditOpen(true));
+  const localAuditDialog =
+    localAuditOpen && displayEntry ? (
+      <ActivityStreamDialog
+        isOpen
+        stream={displayEntry}
+        sessionId={displayEntry.sessionId ?? sessionId}
+        agentId={displayEntry.agentId}
+        workspaceId={workspaceId}
+        deviceId={deviceId}
+        onClose={() => setLocalAuditOpen(false)}
+      />
+    ) : null;
 
-  if ((shouldRenderLiveWebRtcPreview || liveSurfaceTargetRef) && displayEntry) {
+  if (useLivePreviewSurface && displayEntry) {
     return (
-      <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
+      <>
+        <StreamPreviewInteractiveCard
+          onExpand={onExpand}
+          onOpenAudit={openAudit}
+          closed={isClosedPreview}
+          showAuditAction={showAuditAction}
+          selected={selected}
+        >
+          <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
+            {isDesktopPreviewStream ? (
+              <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
+            ) : (
+              <CollapsedPreviewIconBox>
+                <ToolIcon
+                  src={appIcon}
+                  toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
+                  iconClassName="h-full w-full rounded-sm"
+                  glyphClassName="h-full w-full shrink-0 text-slate-100"
+                  fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
+                />
+              </CollapsedPreviewIconBox>
+            )}
+            {previewDisplayName ? (
+              <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
+                {previewDisplayName}
+              </span>
+            ) : null}
+          </div>
+          <div
+            className={`stream-preview-frame stream-preview-live-controls relative flex-shrink-0 overflow-hidden rounded-lg border ${
+              selected ? 'border-sky-400/90' : 'border-slate-700/70'
+            }`}
+            style={frameStyle}
+          >
+            {liveSurfaceTargetRef ? (
+              <div ref={liveSurfaceTargetRef} className="h-full w-full overflow-hidden" />
+            ) : (
+              <WebRTCLiveStreamWindow
+                event={displayEntry}
+                allowPreviewWebRtc={selected}
+                attachmentSessionId={displayEntry.sessionId ?? sessionId}
+                workspaceId={workspaceId}
+                deviceId={deviceId}
+                variant="preview"
+                compact
+                borderless
+                showControls={false}
+                showFooter={false}
+                suppressInteractionBlockedNotice
+                suppressStatusOverlay
+                className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
+              />
+            )}
+          </div>
+        </StreamPreviewInteractiveCard>
+        {localAuditDialog}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <StreamPreviewInteractiveCard
+        onExpand={onExpand}
+        onOpenAudit={openAudit}
+        closed={isClosedPreview}
+        showAuditAction={showAuditAction}
+        selected={selected}
+      >
         <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           {isDesktopPreviewStream ? (
             <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
@@ -387,99 +520,41 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : null}
         </div>
         <div
-          className={`stream-preview-frame stream-preview-live-controls relative flex-shrink-0 overflow-hidden rounded-lg border ${
+          className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={frameStyle}
         >
-          {liveSurfaceTargetRef ? (
-            <div ref={liveSurfaceTargetRef} className="h-full w-full overflow-hidden" />
-          ) : (
-            <WebRTCLiveStreamWindow
-              event={displayEntry}
-              allowPreviewWebRtc={selected}
-              attachmentSessionId={displayEntry.sessionId ?? sessionId}
-              workspaceId={workspaceId}
-              deviceId={deviceId}
-              variant="preview"
-              compact
-              borderless
-              showControls={false}
-              showFooter={false}
-              suppressInteractionBlockedNotice
-              suppressStatusOverlay
-              className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
+          {shouldRenderTerminalPreview ? (
+            <TerminalStreamView
+              content={terminalContent || ''}
+              className="h-full w-full"
+              variant="compact"
+              title={previewDisplayName ?? 'Terminal'}
+              showHeader={false}
+              autoScroll
+              disableScroll
+              streamId={previewEntry?.streamId ?? streamId}
+              autoFocusTerminal={false}
+              hideFromAccessibility
+              onExpand={onExpand}
             />
+          ) : displayFrameSrc ? (
+            <SecureImage
+              src={displayFrameSrc}
+              assetId={displayFrameAssetId ?? undefined}
+              alt=""
+              draggable={false}
+              className={`h-full w-full ${previewImageSrc || isDesktopPreviewStream ? 'object-cover' : 'object-contain'}`}
+              fallback={<CollapsedFrameLoadingState />}
+            />
+          ) : (
+            <CollapsedFrameLoadingState />
           )}
         </div>
       </StreamPreviewInteractiveCard>
-    );
-  }
-
-  return (
-    <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
-      <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
-        {isDesktopPreviewStream ? (
-          <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
-        ) : (
-          <CollapsedPreviewIconBox>
-            <ToolIcon
-              src={appIcon}
-              toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
-              iconClassName="h-full w-full rounded-sm"
-              glyphClassName="h-full w-full shrink-0 text-slate-100"
-              fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
-            />
-          </CollapsedPreviewIconBox>
-        )}
-        {previewDisplayName ? (
-          <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
-            {previewDisplayName}
-          </span>
-        ) : null}
-      </div>
-      <div
-        className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
-          selected ? 'border-sky-400/90' : 'border-slate-700/70'
-        }`}
-        style={frameStyle}
-      >
-        {shouldRenderTerminalPreview ? (
-          <TerminalStreamView
-            content={terminalContent || ''}
-            className="h-full w-full"
-            variant="compact"
-            title={previewDisplayName ?? 'Terminal'}
-            showHeader={false}
-            autoScroll
-            disableScroll
-            streamId={previewEntry?.streamId ?? streamId}
-            autoFocusTerminal={false}
-            hideFromAccessibility
-            onExpand={onExpand}
-          />
-        ) : displayFrameSrc ? (
-          <SecureImage
-            src={displayFrameSrc}
-            assetId={displayFrameAssetId ?? undefined}
-            alt=""
-            draggable={false}
-            className={`h-full w-full ${previewImageSrc || isDesktopPreviewStream ? 'object-cover' : 'object-contain'}`}
-            fallback={<CollapsedFrameLoadingState />}
-          />
-        ) : (
-          <CollapsedFrameLoadingState />
-        )}
-        {isClosedPreview ? (
-          <div
-            data-testid="closed-stream-label"
-            className="pointer-events-none absolute left-2 top-2 z-20 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-200/45"
-          >
-            Closed
-          </div>
-        ) : null}
-      </div>
-    </StreamPreviewInteractiveCard>
+      {localAuditDialog}
+    </>
   );
 });
 
@@ -490,25 +565,22 @@ function shouldUseCollapsedWebRtcPreview(
   if (entry.status !== 'running') {
     return false;
   }
-  const type = typeof entry.type === 'string' ? entry.type.trim().toLowerCase() : '';
-  const appId = typeof entry.appId === 'string' ? entry.appId.trim().toLowerCase() : '';
-  const isBrowserPreview =
-    type === 'browser' ||
-    appId === 'browser' ||
-    /(?:chrome|safari|firefox|edge|brave|opera)/.test(appId);
-
-  // Browser and desktop thumbnails are often present in several restored chat tabs. Only the
-  // selected card should own a WebRTC peer; unselected cards retain their stable persisted frame.
-  // This also prevents a disconnected thumbnail peer from replacing a usable frame with a blank
-  // surface after the stream has been open for a while.
-  if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP || isBrowserPreview) {
-    // A collapsed card is navigation, not the canonical viewer. Prefer the persisted
-    // audit frame whenever one exists: mounting a second WebRTC peer can connect before
-    // it has decoded a frame and replace a valid browser thumbnail with a black surface.
-    // The selected stream remains live in the persistent stream stage.
+  // Only the selected desktop card should own a preview peer, and only before an audit frame
+  // arrives. Browser cards always use the saved frame or a loading state.
+  if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
     return selected && getRenderableVisualFrames(entry).length === 0;
   }
   return false;
+}
+
+function isBrowserPreviewStream(entry: NonNullable<SessionStreamMap[string]>): boolean {
+  const type = typeof entry.type === 'string' ? entry.type.trim().toLowerCase() : '';
+  const appId = typeof entry.appId === 'string' ? entry.appId.trim().toLowerCase() : '';
+  return (
+    type === 'browser' ||
+    appId === 'browser' ||
+    /(?:chrome|safari|firefox|edge|brave|opera)/.test(appId)
+  );
 }
 
 function getCachedStablePreviewFrame(

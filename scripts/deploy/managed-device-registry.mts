@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import {
   resolveIdentityRoot,
+  restorePrivateKeyFromGuest,
   restorePrivateKeyFromSecret,
 } from './managed-device-identity-secrets.mjs';
 
@@ -221,30 +222,44 @@ const loadPrivateKeyBase64 = (device: ManagedRegistryDevice): string => {
     return '';
   }
   const privateKeyPath = path.join(resolveIdentityRoot(), deviceId, 'app-rsa-key.pem');
-  if (!fs.existsSync(privateKeyPath)) {
-    if (allowSecretRestore()) {
-      try {
-        restorePrivateKeyFromSecret({
-          deviceId,
-          expectedPublicKey: publicKey,
-          expectedPublicKeyFingerprint: publicKeyFingerprint,
-          identityRoot: resolveIdentityRoot(),
-        });
-      } catch (error) {
-        if (publicKey || publicKeyFingerprint) {
-          throw new Error(
-            `Managed device "${deviceId}" has registry deviceIdentity metadata but no local private key at ${privateKeyPath}, and Secret Manager restore failed: ${
-              error instanceof Error ? error.message : String(error)
-            }`
-          );
-        }
-      }
+  let guestRestoreError = '';
+  if (
+    !fs.existsSync(privateKeyPath) &&
+    (publicKey || publicKeyFingerprint) &&
+    device.platform === 'mac' &&
+    device.vmName
+  ) {
+    try {
+      restorePrivateKeyFromGuest({
+        deviceId,
+        host: `${resolveHostUser(device)}@${resolveRolloutHostDns(device)}`,
+        guest: device.dns,
+        expectedPublicKey: publicKey,
+        expectedPublicKeyFingerprint: publicKeyFingerprint,
+        identityRoot: resolveIdentityRoot(),
+      });
+    } catch (error) {
+      guestRestoreError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  let secretRestoreError = '';
+  if (!fs.existsSync(privateKeyPath) && allowSecretRestore()) {
+    try {
+      restorePrivateKeyFromSecret({
+        deviceId,
+        expectedPublicKey: publicKey,
+        expectedPublicKeyFingerprint: publicKeyFingerprint,
+        identityRoot: resolveIdentityRoot(),
+      });
+    } catch (error) {
+      secretRestoreError = error instanceof Error ? error.message : String(error);
     }
   }
   if (!fs.existsSync(privateKeyPath)) {
     if (publicKey || publicKeyFingerprint) {
       throw new Error(
-        `Managed device "${deviceId}" has registry deviceIdentity metadata but no local private key at ${privateKeyPath}.`
+        `Managed device "${deviceId}" has no verified local identity at ${privateKeyPath}. ` +
+          [guestRestoreError, secretRestoreError].filter(Boolean).join(' ')
       );
     }
     return '';

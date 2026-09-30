@@ -1,7 +1,9 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+const { DatabaseSync } = require('node:sqlite') as {
+  DatabaseSync: new (path: string) => { exec(sql: string): void; close(): void };
+};
 import type { Worker } from 'node:worker_threads';
 
 import { SqliteStorageBackend } from './sqlite-storage-backend';
@@ -105,6 +107,24 @@ describe('SqliteStorageBackend', () => {
     ]);
     await expect(backend.get('tasks', 'task:legacy')).resolves.toBeNull();
     expect(fs.statSync(legacyPath).mtimeMs).toBe(legacyMtime);
+  });
+
+  it('does not resurrect a deleted task when a legacy JSON file changes after migration', async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-deleted-task-'));
+    const legacyPath = path.join(userData, 'tasks.json');
+    fs.writeFileSync(legacyPath, JSON.stringify({ 'task:old': { id: 'old' } }));
+    const backend = createBackend(userData);
+    await expect(backend.get('tasks', 'task:old')).resolves.toEqual({ id: 'old' });
+    await backend.delete('tasks', 'task:old');
+    await backend.close();
+
+    fs.writeFileSync(legacyPath, JSON.stringify({ 'task:old': { id: 'old' } }));
+    const later = new Date(Date.now() + 10_000);
+    fs.utimesSync(legacyPath, later, later);
+
+    const restarted = createBackend(userData);
+    await expect(restarted.get('tasks', 'task:old')).resolves.toBeNull();
+    await expect(restarted.list('tasks', 'task:')).resolves.toEqual([]);
   });
 
   it('discards a legacy whole-file chat cache instead of importing it', async () => {

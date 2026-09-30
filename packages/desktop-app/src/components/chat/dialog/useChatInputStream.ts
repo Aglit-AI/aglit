@@ -7,10 +7,7 @@ import { typedApi } from '../../../api/desktop-api';
 import { getUserNotificationPreferences } from '../../../config/notificationPreferences';
 import analyticsService from '../../../analytics';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
-import {
-  ProviderInvocationHttpError,
-  streamProviderInvocation,
-} from '../../../hooks/useProviderInvocationStream';
+import { ProviderInvocationHttpError } from '../../../hooks/useProviderInvocationStream';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
@@ -21,6 +18,8 @@ import {
   shouldQueueCompletedSessionFollowUp,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
+import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
+import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
 
 export const useChatInputStream = (
   runtime: any,
@@ -137,7 +136,19 @@ export const useChatInputStream = (
       const activeSessionId =
         sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
       const isScopedRemoteContext = runtimeAPI.hasScopedRemoteContext();
+      const invocationDeviceId = resolveSessionActionDeviceId(
+        activeSessionId
+          ? useSessionConversationStore.getState().getConversation(activeSessionId)
+          : null,
+        currentSession?.id === activeSessionId ? currentSession : null,
+        deviceId
+      );
       const isPublicRemoteContext = runtimeAPI.isSharedRemoteContext() || isScopedRemoteContext;
+      if (isPublicRemoteContext && activeSessionId && !invocationDeviceId) {
+        showError('Unable to send message because the session device could not be resolved.');
+        reportDeliveryFailure();
+        return;
+      }
       const isKnownEndedSession = Boolean(activeSessionId && endedSessionsMap[activeSessionId]);
       const isKnownStoppedSession = Boolean(
         activeSessionId && storeActiveSession?.status === 'stopped'
@@ -817,57 +828,62 @@ export const useChatInputStream = (
           }
         }, 15000);
 
-        await streamProviderInvocation({
-          deviceId,
-          agentId: normalizedInvocationAgentId,
-          body: {
-            query: messageWithSystemPrompt,
-            ...(attachments && attachments.length > 0
-              ? {
-                  attachments: attachments.map(attachment => ({
-                    name: attachment.name,
-                    mimeType: attachment.mimeType,
-                    size: attachment.size,
-                    base64: attachment.base64,
-                    ...(attachment.appId ? { appId: attachment.appId } : {}),
-                    ...(attachment.appName ? { appName: attachment.appName } : {}),
-                    ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
-                    ...(attachment.tabId ? { tabId: attachment.tabId } : {}),
-                    ...(attachment.tabName ? { tabName: attachment.tabName } : {}),
-                    ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
-                    ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
-                  })),
+        await streamSessionProviderInvocation(
+          {
+            deviceId: invocationDeviceId,
+            agentId: normalizedInvocationAgentId,
+            body: {
+              query: messageWithSystemPrompt,
+              ...(attachments && attachments.length > 0
+                ? {
+                    attachments: attachments.map(attachment => ({
+                      name: attachment.name,
+                      mimeType: attachment.mimeType,
+                      size: attachment.size,
+                      base64: attachment.base64,
+                      ...(attachment.appId ? { appId: attachment.appId } : {}),
+                      ...(attachment.appName ? { appName: attachment.appName } : {}),
+                      ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+                      ...(attachment.tabId ? { tabId: attachment.tabId } : {}),
+                      ...(attachment.tabName ? { tabName: attachment.tabName } : {}),
+                      ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
+                      ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
+                    })),
+                  }
+                : {}),
+              sessionId: resolvedSessionId ?? undefined,
+              ...(normalizedClientMessageId ? { queuedMessageId: normalizedClientMessageId } : {}),
+              suppressUserMessageLog,
+              enableBrowserStream: effectiveStreamPreferences.browser,
+              enableDesktopStream: shouldEnableDesktopStream,
+              enableBrowserStreaming: effectiveStreamPreferences.browser,
+              enableDesktopStreaming: shouldEnableDesktopStream,
+              ...(voiceMode ? { voiceMode: true } : {}),
+            },
+            signal: controller.signal,
+            onStart: streamId => {
+              activeStreamIdRef.current = streamId;
+            },
+            onEvent: event => {
+              if (!firstEventReceived) {
+                firstEventReceived = true;
+                setLoading(false);
+                if (firstEventTimeoutId !== null) {
+                  clearTimeout(firstEventTimeoutId);
+                  firstEventTimeoutId = null;
                 }
-              : {}),
-            sessionId: resolvedSessionId ?? undefined,
-            ...(normalizedClientMessageId ? { queuedMessageId: normalizedClientMessageId } : {}),
-            suppressUserMessageLog,
-            enableBrowserStream: effectiveStreamPreferences.browser,
-            enableDesktopStream: shouldEnableDesktopStream,
-            enableBrowserStreaming: effectiveStreamPreferences.browser,
-            enableDesktopStreaming: shouldEnableDesktopStream,
-            ...(voiceMode ? { voiceMode: true } : {}),
-          },
-          signal: controller.signal,
-          onStart: streamId => {
-            activeStreamIdRef.current = streamId;
-          },
-          onEvent: event => {
-            if (!firstEventReceived) {
-              firstEventReceived = true;
-              setLoading(false);
-              if (firstEventTimeoutId !== null) {
-                clearTimeout(firstEventTimeoutId);
-                firstEventTimeoutId = null;
+                if (earlyReconcileTimeoutId !== null) {
+                  clearTimeout(earlyReconcileTimeoutId);
+                  earlyReconcileTimeoutId = null;
+                }
               }
-              if (earlyReconcileTimeoutId !== null) {
-                clearTimeout(earlyReconcileTimeoutId);
-                earlyReconcileTimeoutId = null;
-              }
-            }
-            processEventWrapper(event);
+              processEventWrapper(event);
+            },
           },
-        });
+          storedConversation,
+          currentSession?.id === resolvedSessionId ? currentSession : null,
+          isPublicRemoteContext
+        );
         if (earlyReconcileTimeoutId !== null) {
           clearTimeout(earlyReconcileTimeoutId);
         }

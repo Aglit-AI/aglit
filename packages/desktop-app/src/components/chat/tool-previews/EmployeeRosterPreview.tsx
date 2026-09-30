@@ -118,6 +118,8 @@ function EmployeeCard({
   const available = capacity?.status === 'available' && capacity.incomplete !== true;
   const workload = readEmployeeWorkloadSummary(employee);
   const device = record(capacity?.device);
+  const slots = available ? count(device?.available_provider_slots) : null;
+  const maximum = available ? count(device?.max_concurrent_providers) : null;
   const timestamp = observed(capacity?.observed_at);
   const snapshotTasks = available && Array.isArray(capacity?.tasks) ? capacity.tasks : null;
   const tasks = records(snapshotTasks ?? employee.delegated_tasks);
@@ -169,6 +171,14 @@ function EmployeeCard({
           {workload.paused !== null && (
             <p className="text-muted-foreground">{workload.paused} paused tasks</p>
           )}
+          {!devices.length && <p className="text-muted-foreground">Device details unavailable</p>}
+          <p className="text-muted-foreground">
+            {slots !== null && timestamp
+              ? `Capacity snapshot: ${slots}${maximum !== null ? ` of ${maximum}` : ''} slots available`
+              : available && timestamp
+                ? 'No task slot limit'
+                : 'Capacity unknown'}
+          </p>
           <p className="text-muted-foreground">
             {timestamp ? `Observed ${timestamp} · not live` : 'No capacity snapshot reported'}
           </p>
@@ -176,13 +186,18 @@ function EmployeeCard({
             <ul className="space-y-1">
               {tasks.slice(0, 3).map((task, index) => {
                 const status = text(records(task.runs)[0]?.state) ?? text(task.status);
+                const updated = observed(task.status_updated_at);
                 return (
                   <li key={index} className="break-words">
                     {text(task.name) ?? 'Task name unavailable'}
                     <span className="text-muted-foreground">
                       {' · '}
                       {status ? (stateLabels[status] ?? 'Status unknown') : 'Status unknown'}
-                      {snapshotTasks ? '' : ' · freshness unknown'}
+                      {updated
+                        ? ` · observed ${updated}`
+                        : snapshotTasks
+                          ? ''
+                          : ' · freshness unknown'}
                     </span>
                   </li>
                 );

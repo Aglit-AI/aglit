@@ -8,6 +8,7 @@ type BrowserReadAction =
   | 'list_history'
   | 'view'
   | 'query_dom'
+  | 'get_state'
   | 'execute_javascript'
   | 'view_logs'
   | 'view_assets';
@@ -20,6 +21,7 @@ const READ_ACTIONS = new Set<BrowserReadAction>([
   'list_history',
   'view',
   'query_dom',
+  'get_state',
   'execute_javascript',
   'view_logs',
   'view_assets',
@@ -218,7 +220,7 @@ const selectActionResult = (
       return {
         success: true,
         runtime: typeof args.runtime === 'string' ? args.runtime : 'chrome',
-        ...copyDefined(meta, ['url', 'title']),
+        ...copyDefined(meta, ['url', 'title', 'requestedUrl', 'redirected']),
       };
     case 'list':
       return {
@@ -259,9 +261,18 @@ const selectActionResult = (
         'activeOnly',
       ]);
     case 'view':
-      return copyDefined(meta, ['url', 'currentUrl', 'title', 'tabTitle', 'imageAssetUri']);
+      return copyDefined(meta, [
+        'url',
+        'currentUrl',
+        'title',
+        'tabTitle',
+        'imageAssetUri',
+        'localScreenshotPath',
+      ]);
     case 'query_dom':
       return meta.queryDom;
+    case 'get_state':
+      return meta.browserState;
     case 'execute_javascript':
       return meta.structuredResponse;
     case 'view_logs':
@@ -275,7 +286,7 @@ const summarize = (action: BrowserReadAction, value: unknown): string => {
   const result = isRecord(value) ? value : {};
   switch (action) {
     case 'navigate':
-      return `Navigated to ${typeof result.url === 'string' ? result.url : 'the requested page'}${formatRoutingSuffix(result)}.`;
+      return `${result.redirected === true ? 'Redirected to' : 'Navigated to'} ${typeof result.url === 'string' ? result.url : 'the requested page'}${result.redirected === true && typeof result.requestedUrl === 'string' ? ` from ${result.requestedUrl}` : ''}${formatRoutingSuffix(result)}.`;
     case 'list':
       return `Found ${typeof result.totalBrowsers === 'number' ? result.totalBrowsers : 0} browser session(s).`;
     case 'list_tabs':
@@ -285,9 +296,15 @@ const summarize = (action: BrowserReadAction, value: unknown): string => {
     case 'list_history':
       return `Returned ${typeof result.returnedResults === 'number' ? result.returnedResults : 0} browser history item(s).`;
     case 'view':
-      return `Captured the browser view${formatRoutingSuffix(result)}.`;
+      return `Captured the browser view${formatRoutingSuffix(result)}.${
+        typeof result.localScreenshotPath === 'string'
+          ? ` Use localScreenshotPath with p1_file view; imageAssetUri is for proof links.`
+          : ''
+      }`;
     case 'query_dom':
       return `DOM query returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} match(es)${formatRoutingSuffix(result)}.`;
+    case 'get_state':
+      return `Page state has ${Array.isArray(result.elements) ? result.elements.length : 0} controls${formatRoutingSuffix(result)}.`;
     case 'execute_javascript':
       return `JavaScript execution completed${formatRoutingSuffix(result)}.`;
     case 'view_logs':
@@ -312,9 +329,9 @@ const primaryProofContent = (result: CallToolResult, imageAssetUri?: unknown) =>
 
 /**
  * Produces the model-facing contract for high-volume browser read actions.
- * Capture, trace, local-path and presentation inventories remain available to
- * the live-stream/audit pipeline before this final boundary, but are omitted
- * from the returned payload unless they are the primary proof asset.
+ * Capture, trace, and presentation inventories remain available to the
+ * live-stream/audit pipeline before this final boundary. A view also exposes
+ * its local screenshot path so the agent can open the image with p1_file.
  */
 export function shapeBrowserReadResponse(
   result: CallToolResult,

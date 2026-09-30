@@ -2,7 +2,7 @@
  * ChromeExtensionService
  *
  * Service for detecting and communicating with the Aglit AI Chrome extension.
- * Provides methods to execute JavaScript via the extension with fallback to AppleScript.
+ * Provides methods to execute JavaScript through the Chrome extension.
  */
 
 import { exec, execFile, execFileSync, spawn } from 'child_process';
@@ -1824,6 +1824,7 @@ export class ChromeExtensionService {
     options?: {
       tabId?: number;
       timeoutMs?: number;
+      controlIndicatorMutation?: boolean;
     } & ExtensionAvailabilityOptions &
       ExtensionControllerMetadataOptions
   ): Promise<ExtensionExecuteResult> {
@@ -1851,6 +1852,7 @@ export class ChromeExtensionService {
         type: 'executeScript',
         code,
         ...controllerMetadata,
+        ...(options?.controlIndicatorMutation === true ? { controlIndicatorMutation: true } : {}),
         ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
         timeoutMs,
       };
@@ -3945,6 +3947,7 @@ export class ChromeExtensionService {
    */
   async captureScreenshot(options?: {
     tabId?: number;
+    format?: 'png' | 'jpeg';
     skipAvailabilityCheck?: boolean;
     allowFocus?: boolean;
     fromSurface?: boolean;
@@ -3972,6 +3975,7 @@ export class ChromeExtensionService {
               type: 'captureScreenshot',
               ...controllerMetadata,
               tabId: options?.tabId,
+              format: options?.format,
               allowFocus: options?.allowFocus === true,
               fromSurface: options?.fromSurface ?? false,
               timeoutMs: 10000,

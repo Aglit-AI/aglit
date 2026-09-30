@@ -1,14 +1,19 @@
 #!/usr/bin/env node
 
 /**
- * Run electron-builder with retry handling for transient macOS DMG failures.
+ * Run electron-builder with retry handling for transient packaging failures.
  *
  * Some macOS builds fail with:
  *   hdiutil: resize: failed. Resource temporarily unavailable (35)
  *
- * This wrapper retries that specific transient failure automatically.
+ * Windows release builds package the app once, then build NSIS and ZIP in
+ * separate processes. NSIS can transiently fail while spawning its generated
+ * uninstaller; retrying that target against the packaged app avoids repeating
+ * the expensive dependency collection and ASAR build.
  */
 
+const fs = require('fs');
+const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 
 const maxRetries = Number(process.env.AGLIT_ELECTRON_BUILDER_RETRIES || '3');
@@ -32,7 +37,7 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function isTransientBuilderError(output) {
+function isTransientBuilderError(output, retryUnknownNsisSpawn = false) {
   if (!output) {
     return false;
   }
@@ -42,7 +47,8 @@ function isTransientBuilderError(output) {
       normalized
     ) ||
     /Resource temporarily unavailable\s+\(35\)/i.test(normalized) ||
-    /The timestamp service is not available\./i.test(normalized)
+    /The timestamp service is not available\./i.test(normalized) ||
+    (isWindows && retryUnknownNsisSpawn && /spawn UNKNOWN/i.test(normalized))
   );
 }
 
@@ -93,13 +99,13 @@ function cleanupTransientDmgState() {
   }
 }
 
-function runAttempt() {
+function runAttempt(args) {
   return new Promise(resolve => {
-    const windowsCommand = `pnpm exec electron-builder ${builderArgs.map(quoteForCmd).join(' ')}`;
+    const windowsCommand = `pnpm exec electron-builder ${args.map(quoteForCmd).join(' ')}`;
     const spawnCommand = isWindows ? 'cmd.exe' : pnpmCmd;
     const spawnArgs = isWindows
       ? ['/d', '/s', '/c', windowsCommand]
-      : ['exec', 'electron-builder', ...builderArgs];
+      : ['exec', 'electron-builder', ...args];
     const child = spawn(spawnCommand, spawnArgs, {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
@@ -139,26 +145,27 @@ function quoteForCmd(arg) {
   return `"${value.replace(/"/g, '\\"')}"`;
 }
 
-async function main() {
+async function runWithRetries(args, { stage = 'builder', retryUnknownNsisSpawn = false } = {}) {
   for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
     const start = Date.now();
     console.log(
-      `[builder-retry] Attempt ${attempt}/${maxRetries}: pnpm exec electron-builder ${builderArgs.join(' ')}`
+      `[builder-retry] ${stage} attempt ${attempt}/${maxRetries}: pnpm exec electron-builder ${args.join(' ')}`
     );
 
-    const result = await runAttempt();
+    const result = await runAttempt(args);
     const elapsedSeconds = ((Date.now() - start) / 1000).toFixed(1);
     console.log(
-      `[builder-retry] Attempt ${attempt} finished in ${elapsedSeconds}s (exit=${result.code})`
+      `[builder-retry] ${stage} attempt ${attempt} finished in ${elapsedSeconds}s (exit=${result.code})`
     );
 
     if (result.code === 0) {
-      process.exit(0);
+      return 0;
     }
 
-    const canRetry = attempt < maxRetries && isTransientBuilderError(result.output);
+    const canRetry =
+      attempt < maxRetries && isTransientBuilderError(result.output, retryUnknownNsisSpawn);
     if (!canRetry) {
-      process.exit(result.code || 1);
+      return result.code || 1;
     }
 
     cleanupTransientDmgState();
@@ -169,7 +176,47 @@ async function main() {
     await sleep(delay);
   }
 
-  process.exit(1);
+  return 1;
+}
+
+async function main() {
+  const isDefaultWindowsRelease =
+    isWindows &&
+    builderArgs.length === 2 &&
+    builderArgs[0] === '--config' &&
+    builderArgs[1] === 'electron-builder.config.cjs';
+
+  if (isDefaultWindowsRelease) {
+    const unpackedPath = path.resolve(__dirname, '..', '..', '..', 'release', 'win-unpacked');
+    const stages = [
+      { stage: 'windows-unpacked', args: [...builderArgs, '--win', '--dir'] },
+      {
+        stage: 'windows-nsis',
+        args: [...builderArgs, '--prepackaged', unpackedPath, '--win', 'nsis'],
+        retryUnknownNsisSpawn: true,
+      },
+      {
+        stage: 'windows-zip',
+        args: [...builderArgs, '--prepackaged', unpackedPath, '--win', 'zip'],
+      },
+    ];
+    for (const stage of stages) {
+      const resourcesPath = path.join(unpackedPath, 'resources');
+      const packagedAppExists =
+        fs.existsSync(path.join(resourcesPath, 'app.asar')) ||
+        fs.existsSync(path.join(resourcesPath, 'app', 'package.json'));
+      if (stage.stage !== 'windows-unpacked' && !packagedAppExists) {
+        throw new Error(`Windows packaged app is missing: ${unpackedPath}`);
+      }
+      const code = await runWithRetries(stage.args, stage);
+      if (code !== 0) {
+        process.exit(code);
+      }
+    }
+    process.exit(0);
+  }
+
+  process.exit(await runWithRetries(builderArgs));
 }
 
 main().catch(error => {

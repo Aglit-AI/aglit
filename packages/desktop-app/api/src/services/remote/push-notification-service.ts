@@ -510,6 +510,7 @@ export class PushNotificationService {
     string,
     StoredEncryptedNotificationAsset
   >();
+  private lastEncryptedNotificationAssetCleanupMs = 0;
   private readonly recentClarificationNotifications = new Map<string, number>();
   private readonly recentApprovalNotifications = new Map<string, number>();
   private readonly recentTaskCreatedNotifications = new Map<string, number>();
@@ -846,10 +847,48 @@ export class PushNotificationService {
       .catch(() => undefined);
   }
 
+  private encryptedNotificationAssetDirectory(): string {
+    return path.join(PathManager.getUserDataPath(), 'notification-assets');
+  }
+
+  private encryptedNotificationAssetPath(assetId: string): string | null {
+    // Asset IDs are generated UUIDs. Reject path components before touching disk.
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assetId)
+      ? path.join(this.encryptedNotificationAssetDirectory(), `${assetId}.json`)
+      : null;
+  }
+
   private cleanupExpiredEncryptedNotificationAssets(now = Date.now()): void {
     for (const [assetId, entry] of this.encryptedNotificationAssets.entries()) {
       if (entry.expiresAtMs <= now) {
         this.encryptedNotificationAssets.delete(assetId);
+      }
+    }
+    if (now - this.lastEncryptedNotificationAssetCleanupMs < ENCRYPTED_NOTIFICATION_ASSET_TTL_MS) {
+      return;
+    }
+    this.lastEncryptedNotificationAssetCleanupMs = now;
+    const directory = this.encryptedNotificationAssetDirectory();
+    try {
+      for (const fileName of fs.readdirSync(directory)) {
+        if (!/^[0-9a-f-]{36}\.json$/i.test(fileName)) continue;
+        const filePath = path.join(directory, fileName);
+        try {
+          const entry = JSON.parse(
+            fs.readFileSync(filePath, 'utf8')
+          ) as StoredEncryptedNotificationAsset;
+          if (entry.expiresAtMs <= now) fs.rmSync(filePath, { force: true });
+        } catch {
+          // An interrupted or malformed write must not keep serving an asset.
+          fs.rmSync(filePath, { force: true });
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(
+          '[PushNotificationService] Failed to clean encrypted notification assets:',
+          error
+        );
       }
     }
   }
@@ -998,14 +1037,31 @@ export class PushNotificationService {
       expiresAt: new Date(expiresAtMs).toISOString(),
     };
 
-    this.encryptedNotificationAssets.set(assetId, {
+    const entry: StoredEncryptedNotificationAsset = {
       assetId,
       token,
       deviceId: device.deviceId,
       createdAtMs,
       expiresAtMs,
       payload,
-    });
+    };
+    // The push can be emitted by a draining generation while the capability
+    // request reaches its successor. Both generations share this user-data path.
+    const assetPath = this.encryptedNotificationAssetPath(assetId)!;
+    const temporaryPath = `${assetPath}.${process.pid}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(assetPath), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(temporaryPath, JSON.stringify(entry), { mode: 0o600 });
+      fs.renameSync(temporaryPath, assetPath);
+    } catch (error) {
+      fs.rmSync(temporaryPath, { force: true });
+      console.warn(
+        '[PushNotificationService] Failed to persist encrypted notification asset:',
+        error
+      );
+      return null;
+    }
+    this.encryptedNotificationAssets.set(assetId, entry);
     this.cleanupExpiredEncryptedNotificationAssets(createdAtMs);
 
     const query = new URLSearchParams(localSource.notificationAssetRoutingQuery);
@@ -1018,12 +1074,19 @@ export class PushNotificationService {
     token: string
   ): EncryptedBlobPayload | null {
     this.cleanupExpiredEncryptedNotificationAssets();
-    const entry = this.encryptedNotificationAssets.get(assetId);
+    const assetPath = this.encryptedNotificationAssetPath(assetId);
+    if (!assetPath) return null;
+    let entry = this.encryptedNotificationAssets.get(assetId);
     if (!entry) {
-      return null;
+      try {
+        entry = JSON.parse(fs.readFileSync(assetPath, 'utf8')) as StoredEncryptedNotificationAsset;
+      } catch {
+        return null;
+      }
     }
-    if (entry.expiresAtMs <= Date.now()) {
+    if (entry.assetId !== assetId || entry.expiresAtMs <= Date.now()) {
       this.encryptedNotificationAssets.delete(assetId);
+      fs.rmSync(assetPath, { force: true });
       return null;
     }
     if (!this.isTimingSafeTokenMatch(entry.token, token)) {

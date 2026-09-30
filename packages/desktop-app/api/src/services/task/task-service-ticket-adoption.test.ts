@@ -71,3 +71,43 @@ test('a different number in the existing ticket namespace cannot be adopted', as
   })).rejects.toThrow('Canonical manager ticket cannot change');
   expect(service.storageManager.put).not.toHaveBeenCalled();
 });
+
+test('a different number in the manager ticket namespace cannot replace a legacy employee ticket', async () => {
+  const execution = { role: 'employee', taskId: 'et-original' };
+  const service = Object.create(TaskService.prototype);
+  service.getTaskForExecution = jest.fn().mockResolvedValue({
+    id: execution.taskId, ticketId: 'AGLI-114', ticketNumber: 114, delegatedExecution: execution,
+  });
+  service.adoptDelegatedSessionTicket = jest.fn();
+  service.storageManager = { put: jest.fn() };
+  await expect(service.linkDelegatedTaskExecution(execution.taskId, execution, {
+    ticketId: 'AGLE-115', ticketNumber: 115,
+  })).rejects.toThrow('Canonical manager ticket cannot change');
+  expect(service.storageManager.put).not.toHaveBeenCalled();
+  expect(service.adoptDelegatedSessionTicket).not.toHaveBeenCalled();
+});
+
+test('a second legacy employee ticket adopts only the same manager number', async () => {
+  const execution = { role: 'employee', taskId: 'et-original-second' };
+  const task = {
+    id: execution.taskId, ticketId: 'AGLI-115', ticketNumber: 115, delegatedExecution: execution,
+  };
+  const service = Object.create(TaskService.prototype);
+  service.getTaskForExecution = jest.fn().mockResolvedValue(task);
+  service.adoptDelegatedSessionTicket = jest.fn();
+  service.clearTaskListCache = jest.fn();
+  service.storageManager = { put: jest.fn() };
+
+  await expect(service.linkDelegatedTaskExecution(task.id, execution, {
+    ticketId: 'AGLE-116', ticketNumber: 116,
+  })).rejects.toThrow('Canonical manager ticket cannot change');
+  expect(service.storageManager.put).not.toHaveBeenCalled();
+
+  const migrated = await service.linkDelegatedTaskExecution(task.id, execution, {
+    ticketId: 'AGLE-115', ticketNumber: 115,
+  });
+  expect(migrated.ticketId).toBe('AGLE-115');
+  expect(migrated.delegatedExecution.legacyTicketId).toBe('AGLI-115');
+  expect(service.storageManager.put).toHaveBeenCalledTimes(1);
+  expect(service.adoptDelegatedSessionTicket).toHaveBeenCalledWith(migrated);
+});

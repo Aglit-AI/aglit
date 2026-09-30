@@ -1,0 +1,137 @@
+import { createHash, randomUUID } from 'crypto';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+
+import type { AgentSkillsData } from '../agent/agent-skills-storage';
+import type { GlobalSkillRecord } from './global-skills-service';
+
+const PREFIX = 'aglit-saved-';
+const compact = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 400);
+const nativeName = (id: string, title: string) =>
+  `${PREFIX}${
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 32) || 'workflow'
+  }-${createHash('sha256').update(id).digest('hex').slice(0, 12)}`;
+
+// Only top-level headings delimit recipes. Preserve nested steps and fenced code intact.
+export function splitSavedSkillRecipes(text: string): Array<{ title: string; body: string }> {
+  const recipes: Array<{ title: string; body: string }> = [];
+  let title = 'Saved agent workflows';
+  let lines: string[] = [];
+  let fence = '';
+  const flush = () => {
+    const body = lines.join('\n').trim();
+    if (body) recipes.push({ title, body });
+  };
+  for (const line of text.split(/\r?\n/)) {
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      if (!fence) fence = fenceMatch[1];
+      else if (fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) fence = '';
+      lines.push(line);
+      continue;
+    }
+    const heading = !fence && line.match(/^#\s+(.+?)\s*$/);
+    if (heading) {
+      flush();
+      title = heading[1];
+      lines = [];
+    } else lines.push(line);
+  }
+  flush();
+  return recipes;
+}
+
+/** Derived, session-local Codex packages. The existing skill service remains authoritative. */
+export async function materializeCodexAgentSkills({
+  agentId,
+  stored,
+  globalSkills,
+  codexSkillsDirectory,
+}: {
+  agentId: string;
+  stored: AgentSkillsData | null;
+  globalSkills: GlobalSkillRecord[];
+  codexSkillsDirectory: string;
+}): Promise<string[]> {
+  const packages = new Map<string, Map<string, string>>();
+  const add = (id: string, title: string, description: string, body: string) => {
+    const name = nativeName(id, title);
+    const files = new Map<string, string>();
+    files.set(
+      'SKILL.md',
+      `---\nname: ${name}\ndescription: ${JSON.stringify(compact(description) || `Use for ${title}.`)}\n---\n\n# ${title}\n\n${body.trim()}\n`
+    );
+    packages.set(name, files);
+    return files;
+  };
+  for (const [index, recipe] of splitSavedSkillRecipes(stored?.text || '').entries()) {
+    add(
+      `${agentId}:stored:${index}:${recipe.title}`,
+      recipe.title,
+      recipe.body.split(/\n\s*\n/)[0],
+      recipe.body
+    );
+  }
+  for (const skill of globalSkills) {
+    // Callers use listGlobalSkillsForAgent; retain its assignment boundary defensively.
+    if (agentId !== 'root-agent' && !skill.agentIds.includes(agentId)) continue;
+    const actions = skill.actions || [];
+    const body = [
+      skill.website ? `Website: ${skill.website}` : '',
+      skill.appId ? `App: ${skill.appId}` : '',
+      skill.content,
+      ...actions.map(
+        (action, index) => `- [${action.name}](actions/${index}.md): ${action.description}`
+      ),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const files = add(skill.id, skill.name, skill.description, body);
+    actions.forEach((action, index) =>
+      files.set(
+        `actions/${index}.md`,
+        `# ${action.name}\n\n${action.description}\n\n${action.content}\n`
+      )
+    );
+  }
+  await fs.mkdir(codexSkillsDirectory, { recursive: true, mode: 0o700 });
+  for (const [name, files] of packages) {
+    const directory = path.join(codexSkillsDirectory, name);
+    // Never follow an old generated-directory symlink into another skill store.
+    const old = await fs.lstat(directory).catch(() => null);
+    if (old?.isSymbolicLink() || (old && !old.isDirectory()))
+      await fs.rm(directory, { force: true });
+    const actionsPath = path.join(directory, 'actions');
+    const actionsStat = await fs.lstat(actionsPath).catch(() => null);
+    if (actionsStat?.isSymbolicLink() || (actionsStat && !actionsStat.isDirectory()))
+      await fs.rm(actionsPath, { force: true });
+    for (const [relative, content] of files) {
+      const destination = path.join(directory, relative);
+      await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
+      const current = await fs.lstat(destination).catch(() => null);
+      if (
+        !current?.isSymbolicLink() &&
+        (await fs.readFile(destination, 'utf8').catch(() => null)) === content
+      )
+        continue;
+      const temporary = `${destination}.${randomUUID()}.tmp`;
+      await fs.writeFile(temporary, content, { mode: 0o600 });
+      await fs.rename(temporary, destination);
+    }
+    for (const entry of await fs.readdir(actionsPath).catch(() => [] as string[])) {
+      if (!files.has(`actions/${entry}`))
+        await fs.rm(path.join(actionsPath, entry), { recursive: true, force: true });
+    }
+  }
+  // Deletion/unassignment takes effect on resume as well as on fresh child sessions.
+  for (const entry of await fs.readdir(codexSkillsDirectory)) {
+    if (entry.startsWith(PREFIX) && !packages.has(entry)) {
+      await fs.rm(path.join(codexSkillsDirectory, entry), { recursive: true, force: true });
+    }
+  }
+  return [...packages.keys()];
+}

@@ -14,6 +14,8 @@ param(
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
   [string]$ManagedWorkspaceIds = '',
+  [ValidateSet('0', '1')]
+  [string]$EmailTaskTriggersEnabled = '0',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [string]$ManagedDeviceAccountsBase64 = '',
   [string]$CodexProxyWrapperPs1Base64 = '',
@@ -637,6 +639,7 @@ $credCandidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Passw
 $guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credCandidates
 $cred = $guestAccess.Credential
 $resolvedGuestUser = [string]$guestAccess.User
+$resolvedGuestProfileUser = ($resolvedGuestUser -split '\\')[-1]
 Write-ManagedInstallTiming -Name 'resolve-guest-credential' -StartedAt $stepStartedAt -Details "user=$resolvedGuestUser"
 
 $stepStartedAt = Get-Date
@@ -650,10 +653,10 @@ Write-ManagedInstallTiming -Name 'install-chrome-file-url-policy' -StartedAt $st
 $stepStartedAt = Get-Date
 $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   $usersRoot = 'C:\Users'
-  $credentialProfileRoot = Join-Path $usersRoot $using:resolvedGuestUser
+  $credentialProfileRoot = Join-Path $usersRoot $using:resolvedGuestProfileUser
   if (-not (Test-Path -LiteralPath $credentialProfileRoot)) {
     $credentialProfileRoot = Get-ChildItem -Path $usersRoot -Directory -ErrorAction Stop |
-      Where-Object { $_.Name -ieq $using:resolvedGuestUser -or $_.Name -like "$($using:resolvedGuestUser).*" } |
+      Where-Object { $_.Name -ieq $using:resolvedGuestProfileUser -or $_.Name -like "$($using:resolvedGuestProfileUser).*" } |
       Sort-Object Name |
       Select-Object -First 1 -ExpandProperty FullName
   }
@@ -890,6 +893,7 @@ $guestInstallPayloadJson = [ordered]@{
   managedDeviceId = $ManagedDeviceId
   managedDeviceName = $ManagedDeviceName
   managedWorkspaceIds = $ManagedWorkspaceIds
+  emailTaskTriggersEnabled = $EmailTaskTriggersEnabled
   managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
   managedDeviceAccountsBase64 = $ManagedDeviceAccountsBase64
   codexProxyWrapperPs1Base64 = $CodexProxyWrapperPs1Base64
@@ -954,6 +958,7 @@ try {
   $managedDeviceId = [string]$payload.managedDeviceId
   $managedDeviceName = [string]$payload.managedDeviceName
   $managedWorkspaceIds = [string]$payload.managedWorkspaceIds
+  $emailTaskTriggersEnabled = [string]$payload.emailTaskTriggersEnabled
   $managedDevicePrivateKeyBase64 = [string]$payload.managedDevicePrivateKeyBase64
   $managedDeviceAccountsBase64 = [string]$payload.managedDeviceAccountsBase64
   $codexProxyWrapperPs1Base64 = [string]$payload.codexProxyWrapperPs1Base64
@@ -1910,6 +1915,76 @@ requires_openai_auth = false
     Remove-Item -LiteralPath $PreservedEntrypoint -Force -ErrorAction SilentlyContinue
   }
 
+  function Preserve-ExistingWindowsInputHelper {
+    param([string]$IncomingDistElectron)
+
+    $relativeHelper = 'desktop-app\native\WindowsInputHelper.exe'
+    if (Test-Path -LiteralPath (Join-Path $IncomingDistElectron $relativeHelper) -PathType Leaf) {
+      return $null
+    }
+
+    $sources = @(
+      (Join-Path $destUnpackedDistElectron $relativeHelper),
+      (Join-Path $appRoot ('resources\app.asar.unpacked\dist-electron\' + $relativeHelper))
+    )
+    $source = $sources | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $source) {
+      throw 'Managed Windows delta has no WindowsInputHelper.exe in its payload or installed baseline.'
+    }
+
+    $preservePath = Join-Path $runtimeProfileRoot ("AppData\Local\Aglit AI\ManagedStaging\preserved-windows-input-helper-{0}.exe" -f [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path (Split-Path -Parent $preservePath) -Force | Out-Null
+    Copy-Item -LiteralPath $source -Destination $preservePath -Force
+    return $preservePath
+  }
+
+  function Restore-PreservedWindowsInputHelper {
+    param([string]$PreservedHelper)
+
+    $target = Join-Path $destUnpackedDistElectron 'desktop-app\native\WindowsInputHelper.exe'
+    if (-not [string]::IsNullOrWhiteSpace($PreservedHelper) -and (Test-Path -LiteralPath $PreservedHelper -PathType Leaf)) {
+      if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Move-Item -LiteralPath $PreservedHelper -Destination $target -Force
+      } else {
+        Remove-Item -LiteralPath $PreservedHelper -Force
+      }
+    }
+    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+      throw "Managed Windows generation is missing native input helper: $target"
+    }
+  }
+
+  function Assert-ManagedWindowsInputHelperReadiness {
+    param([string]$DistElectronRoot)
+
+    $helper = Join-Path $DistElectronRoot 'desktop-app\native\WindowsInputHelper.exe'
+    if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
+      throw "Managed Windows generation is missing native input helper: $helper"
+    }
+    $probeRoot = Join-Path $env:TEMP ("aglit-input-helper-probe-{0}" -f [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $probeRoot -Force | Out-Null
+    $inputPath = Join-Path $probeRoot 'stdin.txt'
+    $outputPath = Join-Path $probeRoot 'stdout.txt'
+    $errorPath = Join-Path $probeRoot 'stderr.txt'
+    [System.IO.File]::WriteAllText($inputPath, '')
+    $process = $null
+    try {
+      $process = Start-Process -FilePath $helper -PassThru -RedirectStandardInput $inputPath -RedirectStandardOutput $outputPath -RedirectStandardError $errorPath
+      if (-not $process.WaitForExit(15000)) {
+        $process.Kill()
+        throw 'Managed Windows input helper did not exit after stdin closed.'
+      }
+      $ready = Get-Content -LiteralPath $outputPath -First 1 -ErrorAction SilentlyContinue | ConvertFrom-Json
+      if ($ready.type -ne 'ready') {
+        throw 'Managed Windows input helper did not report ready.'
+      }
+    } finally {
+      if ($process) { $process.Dispose() }
+      Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+
   function Restore-PreservedDistElectronRuntime {
     param(
       [string]$PreservedRuntime
@@ -2039,6 +2114,7 @@ requires_openai_auth = false
 
     # A runtime-only payload can intentionally skip build-electron. Preserve the
     # installed Electron bundle entrypoint unless the delta supplies a new one.
+    $preservedHelper = Preserve-ExistingWindowsInputHelper -IncomingDistElectron $IncomingDistElectron
     $preservedRuntime = Preserve-ExistingDistElectronRuntime
     $preservedEntrypoint = $null
     try {
@@ -2052,6 +2128,7 @@ requires_openai_auth = false
     } finally {
       Restore-PreservedDistElectronRuntime -PreservedRuntime $preservedRuntime
       Restore-PreservedElectronEntrypoint -PreservedEntrypoint $preservedEntrypoint
+      Restore-PreservedWindowsInputHelper -PreservedHelper $preservedHelper
     }
   }
 
@@ -3385,6 +3462,7 @@ const path = require('path');
     )
   }
   Assert-ManagedWindowsNativePtyReadiness -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -NodeModulesRoot $installedRootNodeModules
+  Assert-ManagedWindowsInputHelperReadiness -DistElectronRoot $destUnpackedDistElectron
   Add-GuestTiming -Name 'validate-installed-runtime' -StartedAt $guestStepStartedAt
 
     if ($useGenerationPromotion) {
@@ -3508,6 +3586,7 @@ $stderr = "__STDERR__"
 $managedDeviceId = "__MANAGED_DEVICE_ID__"
 $managedDeviceName = "__MANAGED_DEVICE_NAME__"
 $managedWorkspaceIds = "__MANAGED_WORKSPACE_IDS__"
+$emailTaskTriggersEnabled = "__EMAIL_TASK_TRIGGERS_ENABLED__"
 function Get-AglitManagedAffinityMask {
   $rawMask = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_AFFINITY_MASK', 'Machine')
   if ([string]::IsNullOrWhiteSpace($rawMask)) {
@@ -3649,7 +3728,7 @@ try {
           [Environment]::SetEnvironmentVariable($pauseSetting, '0', 'Process')
         }
       }
-      $cmdLine = "set `"NODE_ENV=production`" && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set `"ELECTRON_ENABLE_LOGGING=1`" && set `"ELECTRON_ENABLE_STACK_DUMPING=1`" && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$launchStdout`" 2>`"$launchStderr`""
+      $cmdLine = "set `"NODE_ENV=production`" && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_EMAIL_TASK_TRIGGERS_ENABLED=$emailTaskTriggersEnabled`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set `"ELECTRON_ENABLE_LOGGING=1`" && set `"ELECTRON_ENABLE_STACK_DUMPING=1`" && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$launchStdout`" 2>`"$launchStderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
       Set-AglitManagedProcessPolicy -Process $p -Label 'cmd'
@@ -3730,6 +3809,7 @@ try {
   $startupPowerShell = $startupPowerShell.Replace('__MANAGED_DEVICE_ID__', $managedDeviceIdForStartup.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__MANAGED_DEVICE_NAME__', $managedDeviceNameForStartup.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__MANAGED_WORKSPACE_IDS__', $managedWorkspaceIdsForStartup.Replace("'", "''"))
+  $startupPowerShell = $startupPowerShell.Replace('__EMAIL_TASK_TRIGGERS_ENABLED__', $emailTaskTriggersEnabled)
   Set-Content -LiteralPath $startupRunnerPath -Value $startupPowerShell -Encoding UTF8
   $startupScript = @"
 @echo off

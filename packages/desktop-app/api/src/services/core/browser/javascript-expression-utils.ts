@@ -23,12 +23,13 @@ export function ensureFinalExpressionReturns(code: string): NormalizedJavaScript
       ranges: true,
     }) as acorn.Node & {
       body: Array<
-        (acorn.Node & {
-          type: string;
-          range?: [number, number];
-          start: number;
-          end: number;
-        }) | undefined
+        | (acorn.Node & {
+            type: string;
+            range?: [number, number];
+            start: number;
+            end: number;
+          })
+        | undefined
       >;
     };
 
@@ -75,4 +76,11 @@ export function ensureFinalExpressionReturns(code: string): NormalizedJavaScript
     );
     return { code, addedImplicitReturn: false };
   }
+}
+
+/** Keep synchronous page actions synchronous so navigation cannot strand a pending script promise. */
+export function wrapBrowserScript(code: string): string {
+  // A false positive (for example, "await" in a string) only selects the async wrapper.
+  const asyncKeyword = /\bawait\b/.test(code) ? 'async ' : '';
+  return `(${asyncKeyword}() => {\n${code}\n})()`;
 }

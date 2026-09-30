@@ -53,6 +53,13 @@ export const mobileAppStyles = StyleSheet.create({
     lineHeight: 13,
     fontWeight: '600',
   },
+  mobileWebShellLoadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    backgroundColor: '#f3f4f7',
+  },
   mobileWebShellLoading: {
     flex: 1,
     alignItems: 'center',
