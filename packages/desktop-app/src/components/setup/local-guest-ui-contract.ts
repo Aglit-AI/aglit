@@ -13,7 +13,7 @@ export const mapUnmanagedDraftToLocalGuestInput = (
   draft: UnmanagedEmployeeSetupDraft,
   options: { vmId?: string } = {}
 ): LocalGuestSetupInput => {
-  const executionTarget = draft.executionTarget === 'host-test' ? 'host' : 'vm';
+  const executionTarget = draft.executionTarget;
   if (executionTarget === 'host' && options.vmId) {
     throw new Error('On-device setup cannot select a VM');
   }

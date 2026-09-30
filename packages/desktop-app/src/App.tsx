@@ -30,6 +30,7 @@ import {
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
+import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
 import { getApiBaseUrl } from './config/api';
 import {
   isBrowserHostedAppContext,
@@ -2832,6 +2833,15 @@ function AppShell({
 
   useEffect(() => {
     if (
+      effectiveView === 'local-employee-setup' &&
+      (remoteScoped || (storeIsAuthResolved && (!storeIsAuthenticated || !user?.email)))
+    ) {
+      setCurrentView('new-chat');
+    }
+  }, [effectiveView, remoteScoped, setCurrentView, storeIsAuthResolved, storeIsAuthenticated, user?.email]);
+
+  useEffect(() => {
+    if (
       !canAccessView(effectiveView, {
         developerModeEnabled,
         canAccessWorkspacePage,
@@ -3158,6 +3168,15 @@ function AppShell({
                       <DevicesPage />
                     </div>
                   )}
+                  {effectiveView === 'local-employee-setup' &&
+                    !remoteScoped &&
+                    storeIsAuthResolved &&
+                    storeIsAuthenticated &&
+                    user?.email && (
+                      <div className="absolute inset-0 overflow-y-auto animate-page-transition">
+                        <LocalEmployeeSetupPage ownerEmail={user.email} />
+                      </div>
+                    )}
                   {effectiveView === 'devices-tv' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <DevicesTvPage />

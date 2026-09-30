@@ -11,7 +11,7 @@ export type UnmanagedProviderAccount = {
 };
 
 export type UnmanagedEmployeeSetupDraft = {
-  executionTarget: 'vm' | 'host-test';
+  executionTarget: 'vm' | 'host';
   employeeDisplayName: string;
   ownerEmail: string;
   invitedEmails: string[];
@@ -23,16 +23,19 @@ export type UnmanagedEmployeeSetupDraft = {
   sharedFolders: string[];
 };
 
+export type UnmanagedEmployeeDeviceChoice = UnmanagedEmployeeSetupDraft['executionTarget'] | 'none';
+
 export type UnmanagedEmployeeSetupProps = {
   hardwareDisplayName: string;
   ownerEmail: string;
-  initialExecutionTarget?: UnmanagedEmployeeSetupDraft['executionTarget'];
-  hostTestAvailable?: boolean;
+  initialExecutionTarget?: UnmanagedEmployeeDeviceChoice;
+  onDeviceAvailable?: boolean;
   providerOptions: { value: Provider; label: string; models?: string[] }[];
   availableProviderAccounts?: UnmanagedProviderAccount[];
   initialProviderAccountIds?: string[];
   configurationAvailable?: boolean;
   onSubmit: (draft: UnmanagedEmployeeSetupDraft) => Promise<void>;
+  onConnectExistingDevices?: () => Promise<void>;
   onChooseSharedFolders?: () => Promise<string[]>;
   submitting?: boolean;
 };
@@ -41,16 +44,17 @@ export function UnmanagedEmployeeSetup({
   hardwareDisplayName,
   ownerEmail,
   initialExecutionTarget = 'vm',
-  hostTestAvailable = false,
+  onDeviceAvailable = false,
   providerOptions,
   availableProviderAccounts = [],
   initialProviderAccountIds = [],
   configurationAvailable = false,
   onSubmit,
+  onConnectExistingDevices,
   onChooseSharedFolders,
   submitting = false,
 }: UnmanagedEmployeeSetupProps) {
-  const [executionTarget, setExecutionTarget] = useState<'vm' | 'host-test'>(
+  const [executionTarget, setExecutionTarget] = useState<UnmanagedEmployeeDeviceChoice>(
     initialExecutionTarget
   );
   const [employeeDisplayName, setEmployeeDisplayName] = useState('');
@@ -89,6 +93,7 @@ export function UnmanagedEmployeeSetup({
     modelOptions.find(
       option => option.provider === 'codex' && option.model === DEFAULT_AGLIT_MODEL
     ) ??
+    modelOptions.find(option => option.provider === 'codex') ??
     modelOptions.find(option => option.provider === 'grok' && option.model === 'grok-4.6') ??
     modelOptions[0];
   const chosenModel =
@@ -98,8 +103,9 @@ export function UnmanagedEmployeeSetup({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    if (executionTarget === 'host-test' && !hostTestAvailable) {
-      setError('Host test mode requires a verified local runtime with Anywhere Access off.');
+    if (executionTarget === 'none') return;
+    if (executionTarget === 'host' && !onDeviceAvailable) {
+      setError('On Device requires a verified local runtime with Anywhere Access off.');
       return;
     }
     if (!configurationAvailable || !selectedAccounts.length || !chosenModel) {
@@ -132,25 +138,37 @@ export function UnmanagedEmployeeSetup({
     }
   }
 
+  async function handleConnectExistingDevices() {
+    if (!onConnectExistingDevices) return;
+    setError(null);
+    try {
+      await onConnectExistingDevices();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not connect devices. Try again.');
+    }
+  }
+
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-8 text-neutral-900 sm:px-8 sm:py-12">
       <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-8">
         <header className="mb-8">
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-neutral-700">
-              Local guest setup
+              Device setup
             </p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
               Set up your employee
             </h1>
             <p className="mt-2 text-sm text-neutral-600">
-              Configure the agent on this computer before starting it.
+              Choose a device, then configure your virtual employee.
             </p>
           </div>
         </header>
         <form onSubmit={handleSubmit} className="space-y-6">
           <fieldset className="space-y-3">
-            <legend className="mb-3 font-semibold">Where should this employee run?</legend>
+            <legend className="mb-3 font-semibold">
+              What device would you like your virtual employee to control?
+            </legend>
             <label
               className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${executionTarget === 'vm' ? 'border-black bg-neutral-50' : 'border-black/15 bg-white hover:border-black/35'}`}
             >
@@ -164,54 +182,95 @@ export function UnmanagedEmployeeSetup({
               />
               <span>
                 <span className="block text-sm font-semibold">
-                  Isolated guest VM{' '}
+                  Virtual Machine{' '}
                   <span className="font-normal text-neutral-500">(recommended)</span>
                 </span>
                 <span className="mt-1 block text-xs text-neutral-600">
-                  Run the employee in a separate local computer environment. This is the default;
-                  Anywhere Access stays off.
+                  Run on a separate, same-OS local guest. This is the default; Anywhere Access stays
+                  off.
                 </span>
               </span>
             </label>
             <label
-              className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${executionTarget === 'host-test' ? 'border-black bg-neutral-50' : 'border-black/15 bg-white hover:border-black/35'}`}
+              className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${executionTarget === 'host' ? 'border-black bg-neutral-50' : 'border-black/15 bg-white hover:border-black/35'}`}
             >
               <input
                 type="radio"
                 name="executionTarget"
-                value="host-test"
-                checked={executionTarget === 'host-test'}
-                onChange={() => setExecutionTarget('host-test')}
+                value="host"
+                checked={executionTarget === 'host'}
+                onChange={() => setExecutionTarget('host')}
                 className="mt-1 accent-black"
               />
               <span>
                 <span className="block text-sm font-semibold">
-                  Run on this Mac{' '}
-                  <span className="font-normal text-neutral-500">(test, not isolated)</span>
+                  On Device{' '}
+                  <span className="font-normal text-neutral-500">(not isolated)</span>
                 </span>
                 <span className="mt-1 block text-xs text-neutral-600">
-                  Use the existing host runtime for testing. It can access this Mac directly and
-                  does not provide guest isolation.
+                  Run the same employee configuration with the existing agent on this computer.
+                  This does not provide guest isolation.
                 </span>
               </span>
             </label>
-            {executionTarget === 'host-test' && (
+            <label
+              className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${executionTarget === 'none' ? 'border-black bg-neutral-50' : 'border-black/15 bg-white hover:border-black/35'}`}
+            >
+              <input
+                type="radio"
+                name="executionTarget"
+                value="none"
+                checked={executionTarget === 'none'}
+                onChange={() => setExecutionTarget('none')}
+                className="mt-1 accent-black"
+              />
+              <span>
+                <span className="block text-sm font-semibold">None</span>
+                <span className="mt-1 block text-xs text-neutral-600">
+                  Sign in and connect to your other devices. Do not start a local employee.
+                </span>
+              </span>
+            </label>
+            {executionTarget === 'host' && (
               <p
                 role="status"
                 className="rounded-lg border border-black/20 bg-neutral-100 px-4 py-3 text-xs font-medium text-black"
               >
-                Test mode is not isolated. Only choose this when you intend to run the agent on this
-                Mac; setup never falls back to it automatically. The host's existing Anywhere Access
-                setting is not changed.
+                On Device is not isolated. Only choose this when you intend to run the agent on
+                this computer; setup never falls back to it automatically. The host's existing
+                Anywhere Access setting is not changed.
               </p>
             )}
-            {executionTarget === 'host-test' && !hostTestAvailable && (
+            {executionTarget === 'host' && !onDeviceAvailable && (
               <p className="text-xs font-medium text-neutral-700">
-                Host test setup is unavailable until the host confirms its local runtime is ready
+                On Device setup is unavailable until the host confirms its local runtime is ready
                 and Anywhere Access is off.
               </p>
             )}
           </fieldset>
+          {executionTarget === 'none' ? (
+            <section className="space-y-4 border-t border-neutral-200 pt-6">
+              <h2 className="text-lg font-semibold">Connect your existing devices</h2>
+              <p className="text-sm text-neutral-600">
+                Sign in with your Aglit account to use devices you already own. This choice does
+                not create or start a local guest, change this computer's agent, or enable Anywhere
+                Access.
+              </p>
+              <button
+                type="button"
+                disabled={!onConnectExistingDevices || submitting}
+                onClick={() => void handleConnectExistingDevices()}
+                className="rounded-lg bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 disabled:opacity-50"
+              >
+                Sign in to connect devices
+              </button>
+              {!onConnectExistingDevices && (
+                <p className="text-xs text-neutral-600">Sign-in is unavailable in this host.</p>
+              )}
+              {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            </section>
+          ) : (
+          <>
           <section className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium">
               Employee name
@@ -426,7 +485,7 @@ export function UnmanagedEmployeeSetup({
                 !configurationAvailable ||
                 !selectedAccounts.length ||
                 !chosenModel ||
-                (executionTarget === 'host-test' && !hostTestAvailable)
+                (executionTarget === 'host' && !onDeviceAvailable)
               }
               className="rounded-lg bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 disabled:opacity-50"
             >
@@ -437,6 +496,8 @@ export function UnmanagedEmployeeSetup({
             <p role="alert" className="text-sm text-red-700">
               {error}
             </p>
+          )}
+          </>
           )}
         </form>
       </div>
