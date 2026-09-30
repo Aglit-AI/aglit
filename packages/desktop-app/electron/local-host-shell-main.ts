@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { RuntimeApiEndpoint, RUNTIME_API_ROUTE_DEFS, type RuntimeApi } from '@aglit-ai/types';

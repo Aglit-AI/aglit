@@ -75,6 +75,7 @@ import {
 } from './workspace-scope';
 import {
   authorizeTaskAction,
+  isTaskPauseAction,
   MANAGER_ROUTED_TASK_ACTIONS,
   taskActionNeedsManagedEmployeeCheck,
   taskActionIdentifier,
@@ -780,6 +781,9 @@ export class TaskTool extends BaseTool {
         callerSessionId: context?.sessionId,
         employeeIdProvided: args.employee_id !== undefined,
         managedEmployeeHasManager,
+        requireLocalOwnership:
+          (context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio') &&
+          isTaskPauseAction(args),
         delegation: context?.employeeTaskDelegation,
       });
       if (!authorization.allowed) return this.createErrorResult(authorization.reason);
@@ -1234,6 +1238,12 @@ export class TaskTool extends BaseTool {
     if (!name) {
       return this.createErrorResult('name is required for creating a new task.');
     }
+    const cycleStartDate = args.cycle_start_date;
+    if (cycleStartDate === null) {
+      return this.createErrorResult(
+        'cycle_start_date cannot be null on create; omit it for Backlog. Use update to clear an existing cycle.'
+      );
+    }
 
     const imageAttachments = resolveTaskImageAttachments({
       images: (args as Record<string, unknown>).images,
@@ -1388,7 +1398,7 @@ export class TaskTool extends BaseTool {
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       parentTaskId: requestedParentId,
-      ...(args.cycle_start_date !== undefined ? { cycleStartDate: args.cycle_start_date } : {}),
+      ...(cycleStartDate !== undefined ? { cycleStartDate } : {}),
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
       requiredResources: Array.isArray((args as Record<string, unknown>).required_resources)
         ? ((args as Record<string, unknown>).required_resources as unknown[])

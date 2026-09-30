@@ -3017,6 +3017,11 @@ export async function getManagedWorkspaceToolHints(
   );
   // Ambiguous membership cannot select a team policy. Workspace-wide rules still apply.
   const teamId = teams.length === 1 ? teams[0].id : undefined;
+  const audience = resources.deviceAssignments?.some(
+    entry => entry.managerEmployeeId === assignment.employeeId
+  )
+    ? 'manager'
+    : 'employee';
   const seen = new Set<string>();
   return (resources.toolHints ?? [])
     .filter(hint => {
@@ -3031,7 +3036,8 @@ export async function getManagedWorkspaceToolHints(
         typeof hint.text !== 'string' ||
         !hint.text.trim() ||
         hint.text.length > 1200 ||
-        (hint.teamId !== undefined && hint.teamId !== teamId)
+        (hint.teamId !== undefined && hint.teamId !== teamId) ||
+        (hint.audience !== undefined && hint.audience !== audience)
       )
         return false;
       seen.add(hint.id);

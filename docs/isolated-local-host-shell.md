@@ -81,6 +81,27 @@ replaces “This computer”; all setup/On Device readiness remains disabled.
 
 ## Validation and remaining gates
 
+### Isolated native build
+
+`node packages/desktop-app/scripts/build-isolated-local-host-shell.cjs` compiles
+only the independent native main and preload. Each invocation creates a unique
+`packages/desktop-app/.cache/isolated-local-host-shell-*` directory, copies the
+SQLite worker code assets, and records its entry paths and source graph in
+`build-manifest.json`. It neither launches Electron nor replaces managed,
+release, UI, or API build outputs. Managed main/supervisor imports fail the build.
+External packages resolve from the same checkout; this is a development artifact,
+not a portable application bundle or an installed physical-host launch target.
+
+The normal `build-electron-main.js` entry map does not include these standalone
+entries. The isolated builder closes that compilation gap without importing the
+entry into managed startup. A supported audited physical-host launcher must still
+bind the resulting native entry, the explicit isolated argument, approved
+development configuration and a current renderer built from the shipped
+main.tsx -> App graph. The existing desktop open contract exposes appId/appName
+only and operates on the runtime's local OS; it has no physical-host transport,
+entry/argument binding or target registration contract. Guest-local app discovery
+cannot supply that missing physical control transport.
+
 The HTTP denial tests use the real OAuth middleware with test storage and
 mocked SDK credential/native hardware sources. They prove supporting denial
 behavior, not live protected profile custody or physical UI behavior.
