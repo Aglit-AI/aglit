@@ -552,6 +552,8 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             onDownloadExport={handleDownloadExport}
             onDeleteChat={onDeleteChat}
             deleteDisabled={deleteDisabled}
+            deviceId={deviceId}
+            workspaceId={workspaceId}
           />
         ) : null}
         {activeTab === 'models' ? (

@@ -1,0 +1,73 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import { TaskTriggerSettingsCard } from './TaskTriggerSettingsCard';
+
+jest.mock('@tanstack/react-query', () => ({
+  useQuery: jest.fn(),
+}));
+
+jest.mock('../../hooks/useToolsAPI', () => ({
+  executeTool: jest.fn(),
+}));
+
+const useQuery = jest.requireMock('@tanstack/react-query').useQuery as jest.Mock;
+const executeTool = jest.requireMock('../../hooks/useToolsAPI').executeTool as jest.Mock;
+
+describe('TaskTriggerSettingsCard', () => {
+  beforeEach(() => {
+    useQuery.mockReset();
+    executeTool.mockReset();
+  });
+
+  it('opens trigger details without starting the linked task', () => {
+    useQuery.mockReturnValue({
+      data: {
+        name: 'Daily Standup',
+        status: 'active',
+        triggers: [
+          {
+            type: 'time',
+            frequency: 'daily',
+            timeOfDay: '09:00',
+            timezone: 'America/Los_Angeles',
+          },
+        ],
+      },
+    });
+
+    render(
+      <TaskTriggerSettingsCard
+        taskId="standup-task"
+        sessionId="standup-session"
+        agentId="manager-agent"
+      />
+    );
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View task triggers' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Daily at 09:00 America/Los_Angeles'
+    );
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+
+  it('does not present draft triggers as active', () => {
+    useQuery.mockReturnValue({
+      data: {
+        name: 'Daily Standup',
+        status: 'draft',
+        triggers: [{ type: 'time', frequency: 'daily' }],
+      },
+    });
+
+    render(
+      <TaskTriggerSettingsCard
+        taskId="draft-task"
+        sessionId="draft-session"
+        agentId="manager-agent"
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: 'View task triggers' })).not.toBeInTheDocument();
+  });
+});

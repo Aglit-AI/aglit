@@ -7,8 +7,11 @@ import { Bot, UserPlus, Zap } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { GlassSelectMenu } from '../../shared/GlassSelectMenu';
 import { stripPastedTags } from '../PastedContentInput';
+import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 
 export interface SessionConfigSummary {
   /** Display label for the provider (e.g., "Google", "Anthropic") */
@@ -52,6 +55,8 @@ interface SessionDetailsTabProps {
   onDownloadExport: () => void;
   onDeleteChat?: () => void;
   deleteDisabled?: boolean;
+  deviceId?: string | null;
+  workspaceId?: string | null;
 }
 
 export const SessionDetailsTab = memo(function SessionDetailsTab({
@@ -68,8 +73,14 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   onDownloadExport,
   onDeleteChat,
   deleteDisabled = false,
+  deviceId,
+  workspaceId,
 }: SessionDetailsTabProps) {
   const { t } = useTypedTranslation();
+  const currentSession = useSessionConversationStore(
+    state => state.conversations[displaySessionId] ?? null
+  );
+  const linkedTaskId = resolveSessionTaskId(currentSession);
 
   // Suppress unused prop warnings - these are handled in the parent dialog header now
   void onCloseResources;
@@ -234,6 +245,16 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             </button>
           ) : null}
         </div>
+      ) : null}
+
+      {linkedTaskId && currentSession?.agentId ? (
+        <TaskTriggerSettingsCard
+          taskId={linkedTaskId}
+          sessionId={displaySessionId}
+          agentId={currentSession.agentId}
+          deviceId={deviceId}
+          workspaceId={workspaceId}
+        />
       ) : null}
 
       {/* Compact session info */}
