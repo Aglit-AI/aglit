@@ -86,27 +86,54 @@ export function MobileAuthenticatedWebViewPage({
       ? 'Unable to open Aglit. Please retry, or return to sign in.'
       : null);
   const loadingContent = noEmployees ? (
-    <>
-      <Text accessibilityRole="header" style={styles.mobileWebShellLoadingText}>
+    <View
+      style={{
+        width: '100%',
+        maxWidth: 420,
+        paddingHorizontal: 24,
+        alignItems: 'center',
+        gap: 16,
+      }}
+    >
+      <Text
+        accessibilityRole="header"
+        style={[
+          styles.mobileWebShellLoadingText,
+          { color: '#111827', fontSize: 22, textAlign: 'center' },
+        ]}
+      >
         No employees yet
       </Text>
-      <Text style={styles.mobileWebShellLoadingText}>
+      <Text
+        style={[
+          styles.mobileWebShellLoadingText,
+          { fontSize: 15, lineHeight: 22, textAlign: 'center' },
+        ]}
+      >
         You don't have any employees registered to your account. Visit aglit.ai to set one up.
       </Text>
       <Pressable
         accessibilityRole="link"
         onPress={() => void Linking.openURL('https://aglit.ai')}
-        style={{ padding: 16 }}
+        style={{
+          alignItems: 'center',
+          backgroundColor: '#111827',
+          borderRadius: 10,
+          marginTop: 8,
+          paddingHorizontal: 24,
+          paddingVertical: 14,
+          width: '100%',
+        }}
       >
-        <Text style={{ color: '#0369a1', fontWeight: '600' }}>Open aglit.ai</Text>
+        <Text style={{ color: '#ffffff', fontWeight: '600' }}>Open aglit.ai</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 16 }}>
+      <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 12 }}>
         <Text style={{ color: '#0369a1' }}>Check again</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 16 }}>
+      <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 12 }}>
         <Text style={{ color: '#0369a1' }}>Use another account</Text>
       </Pressable>
-    </>
+    </View>
   ) : failureMessage ? (
     <>
       <Text accessibilityRole="alert" style={styles.mobileWebShellLoadingText}>

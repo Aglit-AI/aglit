@@ -2268,6 +2268,22 @@ function AppContent(): React.JSX.Element {
     );
   }, [effectiveMobileWebChatTarget, isMobileWebViewRenderReady, mobileWebViewReadySessionId]);
 
+  const handleReturnToSignIn = useCallback(() => {
+    setIsPublicLoginRequired(true);
+    void (async () => {
+      try {
+        await fetch(mobilePublicApiClient.resolveUrl('/users/me/logout'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        });
+      } catch (error) {
+        console.warn('[mobile auth] Unable to revoke session while switching accounts', error);
+      }
+      await clearAuthState();
+    })();
+  }, [buildAuthHeaders, clearAuthState]);
+
   if (!remoteAuthBootstrapReady) {
     return (
       <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
@@ -2344,7 +2360,7 @@ function AppContent(): React.JSX.Element {
           setWebViewReloadKey(value => value + 1);
           void loadRemoteDevices();
         }}
-        onReturnToSignIn={() => setIsPublicLoginRequired(true)}
+        onReturnToSignIn={handleReturnToSignIn}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
         onMessage={handleWebViewMessage}
