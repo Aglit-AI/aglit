@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const {
   FILES,
   EXTENSION_ID,
@@ -99,7 +100,78 @@ test('credentials file is parsed without executing shell; environment overrides 
   const credentials = loadCredentials(root, { CHROME_CLIENT_ID: 'env-client' });
   assert.equal(credentials.CHROME_CLIENT_ID, 'env-client');
   assert.equal(credentials.CHROME_REFRESH_TOKEN, '$(never-execute)');
+  fs.writeFileSync(
+    path.join(root, '.env.local'),
+    'CHROME_SERVICE_ACCOUNT_JSON_BASE64=private-fixture\nUNRELATED_SECRET=never-loaded\nCHROME_CLIENT_ID=env-file-client\n'
+  );
+  const local = loadCredentials(root, {});
+  assert.equal(local.CHROME_SERVICE_ACCOUNT_JSON_BASE64, 'private-fixture');
+  assert.equal(local.CHROME_CLIENT_ID, 'file-client');
+  assert.equal(local.UNRELATED_SECRET, undefined);
   assert.throws(() => loadCredentials(root, { CHROME_EXTENSION_ID: 'wrong' }), /differs/);
+});
+
+test('service account obtains a scoped token using a verifiable RSA assertion', async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const account = {
+    type: 'service_account',
+    client_email: 'allen@aglit.ai',
+    private_key_id: 'key-id',
+    private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    token_uri: 'https://oauth2.googleapis.com/token',
+  };
+  const credential = Buffer.from(JSON.stringify(account)).toString('base64');
+  let calls = 0;
+  const client = new StoreClient(
+    { CHROME_SERVICE_ACCOUNT_JSON_BASE64: credential },
+    {
+      fetchImpl: async (url, init) => {
+        calls++;
+        assert.equal(url, account.token_uri);
+        assert.equal(init.body.get('grant_type'), 'urn:ietf:params:oauth:grant-type:jwt-bearer');
+        const [header, payload, signature] = init.body.get('assertion').split('.');
+        assert.equal(
+          crypto.verify(
+            'RSA-SHA256',
+            Buffer.from(`${header}.${payload}`),
+            publicKey,
+            Buffer.from(signature, 'base64url')
+          ),
+          true
+        );
+        assert.deepEqual(JSON.parse(Buffer.from(header, 'base64url')), {
+          alg: 'RS256',
+          typ: 'JWT',
+          kid: 'key-id',
+        });
+        const claims = JSON.parse(Buffer.from(payload, 'base64url'));
+        assert.equal(claims.iss, account.client_email);
+        assert.equal(claims.aud, account.token_uri);
+        assert.equal(claims.scope, 'https://www.googleapis.com/auth/chromewebstore');
+        assert.equal(claims.sub, undefined);
+        assert.equal(claims.exp - claims.iat, 3600);
+        assert.ok(Math.abs(claims.iat - Math.floor(Date.now() / 1000)) < 5);
+        return { ok: true, status: 200, json: async () => ({ access_token: 'service-token' }) };
+      },
+    }
+  );
+  await client.authenticate();
+  await client.authenticate();
+  assert.equal(client.token, 'service-token');
+  assert.equal(calls, 1);
+  for (const bad of [
+    { ...account, token_uri: 'https://untrusted.example/token' },
+    { ...account, private_key: 'private-key-material' },
+  ]) {
+    const invalid = new StoreClient(
+      { CHROME_SERVICE_ACCOUNT_JSON_BASE64: Buffer.from(JSON.stringify(bad)).toString('base64') },
+      { fetchImpl: async () => assert.fail('Invalid credentials must never be transmitted') }
+    );
+    await assert.rejects(
+      invalid.authenticate(),
+      error => error.message === 'Invalid Chrome Web Store service-account credentials.'
+    );
+  }
 });
 
 test('OAuth refresh uses encoded form fields and never includes token in errors', async () => {
