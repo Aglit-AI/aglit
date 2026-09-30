@@ -113,6 +113,7 @@ export async function callLocalSdk(
     body?: unknown;
     params?: Record<string, string>;
     headers?: Record<string, string>;
+    signal?: AbortSignal | null;
   },
   options?: LocalSdkClientOptions
 ): Promise<unknown> {
@@ -143,6 +144,7 @@ export const createLocalFetch = (options?: LocalSdkClientOptions): FetchLike => 
         path: `${url.pathname}${url.search}`,
         body: requestBody,
         headers,
+        signal: init?.signal,
       },
       options
     );

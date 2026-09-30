@@ -2,11 +2,7 @@ import type {
   ToolExecutionRequest,
   ToolExecutionResponse,
 } from '@aglit-ai/types/generated/tool-builder-input';
-import type {
-  ToolInput,
-  TypedToolExecutionArguments,
-  TypedToolId,
-} from '@aglit-ai/types';
+import type { ToolInput, TypedToolExecutionArguments, TypedToolId } from '@aglit-ai/types';
 
 import crypto from 'crypto';
 
@@ -75,7 +71,8 @@ export type ExecuteToolInput = {
   fetch?: FetchLike;
   headers?: Record<string, string>;
   /**
-   * Deprecated (HTTP transport removed). Retained for backward compatibility.
+   * Cancel the localhost HTTP request. Cancellation does not prove that a server-side
+   * mutation failed; inspect its requestedToolExecutionId before retrying.
    */
   signal?: AbortSignal;
   /**
@@ -143,6 +140,7 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
       path: `/agents/${encodeURIComponent(params.agentId)}${versionPath}/tools/execute`,
       body: request,
       headers: params.headers,
+      signal: params.signal,
     },
     { timeoutMs: params.timeoutMs }
   );
@@ -157,7 +155,9 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
 export async function executeTypedTool<
   T extends TypedToolId,
   Args extends ToolInput<T> = ToolInput<T>,
->(params: ExecuteTypedToolInput<T, Args>): Promise<{
+>(
+  params: ExecuteTypedToolInput<T, Args>
+): Promise<{
   data: ToolExecutionResponse | null;
   response: Response;
 }> {
