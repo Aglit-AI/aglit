@@ -1619,6 +1619,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const selectedSettingsSectionMeta =
     settingsSectionItems.find(item => item.id === activeSettingsSectionId) ??
     settingsSectionItems[0];
+  const SettingsHeaderIcon = selectedSettingsSectionMeta?.Icon ?? selectedSettingsTabMeta.Icon;
   const canNavigateToOrganizationStep = Boolean(selectedCompanyId);
   const canNavigateToTeamStep = Boolean(selectedCompanyId && selectedOrganizationId);
   const companyCrumbActive = companyHierarchyStep === 'company';
@@ -3588,9 +3589,11 @@ export const SettingsDialog = memo(function SettingsDialog({
         isOpen={isOpen}
         onClose={onClose}
         maxWidth="3xl"
-        title={selectedSettingsTabMeta.label}
-        description={selectedSettingsTabMeta.description}
-        headerIcon={<selectedSettingsTabMeta.Icon className="h-[18px] w-[18px]" />}
+        title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
+        description={
+          selectedSettingsSectionMeta?.description ?? selectedSettingsTabMeta.description
+        }
+        headerIcon={<SettingsHeaderIcon className="h-[18px] w-[18px]" />}
       >
         <div className="settings-section-shell grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
           <nav

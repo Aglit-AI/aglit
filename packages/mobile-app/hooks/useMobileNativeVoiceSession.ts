@@ -81,17 +81,27 @@ export function useMobileNativeVoiceSession(options: MobileNativeVoiceSessionOpt
 
   const stopNativeVoiceSession = useCallback(
     async (source: string): Promise<void> => {
-      if (!MobileVoiceSessionModule?.stopVoiceSession) {
-        return;
-      }
       try {
-        await MobileVoiceSessionModule.stopVoiceSession();
+        await MobileVoiceSessionModule?.stopVoiceSession?.();
         logAppEvent?.('mobile_voice_native_session_stopped', {
           source,
           platform: Platform.OS,
         });
       } catch (error) {
         console.warn('[mobile voice] Failed to stop native voice session', error);
+      } finally {
+        // Reset Expo's mode even when the native module is absent or teardown
+        // fails; an ended call must not retain recording/background playback.
+        try {
+          await setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+            shouldPlayInBackground: false,
+            interruptionMode: 'mixWithOthers',
+          });
+        } catch (error) {
+          console.warn('[mobile voice] Failed to release native audio mode', error);
+        }
       }
     },
     [logAppEvent]

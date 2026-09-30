@@ -187,10 +187,10 @@ export const CameraCaptureDialog = memo(function CameraCaptureDialog({
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title={t('chat.captureCameraPhoto')} maxWidth="lg">
       <div className="space-y-4">
-        <p className="text-sm text-slate-300/80">{t('chat.selectCameraAndCapture')}</p>
+        <p className="text-sm text-neutral-600">{t('chat.selectCameraAndCapture')}</p>
 
         <div className="space-y-2">
-          <label htmlFor="camera-device-select" className="text-xs font-medium text-slate-300">
+          <label htmlFor="camera-device-select" className="text-xs font-medium text-neutral-700">
             {t('chat.cameraDevice')}
           </label>
           <select
@@ -198,7 +198,7 @@ export const CameraCaptureDialog = memo(function CameraCaptureDialog({
             value={selectedDeviceId}
             onChange={handleDeviceChange}
             disabled={isStarting || isCapturing || cameras.length <= 1}
-            className="w-full rounded-lg border border-slate-600/60 bg-slate-800/60 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 disabled:opacity-60"
+            className="w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-sky-500/40 disabled:opacity-60"
           >
             {cameras.length === 0 ? (
               <option value="">{t('chat.noCameraDevicesFound')}</option>
@@ -213,7 +213,7 @@ export const CameraCaptureDialog = memo(function CameraCaptureDialog({
         </div>
 
         {error ? (
-          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </div>
         ) : null}

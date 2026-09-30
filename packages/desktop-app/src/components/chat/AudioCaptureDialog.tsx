@@ -262,10 +262,13 @@ export const AudioCaptureDialog = memo(function AudioCaptureDialog({
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title={t('chat.captureAudioClip')} maxWidth="lg">
       <div className="space-y-4">
-        <p className="text-sm text-slate-300/80">{t('chat.selectMicrophoneAndRecord')}</p>
+        <p className="text-sm text-neutral-600">{t('chat.selectMicrophoneAndRecord')}</p>
 
         <div className="space-y-2">
-          <label htmlFor="microphone-device-select" className="text-xs font-medium text-slate-300">
+          <label
+            htmlFor="microphone-device-select"
+            className="text-xs font-medium text-neutral-700"
+          >
             {t('chat.microphoneDevice')}
           </label>
           <select
@@ -273,7 +276,7 @@ export const AudioCaptureDialog = memo(function AudioCaptureDialog({
             value={selectedDeviceId}
             onChange={handleDeviceChange}
             disabled={isRequesting || isRecording || microphones.length <= 1}
-            className="w-full rounded-lg border border-slate-600/60 bg-slate-800/60 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 disabled:opacity-60"
+            className="w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-sky-500/40 disabled:opacity-60"
           >
             {microphones.length === 0 ? (
               <option value="">{t('chat.noMicrophoneDevicesFound')}</option>
@@ -288,18 +291,18 @@ export const AudioCaptureDialog = memo(function AudioCaptureDialog({
         </div>
 
         {error ? (
-          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </div>
         ) : null}
 
-        <div className="rounded-xl border border-slate-700/60 bg-slate-900/40 px-4 py-4">
+        <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-sm text-slate-200">
-              <Mic size={16} className="text-sky-300" />
+            <div className="flex items-center gap-2 text-sm text-neutral-700">
+              <Mic size={16} className="text-sky-700" />
               <span>{isRecording ? t('common.status.recording') : t('common.status.idle')}</span>
             </div>
-            <div className="text-sm tabular-nums text-slate-200/90">{durationLabel}</div>
+            <div className="text-sm tabular-nums text-neutral-700">{durationLabel}</div>
           </div>
         </div>
 
@@ -308,7 +311,7 @@ export const AudioCaptureDialog = memo(function AudioCaptureDialog({
             type="button"
             onClick={handleStart}
             disabled={isRequesting || isRecording}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800/60 px-4 py-2 text-sm font-medium text-slate-100 transition-all hover:bg-slate-700/80 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-all hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isRequesting ? <Loader2 size={14} className="animate-spin" /> : <Mic size={14} />}
             {t('common.action.start')}

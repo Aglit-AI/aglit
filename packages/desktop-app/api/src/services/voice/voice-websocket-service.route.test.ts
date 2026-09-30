@@ -18,6 +18,36 @@ if (!(globalThis as any).MessageChannel) {
 
 const { voiceWebSocketService } = require('./voice-websocket-service');
 const VoiceWebSocketServiceCtor = (voiceWebSocketService as any).constructor;
+const { voiceTTSService } = require('./voice-tts-service');
+
+describe('VoiceWebSocketService speech intent', () => {
+  it('keeps progress silent and speaks only explicit conversation actions', async () => {
+    const queue = jest.spyOn(voiceTTSService, 'queueSpeech').mockResolvedValue(undefined);
+    const fakeService = {
+      chatSessionIndex: new Map([['chat-1', 'voice-1']]),
+      sessions: new Map([['voice-1', { ws: { readyState: 1 } }]]),
+      ensureTtsRouting: jest.fn(),
+    } as any;
+    const queueSpeech = VoiceWebSocketServiceCtor.prototype.queueSpeech;
+    try {
+      await queueSpeech.call(fakeService, 'chat-1', 'Ordinary tool progress');
+      await queueSpeech.call(fakeService, 'chat-1', 'Automatic filler', 'progress');
+      expect(queue).not.toHaveBeenCalled();
+      expect(fakeService.ensureTtsRouting).not.toHaveBeenCalled();
+
+      for (const intent of ['speak', 'reply', 'approval']) {
+        await queueSpeech.call(fakeService, 'chat-1', intent, intent);
+      }
+      expect(queue.mock.calls).toEqual([
+        ['chat-1', 'speak'],
+        ['chat-1', 'reply'],
+        ['chat-1', 'approval'],
+      ]);
+    } finally {
+      queue.mockRestore();
+    }
+  });
+});
 
 describe('VoiceWebSocketService resolveInvocationRoute', () => {
   it('forces prewarm routing for wake-word summon listener and ignores suggested sessionId', () => {

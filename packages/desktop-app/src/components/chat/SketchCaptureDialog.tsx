@@ -40,6 +40,7 @@ export function SketchCaptureDialog({
   return (
     <Dialog
       isOpen
+      fullScreenOnCompact
       onClose={onClose}
       title="Sketch"
       className="data-[dialog-layout=modal]:h-[min(80vh,800px)] data-[dialog-layout=modal]:!max-w-5xl"

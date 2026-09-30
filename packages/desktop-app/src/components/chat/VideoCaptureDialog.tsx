@@ -20,10 +20,7 @@ interface VideoCaptureDialogProps {
 
 const resolveVideoErrorKey = (
   error: unknown
-):
-  | 'chat.cameraPermissionDenied'
-  | 'chat.cameraNotAvailable'
-  | 'chat.failedToStartCamera' => {
+): 'chat.cameraPermissionDenied' | 'chat.cameraNotAvailable' | 'chat.failedToStartCamera' => {
   if (
     error instanceof DOMException &&
     (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError')
@@ -280,10 +277,10 @@ export const VideoCaptureDialog = memo(function VideoCaptureDialog({
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title={t('chat.captureVideoClip')} maxWidth="lg">
       <div className="space-y-4">
-        <p className="text-sm text-slate-300/80">{t('chat.selectCameraAndRecordVideo')}</p>
+        <p className="text-sm text-neutral-600">{t('chat.selectCameraAndRecordVideo')}</p>
 
         <div className="space-y-2">
-          <label htmlFor="video-device-select" className="text-xs font-medium text-slate-300">
+          <label htmlFor="video-device-select" className="text-xs font-medium text-neutral-700">
             {t('chat.cameraDevice')}
           </label>
           <select
@@ -291,7 +288,7 @@ export const VideoCaptureDialog = memo(function VideoCaptureDialog({
             value={selectedDeviceId}
             onChange={handleDeviceChange}
             disabled={isStarting || isRecording || cameras.length <= 1}
-            className="w-full rounded-lg border border-slate-600/60 bg-slate-800/60 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 disabled:opacity-60"
+            className="w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-sky-500/40 disabled:opacity-60"
           >
             {cameras.length === 0 ? (
               <option value="">{t('chat.noCameraDevicesFound')}</option>
@@ -306,7 +303,7 @@ export const VideoCaptureDialog = memo(function VideoCaptureDialog({
         </div>
 
         {error ? (
-          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </div>
         ) : null}
@@ -337,7 +334,7 @@ export const VideoCaptureDialog = memo(function VideoCaptureDialog({
             type="button"
             onClick={handleStartRecording}
             disabled={isStarting || isRecording || Boolean(error)}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800/60 px-4 py-2 text-sm font-medium text-slate-100 transition-all hover:bg-slate-700/80 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-all hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isStarting ? <Loader2 size={14} className="animate-spin" /> : <Video size={14} />}
             {t('common.action.start')}
