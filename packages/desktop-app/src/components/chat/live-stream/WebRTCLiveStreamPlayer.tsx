@@ -1683,8 +1683,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       onTakeDesktopControl &&
       (!mobileClient || isFullscreenLike))
   );
+  const showDemoDeviceBanner = !mobileClient && (viewportSize?.width ?? 640) >= 640;
   const showDesktopControlBanner =
-    Boolean(desktopControlBanner.demoWarning) || showDesktopControlStatusRow;
+    (showDemoDeviceBanner && Boolean(desktopControlBanner.demoWarning)) ||
+    showDesktopControlStatusRow;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
       ? {
@@ -1946,8 +1948,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             }}
           >
             <div className="flex max-w-[min(50rem,calc(100vw-2rem))] flex-col items-center gap-1 text-center text-[12px] font-medium text-white">
-              {desktopControlBanner.demoWarning ||
-              (desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring) ? (
+              {showDemoDeviceBanner &&
+              (desktopControlBanner.demoWarning ||
+                (desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring)) ? (
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-amber-300/30 bg-black/80 px-3 py-1.5 shadow-lg backdrop-blur-sm">
                   {desktopControlBanner.demoWarning ? (
                     <span role="status" className="font-semibold text-amber-200">
