@@ -72,6 +72,7 @@ type TaskBoardPanelProps = {
   dependencySummaries?: P1ChatConversationSummary[];
   issueKeyBySummaryId?: Map<string, string>;
   visibleColumnIds?: TaskStatusBucket[];
+  compactCards?: boolean;
   loading?: boolean;
   syncing?: boolean;
   searchQuery?: string;
@@ -769,6 +770,7 @@ export function TaskBoardPanel({
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   visibleColumnIds,
+  compactCards = false,
   searchQuery = '',
   showHeader = true,
   boardHref,
@@ -1382,7 +1384,7 @@ export function TaskBoardPanel({
                           }
                         }}
                         data-focused-task={isFocusedTask ? 'true' : undefined}
-                        className={`block w-full rounded-lg border bg-white p-4 text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                        className={`block w-full rounded-lg border bg-white ${compactCards ? 'p-3' : 'p-4'} text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
                           isFocusedTask
                             ? 'border-cyan-400 ring-2 ring-cyan-200'
                             : 'border-neutral-200'
@@ -1495,9 +1497,9 @@ export function TaskBoardPanel({
                             Waiting on {blockedByTaskIds.join(', ')}
                           </div>
                         ) : null}
-                        {previewFrameSrc || agentUpdate || fallbackPreview ? (
+                        {(!compactCards && previewFrameSrc) || agentUpdate || fallbackPreview ? (
                           <div className="mt-2 rounded-md border border-neutral-200 bg-neutral-50 p-1.5">
-                            {previewFrameSrc ? (
+                            {!compactCards && previewFrameSrc ? (
                               <div className="aspect-[16/9] w-full overflow-hidden rounded border border-neutral-200 bg-neutral-100">
                                 <SecureImage
                                   src={previewFrameSrc}
@@ -1508,7 +1510,7 @@ export function TaskBoardPanel({
                                 />
                               </div>
                             ) : null}
-                            <div className={`${previewFrameSrc ? 'mt-1.5' : ''} min-w-0`}>
+                            <div className={`${!compactCards && previewFrameSrc ? 'mt-1.5' : ''} min-w-0`}>
                               <div className="flex items-start gap-1.5">
                                 <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
                                 <div

@@ -21,6 +21,8 @@ type TaskListPanelProps = {
   summaries?: P1ChatConversationSummary[];
   issuePrefix?: string;
   issueKeyBySummaryId?: Map<string, string>;
+  projectLabels?: Map<string, { name: string; color: string }>;
+  compactRows?: boolean;
   loading?: boolean;
 };
 
@@ -170,6 +172,8 @@ export function TaskListPanel({
   summaries,
   issuePrefix = 'TASK',
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
+  projectLabels,
+  compactRows = false,
   loading = false,
 }: TaskListPanelProps) {
   if (!summaries) {
@@ -224,6 +228,10 @@ export function TaskListPanel({
             const isRunningTask =
               isTaskRunActive(summary) || Boolean(taskActionId && runningTaskId === taskActionId);
             const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
+            const context = summary.sessionContext as Record<string, unknown> | undefined;
+            const task = context?.task as Record<string, unknown> | undefined;
+            const parentId = pickString(task?.parentTaskId, context?.parentTaskId);
+            const project = parentId ? projectLabels?.get(parentId) : undefined;
             const blockedByTaskIds = getTaskDependencyIds(summary).map(
               taskId => issueKeyBySummaryId.get(taskId) ?? taskId
             );
@@ -249,7 +257,7 @@ export function TaskListPanel({
                     });
                   }
                 }}
-                className={`grid w-full grid-cols-1 gap-3 px-4 py-4 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 md:grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] md:gap-4 ${
+                className={`grid w-full grid-cols-1 gap-3 px-4 ${compactRows ? 'py-2.5' : 'py-4'} text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 md:grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] md:gap-4 ${
                   focused ? 'bg-cyan-50/70' : 'bg-transparent'
                 }`}
               >
@@ -300,6 +308,12 @@ export function TaskListPanel({
                   <div className="mt-1 hidden truncate text-xs font-medium text-neutral-400 md:block">
                     {issueKey}
                   </div>
+                  {project ? (
+                    <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: project.color }} />
+                      <span className="truncate">{project.name}</span>
+                    </span>
+                  ) : null}
                   {isRunningTask || triggerTags.length > 0 ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {isRunningTask ? (
@@ -326,7 +340,7 @@ export function TaskListPanel({
                 </div>
                 <div className="min-w-0">
                   <div className="flex min-w-0 gap-3">
-                    {previewFrameSrc ? (
+                    {!compactRows && previewFrameSrc ? (
                       <div className="h-16 w-24 shrink-0 overflow-hidden rounded-md border border-neutral-200 bg-neutral-100">
                         <SecureImage
                           src={previewFrameSrc}
