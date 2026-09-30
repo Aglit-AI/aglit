@@ -167,6 +167,59 @@ describe('TodoTool', () => {
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
+  it.each(['p1_todo', 'p1_task', 'p1_system'])(
+    'rejects a %s completion/status execution as todo proof',
+    async toolName => {
+      const item = {
+        id: 'todo-proof-source',
+        content: 'Run focused checks',
+        status: 'pending',
+        type: 'todo',
+        createdAt: new Date(Date.now() - 10_000),
+      };
+      const todoService = {
+        getItem: jest.fn().mockResolvedValue(item),
+        markTodoDone: jest.fn(),
+      };
+      const history = {
+        getConversationById: jest.fn().mockResolvedValue({
+          toolExecutions: [
+            {
+              id: 'completion-execution',
+              toolName,
+              timestamp: new Date(),
+              isError: false,
+              arguments: { action: toolName === 'p1_todo' ? 'mark_done' : 'update' },
+              result: { status: 'completed', content: item.content },
+              toolExecutionContext: { status: 'completed' },
+            },
+          ],
+        }),
+      };
+      const capture = jest.spyOn(approvalPreview, 'captureToolPreviewImage');
+      try {
+        const tool = new TodoTool(todoService as any, history as any);
+        const result = await tool.execute(
+          {
+            action: 'mark_done',
+            todoId: item.id,
+            completionSummary: 'Focused checks passed.',
+            proof: { toolExecutionId: 'completion-execution' },
+          } as any,
+          { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
+        );
+        expect(result.isError).toBe(true);
+        expect(String((result.content as any[])?.[0]?.text)).toMatch(
+          /completion and system tool executions cannot be proof/i
+        );
+        expect(todoService.markTodoDone).not.toHaveBeenCalled();
+        expect(capture).not.toHaveBeenCalled();
+      } finally {
+        capture.mockRestore();
+      }
+    }
+  );
+
   it('renders a nonvisual tool execution as the todo notification image', async () => {
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-preview-proof-'));
     const capture = jest

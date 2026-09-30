@@ -1193,6 +1193,13 @@ export class TodoTool extends BaseTool {
     if (new Date(execution.timestamp).getTime() <= todoCreatedAt) {
       return { proof: null, error: 'Tool execution predates this todo.' };
     }
+    if (['p1_todo', 'p1_task', 'p1_system'].includes(execution.toolName)) {
+      return {
+        proof: null,
+        error:
+          'Todo/task completion and system tool executions cannot be proof. Reference an earlier tool that directly observed the outcome, or attach inspected media.',
+      };
+    }
     if (asRecord(execution.arguments)?.sensitive_text === true) {
       return {
         proof: null,
