@@ -23,6 +23,7 @@ import { normalizeProofBoundingBox } from '../../../proof-image-quality';
 import { readTerminalProofQualityWarnings } from '../../../terminal-proof-quality';
 import { resolveProofMedia } from '../../../proof-media-service';
 import { captureToolPreviewImage } from '../../../../agent/approval-notification-preview';
+import { resolveAuditedToolPreviewResult } from '../../../../chat/tool-execution-projection';
 import type { CompletionProofVerdict } from '../../../../task/completion-proof-verifier';
 
 // All valid actions for p1_todo
@@ -126,31 +127,6 @@ const pickFirstNonEmptyString = (...values: unknown[]): string | undefined => {
     }
   }
   return undefined;
-};
-
-const meaningfulExecutionResult = (value: unknown): boolean => {
-  if (typeof value === 'string') return value.trim().length > 0;
-  if (Array.isArray(value)) return value.some(meaningfulExecutionResult);
-  const record = asRecord(value);
-  return Boolean(
-    record &&
-    Object.entries(record).some(
-      ([key, entry]) =>
-        !['success', 'action', 'isError', 'toolReason', '_meta'].includes(key) &&
-        meaningfulExecutionResult(entry)
-    )
-  );
-};
-
-const auditedExecutionResult = (execution: ToolExecutionRecord): unknown => {
-  const fullToolData = asRecord((execution as unknown as Record<string, unknown>).fullToolData);
-  const response = asRecord(fullToolData?.response);
-  const candidates = [
-    execution.result,
-    asRecord(response?._meta)?.result,
-    execution.metadata?.result,
-  ];
-  return candidates.find(meaningfulExecutionResult);
 };
 
 const normalizeTodoAddItem = (item: unknown): string | null => {
@@ -1368,8 +1344,8 @@ export class TodoTool extends BaseTool {
           'This visual todo needs an image or video from the referenced execution. Capture the finished product and attach it, or reference that proof-producing tool execution.',
       };
     }
-    const result = auditedExecutionResult(execution);
-    if (!meaningfulExecutionResult(result)) {
+    const result = resolveAuditedToolPreviewResult(execution);
+    if (result === undefined) {
       return {
         proof: null,
         error: 'The referenced execution has no result to preview as evidence.',
