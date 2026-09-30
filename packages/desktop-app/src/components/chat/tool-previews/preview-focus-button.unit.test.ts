@@ -2,6 +2,8 @@ import { describe, expect, it, jest } from '@jest/globals';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server.node';
 
+import { validateGeneratedToolInput } from '../../../../api/src/services/tool/tool-input-schema-validation';
+
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import {
   focusLiveStreamPreviewTarget,
@@ -17,7 +19,11 @@ jest.mock('../../../generated/tool-client', () => ({
 describe('tool preview focus', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    (p1_browserTools.browser as jest.Mock).mockResolvedValue({ success: true });
+    (p1_browserTools.browser as jest.Mock).mockImplementation(async (args: Record<string, unknown>) => {
+      const validation = validateGeneratedToolInput('p1_browser', args);
+      if (!validation.ok) throw new Error(JSON.stringify(validation));
+      return { success: true };
+    });
     (p1_desktopTools.desktop as jest.Mock).mockResolvedValue({ success: true });
   });
 
@@ -44,7 +50,7 @@ describe('tool preview focus', () => {
     });
 
     expect(p1_browserTools.browser).toHaveBeenCalledWith(
-      { action: 'switch_tab', tabId: 41, windowId: '1973', focus_window: true },
+      { action: 'switch_tab', tabId: 41, focus_window: true },
       'UI: Focus exact browser tab from tool preview',
       {
         agentId: 'agent-1',
@@ -94,7 +100,7 @@ describe('tool preview focus', () => {
     ).resolves.toBe(true);
 
     expect(p1_browserTools.browser).toHaveBeenCalledWith(
-      { action: 'switch_tab', tabId: 41, focus_window: true, windowId: '1973' },
+      { action: 'switch_tab', tabId: 41, focus_window: true },
       'UI: Focus exact browser tab from live stream thumbnail',
       {
         agentId: 'agent-1',
@@ -131,7 +137,6 @@ describe('tool preview focus', () => {
         action: 'switch_tab',
         tabId: 694815873,
         focus_window: true,
-        windowId: '694815649',
       },
       'UI: Focus exact browser tab from live stream thumbnail',
       expect.objectContaining({ deviceId: 'mike', sessionId: 'session-1' })

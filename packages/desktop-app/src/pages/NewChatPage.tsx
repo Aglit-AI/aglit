@@ -3469,7 +3469,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             {
               action: 'switch_tab',
               tabId: selectedStream.tabId,
-              ...(selectedStream.windowId != null ? { windowId: selectedStream.windowId } : {}),
+              focus_window: true,
             } as any,
             'UI: Focus browser tab selected from stream picker',
             {

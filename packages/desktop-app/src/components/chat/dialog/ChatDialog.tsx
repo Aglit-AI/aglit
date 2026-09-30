@@ -780,7 +780,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
   const resolvedVoiceInputMode = CHAT_VOICE_MODE_ENABLED
-    ? (voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation'))
+    ? (voiceInputModeOverride ?? (mode === 'voice' || windowed ? 'voice' : 'dictation'))
     : 'dictation';
   const resolvedAllowAppCapture = allowAppCapture ?? true;
   const resolvedAllowCameraCapture = allowCameraCapture ?? true;
@@ -3365,6 +3365,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => CHAT_VOICE_MODE_ENABLED && mode === 'voice'
   );
   const isVoiceMode = CHAT_VOICE_MODE_ENABLED && requestedVoiceMode;
+  const appliedVoiceModePropRef = useRef(mode);
+  const voiceModePropChanged = appliedVoiceModePropRef.current !== mode;
   const setIsVoiceMode: Dispatch<SetStateAction<boolean>> = useCallback(next => {
     if (!CHAT_VOICE_MODE_ENABLED) {
       setRequestedVoiceMode(false);
@@ -3377,6 +3379,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const lastAutoApproveAuthAtRef = useRef(0);
   const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
+  useEffect(() => {
+    if (!voiceModePropChanged) return;
+    appliedVoiceModePropRef.current = mode;
+    const nextVoiceMode = CHAT_VOICE_MODE_ENABLED && mode === 'voice';
+    voiceModeOverrideRef.current = { value: nextVoiceMode, timestamp: Date.now() };
+    setRequestedVoiceMode(nextVoiceMode);
+  }, [mode, voiceModePropChanged]);
+
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [autopilotConfirmOpen, setAutopilotConfirmOpen] = useState(false);
   const autopilotConfirmResolverRef = useRef<((value: boolean) => void) | null>(null);
@@ -5477,8 +5487,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [isVoiceMode, agentId, currentSession?.id, sessionId]);
 
   useEffect(() => {
+    // Let an external Speak request settle before reporting local mode back to
+    // the route; otherwise the reused text dialog cancels that voice request.
+    if (voiceModePropChanged) return;
     onModeChange?.(isVoiceMode ? 'voice' : 'text');
-  }, [isVoiceMode, onModeChange]);
+  }, [isVoiceMode, onModeChange, voiceModePropChanged]);
 
   const prevVoiceModeSessionRef = useRef<string | null>(null);
   useEffect(() => {

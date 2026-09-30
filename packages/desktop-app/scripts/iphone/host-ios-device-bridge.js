@@ -3586,6 +3586,9 @@ async function controlPage(res, url) {
         if (screen.naturalWidth > 0 && screen.naturalHeight > 0) {
           loadedScreenWidth = screen.naturalWidth;
           loadedScreenHeight = screen.naturalHeight;
+          // Retain intrinsic layout while the next frame URL is loading.
+          screen.width = loadedScreenWidth;
+          screen.height = loadedScreenHeight;
         }
         if (frameSequence === 0) setStatus('Streaming');
       });

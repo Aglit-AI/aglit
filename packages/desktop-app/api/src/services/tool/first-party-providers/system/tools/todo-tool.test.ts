@@ -656,7 +656,8 @@ describe('TodoTool', () => {
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
-  it('completes nonvisual work without media proof and delivers its summary', async () => {
+  it('rejects nonvisual completion without source evidence', async () => {
+    jest.mocked(deliverAssistantTimelineMessage).mockClear();
     const agentId = 'agent-test';
     const sessionId = 'session-test';
     const todoId = 'todo-1';
@@ -701,22 +702,10 @@ describe('TodoTool', () => {
       { agentId, sessionId, id: 'exec-1' } as any
     );
 
-    expect(result.isError).not.toBe(true);
-    expect(todoService.markTodoDone).toHaveBeenCalledWith(
-      agentId,
-      sessionId,
-      todoId,
-      undefined,
-      'Closed the owned review terminal and verified it exited.',
-      undefined
-    );
-    expect(deliverAssistantTimelineMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content:
-          '✅ Close the owned review terminal\nClosed the owned review terminal and verified it exited.',
-        proof: undefined,
-      })
-    );
+    expect(result.isError).toBe(true);
+    expect(String((result.content as any[])?.[0]?.text)).toMatch(/Attach concrete proof/i);
+    expect(todoService.markTodoDone).not.toHaveBeenCalled();
+    expect(deliverAssistantTimelineMessage).not.toHaveBeenCalled();
     expect(chatHistoryService.getConversationById).not.toHaveBeenCalled();
   });
 

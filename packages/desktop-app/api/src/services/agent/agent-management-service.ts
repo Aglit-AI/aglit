@@ -10328,7 +10328,9 @@ export class AgentManagementService {
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
-      const notificationAgentId = taskContext.assignedAgentId || sessionOwner.agentId || agentId;
+      // The executing agent owns the todo evidence. Delegated tasks can retain
+      // their manager's assignment; that must not change the proof's asset scope.
+      const notificationAgentId = agentId;
       // Todos also belong to ordinary chats and migrated manager sessions. A task
       // ticket enriches the title; it is not a notification authorization boundary.
       // Recipient authorization still comes from the authenticated session scope.

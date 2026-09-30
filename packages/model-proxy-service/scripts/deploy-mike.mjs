@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import { copyManagedDeviceRegistry, copyModelProxyRuntime } from './deployment-bundle.mjs';
+import { expectedDisableFastPriority, promotionSmokeBody } from './promotion-policy.mjs';
 
 const packageJsonPath = new URL('../package.json', import.meta.url).pathname;
 const localServerPath = new URL('../dist/src/server.js', import.meta.url).pathname;
@@ -24,6 +25,10 @@ const serviceDir =
   process.env.MODEL_PROXY_MIKE_SERVICE_DIR || '/Users/aglit/aglit-model-proxy-service';
 const launchdLabel = process.env.MODEL_PROXY_MIKE_LAUNCHD_LABEL || 'ai.aglit.model-proxy';
 const nodeVersion = process.env.MODEL_PROXY_NODE_VERSION || '22.23.2';
+const sharedNodeRuntime = process.env.MODEL_PROXY_SHARED_NODE_RUNTIME?.trim() || null;
+if (sharedNodeRuntime && !/^\/[A-Za-z0-9/_.-]+$/.test(sharedNodeRuntime)) {
+  throw new Error('Shared Node runtime must be a safe absolute directory.');
+}
 const codexVersion =
   process.env.MODEL_PROXY_CODEX_VERSION ||
   String(packageJson.dependencies?.['@openai/codex'] || '').replace(/^[^\d]*/, '');
@@ -150,6 +155,13 @@ const scp = (...scpArgs) => run(scpBaseCommand[0], [...scpBaseCommand.slice(1), 
 
 // Promotion changes the existing connector's origin, never its process or an old model process.
 if (args.includes('--promote-existing')) {
+  const expectedDisableFast = expectedDisableFastPriority(disableFastPriorityServiceTier);
+  const smokeBody = promotionSmokeBody(
+    flagValue('--smoke-model') || process.env.MODEL_PROXY_SMOKE_MODEL || 'gpt-6.1-sol',
+    flagValue('--smoke-reasoning-effort') ||
+      process.env.MODEL_PROXY_SMOKE_REASONING_EFFORT ||
+      'medium'
+  );
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const tunnelId = process.env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -179,10 +191,10 @@ if (args.includes('--promote-existing')) {
   if (
     !health.ok ||
     health.trustedWorkerPublicKeyFingerprint !== fingerprint ||
-    health.codexDisableFastPriorityServiceTier !== true ||
+    health.codexDisableFastPriorityServiceTier !== expectedDisableFast ||
     health.codexForceReasoningEffort !== null
   ) {
-    throw new Error('Candidate health, signer, or normal-speed/task-reasoning policy failed.');
+    throw new Error('Candidate health, signer, or configured speed/task-reasoning policy failed.');
   }
   if (expectedPoolSize !== null && health.codexHomePoolSize !== expectedPoolSize) {
     throw new Error(
@@ -191,15 +203,7 @@ if (args.includes('--promote-existing')) {
   }
   const verifyResponse = async baseUrl => {
     const requestPath = '/v1/responses';
-    const body = JSON.stringify({
-      model: 'gpt-5.5',
-      instructions: 'Reply exactly OK.',
-      input: [
-        { role: 'user', content: [{ type: 'input_text', text: 'Connectivity check. Reply OK.' }] },
-      ],
-      stream: true,
-      store: false,
-    });
+    const body = JSON.stringify(smokeBody);
     const timestamp = new Date().toISOString();
     const nonce = randomUUID();
     const hash = createHash('sha256').update(body).digest('hex');
@@ -294,7 +298,7 @@ if (args.includes('--promote-existing')) {
       if (
         status?.ok &&
         (expectedPoolSize === null || status.codexHomePoolSize === expectedPoolSize) &&
-        status.codexDisableFastPriorityServiceTier === true &&
+        status.codexDisableFastPriorityServiceTier === expectedDisableFast &&
         status.codexForceReasoningEffort === null &&
         status.trustedWorkerPublicKeyFingerprint === fingerprint
       ) {
@@ -425,6 +429,9 @@ done
     ssh(`chmod 600 ${shellQuote(`${secretDir}/cloudflare-token`)}`);
   }
 
+  const cleanupHelperBase64 = readFileSync(
+    new URL('./cleanup-install-cache.mjs', import.meta.url)
+  ).toString('base64');
   const remoteScript = String.raw`
 set -euo pipefail
 SERVICE_DIR="$1"
@@ -460,20 +467,6 @@ cleanup_host_pressure() {
   truncate_if_large "$SERVICE_DIR/logs/service.err.log" 10485760
 
   find "$SERVICE_DIR/uploads" -type f -name '*.tar.gz' -mtime +2 -delete 2>/dev/null || true
-  if [ -d "$SERVICE_DIR/releases" ]; then
-    keep_releases="$(mktemp)"
-    [ -L "$SERVICE_DIR/current" ] && readlink "$SERVICE_DIR/current" >> "$keep_releases" 2>/dev/null || true
-    find "$SERVICE_DIR/releases" -maxdepth 1 -mindepth 1 -type d -print |
-      sort -r |
-      head -n 2 >> "$keep_releases"
-    find "$SERVICE_DIR/releases" -maxdepth 1 -mindepth 1 -type d -print |
-      while IFS= read -r release_path; do
-        if ! grep -Fxq "$release_path" "$keep_releases"; then
-          rm -rf "$release_path"
-        fi
-      done
-    rm -f "$keep_releases"
-  fi
 
 
 }
@@ -492,6 +485,14 @@ case "$machine" in
 esac
 
 node_dir="$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform"
+shared_node_runtime=${JSON.stringify(sharedNodeRuntime || '')}
+if [ -n "$shared_node_runtime" ]; then
+  node_dir="$shared_node_runtime"
+  if [ ! -x "$node_dir/bin/node" ] || [ ! -x "$node_dir/bin/npm" ] || [ "$("$node_dir/bin/node" --version)" != "v$NODE_VERSION" ]; then
+    echo "Shared Node runtime does not match the required version; refusing to replace it." >&2
+    exit 1
+  fi
+fi
 node_bin="$node_dir/bin/node"
 npm_bin="$node_dir/bin/npm"
 if [ ! -x "$node_bin" ] || [ ! -x "$npm_bin" ] || [ "$("$node_bin" --version)" != "v$NODE_VERSION" ]; then
@@ -500,6 +501,10 @@ if [ ! -x "$node_bin" ] || [ ! -x "$npm_bin" ] || [ "$("$node_bin" --version)" !
     -o "$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform.tar.gz"
   tar -xzf "$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform.tar.gz" -C "$SERVICE_DIR/runtimes"
 fi
+
+mkdir -p "$SERVICE_DIR/scripts"
+printf '%s' '${cleanupHelperBase64}' | base64 -D > "$SERVICE_DIR/scripts/cleanup-install-cache.mjs"
+"$node_bin" "$SERVICE_DIR/scripts/cleanup-install-cache.mjs" "$SERVICE_DIR" --apply
 
 release_dir="$SERVICE_DIR/releases/$RELEASE_ID"
 cd "$release_dir"
