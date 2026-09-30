@@ -495,6 +495,27 @@ describe('TodoTool', () => {
     expect(requiresRenderedProductProof('Run the regression unit tests')).toBe(false);
   });
 
+  it.each([
+    'Delegate read-only browser checks',
+    'Assign mobile layout verification',
+    'Reassign the desktop UI fix',
+    'Schedule web page review',
+    'Pause browser work for a higher priority task',
+    'Verify browser extension response',
+    'Read desktop socket capacity',
+    'Validate the browser API endpoint',
+  ])('does not demand an unrelated image for coordination or operational work: %s', content => {
+    expect(requiresRenderedProductProof(content)).toBe(false);
+  });
+
+  it.each([
+    'Fix browser extension thumbnail previews',
+    'Verify the desktop tool dialog layout',
+    'Inspect the provider UI screenshot',
+  ])('preserves rendered proof for actual visible operational outcomes: %s', content => {
+    expect(requiresRenderedProductProof(content)).toBe(true);
+  });
+
   it('requires a screen recording for flicker and other time-varying visual outcomes', () => {
     expect(requiresTimeVaryingVideoProof('Reproduce timestamp flicker')).toBe(true);
     expect(requiresTimeVaryingVideoProof('Record reconnect jump')).toBe(true);

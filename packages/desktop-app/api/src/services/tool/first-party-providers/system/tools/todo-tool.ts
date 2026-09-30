@@ -88,8 +88,22 @@ const TERMINAL_PROOF_ASSET_PATTERN =
 const FOCUSED_PREVIEW_OUTCOME_PATTERN = /\b(metadata|preview|thumbnail)\b/i;
 const MAX_FOCUSED_PREVIEW_CROP_AREA = 0.7;
 
-export const requiresRenderedProductProof = (todoContent: string): boolean =>
-  VISUAL_PRODUCT_OUTCOME_PATTERN.test(todoContent.trim());
+// A coordination milestone proves ownership, not the employee's eventual UI result.
+const COORDINATION_OUTCOME_PATTERN =
+  /^(?:delegate|assign|reassign|dispatch|schedule|reschedule|prioritize|reprioritize|pause|resume|cancel|coordinate)\b/i;
+const OPERATIONAL_OUTCOME_PATTERN =
+  /\b(tool|extension|api|endpoint|transport|workload|capacity|socket|provider)\b/i;
+const EXPLICIT_RENDERED_OUTCOME_PATTERN =
+  /\b(ui|user interface|visual|screenshot|layout|styling|dialog|modal|widget|thumbnail|preview|image|frame|flicker)\b/i;
+
+export const requiresRenderedProductProof = (todoContent: string): boolean => {
+  const outcome = todoContent.trim();
+  if (COORDINATION_OUTCOME_PATTERN.test(outcome)) return false;
+  // Naming a device/browser does not turn its operational response into a visual outcome.
+  if (OPERATIONAL_OUTCOME_PATTERN.test(outcome) && !EXPLICIT_RENDERED_OUTCOME_PATTERN.test(outcome))
+    return false;
+  return VISUAL_PRODUCT_OUTCOME_PATTERN.test(outcome);
+};
 
 export const requiresTimeVaryingVideoProof = (todoContent: string): boolean =>
   TIME_VARYING_OUTCOME_PATTERN.test(todoContent.trim());
