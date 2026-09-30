@@ -19,6 +19,7 @@ $defs:
         type: string
         minLength: 1
         maxLength: 2000
+        pattern: '\S'
         description: Why this work is being abandoned, superseded, or reassigned; retained in the audited tool execution.
   P1EmployeeCancelOutput:
     $ref: ../task/cancel.yaml#/$defs/P1TaskCancelOutput

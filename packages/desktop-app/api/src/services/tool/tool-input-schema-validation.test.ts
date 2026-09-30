@@ -14,6 +14,7 @@ describe('generated tool input validation', () => {
     expect(validateGeneratedToolInput('p1_employee', args)).toEqual({ ok: true });
     for (const invalid of [
       { ...args, reason: '' },
+      { ...args, reason: '   ' },
       { ...args, reason: 5 },
       { ...args, taskId: '' },
       { ...args, run_id: 'invented' },

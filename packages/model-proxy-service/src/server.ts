@@ -123,6 +123,8 @@ type StickyHomeAssignment = {
 
 type StickyProviderAssignment = 'codex' | 'grok' | 'glm';
 
+const DEFAULT_LOCAL_CODEX_MODELS = ['gpt-6.1-sol'];
+
 type RuntimeState = {
   localDispatchNonces: Map<string, number>;
   activeCodexHomeIndex: number;
@@ -2556,8 +2558,15 @@ const verifyDispatch = (
   if (localPoolId?.startsWith('local:') && version !== 'v3') {
     return { ok: false, status: 401, message: 'Local dispatch requires device-local signing.' };
   }
-  if (version === 'v3' &&
-    (!workerId || !localPoolId?.startsWith('local:') || !localOwnerId || !localGrantId || !localSessionId || deviceId)) {
+  if (
+    version === 'v3' &&
+    (!workerId ||
+      !localPoolId?.startsWith('local:') ||
+      !localOwnerId ||
+      !localGrantId ||
+      !localSessionId ||
+      deviceId)
+  ) {
     return { ok: false, status: 401, message: 'Invalid local grant dispatch scope.' };
   }
   if (version === 'v2' && (!workerId || !localPoolId?.startsWith('local:') || !localOwnerId)) {
@@ -2599,11 +2608,15 @@ const verifyDispatch = (
   });
   if (version === 'v3') {
     const localKey = config.localSignerPublicKey?.trim();
-    if (!localKey ||
-      normalizePublicKeyMaterial(localKey) === normalizePublicKeyMaterial(TRUSTED_WORKER_PUBLIC_KEY) ||
+    if (
+      !localKey ||
+      normalizePublicKeyMaterial(localKey) ===
+        normalizePublicKeyMaterial(TRUSTED_WORKER_PUBLIC_KEY) ||
       (config.trustedWorkerPublicKey &&
-        normalizePublicKeyMaterial(localKey) === normalizePublicKeyMaterial(config.trustedWorkerPublicKey)) ||
-      !verifyRsaSha256(localKey, canonical, normalizedSignature)) {
+        normalizePublicKeyMaterial(localKey) ===
+          normalizePublicKeyMaterial(config.trustedWorkerPublicKey)) ||
+      !verifyRsaSha256(localKey, canonical, normalizedSignature)
+    ) {
       return { ok: false, status: 401, message: 'Invalid device-local dispatch signature.' };
     }
     return { ok: true };
@@ -5107,7 +5120,7 @@ const handleCodexModelsRequest = (res: ServerResponse, config?: ServiceConfig) =
     : [];
   const modelIds = config?.localAccountScoped
     ? resolveConfiguredCodexHomes(config).length > 0
-      ? config.localCodexModels || ['gpt-6-astra']
+      ? config.localCodexModels || DEFAULT_LOCAL_CODEX_MODELS
       : []
     : [
         'codex',
@@ -5386,17 +5399,21 @@ const handleProxyRequest = async (
     const nonce = singleHeader(req.headers, 'x-aglit-request-nonce');
     let grant: LocalModelSessionGrant | null = null;
     try {
-      grant = grantId ? config.resolveLocalSessionGrant?.(grantId) ?? null : null;
+      grant = grantId ? (config.resolveLocalSessionGrant?.(grantId) ?? null) : null;
     } catch {
       grant = null;
     }
     const now = Date.now();
     if (
-      !grant || !nonce || !sessionId || !requestedModel ||
+      !grant ||
+      !nonce ||
+      !sessionId ||
+      !requestedModel ||
       grant.ownerId !== authenticatedUserId ||
       grant.sessionId !== sessionId ||
       grant.model !== requestedModel ||
-      !Number.isFinite(grant.expiresAt) || grant.expiresAt <= now ||
+      !Number.isFinite(grant.expiresAt) ||
+      grant.expiresAt <= now ||
       grant.expiresAt > now + 5 * 60_000 ||
       !['codex', 'grok'].includes(grant.provider) ||
       runtimeState.localDispatchNonces.has(`${grantId}:${nonce}`)
@@ -5409,12 +5426,16 @@ const handleProxyRequest = async (
       singleHeader(req.headers, 'x-aglit-signature-version') === 'v3'
         ? resolveLocalAccountConfig(config, authenticatedUserId || '', requestedModelAccountPoolId)
         : null;
-    const home = scopedConfig &&
+    const home =
+      scopedConfig &&
       (grant.provider === 'codex'
         ? scopedConfig.codexAccountHomes?.[grant.accountId]
         : scopedConfig.grokAccountHomes?.[grant.accountId]);
-    if (!scopedConfig || !home ||
-      (grant.provider === 'grok') !== isGrokRequestedModel(requestedModel)) {
+    if (
+      !scopedConfig ||
+      !home ||
+      (grant.provider === 'grok') !== isGrokRequestedModel(requestedModel)
+    ) {
       json(res, 403, { error: 'Local model account scope unavailable.' });
       return;
     }
@@ -5422,11 +5443,24 @@ const handleProxyRequest = async (
       if (expiry <= now) runtimeState.localDispatchNonces.delete(key);
     }
     runtimeState.localDispatchNonces.set(`${grantId}:${nonce}`, grant.expiresAt);
-    config = grant.provider === 'codex'
-      ? { ...scopedConfig, codexHomes: [home], codexAccountHomes: { [grant.accountId]: home },
-          codexAccountPools: { default: [grant.accountId] }, grokHomes: [], grokAccountHomes: {} }
-      : { ...scopedConfig, codexHomes: [], codexAccountHomes: {}, codexAccountPools: { default: [] },
-          grokHomes: [home], grokAccountHomes: { [grant.accountId]: home } };
+    config =
+      grant.provider === 'codex'
+        ? {
+            ...scopedConfig,
+            codexHomes: [home],
+            codexAccountHomes: { [grant.accountId]: home },
+            codexAccountPools: { default: [grant.accountId] },
+            grokHomes: [],
+            grokAccountHomes: {},
+          }
+        : {
+            ...scopedConfig,
+            codexHomes: [],
+            codexAccountHomes: {},
+            codexAccountPools: { default: [] },
+            grokHomes: [home],
+            grokAccountHomes: { [grant.accountId]: home },
+          };
     codexPool = resolveCodexPool(config, 'default');
     isCodexResponsesRequest =
       req.method === 'POST' &&
@@ -5438,7 +5472,7 @@ const handleProxyRequest = async (
       req.method === 'POST' &&
       (!requestedModel ||
         (!GROK_PROXY_MODEL_IDS.includes(requestedModel as (typeof GROK_PROXY_MODEL_IDS)[number]) &&
-          !(config.localCodexModels || ['gpt-6-astra']).includes(requestedModel)) ||
+          !(config.localCodexModels || DEFAULT_LOCAL_CODEX_MODELS).includes(requestedModel)) ||
         (isGrokRequestedModel(requestedModel)
           ? resolveConfiguredGrokHomes(config).length === 0
           : resolveConfiguredCodexHomes(config).length === 0))
@@ -5659,21 +5693,23 @@ const withModelProxyRuntimeDefaults = (config: ServiceConfig): ServiceConfig => 
   glmFallbackSpendLimitUsd: resolveGlmFallbackSpendLimitUsd(config.glmFallbackSpendLimitUsd),
 });
 
+const createModelProxyRuntimeState = (config: ServiceConfig): RuntimeState => ({
+  localDispatchNonces: new Map(),
+  activeCodexHomeIndex: 0,
+  activeCodexHomeIndexesByPool: new Map(),
+  nextCodexHomeIndexesByPool: new Map(),
+  stickyHomesByAffinity: new Map(),
+  stickyProviderByAffinity: new Map(),
+  codexHomeFailures: new Map(),
+  responsesContinuations: new Map(),
+  responsesTransportBodies: new Map(),
+  responsesTransportCacheDir: config.responsesTransportCacheDir,
+  usageEvents: [],
+});
+
 export const createModelProxyServer = (config: ServiceConfig) => {
   const normalizedConfig: ServiceConfig = withModelProxyRuntimeDefaults(config);
-  const runtimeState: RuntimeState = {
-    localDispatchNonces: new Map(),
-    activeCodexHomeIndex: 0,
-    activeCodexHomeIndexesByPool: new Map(),
-    nextCodexHomeIndexesByPool: new Map(),
-    stickyHomesByAffinity: new Map(),
-    stickyProviderByAffinity: new Map(),
-    codexHomeFailures: new Map(),
-    responsesContinuations: new Map(),
-    responsesTransportBodies: new Map(),
-    responsesTransportCacheDir: normalizedConfig.responsesTransportCacheDir,
-    usageEvents: [],
-  };
+  const runtimeState = createModelProxyRuntimeState(normalizedConfig);
   const server = http.createServer((req, res) => {
     void handleProxyRequest(req, res, normalizedConfig, runtimeState).catch(error => {
       if (
@@ -5706,18 +5742,7 @@ export const createModelProxyServer = (config: ServiceConfig) => {
 
 export const createModelProxyHttp2Server = (config: ServiceConfig) => {
   const normalizedConfig: ServiceConfig = withModelProxyRuntimeDefaults(config);
-  const runtimeState: RuntimeState = {
-    activeCodexHomeIndex: 0,
-    activeCodexHomeIndexesByPool: new Map(),
-    nextCodexHomeIndexesByPool: new Map(),
-    stickyHomesByAffinity: new Map(),
-    stickyProviderByAffinity: new Map(),
-    codexHomeFailures: new Map(),
-    responsesContinuations: new Map(),
-    responsesTransportBodies: new Map(),
-    responsesTransportCacheDir: normalizedConfig.responsesTransportCacheDir,
-    usageEvents: [],
-  };
+  const runtimeState = createModelProxyRuntimeState(normalizedConfig);
   return http2.createServer(
     { maxSessionMemory: MODEL_PROXY_HTTP2_MAX_SESSION_MEMORY_MB },
     (req, res) => {
@@ -5846,7 +5871,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     codexAccountHomes,
     codexAccountPools,
     localAccountOwners,
-    localCodexModels: (env.MODEL_PROXY_LOCAL_CODEX_MODELS || 'gpt-6-astra')
+    localCodexModels: (env.MODEL_PROXY_LOCAL_CODEX_MODELS || DEFAULT_LOCAL_CODEX_MODELS.join(','))
       .split(',')
       .map(model => model.trim())
       .filter(Boolean),
