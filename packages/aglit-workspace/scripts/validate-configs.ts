@@ -21,15 +21,15 @@ function run(): void {
     ['models'],
     'Aglit workspace runtime may configure models but must not orchestrate streams.'
   );
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.defaults?.model, 'gpt-6-sol');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.defaults?.model, 'gpt-6.1-sol');
   assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.ic?.reasoningEffort, 'medium');
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.model, 'gpt-6-sol');
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.reasoningEffort, 'high');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.model, 'gpt-6.1-sol');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.reasoningEffort, 'medium');
   for (const employee of resources.agents) {
-    assert.equal(employee.providerSettings?.chatModel, 'gpt-6-sol', `${employee.id} model`);
+    assert.equal(employee.providerSettings?.chatModel, 'gpt-6.1-sol', `${employee.id} model`);
     assert.equal(
       employee.providerSettings?.reasoningEffort,
-      employee.orgRole === 'manager' ? 'high' : 'medium',
+      'medium',
       `${employee.id} reasoning`
     );
   }

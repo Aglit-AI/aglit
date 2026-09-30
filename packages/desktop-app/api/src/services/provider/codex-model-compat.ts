@@ -1,9 +1,10 @@
 // Preserve supported explicit model choices. Role defaults belong to the agent,
 // and model fallback belongs to the model proxy.
-export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-6-astra';
+export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-6.1-sol';
 
 const CODEX_COMPATIBLE_MODELS = new Set([
   DEFAULT_CODEX_COMPATIBLE_MODEL,
+  'gpt-6-astra',
   'gpt-6-sol',
   'gpt-5.6-sol',
   'gpt-5.6-terra',
