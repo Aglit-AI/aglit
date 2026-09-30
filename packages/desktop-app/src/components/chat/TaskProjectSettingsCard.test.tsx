@@ -19,6 +19,7 @@ const renderCard = () =>
       taskId="task-1"
       sessionId="session-1"
       agentId="agent-1"
+      deviceId="device-1"
       workspaceId="workspace-1"
     />
   );
@@ -74,8 +75,14 @@ describe('TaskProjectSettingsCard', () => {
   it('reads from the shared scoped task query', () => {
     renderCard();
     expect(useTasks).toHaveBeenCalledWith({
-      workspaceId: 'workspace-1', deviceId: undefined, agentId: 'agent-1', enabled: true,
+      workspaceId: 'workspace-1', deviceId: 'device-1', agentId: 'agent-1', enabled: true,
     });
+  });
+
+  it('does not mutate the default device when a provided workspace lacks its device', () => {
+    render(<TaskProjectSettingsCard taskId="task-1" sessionId="session-1" agentId="agent-1" workspaceId="workspace-1" />);
+    expect(screen.queryByRole('combobox', { name: 'Task Project' })).not.toBeInTheDocument();
+    expect(mutateAsync).not.toHaveBeenCalled();
   });
 
   it('offers retry when the scoped read fails', () => {

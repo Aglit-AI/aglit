@@ -46,6 +46,7 @@ export function TaskProjectSettingsCard({
 }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const mutationScopeReady = !workspaceId && !deviceId || Boolean(workspaceId && deviceId);
   const tasksQuery = useTasks({ workspaceId, deviceId, agentId, enabled: Boolean(taskId) });
   const updateTask = useUpdateTask(
     workspaceId && deviceId ? { workspaceId, deviceId, agentId } : undefined
@@ -87,7 +88,7 @@ export function TaskProjectSettingsCard({
     );
   const unresolvedParent = Boolean(task.parentTaskId && !currentProject);
   const canEdit =
-    task.kind !== 'project' && !task.delegated && !unresolvedParent;
+    mutationScopeReady && task.kind !== 'project' && !task.delegated && !unresolvedParent;
 
   const handleChange = async (nextId: string) => {
     if (!canEdit || saving) return;

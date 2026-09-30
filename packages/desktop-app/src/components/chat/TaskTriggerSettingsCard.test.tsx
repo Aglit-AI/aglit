@@ -9,6 +9,15 @@ jest.mock('@tanstack/react-query', () => ({
 jest.mock('../../hooks/useToolsAPI', () => ({
   executeTool: jest.fn(),
 }));
+jest.mock('../../config/remote-runtime', () => ({
+  getRemoteRuntime: () => ({ authReady: true }),
+  hasRemoteWorkspaceContext: () => false,
+}));
+jest.mock('../../stores/remoteScopeStore', () => ({
+  useRemoteScopeStore: (selector: (state: unknown) => unknown) => selector({
+    cacheEpoch: 0, authReady: true, activeContext: null,
+  }),
+}));
 
 const useQuery = jest.requireMock('@tanstack/react-query').useQuery as jest.Mock;
 const executeTool = jest.requireMock('../../hooks/useToolsAPI').executeTool as jest.Mock;

@@ -5,6 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import { CalendarClock, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
+import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../../config/remote-runtime';
+import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 
 type Props = {
   taskId: string;
@@ -55,15 +57,23 @@ export function TaskTriggerSettingsCard({
   workspaceId,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const cacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const authReady = useRemoteScopeStore(state => state.authReady);
+  const principal = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
+  const remoteRuntime = getRemoteRuntime();
+  const remoteScoped = hasRemoteWorkspaceContext(remoteRuntime);
   const query = useQuery({
     queryKey: [
       'chat-task-triggers',
+      cacheEpoch,
+      principal || 'anonymous',
       workspaceId || 'local-workspace',
       deviceId || 'local-device',
       agentId,
       sessionId,
       taskId,
     ],
+    enabled: !remoteScoped || authReady || remoteRuntime.authReady,
     queryFn: async () => {
       const result = await executeTool({
         toolName: 'p1_task',
