@@ -2878,6 +2878,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   >({});
   const configuredStreamMetadataRepairKeysRef = React.useRef<Set<string>>(new Set());
   const streamSessionIdRef = React.useRef<string | null>(null);
+  const chatDrawerElementRef = React.useRef<HTMLElement | null>(null);
   const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
   const lastStreamWorkspaceKeyRef = React.useRef<string | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
@@ -7119,6 +7120,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       defaultCompactDesktopPreview
     );
   const rightChatPanelOpen = Boolean(activeChatSessionId);
+  React.useEffect(() => {
+    if (!activeChatSessionId || routeView !== 'chat') return;
+    const frame = window.requestAnimationFrame(() => {
+      chatDrawerElementRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeChatSessionId, routeView]);
   const handleChatPanelResizePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
       if (typeof window === 'undefined' || !rightChatPanelOpen) return;
@@ -7845,6 +7853,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               ) : null}
 
               <aside
+                ref={chatDrawerElementRef}
                 className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none transition-all duration-300 ease-out sm:rounded-[20px] ${
                   rightChatPanelOpen
                     ? 'translate-x-0 opacity-100'

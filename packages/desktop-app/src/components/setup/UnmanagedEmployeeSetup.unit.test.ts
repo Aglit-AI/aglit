@@ -74,11 +74,24 @@ describe('unmanaged employee setup', () => {
           {
             id: 'owner-codex-1',
             provider: 'codex',
+            models: ['gpt-6-astra'],
             label: 'Primary',
             ownerEmail: props.ownerEmail,
           },
-          { id: 'owner-codex-2', provider: 'codex', label: 'Backup', ownerEmail: props.ownerEmail },
-          { id: 'other-grok', provider: 'grok', label: 'Private', ownerEmail: 'other@example.com' },
+          {
+            id: 'owner-codex-2',
+            provider: 'codex',
+            models: ['gpt-5.5'],
+            label: 'Backup',
+            ownerEmail: props.ownerEmail,
+          },
+          {
+            id: 'other-grok',
+            provider: 'grok',
+            models: ['grok-4.6'],
+            label: 'Private',
+            ownerEmail: 'other@example.com',
+          },
         ],
       })
     );
@@ -97,11 +110,24 @@ describe('unmanaged employee setup', () => {
         configurationAvailable: true,
         initialProviderAccountIds: ['codex-1', 'codex-2', 'other-claude'],
         availableProviderAccounts: [
-          { id: 'codex-1', provider: 'codex', label: 'Primary', ownerEmail: props.ownerEmail },
-          { id: 'codex-2', provider: 'codex', label: 'Backup', ownerEmail: props.ownerEmail },
+          {
+            id: 'codex-1',
+            provider: 'codex',
+            models: ['gpt-6-astra'],
+            label: 'Primary',
+            ownerEmail: props.ownerEmail,
+          },
+          {
+            id: 'codex-2',
+            provider: 'codex',
+            models: ['gpt-5.5'],
+            label: 'Backup',
+            ownerEmail: props.ownerEmail,
+          },
           {
             id: 'other-claude',
             provider: 'grok',
+            models: ['grok-4.6'],
             label: 'Other owner',
             ownerEmail: 'other@example.com',
           },

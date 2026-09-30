@@ -228,6 +228,95 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.getTaskForExecution(task.id))?.complexity).toBe('high');
   });
 
+  it('persists project identity and keeps child association separate from the project chat', async () => {
+    const project = await taskService.createTask({
+      name: 'Improve onboarding',
+      kind: 'project',
+      workspaceId: 'ws_projects',
+      status: 'draft',
+    } as any);
+    expect(project.kind).toBe('project');
+    expect(project.projectColor).toBe('#6366F1');
+    expect(project.chatSessionId).toBeTruthy();
+    const projectConfig = JSON.parse(fs.readFileSync(path.join(
+      tempRoot, 'agents', 'root-agent', 'sessions', project.chatSessionId!, 'session-config.json'
+    ), 'utf8'));
+    expect(projectConfig).toMatchObject({
+      agentId: 'root-agent', taskId: project.id, workspaceId: 'ws_projects', title: project.name,
+    });
+
+    const child = await taskService.createTask({
+      name: 'Ship onboarding checklist',
+      workspaceId: 'ws_projects',
+      parentTaskId: project.id,
+    } as any);
+    expect(child.parentTaskId).toBe(project.id);
+    expect(child.chatSessionId).toBeUndefined();
+    await taskService.updateTask(child.id, { parentTaskId: null } as any);
+    expect((await taskService.getTaskForExecution(child.id))?.parentTaskId).toBeUndefined();
+    expect((await taskService.getTaskForExecution(project.id))?.chatSessionId).toBe(project.chatSessionId);
+  });
+
+  it('rejects cross-workspace projects and self-parenting before persistence', async () => {
+    const project = await taskService.createTask({
+      name: 'Improve onboarding',
+      kind: 'project',
+      workspaceId: 'ws_one',
+    } as any);
+    await expect(taskService.createTask({
+      name: 'Foreign child',
+      workspaceId: 'ws_two',
+      parentTaskId: project.id,
+    } as any)).rejects.toThrow('same workspace');
+    await expect(taskService.updateTask(project.id, { parentTaskId: project.id })).rejects.toThrow(
+      'Projects cannot be child tasks'
+    );
+    await expect(taskService.createTask({
+      name: 'Unknown parent',
+      workspaceId: 'ws_one',
+      parentTaskId: 'missing-project',
+    } as any)).rejects.toThrow('Parent task not found');
+    const child = await taskService.createTask({ name: 'Unassigned child', workspaceId: 'ws_one' } as any);
+    await expect(taskService.updateTask(child.id, { parentTaskId: 'missing-project' })).rejects.toThrow(
+      'Parent task not found'
+    );
+    expect((await taskService.getTaskForExecution(child.id))?.parentTaskId).toBeUndefined();
+  });
+
+  it('allocates a persistent project chat on promotion without replacing an existing chat', async () => {
+    const task = await taskService.createTask({ name: 'Plan onboarding', workspaceId: 'ws_one' } as any);
+    expect(task.chatSessionId).toBeUndefined();
+    const project = await taskService.updateTask(task.id, { kind: 'project' });
+    expect(project.chatSessionId).toBeTruthy();
+    expect(fs.existsSync(path.join(tempRoot, 'agents', 'root-agent', 'sessions',
+      project.chatSessionId!, 'session-config.json'))).toBe(true);
+    expect((await taskService.updateTask(task.id, { description: 'Retain chat' })).chatSessionId)
+      .toBe(project.chatSessionId);
+  });
+
+  it('accepts only a signed external project assertion for an employee-owned task', async () => {
+    const employee = await taskService.createTask({ name: 'Employee child', workspaceId: 'ws_one' } as any);
+    const trustedProject = { id: 'manager-project', workspaceId: 'ws_one' };
+    await expect(taskService.updateTask(employee.id, { parentTaskId: trustedProject.id }, trustedProject))
+      .rejects.toThrow('Parent task not found');
+    const delegated = await taskService.createTask(
+      { name: 'Delegated child', workspaceId: 'ws_one' } as any,
+      {
+        taskId: 'et-0123456789abcdef0123456789abcdef01234567',
+        delegatedExecution: {
+          role: 'employee', managerEmployeeId: 'manager', managerDeviceId: 'manager-device',
+          managerAgentId: 'manager-agent', employeeId: 'employee', employeeDeviceId: 'employee-device',
+          employeeAgentId: 'employee-agent', taskId: 'et-0123456789abcdef0123456789abcdef01234567',
+          originSessionId: 'manager-session',
+        },
+      }
+    );
+    await expect(taskService.updateTask(delegated.id, { parentTaskId: trustedProject.id },
+      { ...trustedProject, workspaceId: 'ws_other' })).rejects.toThrow('Parent task not found');
+    expect((await taskService.updateTask(delegated.id, { parentTaskId: trustedProject.id }, trustedProject))
+      .parentTaskId).toBe(trustedProject.id);
+  });
+
   it('creates and resolves delegated identities without hydrating managed task snapshots', async () => {
     const workspaceService =
       require('../workspace/workspace-service') as typeof import('../workspace/workspace-service');

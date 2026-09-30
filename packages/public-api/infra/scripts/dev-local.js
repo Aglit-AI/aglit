@@ -407,7 +407,9 @@ const LOCAL_APP_PUBLIC_PROTOCOL =
   DEFAULT_LOCAL_APP_HOST.endsWith('.aglit.test') ||
   DEFAULT_LOCAL_APP_HOST === 'aglit.test' ||
   DEFAULT_LOCAL_APP_HOST.endsWith('.aglit.app') ||
-  DEFAULT_LOCAL_APP_HOST === 'aglit.app'
+  DEFAULT_LOCAL_APP_HOST === 'aglit.app' ||
+  DEFAULT_LOCAL_APP_HOST.endsWith('.aglit.dev') ||
+  DEFAULT_LOCAL_APP_HOST === 'aglit.dev'
     ? 'https'
     : 'http';
 

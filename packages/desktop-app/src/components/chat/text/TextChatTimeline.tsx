@@ -52,6 +52,7 @@ import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
+import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolIcon } from '../shared/ToolIcon';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
@@ -73,6 +74,7 @@ import {
   resolveUserGivenName,
   stripAllTTSFormatting,
 } from '../utils/ttsTextUtils';
+import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageItem } from './TextMessageItem';
 import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
 import {
@@ -4242,10 +4244,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     streamingPreviewVisible && (!conversationOnly || effectiveShowHiddenMessages) ? (
       <div className="pb-2 last:pb-0">
         <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-all duration-150">
+          <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
             <div className="relative z-10">
               <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
-                <MessageCircle size={16} className="text-neutral-500" />
+                <ChatParticipantAvatar name={derivedAgentName} compact />
                 <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
                 <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
               </div>
@@ -4257,7 +4259,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                 </div>
               </div>
             </div>
-          </div>
+          </ChatCard>
         </div>
       </div>
     ) : null;

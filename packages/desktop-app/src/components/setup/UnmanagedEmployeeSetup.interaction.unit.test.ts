@@ -22,8 +22,14 @@ describe('unmanaged employee account picker', () => {
         onSubmit,
         initialProviderAccountIds: ['codex-1'],
         availableProviderAccounts: [
-          { id: 'codex-1', provider: 'codex', label: 'Primary', ownerEmail },
-          { id: 'codex-2', provider: 'codex', label: 'Backup', ownerEmail },
+          {
+            id: 'codex-1',
+            provider: 'codex',
+            models: ['gpt-6-astra'],
+            label: 'Primary',
+            ownerEmail,
+          },
+          { id: 'codex-2', provider: 'codex', models: ['gpt-5.5'], label: 'Backup', ownerEmail },
         ],
       })
     );
@@ -47,10 +53,22 @@ describe('unmanaged employee account picker', () => {
         configurationAvailable: true,
         onSubmit,
         availableProviderAccounts: [
-          { id: 'codex-1', provider: 'codex', label: 'Primary', ownerEmail },
-          { id: 'codex-2', provider: 'codex', label: 'Backup', ownerEmail },
-          { id: 'grok-1', provider: 'grok', label: 'Research', ownerEmail },
-          { id: 'other-codex', provider: 'codex', label: 'Private', ownerEmail: 'other@example.com' },
+          {
+            id: 'codex-1',
+            provider: 'codex',
+            models: ['gpt-6-astra'],
+            label: 'Primary',
+            ownerEmail,
+          },
+          { id: 'codex-2', provider: 'codex', models: ['gpt-5.5'], label: 'Backup', ownerEmail },
+          { id: 'grok-1', provider: 'grok', models: ['grok-4.6'], label: 'Research', ownerEmail },
+          {
+            id: 'other-codex',
+            provider: 'codex',
+            models: ['gpt-6-astra'],
+            label: 'Private',
+            ownerEmail: 'other@example.com',
+          },
         ],
       })
     );
@@ -98,6 +116,12 @@ describe('unmanaged employee account picker', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove Primary from setup' }));
+    expect(screen.getByRole('option', { name: 'Default · gpt-5.5' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Set up locally' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(4));
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: 'gpt-5.5', providerAccountIds: ['codex-2'] })
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Remove Backup from setup' }));
     expect(screen.getByLabelText('Model')).toHaveProperty('disabled', true);
     expect(screen.getByRole('button', { name: 'Set up locally' })).toHaveProperty('disabled', true);

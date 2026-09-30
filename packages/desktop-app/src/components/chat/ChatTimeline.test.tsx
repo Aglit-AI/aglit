@@ -3188,6 +3188,35 @@ describe('ChatTimeline', () => {
     expect(assistantCards.some(item => item.data?.metadata?.fromSpeakTool === true)).toBe(false);
   });
 
+  it('renders waiting text with the shared agent card and initial avatar', async () => {
+    const session = {
+      id: 'session-waiting',
+      agentId: 'test-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date(),
+      lastActivity: new Date(),
+      title: 'Waiting',
+      messages: [{ role: 'user', content: 'help', timestamp: new Date() }],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline
+        {...baseProps()}
+        sessionProp={session as any}
+        isRequestInFlight={true}
+        streamingText="Still thinking."
+        isStreamingTextSyntheticFiller={true}
+      />
+    );
+    const card = host.querySelector('[data-chat-card-kind="thought"][aria-live="polite"]');
+    expect(card?.textContent).toContain('Still thinking.');
+    expect(card?.querySelector('[role="img"]')?.textContent).toBe('A');
+    expect(card?.classList.contains('chat-message-assistant-plain')).toBe(true);
+    await cleanup();
+  });
+
   it('hides synthetic filler text when an assistant thought is already visible', async () => {
     const session = {
       id: 'session-1',

@@ -5,6 +5,7 @@ import { DEFAULT_AGLIT_MODEL, PROVIDER_MODELS, type Provider } from '@aglit-ai/t
 export type UnmanagedProviderAccount = {
   id: string;
   provider: 'codex' | 'grok';
+  models: string[];
   label: string;
   ownerEmail: string;
 };
@@ -74,15 +75,22 @@ export function UnmanagedEmployeeSetup({
     selectedAccounts.some(account => account.provider === option.value)
   );
   const modelOptions = registeredProviders.flatMap(option => {
-    const registeredModels = new Set(option.models ?? []);
+    const registeredModels = new Set(
+      selectedAccounts
+        .filter(account => account.provider === option.value)
+        .flatMap(account => account.models)
+    );
+    const offeredModels = new Set(option.models ?? []);
     return PROVIDER_MODELS[option.value]
-      .filter(model => registeredModels.has(model.id))
+      .filter(model => registeredModels.has(model.id) && offeredModels.has(model.id))
       .map(model => ({ provider: option.value, model: model.id, label: option.label }));
   });
   const defaultModel =
     modelOptions.find(
       option => option.provider === 'codex' && option.model === DEFAULT_AGLIT_MODEL
-    ) ?? modelOptions.find(option => option.provider === 'grok' && option.model === 'grok-4.6');
+    ) ??
+    modelOptions.find(option => option.provider === 'grok' && option.model === 'grok-4.6') ??
+    modelOptions[0];
   const chosenModel =
     modelOptions.find(option => `${option.provider}:${option.model}` === modelOverride) ??
     defaultModel;

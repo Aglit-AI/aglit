@@ -17,6 +17,10 @@ $defs:
         type: string
       description:
         type: string
+      parentTaskId:
+        type: string
+        nullable: true
+        description: Canonical project ID; null removes the association. The manager must own an existing project in the same workspace.
       complexity:
         type: string
         enum: [low, medium, high]

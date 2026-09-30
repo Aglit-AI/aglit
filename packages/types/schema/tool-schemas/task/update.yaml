@@ -20,6 +20,12 @@ $defs:
       name:
         type: string
         description: 'Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user.'
+      kind:
+        type: string
+        enum: [task, project]
+      projectColor:
+        type: string
+        pattern: '^#[0-9A-Fa-f]{6}$'
       description:
         type: string
         description: Task description.
@@ -39,7 +45,8 @@ $defs:
         description: Stable identity used to dedupe app-managed system tasks.
       parentTaskId:
         type: string
-        description: Optional parent task/session ticket id or task id for hierarchy display.
+        nullable: true
+        description: Parent task ID for hierarchy or project association; null clears it.
       blockedByTaskIds:
         type: array
         items:

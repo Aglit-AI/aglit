@@ -30,6 +30,7 @@ import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ActivityStreamDialog } from '../dialog/ActivityStreamDialog';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { ToolIcon } from '../shared/ToolIcon';
+import { StreamPreviewThumbnailFrame } from './StreamPreviewThumbnailFrame';
 import { TerminalStreamView } from './TerminalStreamView';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import { isRenderableVisualFrameSrc } from './frameSrcSelection';
@@ -359,27 +360,21 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     };
     return (
       <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
-        <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
-          <CollapsedPreviewIconBox>
-            <Files className="h-full w-full shrink-0 text-slate-100" />
-          </CollapsedPreviewIconBox>
-          {previewDisplayName ? (
-            <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
-              {previewDisplayName}
-            </span>
-          ) : null}
-        </div>
-        <div
-          className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
-            selected ? 'border-sky-400/90' : 'border-slate-700/70'
-          }`}
+        <StreamPreviewThumbnailFrame
+          label={previewDisplayName}
+          icon={
+            <CollapsedPreviewIconBox>
+              <Files className="h-full w-full shrink-0 text-slate-100" />
+            </CollapsedPreviewIconBox>
+          }
+          selected={selected}
           style={aggregateFrameStyle}
         >
           <SessionFileActivityCollapsedPreview
             items={sessionFileActivityItems}
             onSelectFile={onExpand}
           />
-        </div>
+        </StreamPreviewThumbnailFrame>
       </StreamPreviewInteractiveCard>
     );
   }
@@ -398,6 +393,21 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       platform={platform ?? displayEntry?.desktopPlatform}
       className="h-full w-full shrink-0 text-slate-100"
     />
+  );
+  const previewIcon = (
+    <CollapsedPreviewIconBox>
+      {isDesktopPreviewStream ? (
+        desktopOsIcon
+      ) : (
+        <ToolIcon
+          src={appIcon}
+          toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
+          iconClassName="h-full w-full rounded-sm"
+          glyphClassName="h-full w-full shrink-0 text-slate-100"
+          fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
+        />
+      )}
+    </CollapsedPreviewIconBox>
   );
   const shouldRenderLiveWebRtcPreview =
     allowLiveWebRtcPreview && displayEntry
@@ -438,31 +448,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           showAuditAction={showAuditAction}
           selected={selected}
         >
-          <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
-            {isDesktopPreviewStream ? (
-              <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
-            ) : (
-              <CollapsedPreviewIconBox>
-                <ToolIcon
-                  src={appIcon}
-                  toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
-                  iconClassName="h-full w-full rounded-sm"
-                  glyphClassName="h-full w-full shrink-0 text-slate-100"
-                  fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
-                />
-              </CollapsedPreviewIconBox>
-            )}
-            {previewDisplayName ? (
-              <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
-                {previewDisplayName}
-              </span>
-            ) : null}
-          </div>
-          <div
-            className={`stream-preview-frame stream-preview-live-controls relative flex-shrink-0 overflow-hidden rounded-lg border ${
-              selected ? 'border-sky-400/90' : 'border-slate-700/70'
-            }`}
+          <StreamPreviewThumbnailFrame
+            label={previewDisplayName}
+            icon={previewIcon}
+            selected={selected}
             style={frameStyle}
+            liveControls
           >
             {liveSurfaceTargetRef ? (
               <div ref={liveSurfaceTargetRef} className="h-full w-full overflow-hidden" />
@@ -483,7 +474,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
                 className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
               />
             )}
-          </div>
+          </StreamPreviewThumbnailFrame>
         </StreamPreviewInteractiveCard>
         {localAuditDialog}
       </>
@@ -499,30 +490,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         showAuditAction={showAuditAction}
         selected={selected}
       >
-        <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
-          {isDesktopPreviewStream ? (
-            <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
-          ) : (
-            <CollapsedPreviewIconBox>
-              <ToolIcon
-                src={appIcon}
-                toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
-                iconClassName="h-full w-full rounded-sm"
-                glyphClassName="h-full w-full shrink-0 text-slate-100"
-                fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
-              />
-            </CollapsedPreviewIconBox>
-          )}
-          {previewDisplayName ? (
-            <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
-              {previewDisplayName}
-            </span>
-          ) : null}
-        </div>
-        <div
-          className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
-            selected ? 'border-sky-400/90' : 'border-slate-700/70'
-          }`}
+        <StreamPreviewThumbnailFrame
+          label={previewDisplayName}
+          icon={previewIcon}
+          selected={selected}
           style={frameStyle}
         >
           {shouldRenderTerminalPreview ? (
@@ -551,7 +522,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : (
             <CollapsedFrameLoadingState />
           )}
-        </div>
+        </StreamPreviewThumbnailFrame>
       </StreamPreviewInteractiveCard>
       {localAuditDialog}
     </>

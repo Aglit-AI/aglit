@@ -39,6 +39,13 @@ $defs:
           - paused
           - completed
         description: Optional task status filter.
+      kind:
+        type: string
+        enum: [task, project]
+        description: Project selects task-backed projects; task includes legacy tasks without kind.
+      project_id:
+        type: string
+        description: Filter tasks by canonical parent project task ID. Use unassigned for tasks without a project.
       limit:
         type: integer
         minimum: 1

@@ -29,6 +29,7 @@ import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { getDeviceId } from '../remote/remote-access-service';
 import { TaskService } from '../task/task-service';
+import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import {
@@ -57,6 +58,7 @@ export interface EmployeeTaskReference {
   delegation: EmployeeTaskDelegation;
   /** Legacy manager task parent. New manager inbox delegations are top-level tasks. */
   parentTaskId?: string;
+  projectTaskId?: string | null;
   employeeDisplayName: string;
   /** Immutable creation evidence; absent on older receipts. */
   createdAt?: string | null;
@@ -1008,7 +1010,25 @@ export async function executeEmployeeTaskOperation(
     reference.handoff = { ...reference.handoff, manager_name: managerProfile.name };
   }
   const taskService = container.resolve(TaskService);
-  if (!peerCoordination) {
+  if (args.action === 'update' && args.parentTaskId !== undefined) {
+    if (peerCoordination) throw new Error('Only the assigned manager may associate a project');
+    if (args.parentTaskId !== null) {
+      if (typeof args.parentTaskId !== 'string') throw new Error('Invalid project identifier');
+      const project = await taskService.getTaskForLifecycle(
+        args.parentTaskId,
+        workspace.workspaceId
+      );
+      if (
+        !project ||
+        project.kind !== 'project' ||
+        project.workspaceId !== workspace.workspaceId ||
+        getTaskDefinitionAgentId(project) !== context.agentId
+      ) {
+        throw new Error('Manager-owned project not found in the assigned workspace');
+      }
+    }
+  }
+  if (!peerCoordination && args.action !== 'create') {
     const canonicalTask = await ensureCanonicalManagerTask(
       taskService,
       reference,
@@ -1078,6 +1098,9 @@ export async function executeEmployeeTaskOperation(
         delegation: {
           ...reference.delegation,
           requestId: deliveryRequestId,
+          ...(action === 'update' && typeof input.parentTaskId === 'string'
+            ? { projectParentTaskId: input.parentTaskId }
+            : {}),
           ...(options.creationRequestId ? { creationRequestId: options.creationRequestId } : {}),
         },
       },
@@ -1108,7 +1131,7 @@ export async function executeEmployeeTaskOperation(
       : args.action === 'run'
         ? ['taskId', 'focus', 'message']
         : args.action === 'update'
-          ? ['taskId', 'name', 'description', 'status', 'priority', 'complexity']
+          ? ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId']
           : args.action === 'resume'
             ? ['task_id', 'run_id']
             : args.action === 'pause_until'
@@ -1241,6 +1264,13 @@ export async function executeEmployeeTaskOperation(
         Object.assign(reference.handoff, state);
       }
     }
+  }
+  if (args.action === 'update' && args.parentTaskId !== undefined && !result.isError) {
+    const projectTaskId = args.parentTaskId === null ? undefined : String(args.parentTaskId);
+    await taskService.updateTask(reference.delegation.employeeTaskId, {
+      parentTaskId: projectTaskId ?? null,
+    });
+    reference.projectTaskId = projectTaskId ?? null;
   }
   if (
     args.action === 'continue' &&
