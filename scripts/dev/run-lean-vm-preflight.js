@@ -20,11 +20,22 @@ const requestedArgs = (process.env.AGLIT_LEAN_VM_ARGS || '')
   .filter(Boolean);
 const extraArgs = requestedArgs;
 
+// Local development cleanup must stay within its isolated data directory.
+// Never let the retention helper default to the packaged application's sessions.
+const { getDefaultDevUserDataPath } = require('../../packages/desktop-app/scripts/dev-user-data');
+const { assertIsolatedDevUserDataPath } = require('../../packages/desktop-app/shared/user-data-isolation');
+const os = require('node:os');
+const defaultDevData = getDefaultDevUserDataPath();
+const configuredDevData = process.env.AGLIT_DEV_USER_DATA_PATH || defaultDevData;
+const devData = configuredDevData.startsWith('~/') ? path.join(os.homedir(), configuredDevData.slice(2)) : configuredDevData;
+assertIsolatedDevUserDataPath(devData, defaultDevData.replace(/Aglit AI \(Dev\)$/, 'Aglit AI'));
+const preflightEnv = { ...process.env, AGLIT_SESSION_PRUNE_DIR: path.join(devData, 'sessions') };
+
 console.log('[dev] Running lean VM preflight before local dev startup.');
 const result = spawnSync('bash', [leanVmScript, ...extraArgs], {
   cwd: repoRoot,
   stdio: 'inherit',
-  env: process.env,
+  env: preflightEnv,
 });
 
 if (result.error) {

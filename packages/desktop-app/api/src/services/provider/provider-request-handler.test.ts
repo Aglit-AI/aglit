@@ -70,6 +70,18 @@ describe('local Codex signed proxy routing', () => {
     }
   });
 
+  it('requires the configured managed signer identity when dispatching an isolated dev task', async () => {
+    const fetchFor = (deviceId: string, authMode = 'managed-device') => jest.fn(async () => ({
+      ok: true, json: async () => ({ ok: true, authMode, deviceId }),
+    })) as unknown as typeof fetch;
+    await expect(resolveHealthyLocalCodexSignedProxy({ expectedDeviceId: 'dev-device', fetchImpl: fetchFor('dev-device') }))
+      .resolves.toBe('http://127.0.0.1:49281/backend-api/codex');
+    await expect(resolveHealthyLocalCodexSignedProxy({ expectedDeviceId: 'dev-device', fetchImpl: fetchFor('other-device') }))
+      .resolves.toBeNull();
+    await expect(resolveHealthyLocalCodexSignedProxy({ expectedDeviceId: 'dev-device', fetchImpl: fetchFor('dev-device', 'personal') }))
+      .resolves.toBeNull();
+  });
+
   it('uses the healthy local signer even while it reconnects its HTTP/2 upstream', async () => {
     const healthyFetch = jest.fn(async () => ({
       ok: true,

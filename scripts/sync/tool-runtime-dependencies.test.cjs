@@ -18,12 +18,16 @@ test('Google Sheets evidence workbook runs outside the repository without node_m
         compilerOptions: { module: ts.ModuleKind.ES2020, target: ts.ScriptTarget.ES2020 }
       }).outputText);
     }
+    fs.cpSync(path.join(repo, 'packages/sdk/dist'), path.join(tmp, 'sdk'), {recursive: true});
+    fs.writeFileSync(path.join(tmp, 'sdk/package.json'), '{"type":"commonjs"}');
     fs.writeFileSync(path.join(tmp, 'package.json'), '{"type":"module"}');
     copyRuntimeDependencies(src, tmp);
     assert.equal(fs.existsSync(path.join(tmp, 'node_modules')), false);
     const code = `import {buildEvidenceWorkbook} from './evidence-workbook.js';
       import {auditConvertedEvidence} from './evidence-conversion.js';
       import fs from 'node:fs';
+      import {createRequire} from 'node:module';
+      if(typeof createRequire(import.meta.url)('./sdk/local-http-client.js').createLocalHttpClient !== 'function')throw Error('isolated SDK failed');
       fs.writeFileSync('proof.png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZAAAAABJRU5ErkJggg==','base64'));
       const input={expected_item_ids:['sample'],columns:['Result'],rows:[{item_id:'sample',outcome:'observed',observation:'sample',values:['valid'],image_path:process.cwd()+'/proof.png'}]};
       const r=buildEvidenceWorkbook(input);

@@ -1238,6 +1238,7 @@ const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown
 const DEFAULT_LOCAL_CODEX_SIGNED_PROXY_BASE_URL = 'http://127.0.0.1:49281/backend-api/codex';
 
 export const resolveHealthyLocalCodexSignedProxy = async (options?: {
+  expectedDeviceId?: string;
   baseUrl?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -1263,7 +1264,9 @@ export const resolveHealthyLocalCodexSignedProxy = async (options?: {
     if (!response.ok) {
       return null;
     }
-    const health = (await response.json()) as { ok?: unknown };
+    const health = (await response.json()) as { ok?: unknown; authMode?: unknown; deviceId?: unknown };
+    if (options?.expectedDeviceId &&
+        (health.authMode !== 'managed-device' || health.deviceId !== options.expectedDeviceId)) return null;
     // The signer owns reconnecting its HTTP/2 sessions to Mike. During GOAWAY
     // rotation it can briefly have no idle connected session while active streams
     // are still draining; falling back then would resend the full public payload.
@@ -4845,10 +4848,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      if (effectiveProviderForAgent === 'codex' && process.env.AGLIT_MANAGED_DEVICE_ID?.trim()) {
+      // Dev isolation removes deployment claims. Its routing identity is derived
+      // from the installed dev key and managed registry by dev-user-data.
+      const codexSignerDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+        (process.env.AGLIT_RUNTIME_MODE === 'development'
+          ? process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() : undefined);
+      if (effectiveProviderForAgent === 'codex' && codexSignerDeviceId) {
         // Managed identity owns Codex authentication. Keep any public token on
         // aglitModelProxyEnv so a later Grok failover can still use the proxy.
-        const localBaseUrl = await resolveHealthyLocalCodexSignedProxy();
+        const localBaseUrl = await resolveHealthyLocalCodexSignedProxy({ expectedDeviceId: codexSignerDeviceId });
         if (!localBaseUrl) {
           throw new Error(
             'Managed Codex signer is unavailable; restore the local model gateway before resuming this task.'
