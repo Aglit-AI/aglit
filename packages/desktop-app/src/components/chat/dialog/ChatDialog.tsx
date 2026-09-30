@@ -189,6 +189,7 @@ import { useChatDialogOpenHydration } from './useChatDialogOpenHydration';
 import { useChatDialogSessionContext } from './useChatDialogSessionContext';
 import { useChatDialogViewState } from './useChatDialogViewState';
 import { useChatInput } from './useChatInput';
+import { resolveChatVoiceSessionScope } from './resolveChatVoiceSessionScope';
 import { useChatInputActions, useChatInputRuntimeState } from './useChatInputActions';
 import {
   useChatAudioControls,
@@ -3665,6 +3666,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const previousPublicStreamSessionIdRef = useRef<string | null>(null);
   const voiceServiceActiveSessionId = useVoiceServiceStore(state => state.activeSessionId);
+  const voiceServiceActiveAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const shouldDecoupleScopedChatStreamSession =
     isRemoteScopedPublicLayout &&
     isRemoteScopedWorkspaceChatSurface &&
@@ -3693,14 +3695,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (isRemoteScopedWorkspaceStreamSurface && previousPublicStreamSessionIdRef.current) {
       return previousPublicStreamSessionIdRef.current;
     }
-    const normalizedVoiceActive = normalizeChatSessionId(voiceServiceActiveSessionId);
-    if (normalizedVoiceActive) {
-      return normalizedVoiceActive;
-    }
-    if (shouldDecoupleScopedChatStreamSession) {
-      return null;
-    }
-    return concreteChatSessionId ?? null;
+    return resolveChatVoiceSessionScope({
+      concreteChatSessionId,
+      activeVoiceSessionId: normalizeChatSessionId(voiceServiceActiveSessionId),
+      activeVoiceAgentId: voiceServiceActiveAgentId,
+      agentId,
+      isLocalDesktop: isElectronDesktopContext(),
+      decoupleStreamSession: shouldDecoupleScopedChatStreamSession,
+    });
   }, [
     currentSession?.id,
     initialSession?.id,
@@ -3714,6 +3716,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     shouldDecoupleScopedChatStreamSession,
     streamOnlyHasRunningDesktop,
     voiceServiceActiveSessionId,
+    voiceServiceActiveAgentId,
+    agentId,
   ]);
 
   const hasRemoteChatSessionContext = Boolean(
