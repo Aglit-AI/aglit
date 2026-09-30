@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { createModelProxyServer } from '../src/server';
+import { buildLocalModelDispatchSigningInput, createModelProxyServer } from '../src/server';
 import * as modelsWorkerModule from '../../public-api/src/worker/models-worker';
 
 const createModelsWorker =
@@ -81,7 +81,9 @@ test('local accounts require signed owner and pool, reject other owners and unsu
     const body = JSON.stringify({ model, input: 'hello', stream: true });
     const timestamp = new Date().toISOString();
     const bodySha256 = createHash('sha256').update(body).digest('hex');
-    const canonical = [
+    const signing = buildLocalModelDispatchSigningInput({ method: 'POST', path, timestamp,
+      nonce, workerId: 'mike', body: Buffer.from(body), ownerId, sessionId: 'session', grantId });
+    const canonical = version === 'v3' ? signing.canonical : [
       'method=POST',
       `path=${path}`,
       `timestamp=${timestamp}`,
@@ -91,14 +93,12 @@ test('local accounts require signed owner and pool, reject other owners and unsu
       ...(version === 'v2' || version === 'v3'
         ? [`localOwnerId=${JSON.stringify(ownerId)}`, `localPoolId=${JSON.stringify(poolId)}`]
         : []),
-      ...(version === 'v3'
-        ? [`localGrantId=${JSON.stringify(grantId)}`, 'localSessionId="session"']
-        : []),
     ].join('\n');
     return fetch(`http://127.0.0.1:${port}${path}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
+        ...(version === 'v3' ? signing.headers : {}),
         'x-aglit-worker-id': 'mike',
         'x-aglit-request-timestamp': timestamp,
         'x-aglit-request-nonce': nonce,
