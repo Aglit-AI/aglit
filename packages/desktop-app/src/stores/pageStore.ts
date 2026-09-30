@@ -11,6 +11,7 @@ export type View =
   | 'tools-mcp'
   | 'skills'
   | 'devices'
+  | 'local-employee-setup'
   | 'devices-tv'
   | 'devices-smart-home'
   | 'devices-printers'

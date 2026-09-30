@@ -132,6 +132,8 @@ export const Sidebar = memo(function Sidebar({
     : null;
   const {
     user,
+    isAuthenticated,
+    isAuthResolved,
     isSigningIn,
     signIn,
     signInWithX,
@@ -1032,6 +1034,14 @@ export const Sidebar = memo(function Sidebar({
       active: isActiveView('skills'),
       title: t('common.nav.skills'),
     },
+    {
+      key: 'local-employee-setup',
+      view: 'local-employee-setup',
+      label: 'Local employee setup',
+      Icon: Monitor,
+      active: isActiveView('local-employee-setup'),
+      title: 'Review local employee setup',
+    },
   ];
   const visiblePrimaryPillItems = primaryPillItems.filter(item => {
     if (item.key === 'new-chat') {
@@ -1042,6 +1052,9 @@ export const Sidebar = memo(function Sidebar({
     }
     if (item.key === 'aglits') {
       return canAccessWorkspacePage;
+    }
+    if (item.key === 'local-employee-setup') {
+      return !remoteScoped && isAuthResolved && isAuthenticated && Boolean(user?.email);
     }
     return developerModeEnabled;
   });

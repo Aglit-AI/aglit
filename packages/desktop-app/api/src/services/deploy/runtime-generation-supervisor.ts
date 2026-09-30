@@ -6474,6 +6474,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     res: http.ServerResponse,
     generation: RuntimeGeneration
   ): void {
+    const proxyStartedAt = now();
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '', req.headers.accept);
     const targetPort =
@@ -6553,7 +6554,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           : `generation proxy failed: ${error.message}`;
         console.warn(
           `[DeploySupervisor] ${message}; preserving active generation and leaving recovery to health monitor`,
-          { method: req.method, path: url.pathname }
+          {
+            observedAt: new Date().toISOString(),
+            generationId: generation.id,
+            method: req.method,
+            path: url.pathname,
+            targetPort,
+            elapsedMs: Math.max(0, now() - proxyStartedAt),
+            errorCode: (error as NodeJS.ErrnoException).code ?? null,
+            reusedSocket: upstream.reusedSocket,
+            responseStarted: responded,
+          }
         );
       }
       if (res.destroyed || res.headersSent) {

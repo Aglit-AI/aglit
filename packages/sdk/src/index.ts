@@ -1,10 +1,10 @@
 export { createDesktopClient, type DesktopClient, type FetchLike } from './desktop-client';
+export { createLocalClient, callLocalSdk, type LocalSdkClient } from './local-client';
 export {
-  createLocalClient,
-  callLocalSdk,
-  type LocalSdkClient,
-} from './local-client';
-export { createLocalHttpClient, callLocalSdkHttp } from './local-http-client';
+  createLocalHttpClient,
+  callLocalSdkHttp,
+  LocalSdkHttpResponseError,
+} from './local-http-client';
 export {
   callLocalSdkIpc,
   closeLocalSdkIpcConnections,

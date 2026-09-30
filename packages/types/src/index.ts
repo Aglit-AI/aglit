@@ -420,3 +420,7 @@ export type {
 } from './user-settings-types';
 
 // Internationalization (i18n) - centralized translations and language utilities
+
+export { isTextProofPath } from './proof-path-policy';
+
+export { normalizePrimaryDesktopStreamId } from './remote-desktop-stream-identity';

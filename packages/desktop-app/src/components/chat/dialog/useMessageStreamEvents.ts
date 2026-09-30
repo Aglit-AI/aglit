@@ -5,8 +5,8 @@ import {
   buildMessageSignature,
   ensureDate,
   insertSessionEventByTimestamp,
-  stripSystemPromptPrefix,
-} from './chatDialogStateHelpers';
+} from './chatDialogStateHistory';
+import { stripSystemPromptPrefix } from './chatDialogStateText';
 
 type UseMessageStreamEventsParams = any;
 
@@ -176,7 +176,9 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
 
         const resolvedTimestamp = ensureDate(message.timestamp ?? Date.now());
         const metadataFromEvent =
-          message?.metadata && typeof message.metadata === 'object' && !Array.isArray(message.metadata)
+          message?.metadata &&
+          typeof message.metadata === 'object' &&
+          !Array.isArray(message.metadata)
             ? { ...(message.metadata as Record<string, unknown>) }
             : undefined;
         const normalizedMessageType =
@@ -207,10 +209,18 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
 
         const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
         const newSignature = buildMessageSignature(newMessage);
-        const alreadyInEvents = existingEvents.some(
-          (eventEntry: any) =>
-            eventEntry.kind === 'message' && buildMessageSignature(eventEntry.message) === newSignature
-        );
+        const alreadyInEvents = existingEvents.some((eventEntry: any) => {
+          if (eventEntry.kind !== 'message') return false;
+          const existing = eventEntry.message;
+          if (explicitId || clientMessageId) {
+            return Boolean(
+              (explicitId && existing.id === explicitId) ||
+              (clientMessageId && existing.clientMessageId === clientMessageId)
+            );
+          }
+          // Legacy providers can omit identity; keep their existing reconciliation behavior.
+          return buildMessageSignature(existing) === newSignature;
+        });
 
         if (!alreadyInEvents) {
           const messageEvent: any = {

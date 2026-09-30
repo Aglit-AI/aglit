@@ -133,3 +133,15 @@ describe('task action authorization', () => {
     expect(taskActionIdentifier('run', { task_id: 'snake', taskId: 'camel' })).toBe('camel');
   });
 });
+
+it('routes manager cancellation only to the bound employee task and denies another task', () => {
+  const base = {
+    action: 'cancel',
+    task: null,
+    employeeIdProvided: true,
+    managedEmployeeHasManager: false,
+    delegation,
+  };
+  expect(authorizeTaskAction({ ...base, taskId: 'delegated-task' })).toEqual({ allowed: true });
+  expect(authorizeTaskAction({ ...base, taskId: 'other-task' }).allowed).toBe(false);
+});

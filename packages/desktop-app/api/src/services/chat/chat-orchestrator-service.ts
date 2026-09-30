@@ -152,6 +152,7 @@ import {
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
 import {
   getSessionTimelineRoleCounts,
+  TimelineUserMessageIntegrityError,
   readRecentSessionTimelineEntries,
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
@@ -5994,6 +5995,7 @@ function getLatestUserRequestForRecovery(
       return { content: entry.content, ...(imageAttachment ? { imageAttachment } : {}) };
     }
   } catch (error) {
+    if (error instanceof TimelineUserMessageIntegrityError) throw error;
     console.warn(
       `⚠️ [ChatOrchestratorService] Failed to read recovery user request for session ${sessionId}:`,
       error
@@ -6919,6 +6921,9 @@ export class ChatOrchestratorService {
 
     const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
+    if (commandSpec.codexNativeInput) {
+      container.resolve(PendingUserMessageService).setNativeUserInput(sessionId, true);
+    }
     const handle = this.providerProcessManager.spawnInvocation({
       provider,
       command: commandExecutable,

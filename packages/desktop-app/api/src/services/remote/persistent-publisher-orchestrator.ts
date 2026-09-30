@@ -1,4 +1,4 @@
-import { normalizePrimaryDesktopStreamId } from '../../../../shared/remote-desktop-stream-identity';
+import { normalizePrimaryDesktopStreamId } from '@aglit-ai/types';
 import { readLocalSdkAuthorizationToken } from '../sdk/local-sdk-authorization';
 
 export type PersistentPublisherOrchestrationRequest = {

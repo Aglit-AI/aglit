@@ -486,8 +486,6 @@ export class GeminiAdapter implements ProviderAdapter {
     return this._cliPath;
   }
 
-  private readonly MAX_PROMPT_CHARS = 500000;
-
   private slugify(value: string): string {
     return value
       .toLowerCase()
@@ -546,195 +544,6 @@ export class GeminiAdapter implements ProviderAdapter {
       '- When a tool returns an image/frame file path or URI, use Gemini core file/image reading (`read_file` / `core.file_read`) on that file first.',
       '- For visual questions, base your answer on the file you read, not inferred page structure.',
     ].join('\n');
-  }
-
-  private truncatePrompt(prompt: string, maxChars: number = this.MAX_PROMPT_CHARS): string {
-    if (prompt.length <= maxChars) {
-      return prompt;
-    }
-
-    console.warn(
-      `[GeminiAdapter] Prompt too long (${prompt.length} chars), applying smart truncation to ${maxChars} chars`
-    );
-
-    // Split into sections: system prompt + conversation history
-    const sections = this.parsePromptSections(prompt);
-
-    // Always preserve system prompt (usually first ~50-100 lines)
-    let result = sections.systemPrompt;
-    let remainingChars = maxChars - result.length;
-
-    // Reserve space for truncation notice
-    const notice =
-      '\n\n[Note: Conversation history was truncated to fit context limits. Older assistant messages and tool outputs were removed while preserving all user messages and recent context.]\n\n';
-    remainingChars -= notice.length;
-
-    // Process conversation messages with smart truncation
-    const truncatedConversation = this.smartTruncateConversation(
-      sections.conversationHistory,
-      remainingChars
-    );
-
-    result += notice + truncatedConversation;
-    return result;
-  }
-
-  private parsePromptSections(prompt: string): {
-    systemPrompt: string;
-    conversationHistory: string;
-  } {
-    // Find the first User: or Assistant: message to split system prompt from conversation
-    const conversationStartMatch = prompt.match(/^(User:|Assistant:)/m);
-
-    if (!conversationStartMatch || conversationStartMatch.index === undefined) {
-      // No conversation history found, entire prompt is system
-      return {
-        systemPrompt: prompt,
-        conversationHistory: '',
-      };
-    }
-
-    const splitIndex = conversationStartMatch.index;
-    return {
-      systemPrompt: prompt.slice(0, splitIndex),
-      conversationHistory: prompt.slice(splitIndex),
-    };
-  }
-
-  private smartTruncateConversation(conversation: string, maxChars: number): string {
-    if (conversation.length <= maxChars) {
-      return conversation;
-    }
-
-    // Parse conversation into messages
-    const messages = this.parseConversationMessages(conversation);
-
-    // Strategy: Keep all user messages + recent assistant messages
-    // Remove older assistant messages and tool outputs to save space
-
-    const recentMessageCount = 10; // Keep last 10 messages fully intact
-
-    // Always include: all user messages + recent messages
-    const priorityMessages = new Set<number>();
-
-    // Mark all user messages as priority
-    messages.forEach((msg, idx) => {
-      if (msg.role === 'user') {
-        priorityMessages.add(idx);
-      }
-    });
-
-    // Mark recent messages as priority
-    messages.slice(-recentMessageCount).forEach((_, idx) => {
-      priorityMessages.add(messages.length - recentMessageCount + idx);
-    });
-
-    // Build truncated conversation
-    let result = '';
-    let currentSize = 0;
-
-    // First pass: add all priority messages
-    for (let i = 0; i < messages.length; i++) {
-      if (priorityMessages.has(i)) {
-        const content = messages[i].content;
-        result += content + '\n';
-        currentSize += content.length + 1;
-      }
-    }
-
-    // Second pass: add non-priority messages if space allows (with aggressive summarization)
-    for (let i = 0; i < messages.length; i++) {
-      if (!priorityMessages.has(i)) {
-        const msg = messages[i];
-
-        if (currentSize >= maxChars) {
-          break;
-        }
-
-        // For old assistant messages, aggressively truncate
-        if (msg.role === 'assistant') {
-          const summarized = this.summarizeAssistantMessage(msg.content, 200);
-          if (currentSize + summarized.length < maxChars) {
-            result += summarized + '\n';
-            currentSize += summarized.length + 1;
-          }
-        }
-      }
-    }
-
-    // Sort messages back into chronological order (approximately)
-    // This is a simplified approach - in reality the messages are already in order
-
-    return result;
-  }
-
-  private parseConversationMessages(
-    conversation: string
-  ): Array<{ role: 'user' | 'assistant'; content: string }> {
-    const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
-    const lines = conversation.split('\n');
-
-    let currentRole: 'user' | 'assistant' | null = null;
-    let currentContent: string[] = [];
-
-    for (const line of lines) {
-      if (line.startsWith('User:')) {
-        // Save previous message
-        if (currentRole && currentContent.length > 0) {
-          messages.push({
-            role: currentRole,
-            content: currentContent.join('\n'),
-          });
-        }
-        // Start new user message
-        currentRole = 'user';
-        currentContent = [line];
-      } else if (line.startsWith('Assistant:')) {
-        // Save previous message
-        if (currentRole && currentContent.length > 0) {
-          messages.push({
-            role: currentRole,
-            content: currentContent.join('\n'),
-          });
-        }
-        // Start new assistant message
-        currentRole = 'assistant';
-        currentContent = [line];
-      } else {
-        // Continue current message
-        currentContent.push(line);
-      }
-    }
-
-    // Save last message
-    if (currentRole && currentContent.length > 0) {
-      messages.push({
-        role: currentRole,
-        content: currentContent.join('\n'),
-      });
-    }
-
-    return messages;
-  }
-
-  private summarizeAssistantMessage(content: string, maxLength: number): string {
-    if (content.length <= maxLength) {
-      return content;
-    }
-
-    // Extract the first line (usually contains the main intent)
-    const firstLine = content.split('\n')[0];
-
-    // Check if it contains tool output or code blocks - these can be heavily truncated
-    const hasCodeBlock = content.includes('```');
-    const hasToolOutput = content.includes('tool_use') || content.includes('tool_result');
-
-    if (hasCodeBlock || hasToolOutput) {
-      return `${firstLine}\n[... detailed output truncated to save context ...]`;
-    }
-
-    // For regular messages, keep first part
-    return content.slice(0, maxLength) + '\n[... truncated ...]';
   }
 
   private normalizePrompt(prompt: string): string {
@@ -808,9 +617,8 @@ export class GeminiAdapter implements ProviderAdapter {
     let promptText: string | undefined;
     if (prompt !== undefined) {
       const useStdinForPrompt = options?.useStdinForPrompt ?? false;
-      const truncatedPrompt = this.truncatePrompt(prompt);
-      const normalizedPrompt = this.normalizePrompt(truncatedPrompt);
-      promptText = truncatedPrompt;
+      const normalizedPrompt = this.normalizePrompt(prompt);
+      promptText = prompt;
 
       // Add flags first, then positional prompt at the end
       const hasOutputFormat = this.hasFlag(cliArgs, '-o', '--output-format');
@@ -1641,7 +1449,7 @@ export class GeminiAdapter implements ProviderAdapter {
         appendAssistantOutput(
           `\n⚠️ Gemini reported an error: ${message}\n\n` +
             `💡 Note: The prompt exceeded Gemini's context window. The GeminiAdapter now automatically ` +
-            `truncates prompts to ~500K characters (≈166K tokens) to prevent this error. ` +
+            `preserves complete user input; the provider must report context overflow explicitly. ` +
             `If you're still seeing this error, the system prompt or tool definitions may be very large.\n`
         );
       } else {

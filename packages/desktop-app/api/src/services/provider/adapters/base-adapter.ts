@@ -76,7 +76,12 @@ export interface StreamEventContext {
   safeWrite: (payload: Record<string, unknown>) => void;
   logAssistantMessage: (
     text: string,
-    options?: { metadata?: Record<string, unknown>; skipConversationLog?: boolean }
+    options?: {
+      metadata?: Record<string, unknown>;
+      skipConversationLog?: boolean;
+      /** The same creation timestamp used by the published message. */
+      timestamp?: string;
+    }
   ) => void;
   appendAssistantOutput: (chunk: string) => void;
 }
@@ -91,7 +96,12 @@ export interface AdapterInvocationContext {
   safeWrite: (payload: Record<string, unknown>) => void;
   logAssistantMessage: (
     content: string,
-    options?: { metadata?: Record<string, unknown>; skipConversationLog?: boolean }
+    options?: {
+      metadata?: Record<string, unknown>;
+      skipConversationLog?: boolean;
+      /** The same creation timestamp used by the published message. */
+      timestamp?: string;
+    }
   ) => void;
   appendAssistantOutput: (chunk: string) => void;
   getAssistantOutput: () => string;

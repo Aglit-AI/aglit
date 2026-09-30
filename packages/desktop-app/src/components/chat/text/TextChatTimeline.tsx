@@ -19,15 +19,7 @@ import type {
 } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import {
-  AlertCircle,
-  ChevronLeft,
-  ChevronRight,
-  ListChecks,
-  Loader2,
-  MessageCircle,
-  X,
-} from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -76,6 +68,7 @@ import {
 } from '../utils/ttsTextUtils';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageItem } from './TextMessageItem';
+import { TurnActivityCard } from './TurnActivityCard';
 import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
 import {
   resolveCompletedTodoProofItem,

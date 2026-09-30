@@ -1,1 +1,1 @@
-export { isTextProofPath } from '../../../../shared/file-text-preview-policy';
+export { isTextProofPath } from '@aglit-ai/types';

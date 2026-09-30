@@ -253,6 +253,7 @@ import {
 } from './model-proxy-token';
 export { createLocalDevModelProxyAccessToken, resolveAglitPublicModelProxyAccessToken };
 import { getProviderCliStatusSnapshot } from './provider-auth-status';
+import { resolveInstalledProxyHarnessProviders } from './proxy-harness-availability';
 import {
   claimProviderSessionLaunch,
   releaseProviderSessionLaunch,
@@ -4664,6 +4665,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             )
           : false;
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
+        const proxyHarnessProviders = resolveInstalledProxyHarnessProviders();
         const aglitPublicModelProxyTokenResolution = await resolveAglitPublicModelProxyAccessToken(
           storageManager,
           requestScopedModelProxyToken,
@@ -4691,6 +4693,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           availableProviders,
           providerPlanPriority,
           assignmentKey: actualSessionId,
+          proxyHarnessProviders,
           publicModelProxyAvailable: Boolean(
             aglitPublicModelProxyToken || localCodexSignedProxyBaseUrl
           ),
@@ -4773,6 +4776,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Aglit is only the initial router. Recreate its candidate context around the
         // persisted concrete lock so follow-ups retain both the model and transport.
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
+        const proxyHarnessProviders = resolveInstalledProxyHarnessProviders();
         const tokenResolution = await resolveAglitPublicModelProxyAccessToken(
           storageManager,
           requestScopedModelProxyToken,
@@ -4820,6 +4824,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           availableProviders,
           providerPlanPriority,
           assignmentKey: actualSessionId,
+          proxyHarnessProviders,
           publicModelProxyAvailable: Boolean(tokenResolution.token || localCodexSignedProxyBaseUrl),
           publicModelProxyOnly:
             isRemoteAccessProviderRequest &&
@@ -4827,13 +4832,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         });
         aglitRouteCandidates = resolveLockedAglitRouteCandidates(
           lockedCandidate,
-          fallbackCandidates
+          fallbackCandidates,
+          Date.now(),
+          proxyHarnessProviders
         );
         aglitRouteCandidateIndex = 0;
         aglitRoutedAttempt = true;
         const eligibleLockedCandidate = aglitRouteCandidates[0];
         if (!eligibleLockedCandidate) {
-          throw new Error('No eligible model remains after the temporary GLM fallback expired.');
+          throw new Error('No eligible installed provider harness remains for this Aglit session.');
         }
         aglitNativeModelChanged = eligibleLockedCandidate.model !== lockedCandidate.model;
         effectiveProviderForAgent = eligibleLockedCandidate.provider;

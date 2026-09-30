@@ -51,6 +51,69 @@ describe('native user-message delivery', () => {
     return { store, conversation, requests, events, finish, message };
   };
 
+  it.each([false, true])(
+    'verifies the exact runtime guard before inference (modified=%s)',
+    async modified => {
+      const manifestPath = path.join(dir, 'hooks.json');
+      fs.writeFileSync(manifestPath, '{}');
+      const guard = { manifestPath, command: 'runtime-owned-command', matcher: '^Bash$' };
+      const hook = {
+        sourcePath: fs.realpathSync(manifestPath),
+        key: 'guard-key',
+        eventName: 'preToolUse',
+        handlerType: 'command',
+        command: guard.command,
+        matcher: guard.matcher,
+        enabled: true,
+        async: false,
+        timeoutSec: 5,
+        currentHash: 'sha256:' + 'a'.repeat(64),
+        trustStatus: 'untrusted',
+      };
+      const requests: any[] = [];
+      const finish = jest.fn();
+      const conversation = new CodexNativeConversation({
+        sessionId: 'mike',
+        cwd: dir,
+        guard,
+        input: { prompt: original },
+        mailbox: { peekNativeUserEntries: () => [], acknowledgeNativeUserEntry: jest.fn() },
+        emit: jest.fn(),
+        finish,
+        write: request => {
+          requests.push(request);
+          if (!request.id) return;
+          let result: any = {};
+          if (request.method === 'hooks/list') {
+            result = {
+              data: [{ hooks: [modified ? { ...hook, command: 'modified' } : hook], errors: [] }],
+            };
+          } else if (request.method === 'config/value/write') {
+            hook.trustStatus = 'trusted';
+            result = { status: 'ok' };
+          } else if (request.method === 'thread/start') result = { thread: { id: 'thread-1' } };
+          else if (request.method === 'turn/start') result = { turn: { id: 'turn-1' } };
+          queueMicrotask(() => conversation.receive({ id: request.id, result }));
+        },
+      });
+      conversations.push(conversation);
+      await conversation.start();
+      if (modified) {
+        expect(finish).toHaveBeenCalledWith(true);
+        expect(requests.some(request => request.method === 'thread/start')).toBe(false);
+        expect(requests.some(request => request.method === 'config/value/write')).toBe(false);
+      } else {
+        expect(requests.find(request => request.method === 'config/value/write').params).toEqual({
+          keyPath: 'hooks.state."guard-key".trusted_hash',
+          value: hook.currentHash,
+          mergeStrategy: 'replace',
+          filePath: path.join(dir, 'config.toml'),
+        });
+        expect(requests.some(request => request.method === 'turn/start')).toBe(true);
+      }
+    }
+  );
+
   it('preserves the incident message outside tool output and acknowledges only the exact native item', async () => {
     const { store, conversation, requests } = setup();
     await conversation.start();
@@ -130,6 +193,50 @@ describe('native user-message delivery', () => {
     expect(requests.some(request => request.method === 'thread/resume')).toBe(true);
     expect(requests.some(request => request.method === 'turn/steer')).toBe(false);
     expect(store.hasPending('mike')).toBe(false);
+  });
+
+  it('preserves native file activity and usage events for the existing UI adapter', async () => {
+    const { conversation, events } = setup();
+    await conversation.start();
+    conversation.receive({
+      method: 'item/completed',
+      params: {
+        item: {
+          id: 'image-1',
+          type: 'imageView',
+          path: '/tmp/proof.png',
+        },
+      },
+    });
+    conversation.receive({
+      method: 'item/completed',
+      params: {
+        item: {
+          id: 'edit-1',
+          type: 'fileChange',
+          changes: [
+            { path: '/tmp/source.ts', kind: { type: 'update', move_path: null }, diff: 'diff' },
+          ],
+        },
+      },
+    });
+    expect(events).toContainEqual({
+      type: 'item.completed',
+      item: {
+        id: 'image-1',
+        type: 'mcp_tool_execution',
+        tool_name: 'view_image',
+        arguments: { path: '/tmp/proof.png' },
+      },
+    });
+    expect(events).toContainEqual({
+      type: 'item.completed',
+      item: {
+        id: 'edit-1',
+        type: 'file_change',
+        changes: [{ path: '/tmp/source.ts', kind: 'update', diff: 'diff' }],
+      },
+    });
   });
 
   it('keeps employee coordination on the tool channel and human messages ordered in the native outbox', async () => {

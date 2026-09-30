@@ -39,6 +39,8 @@ type ResolveAglitProviderCandidatesOptions = {
 type ResolveAglitProviderCandidatesWithProxyOptions = ResolveAglitProviderCandidatesOptions & {
   preferRequestedModel?: boolean;
   now?: number;
+  /** Installed native CLIs; proxy credentials replace login, not the CLI executable. */
+  proxyHarnessProviders: Iterable<AglitRouteTarget>;
   publicModelProxyAvailable?: boolean;
   publicModelProxyOnly?: boolean;
   assignmentKey?: string | null;
@@ -228,9 +230,10 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
 
   const routeTargets = getAglitRouteTargets(options.providerSettings);
   const proxyProviders: AglitRouteTarget[] = ['codex', 'grok'];
+  const installedHarnesses = new Set(options.proxyHarnessProviders);
   const proxyCandidates: AglitResolvedCandidate[] = [];
   for (const provider of proxyProviders) {
-    if (!routeTargets.includes(provider)) {
+    if (!routeTargets.includes(provider) || !installedHarnesses.has(provider)) {
       continue;
     }
     const requested = options.requestedModel?.trim() ?? '';
@@ -256,6 +259,7 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
 
   const excludedProviders = new Set(options.excludeProviders ?? []);
   if (
+    installedHarnesses.has('codex') &&
     routeTargets.includes('codex') &&
     !excludedProviders.has('codex') &&
     isGlmFallbackActive(options.now) &&
@@ -296,12 +300,19 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
 export const resolveLockedAglitRouteCandidates = (
   lockedCandidate: AglitResolvedCandidate,
   fallbackCandidates: AglitResolvedCandidate[],
-  now = Date.now()
+  now = Date.now(),
+  proxyHarnessProviders?: Iterable<AglitRouteTarget>
 ): AglitResolvedCandidate[] => {
+  const installedHarnesses = proxyHarnessProviders ? new Set(proxyHarnessProviders) : null;
   const eligibleFallbacks = fallbackCandidates.filter(
     candidate => !isGlmFallbackModel(candidate.model) || isGlmFallbackActive(now)
   );
-  if (isGlmFallbackModel(lockedCandidate.model) && !isGlmFallbackActive(now)) {
+  if (
+    (lockedCandidate.transport === 'public-model-proxy' &&
+      installedHarnesses &&
+      !installedHarnesses.has(lockedCandidate.provider)) ||
+    (isGlmFallbackModel(lockedCandidate.model) && !isGlmFallbackActive(now))
+  ) {
     return eligibleFallbacks;
   }
   const uniqueFallbacks = eligibleFallbacks.filter(

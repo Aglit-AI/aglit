@@ -1,6 +1,8 @@
 import type { UnmanagedEmployeeSetupDraft } from '@aglit-ai/shared-ui';
 
-import type { LocalGuestSetupInput } from '../../../api/src/services/user/local-guest-setup-service';
+import type { components } from '@aglit-ai/types';
+
+type LocalGuestSetupInput = components['schemas']['LocalGuestSetupInput'];
 
 export type LocalGuestLifecycleBridge = {
   getStatus: () => Promise<unknown>;
@@ -13,7 +15,7 @@ export const mapUnmanagedDraftToLocalGuestInput = (
   draft: UnmanagedEmployeeSetupDraft,
   options: { vmId?: string } = {}
 ): LocalGuestSetupInput => {
-  const executionTarget = draft.executionTarget === 'host-test' ? 'host' : 'vm';
+  const executionTarget = draft.executionTarget;
   if (executionTarget === 'host' && options.vmId) {
     throw new Error('On-device setup cannot select a VM');
   }

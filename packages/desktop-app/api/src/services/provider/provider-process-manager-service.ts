@@ -1,3 +1,5 @@
+import { createCodexNativeGuard } from './codex-native-hooks';
+import { PathManager } from '../../utils/path-manager';
 import { spawn } from 'child_process';
 import {
   spawnCodexNativeInvocation,
@@ -50,6 +52,7 @@ export class ProviderProcessManagerService {
         terminateFn,
         env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
         ...options.codexNative,
+        guard: createCodexNativeGuard(env, fs.realpathSync(PathManager.getNodeExecutablePath())),
       });
     }
 

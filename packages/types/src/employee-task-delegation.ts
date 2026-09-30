@@ -132,7 +132,8 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
     parsed.version !== 1 ||
     ids.some(key => !isEmployeeDelegationId(parsed[key])) ||
     (parsed.creationRequestId !== undefined && !isEmployeeDelegationId(parsed.creationRequestId)) ||
-    (parsed.projectParentTaskId !== undefined && !isEmployeeDelegationId(parsed.projectParentTaskId)) ||
+    (parsed.projectParentTaskId !== undefined &&
+      !isEmployeeDelegationId(parsed.projectParentTaskId)) ||
     !isEmployeeDelegationId(parsed.employeeTaskId)
   )
     throw new Error('Invalid employee delegation scope');
@@ -195,6 +196,7 @@ export function assertEmployeeTaskArguments(
     ],
     run: ['taskId', 'focus', 'message'],
     get: ['taskId'],
+    cancel: ['taskId'],
     get_run: ['taskId', 'runId'],
     list_runs: ['taskId', 'limit'],
     update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId'],
@@ -235,7 +237,10 @@ export function assertEmployeeTaskArguments(
       !isEmployeeDelegationId(args.parentTaskId))
   )
     throw new Error('Signed project parent mismatch');
-  if (scope.projectParentTaskId && (action !== 'update' || args.parentTaskId !== scope.projectParentTaskId))
+  if (
+    scope.projectParentTaskId &&
+    (action !== 'update' || args.parentTaskId !== scope.projectParentTaskId)
+  )
     throw new Error('Signed project parent mismatch');
   if (
     args.complexity !== undefined &&

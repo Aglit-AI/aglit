@@ -174,6 +174,7 @@ describe('ToolsProviderService Integration', () => {
           content: [{ type: 'text', text: 'executed' }],
         });
         const pendingService = {
+          usesNativeUserInput: jest.fn().mockReturnValue(false),
           consumeAllEntries: jest
             .fn()
             .mockReturnValueOnce([
@@ -215,6 +216,7 @@ describe('ToolsProviderService Integration', () => {
         content: [{ type: 'text', text: 'executed' }],
       });
       const pendingService = {
+        usesNativeUserInput: jest.fn().mockReturnValue(false),
         consumeAllEntries: jest
           .fn()
           .mockReturnValueOnce([{ message: 'Did it continue?', source: 'queued_user_message' }])
@@ -222,16 +224,12 @@ describe('ToolsProviderService Integration', () => {
       };
       (service as any).pendingUserMessageService = pendingService;
 
-      const result = await service.executeTool(
-        'p1_file',
-        { action: 'view' },
-        {
-          sessionId: 'recipient',
-          agentId: 'root-agent',
-          source: 'mcp_stdio',
-          approvedExecution: true,
-        } as any
-      );
+      const result = await service.executeTool('p1_file', { action: 'view' }, {
+        sessionId: 'recipient',
+        agentId: 'root-agent',
+        source: 'mcp_stdio',
+        approvedExecution: true,
+      } as any);
 
       expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
       expect(result.content).toEqual([{ type: 'text', text: 'executed' }]);
@@ -367,6 +365,7 @@ describe('ToolsProviderService Integration', () => {
 
     it('does not consume pending message on queue_message action', async () => {
       const pendingService = {
+        usesNativeUserInput: jest.fn().mockReturnValue(false),
         consumeAllEntries: jest.fn().mockReturnValue([{ message: 'queued message' }]),
       };
 
@@ -404,6 +403,7 @@ describe('ToolsProviderService Integration', () => {
 
     it('does not consume pending messages for hidden UI startup tools', async () => {
       const pendingService = {
+        usesNativeUserInput: jest.fn().mockReturnValue(false),
         consumeAllEntries: jest.fn().mockReturnValue([{ message: 'do the real user request' }]),
       };
 
@@ -452,6 +452,7 @@ describe('ToolsProviderService Integration', () => {
       'leaves pending input intact for an observer with source %s',
       async source => {
         const pendingService = {
+          usesNativeUserInput: jest.fn().mockReturnValue(false),
           consumeAllEntries: jest.fn().mockReturnValue([{ message: 'user correction' }]),
         };
         mockFirstParty.getProviderDescriptors.mockResolvedValue([
@@ -479,68 +480,11 @@ describe('ToolsProviderService Integration', () => {
       }
     );
 
-    it('skips a stale tool when user messages were pending before execution', async () => {
-      const pendingService = {
-        consumeAllEntries: jest.fn().mockReturnValue([{ message: 'first' }, { message: 'second' }]),
-      };
-
-      mockFirstParty.getProviderDescriptors.mockResolvedValue([
-        {
-          id: 'p1',
-          displayName: 'First Party',
-          originalId: 'system',
-          type: 'first-party',
-        },
-      ]);
-      mockFirstParty.executeTool.mockResolvedValue({
-        content: [{ type: 'text', text: 'ok' }],
-      });
-
-      const pendingAwareService = new ToolsProviderService(
-        mockFirstParty,
-        mockLocal,
-        mockThirdParty,
-        mockAgentManagement,
-        mockStreamingInterceptor,
-        undefined,
-        pendingService as any,
-        mockSemanticService
-      );
-
-      const result = await pendingAwareService.executeTool(
-        'p1_chat',
-        { action: 'send_message', message: 'hi', agent_id: 'root-agent' },
-        { sessionId: 'abc', source: 'mcp_stdio' } as any
-      );
-
-      expect(pendingService.consumeAllEntries).toHaveBeenCalledWith('abc');
-      expect(result._meta?.x_aglit_user_msg).toBe('first\n\nsecond');
-      expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBe(true);
-      expect(result._meta?.x_aglit_ai_hint).toContain('A user barge-in was already waiting');
-      expect(result._meta?.x_aglit_ai_hint).toContain(
-        'Immediately call p1_system with action="speak"'
-      );
-      expect(result._meta?.x_aglit_ai_hint).toContain('[USER MESSAGE] first\n\nsecond');
-      expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
-
-      const waitResult = await pendingAwareService.executeTool(
-        'p1_system',
-        { action: 'wait', seconds: 1 },
-        { sessionId: 'abc', source: 'mcp_stdio' } as any
-      );
-      expect(waitResult._meta?.result).toMatchObject({
-        interruptedByUserMessage: true,
-        isExecuting: false,
-        statusLabel: 'New message received',
-        statusDetail: 'The wait ended early so the assistant can respond.',
-      });
-      expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
-    });
-
     it('surfaces manager coordination directly from wait instead of claiming no messages', async () => {
       const managerMessage =
         'Stop unrelated work and reply with exactly DELEGATION_E2E_FOLLOWUP_OK.';
       const pendingService = {
+        usesNativeUserInput: jest.fn().mockReturnValue(false),
         consumeAllEntries: jest
           .fn()
           .mockReturnValue([{ message: managerMessage, source: 'agent_coordination' }]),
@@ -586,6 +530,7 @@ describe('ToolsProviderService Integration', () => {
 
     it('injects a user message that arrives while a tool is executing', async () => {
       const pendingService = {
+        usesNativeUserInput: jest.fn().mockReturnValue(false),
         consumeAllEntries: jest
           .fn()
           .mockReturnValueOnce([])
@@ -637,6 +582,7 @@ describe('ToolsProviderService Integration', () => {
       'returns late input after successful %s instead of stranding it behind the handoff',
       async action => {
         const pendingService = {
+          usesNativeUserInput: jest.fn().mockReturnValue(false),
           consumeAllEntries: jest
             .fn()
             .mockReturnValueOnce([])

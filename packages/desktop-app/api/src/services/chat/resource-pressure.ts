@@ -1,0 +1,102 @@
+import type { ComputerMetricsSnapshot } from '@aglit-ai/types';
+
+export type ProviderDispatchResourceGuardMode = 'off' | 'warn' | 'block';
+
+export interface ProviderDispatchResourceGuardThresholds {
+  systemCpuPercent: number;
+  cpuCorePercent: number;
+  cpuCoreRatio: number;
+  memoryPercent: number;
+}
+
+export interface ProviderDispatchResourceGuardDecision {
+  mode: ProviderDispatchResourceGuardMode;
+  pressured: boolean;
+  shouldAlert: boolean;
+  shouldBlock: boolean;
+  message: string | null;
+  capturedAt: string;
+  systemCpuPercent: number | null;
+  cpuCoreCount: number | null;
+  saturatedCpuCoreCount: number | null;
+  memoryPercent: number | null;
+  thresholds: ProviderDispatchResourceGuardThresholds;
+}
+
+const readFiniteNumber = (value: string | undefined, fallback: number): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+export const resolveProviderDispatchResourceGuardMode = (
+  value = process.env.AGLIT_PROVIDER_DISPATCH_RESOURCE_GUARD_MODE
+): ProviderDispatchResourceGuardMode => {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === 'off' || normalized === 'block') {
+    return normalized;
+  }
+  return 'warn';
+};
+
+export const resolveProviderDispatchResourceGuardThresholds = (
+  env: NodeJS.ProcessEnv = process.env
+): ProviderDispatchResourceGuardThresholds => ({
+  systemCpuPercent: readFiniteNumber(env.AGLIT_PROVIDER_DISPATCH_SYSTEM_CPU_PERCENT, 95),
+  cpuCorePercent: readFiniteNumber(env.AGLIT_PROVIDER_DISPATCH_CPU_CORE_PERCENT, 90),
+  cpuCoreRatio: readFiniteNumber(env.AGLIT_PROVIDER_DISPATCH_CPU_CORE_RATIO, 0.9),
+  memoryPercent: readFiniteNumber(env.AGLIT_PROVIDER_DISPATCH_MEMORY_PERCENT, 95),
+});
+
+export const evaluateProviderDispatchResourcePressure = (
+  metrics: ComputerMetricsSnapshot,
+  mode: ProviderDispatchResourceGuardMode = resolveProviderDispatchResourceGuardMode(),
+  thresholds: ProviderDispatchResourceGuardThresholds = resolveProviderDispatchResourceGuardThresholds()
+): ProviderDispatchResourceGuardDecision => {
+  const systemCpuPercent = metrics.system.cpuPercent ?? null;
+  const cpuCoreCount = metrics.system.cpuCoreCount ?? null;
+  const memoryPercent = metrics.system.memoryPercent ?? null;
+  const saturatedCpuCoreCount = Array.isArray(metrics.system.cpuCorePercents)
+    ? metrics.system.cpuCorePercents.filter(percent => percent >= thresholds.cpuCorePercent).length
+    : (metrics.system.saturatedCpuCoreCount ?? null);
+
+  const highSystemCpu =
+    typeof systemCpuPercent === 'number' &&
+    Number.isFinite(systemCpuPercent) &&
+    systemCpuPercent >= thresholds.systemCpuPercent;
+  const highCpuCoreSaturation =
+    typeof cpuCoreCount === 'number' &&
+    cpuCoreCount > 0 &&
+    typeof saturatedCpuCoreCount === 'number' &&
+    saturatedCpuCoreCount / cpuCoreCount >= thresholds.cpuCoreRatio;
+  const highMemory =
+    typeof memoryPercent === 'number' &&
+    Number.isFinite(memoryPercent) &&
+    memoryPercent >= thresholds.memoryPercent;
+  const pressured = (highSystemCpu && highCpuCoreSaturation) || highMemory;
+  const shouldAlert = mode !== 'off' && pressured;
+  const shouldBlock = mode === 'block' && pressured;
+  const cpuText =
+    typeof systemCpuPercent === 'number' ? `system CPU ${systemCpuPercent}%` : 'system CPU unknown';
+  const coreText =
+    typeof saturatedCpuCoreCount === 'number' && typeof cpuCoreCount === 'number'
+      ? `${saturatedCpuCoreCount}/${cpuCoreCount} CPU cores >= ${thresholds.cpuCorePercent}%`
+      : 'CPU core saturation unknown';
+  const memoryText =
+    typeof memoryPercent === 'number' ? `memory ${memoryPercent}%` : 'memory unknown';
+
+  return {
+    mode,
+    pressured,
+    shouldAlert,
+    shouldBlock,
+    message: shouldAlert
+      ? `Host resource pressure before provider dispatch: ${cpuText}, ${coreText}, ${memoryText}.`
+      : null,
+    capturedAt: metrics.capturedAt,
+    systemCpuPercent,
+    cpuCoreCount,
+    saturatedCpuCoreCount,
+    memoryPercent,
+    thresholds,
+  };
+};

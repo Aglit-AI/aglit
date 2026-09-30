@@ -1,12 +1,10 @@
-import 'reflect-metadata';
-
 import type { ComputerMetricsSnapshot } from '@aglit-ai/types';
 
 import {
   evaluateProviderDispatchResourcePressure,
   resolveProviderDispatchResourceGuardMode,
   type ProviderDispatchResourceGuardThresholds,
-} from './provider-dispatch-resource-guard';
+} from './resource-pressure';
 
 const thresholds: ProviderDispatchResourceGuardThresholds = {
   systemCpuPercent: 95,

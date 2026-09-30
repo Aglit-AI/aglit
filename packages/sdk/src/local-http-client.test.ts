@@ -7,7 +7,11 @@ import test from 'node:test';
 import { Agent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
 
 import { resolveLocalSdkConfigPath } from './ipc-client';
-import { callLocalSdkHttp, createLocalHttpClient } from './local-http-client';
+import {
+  callLocalSdkHttp,
+  createLocalHttpClient,
+  LocalSdkHttpResponseError,
+} from './local-http-client';
 
 test('defaults unscoped SDK callers to the packaged supervisor config', () => {
   const previousNodeEnv = process.env.NODE_ENV;
@@ -305,6 +309,9 @@ test('retries a mutating tool request after a BaseRouter route miss', async () =
   fs.writeFileSync(configPath, JSON.stringify({ token: 'stable-token' }));
 
   const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  const previousServerPort = process.env.SERVER_PORT;
+  // Recovery must use an explicit same-owner endpoint, never an implicit packaged port.
+  process.env.SERVER_PORT = '49118';
   process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49218/';
   const seenUrls: string[] = [];
   try {
@@ -344,6 +351,8 @@ test('retries a mutating tool request after a BaseRouter route miss', async () =
   } finally {
     if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
     else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    if (previousServerPort === undefined) delete process.env.SERVER_PORT;
+    else process.env.SERVER_PORT = previousServerPort;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
@@ -354,6 +363,9 @@ test('retries a tool request when a deploy generation cannot resolve its agent',
   fs.writeFileSync(configPath, JSON.stringify({ token: 'handoff-test-token' }));
 
   const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  const previousServerPort = process.env.SERVER_PORT;
+  // Recovery must use an explicit same-owner endpoint, never an implicit packaged port.
+  process.env.SERVER_PORT = '49118';
   process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49218/';
   const seenUrls: string[] = [];
   try {
@@ -396,6 +408,8 @@ test('retries a tool request when a deploy generation cannot resolve its agent',
   } finally {
     if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
     else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    if (previousServerPort === undefined) delete process.env.SERVER_PORT;
+    else process.env.SERVER_PORT = previousServerPort;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
@@ -447,6 +461,9 @@ test('retries a read-only browser tool after the previous generation returns 504
   fs.writeFileSync(configPath, JSON.stringify({ token: 'browser-handoff-test-token' }));
 
   const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  const previousServerPort = process.env.SERVER_PORT;
+  // Recovery must use an explicit same-owner endpoint, never an implicit packaged port.
+  process.env.SERVER_PORT = '49118';
   process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49218/';
   const seenUrls: string[] = [];
   try {
@@ -484,6 +501,8 @@ test('retries a read-only browser tool after the previous generation returns 504
   } finally {
     if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
     else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    if (previousServerPort === undefined) delete process.env.SERVER_PORT;
+    else process.env.SERVER_PORT = previousServerPort;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
@@ -494,22 +513,45 @@ test('pinned canary config never retries old active URLs when the candidate reje
   const previous = process.env.AGLIT_SDK_HTTP_BASE_URL;
   process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49118';
   try {
-    fs.writeFileSync(configPath, JSON.stringify({ token: 'test-token', httpBaseUrl: 'http://127.0.0.1:49217', httpFallbackDisabled: true }));
-    const urls: string[] = [];
-    await assert.rejects(callLocalSdkHttp({ method: 'GET', path: '/user/tools' }, {
+    fs.writeFileSync(
       configPath,
-      fetch: async input => {
-        urls.push(String(input));
-        return new Response(JSON.stringify({ error: 'not_found', message: 'Route not found: /user/tools' }), { status: 404, headers: { 'content-type': 'application/json' } });
-      },
-    }));
+      JSON.stringify({
+        token: 'test-token',
+        httpBaseUrl: 'http://127.0.0.1:49217',
+        httpFallbackDisabled: true,
+      })
+    );
+    const urls: string[] = [];
+    await assert.rejects(
+      callLocalSdkHttp(
+        { method: 'GET', path: '/user/tools' },
+        {
+          configPath,
+          fetch: async input => {
+            urls.push(String(input));
+            return new Response(
+              JSON.stringify({ error: 'not_found', message: 'Route not found: /user/tools' }),
+              { status: 404, headers: { 'content-type': 'application/json' } }
+            );
+          },
+        }
+      )
+    );
     assert.ok(urls.length > 0);
     assert.ok(urls.every(url => url === 'http://127.0.0.1:49217/user/tools'));
     const failedUrls: string[] = [];
-    await assert.rejects(callLocalSdkHttp({ method: 'GET', path: '/user/tools' }, {
-      configPath,
-      fetch: async input => { failedUrls.push(String(input)); throw new Error('candidate unavailable'); },
-    }));
+    await assert.rejects(
+      callLocalSdkHttp(
+        { method: 'GET', path: '/user/tools' },
+        {
+          configPath,
+          fetch: async input => {
+            failedUrls.push(String(input));
+            throw new Error('candidate unavailable');
+          },
+        }
+      )
+    );
     assert.ok(failedUrls.length > 0);
     assert.ok(failedUrls.every(url => url === 'http://127.0.0.1:49217/user/tools'));
   } finally {
@@ -518,7 +560,6 @@ test('pinned canary config never retries old active URLs when the candidate reje
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-
 
 test('propagates caller abort and never retries an abandoned read against another runtime', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-caller-abort-'));
@@ -538,11 +579,54 @@ test('propagates caller abort and never retries an abandoned read against anothe
     },
   });
   try {
-    await assert.rejects(client.GET('/user/tools', { signal: controller.signal }), { name: 'AbortError' });
+    await assert.rejects(client.GET('/user/tools', { signal: controller.signal }), {
+      name: 'AbortError',
+    });
     assert.equal(attempts, 1);
-    await assert.rejects(client.GET('/user/tools', { signal: controller.signal }), { name: 'AbortError' });
+    await assert.rejects(client.GET('/user/tools', { signal: controller.signal }), {
+      name: 'AbortError',
+    });
     assert.equal(attempts, 1, 'already-aborted caller must not open a connection');
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('preserves a non-JSON gateway status without replaying a mutating request', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-gateway-'));
+  const configPath = path.join(directory, 'sdk-ipc.json');
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      token: 'test-token',
+      httpBaseUrl: 'http://127.0.0.1:55217',
+      httpFallbackDisabled: true,
+    })
+  );
+  let calls = 0;
+  try {
+    await assert.rejects(
+      callLocalSdkHttp(
+        {
+          method: 'POST',
+          path: '/agents/root/tools/execute',
+          body: { params: { name: 'p1_task', arguments: { action: 'continue' } } },
+        },
+        {
+          configPath,
+          fetch: async () => {
+            calls += 1;
+            return new Response('<html>Gateway timeout</html>', { status: 504 });
+          },
+        }
+      ),
+      error =>
+        error instanceof LocalSdkHttpResponseError &&
+        error.httpStatus === 504 &&
+        error.message.includes('Gateway timeout')
+    );
+    assert.equal(calls, 1);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
   }
 });

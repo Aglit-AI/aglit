@@ -147,3 +147,19 @@ test('queued delegation has no guessed conversation link', () => {
   assert.equal((output._meta!.employeeTask as any).employee.sessionId, undefined);
   assert.deepEqual(output.content, []);
 });
+
+test('cancellation preserves the employee receipt without implying completion or termination', () => {
+  for (const cancelled of [true, false]) {
+    const outcome = { success: true, action: 'cancel', taskId: 'et-child', cancelled };
+    const output = scopeEmployeeTaskResult(
+      { content: [], _meta: { result: outcome, sessionId: 'untrusted' } },
+      reference,
+      manager,
+      'manager-agent'
+    );
+    assert.deepEqual(output._meta!.result, outcome);
+    assert.equal((output._meta!.employeeTask as any).employee.result, outcome);
+    assert.equal(output._meta!.sessionId, undefined);
+    assert.equal(manager.status, undefined);
+  }
+});

@@ -25,6 +25,7 @@ import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
 import { closeMiniChat, expandMiniChat } from './components/chat/multi-chat/miniChatNavigation';
+import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
@@ -2832,6 +2833,22 @@ function AppShell({
 
   useEffect(() => {
     if (
+      effectiveView === 'local-employee-setup' &&
+      (remoteScoped || (storeIsAuthResolved && (!storeIsAuthenticated || !user?.email)))
+    ) {
+      setCurrentView('new-chat');
+    }
+  }, [
+    effectiveView,
+    remoteScoped,
+    setCurrentView,
+    storeIsAuthResolved,
+    storeIsAuthenticated,
+    user?.email,
+  ]);
+
+  useEffect(() => {
+    if (
       !canAccessView(effectiveView, {
         developerModeEnabled,
         canAccessWorkspacePage,
@@ -3158,6 +3175,15 @@ function AppShell({
                       <DevicesPage />
                     </div>
                   )}
+                  {effectiveView === 'local-employee-setup' &&
+                    !remoteScoped &&
+                    storeIsAuthResolved &&
+                    storeIsAuthenticated &&
+                    user?.email && (
+                      <div className="absolute inset-0 overflow-y-auto animate-page-transition">
+                        <LocalEmployeeSetupPage ownerEmail={user.email} />
+                      </div>
+                    )}
                   {effectiveView === 'devices-tv' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <DevicesTvPage />

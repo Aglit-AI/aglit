@@ -94,6 +94,29 @@ describe('retained session event streams', () => {
     jest.useRealTimers();
   });
 
+  it('deduplicates identified cross-stream replays without dropping equal-text messages', () => {
+    const event = {
+      type: 'message_added',
+      message: {
+        id: 'codex-item-one',
+        role: 'assistant',
+        content: 'Both owners are active.',
+        timestamp: '2026-09-30T10:59:16.678Z',
+      },
+    };
+    manager.injectEvent('session', event);
+    manager.injectEvent('session', {
+      ...event,
+      message: { ...event.message, timestamp: '2026-09-30T10:59:16.679Z' },
+    });
+    expect(manager.getSessionEvents('session')).toHaveLength(1);
+    manager.injectEvent('session', {
+      ...event,
+      message: { ...event.message, id: 'codex-item-two' },
+    });
+    expect(manager.getSessionEvents('session')).toHaveLength(2);
+  });
+
   it('shares one stream and closes only on the last, idempotent release', async () => {
     const releaseA = manager.retainSession('session', 'agent', scope);
     const releaseB = manager.retainSession('session', 'agent', scope);

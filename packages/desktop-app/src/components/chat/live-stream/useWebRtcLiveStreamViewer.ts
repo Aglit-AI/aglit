@@ -1432,7 +1432,7 @@ export const useWebRtcLiveStreamViewer = ({
           getRuntimeAPI().requestEndpoint(createEndpoint, {
             input: {
               sessionId,
-              streamId: normalizedStreamId,
+              streamId: normalizedStreamId ?? undefined,
               ...(registeredDeviceId
                 ? {
                     registeredDeviceId,

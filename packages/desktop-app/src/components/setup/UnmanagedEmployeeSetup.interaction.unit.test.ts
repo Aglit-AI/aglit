@@ -12,6 +12,47 @@ const providerOptions = [
 ];
 
 describe('unmanaged employee account picker', () => {
+  it('keeps None separate from local submission and only invokes an explicit sign-in handler', async () => {
+    const onSubmit = jest.fn(async () => undefined);
+    const onConnectExistingDevices = jest.fn(async () => undefined);
+    render(
+      createElement(UnmanagedEmployeeSetup, {
+        hardwareDisplayName: 'MacBook Pro M1',
+        ownerEmail,
+        providerOptions,
+        configurationAvailable: true,
+        onSubmit,
+        onConnectExistingDevices,
+        initialExecutionTarget: 'none',
+      })
+    );
+
+    expect(screen.queryByLabelText('Employee name')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Set up locally' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to connect devices' }));
+    await waitFor(() => expect(onConnectExistingDevices).toHaveBeenCalledTimes(1));
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('radio', { name: /Virtual Machine/ }));
+    expect(screen.getByRole('button', { name: 'Set up locally' })).toHaveProperty('disabled', true);
+  });
+
+  it('never submits On Device without verified host readiness', () => {
+    const onSubmit = jest.fn(async () => undefined);
+    render(
+      createElement(UnmanagedEmployeeSetup, {
+        hardwareDisplayName: 'MacBook Pro M1',
+        ownerEmail,
+        providerOptions,
+        onSubmit,
+        initialExecutionTarget: 'host',
+      })
+    );
+
+    expect(screen.getByText(/On Device is not isolated/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Set up locally' })).toHaveProperty('disabled', true);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it('keeps account selection and submission disabled without the configuration backend', () => {
     const onSubmit = jest.fn(async () => undefined);
     render(

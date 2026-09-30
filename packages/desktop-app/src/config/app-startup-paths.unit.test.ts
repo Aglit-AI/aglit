@@ -1,9 +1,15 @@
-import { resolveBrowserHostedStartupPath, resolveInitialLocalView } from './app-startup-paths';
+import {
+  resolveBrowserHostedStartupPath,
+  resolveInitialLocalView,
+  resolveLocalViewPath,
+} from './app-startup-paths';
 
 describe('app startup paths', () => {
   it('keeps supported local app views mapped directly', () => {
     expect(resolveInitialLocalView('/tasks')).toBe('tasks');
     expect(resolveInitialLocalView('/settings')).toBe('settings');
+    expect(resolveInitialLocalView('/setup/local-employee')).toBe('local-employee-setup');
+    expect(resolveLocalViewPath('local-employee-setup')).toBe('/setup/local-employee');
     expect(resolveInitialLocalView('/unknown')).toBeUndefined();
   });
 
