@@ -4835,6 +4835,11 @@ export class AgentManagementService {
       )
         return;
 
+      // A terminal owner has accepted the authenticated, schema-validated
+      // request. Inform its forwarding runtime before approval can hold the
+      // final response open; this does not approve or execute the tool.
+      if (stableId === 'p1_terminal') res.writeContinue?.();
+
       const { override: toolContextOverride, defaultOverride: defaultToolContextOverride } =
         this.resolveToolContextOverrides(agentConfig, tool, toolName);
       requestToolContext =
