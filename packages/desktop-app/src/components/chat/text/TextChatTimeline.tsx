@@ -4017,23 +4017,48 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       </div>
     ) : null;
-  const taskUpdateWaitingElement =
+  const latestTaskUpdate = displayItems[displayItems.length - 1];
+  const taskUpdateActivityMessage: SessionMessage | null =
     sessionActivityActive &&
     !wasSessionManuallyStopped &&
     !effectiveIsAwaitingUserMessage &&
-    displayItems[displayItems.length - 1]?.type === 'task-assignment' &&
+    latestTaskUpdate?.type === 'task-assignment' &&
     !streamingPreviewVisible &&
-    !shouldShowPendingApprovalBanner ? (
-      <div
-        className={`flex items-center gap-2 py-3 text-sm text-neutral-500 ${timelineMessagePaddingClass}`}
-        role="status"
-        aria-live="polite"
-        data-testid="task-update-waiting-status"
-      >
-        <span className="h-2 w-2 rounded-full bg-neutral-500 motion-safe:animate-pulse" aria-hidden="true" />
-        <span>Waiting for the next update…</span>
-      </div>
-    ) : null;
+    !shouldShowPendingApprovalBanner
+      ? {
+          id: `${session.id}:active-after-task-update`,
+          sessionId: session.id,
+          role: 'assistant',
+          content: '…',
+          timestamp: latestTaskUpdate.timestamp,
+          messageType: 'thought',
+          metadata: { source: 'activity_placeholder' },
+        }
+      : null;
+  const taskUpdateWaitingElement = taskUpdateActivityMessage ? (
+    <div className="mt-4" role="status" aria-label="Agent is working" data-testid="task-update-active-thought">
+      <MessageItem
+        deviceId={deviceId}
+        item={{
+          timestamp: latestTaskUpdate.timestamp,
+          data: taskUpdateActivityMessage,
+        }}
+        index={displayItems.length}
+        session={session}
+        latestAssistantMessage={taskUpdateActivityMessage}
+        collapsedMessages={collapsedMessages}
+        onToggleMessageCollapsed={onToggleMessageCollapsed}
+        formatTimestamp={formatTimestamp}
+        onToolBadgeClick={handleToolBadgeClick}
+        isSessionActive
+        wasSessionManuallyStopped={false}
+        agentName={agentName}
+        pendingToolApproval={pendingToolApproval}
+        approvingToolId={approvingToolId}
+        compactSpacing={compactSizing}
+      />
+    </div>
+  ) : null;
 
   if (displayItems.length === 0) {
     const shouldShowConversationLoadingState =
