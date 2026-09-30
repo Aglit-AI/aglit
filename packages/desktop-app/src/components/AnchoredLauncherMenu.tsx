@@ -11,6 +11,7 @@ interface AnchoredLauncherMenuProps {
   align?: 'start' | 'end';
   widthClassName?: string;
   title?: ReactNode;
+  mobilePresentation?: 'page' | 'popover';
   children: ReactNode;
 }
 
@@ -22,6 +23,7 @@ export function AnchoredLauncherMenu({
   align = 'end',
   widthClassName = 'w-[280px]',
   title,
+  mobilePresentation,
   children,
 }: AnchoredLauncherMenuProps) {
   return (
@@ -36,6 +38,7 @@ export function AnchoredLauncherMenu({
       compact
       hideHeader={!title}
       title={title}
+      mobilePresentation={mobilePresentation}
     >
       {children}
     </AnchoredMenu>

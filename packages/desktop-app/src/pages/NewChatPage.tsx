@@ -30,12 +30,6 @@ import {
   resolveSelectedRemoteDesktopDeviceId,
 } from '@/components/chat/remoteDesktopSessionIds';
 import {
-  SKETCH_APP_ID,
-  SKETCH_APP_NAME,
-  SKETCH_WINDOW_NAME,
-  createSketchCanvasId,
-} from '@/components/chat/sketch/sketchConstants';
-import {
   buildRemoteAccessViewPath,
   getPublicChatAuthSessionId,
   getRemoteDeviceId,
@@ -6845,37 +6839,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     showError,
   ]);
 
-  const handleOpenSketch = React.useCallback(async () => {
-    const sessionId = await ensureDraftSession();
-    if (!sessionId) {
-      return;
-    }
-
-    const canvasId = createSketchCanvasId();
-    const streamId = canvasId;
-    const now = Date.now();
-    const displayCanvasSuffix = canvasId.slice(-8);
-
-    useLiveStreamStore.getState().updateStream(sessionId, {
-      streamId,
-      appId: SKETCH_APP_ID,
-      appName: SKETCH_APP_NAME,
-      windowId: streamId,
-      windowName: `${SKETCH_WINDOW_NAME} (${displayCanvasSuffix})`,
-      sessionId,
-      agentId: 'local',
-      timestamp: now,
-      createdAt: now,
-      updatedAt: now,
-      status: 'running',
-      frames: [],
-      annotations: [],
-    });
-
-    setFocusedLiveStreamId(streamId);
-    setSelectedLiveStream({ sessionId, streamId });
-  }, [ensureDraftSession, setSelectedLiveStream]);
-
   const handleAddTodo = React.useCallback(
     async (content: string) => {
       const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
@@ -7854,9 +7817,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       }}
                       onStartVoice={() => {
                         void handleStartVoice();
-                      }}
-                      onOpenSketch={() => {
-                        void handleOpenSketch();
                       }}
                       launchingText={launchingText}
                       launchingVoice={launchingVoice}
