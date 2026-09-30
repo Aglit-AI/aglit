@@ -455,7 +455,7 @@ describe('remote desktop input control', () => {
 
   it('uses the selected stream device tag instead of the viewer demo setting', () => {
     const devices = [
-      { deviceId: 'milly', tags: ['demo', 'milly'] },
+      { deviceId: 'milly', isDemoComputer: true },
       { deviceId: 'agle', tags: ['dev-box'] },
     ];
     expect(

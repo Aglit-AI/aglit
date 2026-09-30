@@ -2624,6 +2624,10 @@ const attachAvailableDevicesToAuthPayload = (
           if (!deviceId || !deviceName) {
             return null;
           }
+          const registryEntry = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId);
+          const isDemoComputer =
+            registryEntry?.sourceAccess === 'demo-only' ||
+            registryEntry?.tags?.includes('demo') === true;
           const isReachableSelectedDevice =
             reachableDeviceId.length > 0 && remoteDeviceIdsMatch(deviceId, reachableDeviceId);
           const isSelectedManagedRegistryDevice =
@@ -2640,6 +2644,7 @@ const attachAvailableDevicesToAuthPayload = (
           return {
             deviceId,
             deviceName,
+            isDemoComputer,
             isHealthy:
               isReachableSelectedDevice ||
               isSelectedManagedRegistryDevice ||

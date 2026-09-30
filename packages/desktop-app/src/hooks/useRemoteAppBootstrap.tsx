@@ -910,6 +910,9 @@ const normalizeRemoteHeaderDevices = (
       return {
         deviceId,
         deviceName,
+        ...((entry as { isDemoComputer?: unknown }).isDemoComputer === true
+          ? { isDemoComputer: true }
+          : {}),
         ...(employeeTeam ? { employeeTeam } : {}),
         ...(attachedDevices ? { attachedDevices } : {}),
         ...(platform ? { platform } : {}),
@@ -1089,6 +1092,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
         return {
           deviceId,
           deviceName,
+          ...(device.isDemoComputer === true ? { isDemoComputer: true } : {}),
           ...(device.employeeTeam ? { employeeTeam: device.employeeTeam } : {}),
           ...(device.attachedDevices ? { attachedDevices: device.attachedDevices } : {}),
           ...(device.shared === true ? { shared: true } : {}),

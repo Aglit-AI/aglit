@@ -43,6 +43,7 @@ export type PublicRemoteBootstrapDevice = {
   deviceId: string;
   deviceName: string;
   isHealthy: boolean;
+  isDemoComputer?: boolean;
   agentEmailBoxes?: AgentEmailBox[];
   platform?: 'mac' | 'win' | 'linux';
   specs?: DeviceRegistration['specs'];
@@ -69,6 +70,7 @@ export type PublicRemoteBootstrapPayload = {
     deviceId: string;
     deviceName: string;
     isHealthy: boolean;
+    isDemoComputer?: boolean;
     platform?: 'mac' | 'win' | 'linux';
     specs?: {
       modelName?: string;

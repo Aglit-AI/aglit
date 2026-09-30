@@ -316,12 +316,15 @@ export const resolveRemoteDesktopControlBanner = (input: {
 
 export const isDemoDesktopStreamDevice = (input: {
   deviceId: string | null | undefined;
-  devices: readonly { deviceId: string; tags?: readonly string[] }[];
+  devices: readonly { deviceId: string; tags?: readonly string[]; isDemoComputer?: boolean }[];
   fallbackIsDemoComputer: boolean;
 }): boolean => {
   const device = input.devices.find(candidate => candidate.deviceId === input.deviceId);
   if (!device) return input.fallbackIsDemoComputer;
-  return device.tags?.some(tag => tag.trim().toLowerCase() === 'demo') === true;
+  return (
+    device.isDemoComputer === true ||
+    device.tags?.some(tag => tag.trim().toLowerCase() === 'demo') === true
+  );
 };
 
 export const DEMO_DEVICE_SENSITIVE_INFO_WARNING =

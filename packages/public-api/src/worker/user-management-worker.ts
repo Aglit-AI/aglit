@@ -7182,6 +7182,10 @@ app.get('/me/devices', requireAuth, async c => {
           platform: device.platform,
         })),
         deviceName: d.deviceName,
+        isDemoComputer: (() => {
+          const entry = MANAGED_DEVICE_REGISTRY.find(device => device.deviceId === d.deviceId);
+          return entry?.sourceAccess === 'demo-only' || entry?.tags?.includes('demo') === true;
+        })(),
         agentEmailBoxes: d.agentEmailBoxes,
         platform: d.platform,
         specs: d.specs,
