@@ -5,7 +5,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
-import { resolveTaskAdmissionBannerState } from './taskAdmissionBannerState';
+import {
+  resolveTaskAdmissionBannerState,
+  resolveTaskAdmissionRunActivity,
+} from './taskAdmissionBannerState';
 
 type Props = {
   taskId: string | null;
@@ -33,10 +36,17 @@ type DelegatedExecution = {
 };
 const record = (value: unknown): Record<string, any> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : {};
-const taskAdmissionKey = (taskId: string, deviceId?: string | null) => [
+const taskAdmissionKey = (
+  taskId: string,
+  deviceId?: string | null,
+  sessionId?: string | null,
+  workspaceId?: string | null
+) => [
   'task-admission',
   deviceId || 'local',
   taskId,
+  sessionId || 'no-session',
+  workspaceId || 'default-workspace',
 ];
 
 export function TaskAdmissionBanner({
@@ -51,7 +61,9 @@ export function TaskAdmissionBanner({
   const [reviewOpen, setReviewOpen] = useState(false);
   const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: taskId ? taskAdmissionKey(taskId, deviceId) : ['task-admission', 'disabled'],
+    queryKey: taskId
+      ? taskAdmissionKey(taskId, deviceId, sessionId, workspaceId)
+      : ['task-admission', 'disabled'],
     enabled: Boolean(taskId),
     refetchInterval: 5_000,
     queryFn: async () => {
@@ -93,8 +105,11 @@ export function TaskAdmissionBanner({
       const sortedRuns = [...runs].sort(
         (left, right) => Date.parse(String(right.startedAt)) - Date.parse(String(left.startedAt))
       );
-      const latestRun = sortedRuns[0];
+      const latestRun =
+        (sessionId ? sortedRuns.find(run => run.chatSessionId === sessionId) : undefined) ??
+        sortedRuns[0];
       let durableState: Record<string, any> = {};
+      let activity: Record<string, unknown> = {};
       if (latestRun?.id) {
         const detail = await executeTool({
           toolName: 'p1_task',
@@ -104,6 +119,7 @@ export function TaskAdmissionBanner({
           x_aglit_ai_risk_score: 10,
         });
         durableState = record(record(detail.data).durable_state);
+        activity = record(record(detail.data).activity);
       }
       const capacity = record(capacityResult.data);
       return {
@@ -111,6 +127,11 @@ export function TaskAdmissionBanner({
         durableState,
         latestRunId: latestRun?.id ? String(latestRun.id) : null,
         hasPreviousRun: runs.length > 1,
+        ...resolveTaskAdmissionRunActivity({
+          activity,
+          runSessionId: latestRun?.chatSessionId,
+          sessionId,
+        }),
         retryingAfterFailure: String(sortedRuns[1]?.status).toLowerCase() === 'failed',
         activeTasks: (Array.isArray(capacity.tasks) ? capacity.tasks : []) as ActiveTask[],
         activeProviderCount: Number(capacity.activeProviderCount) || 0,
@@ -183,7 +204,9 @@ export function TaskAdmissionBanner({
       if (!result.success) throw new Error(result.error || 'Failed to prioritize task');
     },
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: taskAdmissionKey(taskId!, deviceId) }),
+      queryClient.invalidateQueries({
+        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, workspaceId),
+      }),
   });
 
   const resume = useMutation({
@@ -212,7 +235,9 @@ export function TaskAdmissionBanner({
     },
     onSuccess: async () => {
       setReviewOpen(false);
-      await queryClient.invalidateQueries({ queryKey: taskAdmissionKey(taskId!, deviceId) });
+      await queryClient.invalidateQueries({
+        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, workspaceId),
+      });
     },
   });
 
@@ -227,6 +252,8 @@ export function TaskAdmissionBanner({
     blockedForResource,
     retryingAfterFailure: query.data?.retryingAfterFailure ?? false,
     hasPreviousRun: query.data?.hasPreviousRun ?? false,
+    hasStartedRun: query.data?.hasStartedRun ?? false,
+    providerOwnerPresent: query.data?.providerOwnerPresent ?? false,
     pauseReason: paused ? waitReason : null,
     pausedBy: paused ? pausedBy : null,
   });

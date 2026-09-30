@@ -1,4 +1,7 @@
-import { resolveTaskAdmissionBannerState } from './taskAdmissionBannerState';
+import {
+  resolveTaskAdmissionBannerState,
+  resolveTaskAdmissionRunActivity,
+} from './taskAdmissionBannerState';
 
 describe('resolveTaskAdmissionBannerState', () => {
   const defaults = {
@@ -111,7 +114,7 @@ describe('resolveTaskAdmissionBannerState', () => {
         queued: true,
         blockedForCapacity: true,
       }).title
-    ).toBe('Waiting for an employee task slot');
+    ).toBe('Waiting for employee availability');
   });
 
   it('shows a retry wait after a previous run failed', () => {
@@ -163,8 +166,8 @@ describe('resolveTaskAdmissionBannerState', () => {
       resolveTaskAdmissionBannerState({ ...defaults, executionStatus: 'queued', queued: true })
     ).toEqual({
       visible: true,
-      title: 'Queued for employee runtime admission',
-      description: 'This task has not started yet.',
+      title: 'Waiting to start',
+      description: 'The employee will start this task when ready.',
       kind: 'queued',
     });
   });
@@ -245,5 +248,81 @@ describe('resolveTaskAdmissionBannerState', () => {
         awaitingClarification: true,
       }).visible
     ).toBe(false);
+  });
+});
+
+describe('task admission live activity', () => {
+  const activity = {
+    status: 'available',
+    session_id: 'existing-session',
+    provider_owner_present: true,
+    messages: [{ role: 'assistant', text: 'Reviewing the changes.' }],
+    tools: [{ tool_name: 'p1_file' }],
+  };
+
+  it('recognizes an already-started single continuing run', () => {
+    const evidence = resolveTaskAdmissionRunActivity({
+      activity,
+      runSessionId: 'existing-session',
+      sessionId: 'existing-session',
+    });
+    expect(evidence).toEqual({ providerOwnerPresent: true, hasStartedRun: true });
+    expect(
+      resolveTaskAdmissionBannerState({
+        queued: true,
+        paused: false,
+        awaitingClarification: false,
+        blockedForCapacity: false,
+        blockedForResource: false,
+        executionStatus: 'queued',
+        ...evidence,
+      }).visible
+    ).toBe(false);
+  });
+
+  it('keeps prior same-run activity when the provider is waiting to resume', () => {
+    const evidence = resolveTaskAdmissionRunActivity({
+      activity: { ...activity, provider_owner_present: false },
+      runSessionId: 'existing-session',
+      sessionId: 'existing-session',
+    });
+    expect(evidence).toEqual({ providerOwnerPresent: false, hasStartedRun: true });
+    expect(
+      resolveTaskAdmissionBannerState({
+        queued: true,
+        paused: false,
+        awaitingClarification: false,
+        blockedForCapacity: false,
+        blockedForResource: false,
+        executionStatus: 'queued',
+        ...evidence,
+      }).title
+    ).toBe('Task waiting to continue');
+  });
+
+  it.each([
+    { activity, runSessionId: 'other-run-session', sessionId: 'existing-session' },
+    { activity, runSessionId: 'existing-session', sessionId: 'other-chat' },
+    { activity: { ...activity, status: 'unavailable' }, runSessionId: 'existing-session' },
+  ])('does not use unavailable or mismatched activity', input => {
+    expect(resolveTaskAdmissionRunActivity(input)).toEqual({
+      providerOwnerPresent: false,
+      hasStartedRun: false,
+    });
+  });
+
+  it('does not mistake a queued user message for employee work', () => {
+    expect(
+      resolveTaskAdmissionRunActivity({
+        runSessionId: 'existing-session',
+        activity: {
+          status: 'available',
+          session_id: 'existing-session',
+          provider_owner_present: false,
+          messages: [{ role: 'user' }],
+          tools: [],
+        },
+      })
+    ).toEqual({ providerOwnerPresent: false, hasStartedRun: false });
   });
 });
