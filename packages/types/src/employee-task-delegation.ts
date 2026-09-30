@@ -118,7 +118,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
   const parsed = exact(
     value,
     ['version', ...ids],
-    [...ticketFields, 'requestedByEmail', 'creationRequestId']
+    [...ticketFields, 'requestedByEmail', 'creationRequestId', 'projectParentTaskId']
   );
   if (
     parsed.requestedByEmail !== undefined &&
@@ -132,6 +132,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
     parsed.version !== 1 ||
     ids.some(key => !isEmployeeDelegationId(parsed[key])) ||
     (parsed.creationRequestId !== undefined && !isEmployeeDelegationId(parsed.creationRequestId)) ||
+    (parsed.projectParentTaskId !== undefined && !isEmployeeDelegationId(parsed.projectParentTaskId)) ||
     !isEmployeeDelegationId(parsed.employeeTaskId)
   )
     throw new Error('Invalid employee delegation scope');
@@ -153,6 +154,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
       ...(parsed.creationRequestId ? ['creationRequestId'] : []),
       ...(hasTicket ? ticketFields : []),
       ...(parsed.requestedByEmail ? ['requestedByEmail'] : []),
+      ...(parsed.projectParentTaskId ? ['projectParentTaskId'] : []),
     ].map(key => [key, parsed[key]])
   ) as unknown as EmployeeTaskDelegation;
 }
@@ -168,6 +170,7 @@ export function employeeTaskOwnership(scope: EmployeeTaskDelegation): Record<str
     creationRequestId: _creationRequest,
     canonicalTicketId: _ticket,
     canonicalTicketNumber: _number,
+    projectParentTaskId: _project,
     ...ownership
   } = scope;
   return ownership;
@@ -194,7 +197,7 @@ export function assertEmployeeTaskArguments(
     get: ['taskId'],
     get_run: ['taskId', 'runId'],
     list_runs: ['taskId', 'limit'],
-    update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity'],
+    update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId'],
     resume: ['task_id', 'run_id'],
     pause_until: ['task_id', 'run_id', 'session_id', 'reason', 'condition', 'resource'],
     continue: [
@@ -225,6 +228,16 @@ export function assertEmployeeTaskArguments(
   if (action !== 'create' && args[snakeScope ? 'task_id' : 'taskId'] !== scope.employeeTaskId)
     throw new Error('Delegated task mismatch');
   if (
+    args.parentTaskId !== undefined &&
+    args.parentTaskId !== null &&
+    ((action !== 'create' && args.parentTaskId !== scope.projectParentTaskId) ||
+      !['create', 'update'].includes(action) ||
+      !isEmployeeDelegationId(args.parentTaskId))
+  )
+    throw new Error('Signed project parent mismatch');
+  if (scope.projectParentTaskId && (action !== 'update' || args.parentTaskId !== scope.projectParentTaskId))
+    throw new Error('Signed project parent mismatch');
+  if (
     args.complexity !== undefined &&
     !['low', 'medium', 'high'].includes(String(args.complexity))
   ) {
@@ -254,10 +267,11 @@ export function assertEmployeeTaskArguments(
         args.priority === undefined &&
         args.complexity === undefined &&
         args.name === undefined &&
-        args.description === undefined))
+        args.description === undefined &&
+        args.parentTaskId === undefined))
   )
     throw new Error(
-      'Only task name, description, priority, complexity, or pause may be updated by the manager'
+      'Only task name, description, priority, complexity, project association, or pause may be updated by the manager'
     );
 }
 export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {

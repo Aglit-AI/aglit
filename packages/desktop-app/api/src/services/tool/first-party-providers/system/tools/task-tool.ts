@@ -1317,7 +1317,7 @@ export class TaskTool extends BaseTool {
           ? callerTask.parentTaskId
           : undefined
         : undefined;
-    const requestedParentId = explicitParentId ?? inheritedProjectId;
+    const requestedParentId = explicitParentId ?? (args.kind === 'project' ? undefined : inheritedProjectId);
     if (requestedParentId && !(await this.resolveAccessibleTask(requestedParentId, args))) {
       return this.createErrorResult(`Parent task not found or inaccessible: ${requestedParentId}`);
     }
@@ -1881,7 +1881,8 @@ export class TaskTool extends BaseTool {
       updateRequest.systemTaskKey = parseOptionalNonEmptyString(cleanUpdates.systemTaskKey);
     if ((cleanUpdates as Record<string, unknown>).parentTaskId !== undefined) {
       const parentId = parseOptionalNonEmptyString(cleanUpdates.parentTaskId);
-      if (parentId && !(await this.resolveAccessibleTask(parentId, args))) {
+      if (parentId && !(await this.resolveAccessibleTask(parentId, args)) &&
+        args._employeeTaskDelegation?.projectParentTaskId !== parentId) {
         return this.createErrorResult(`Parent task not found or inaccessible: ${parentId}`);
       }
       (updateRequest as Record<string, unknown>).parentTaskId = parentId ?? null;
@@ -1984,7 +1985,13 @@ export class TaskTool extends BaseTool {
     }
 
     const task = materializeTaskForOutput(
-      await this.taskService.updateTask(existingTask.id, updateRequest)
+      await this.taskService.updateTask(
+        existingTask.id,
+        updateRequest,
+        args._employeeTaskDelegation?.projectParentTaskId
+          ? { id: args._employeeTaskDelegation.projectParentTaskId, workspaceId: args._employeeTaskDelegation.workspaceId }
+          : undefined
+      )
     );
     if (task.priority && updateRequest.priority !== undefined) {
       const durableRuntime = container.resolve(DurableTaskRuntimeStore);

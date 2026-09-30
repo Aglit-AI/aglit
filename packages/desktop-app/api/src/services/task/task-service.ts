@@ -19,8 +19,9 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
-import { resolveSessionPath } from '../chat/session-path-resolver';
-import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
+import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
+import { ensureSessionTimeline, readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
+import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
 import {
   getManagedResourcesSnapshot,
@@ -3394,15 +3395,26 @@ export class TaskService {
     const now = new Date().toISOString();
     const payloadRecord = payload as Record<string, unknown>;
     const workspaceId = toTrimmedString(payloadRecord.workspaceId);
+    if (payloadRecord.kind !== undefined && !['task', 'project'].includes(String(payloadRecord.kind))) {
+      throw new Error('Invalid task kind');
+    }
     const kind = payloadRecord.kind === 'project' ? 'project' : 'task';
-    const projectColor = kind === 'project' ? toTrimmedString(payloadRecord.projectColor) ?? '#6366F1' : undefined;
-    const chatSessionId = toTrimmedString(payloadRecord.chatSessionId) ?? (kind === 'project' ? randomUUID() : null);
+    const requestedProjectColor = toTrimmedString(payloadRecord.projectColor);
+    if (requestedProjectColor && !/^#[0-9A-Fa-f]{6}$/.test(requestedProjectColor)) {
+      throw new Error('Invalid project color');
+    }
+    const projectColor = kind === 'project' ? requestedProjectColor ?? '#6366F1' : undefined;
+    const suppliedChatSessionId = toTrimmedString(payloadRecord.chatSessionId);
+    const chatSessionId = suppliedChatSessionId ?? (kind === 'project' ? randomUUID() : null);
     const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
     if (kind === 'project' && parentTaskId) {
       throw new Error('Projects cannot be child tasks');
     }
     if (parentTaskId) {
       const parent = await this.getTaskForLifecycle(await this.resolveCanonicalTaskId(parentTaskId));
+      if (!parent && !trustedIdentity?.delegatedExecution) {
+        throw new Error(`Parent task not found: ${parentTaskId}`);
+      }
       if (parent?.kind === 'project' && getTaskWorkspaceId(parent) !== workspaceId) {
         throw new Error('Project and child task must belong to the same workspace');
       }
@@ -3478,8 +3490,30 @@ export class TaskService {
       );
     }
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), admission.task);
+    if (kind === 'project' && !suppliedChatSessionId) {
+      await this.ensureProjectChatSession(admission.task);
+    }
     this.clearTaskListCache();
     return admission.task;
+  }
+
+  private async ensureProjectChatSession(task: Task): Promise<void> {
+    const agentId = getTaskDefinitionAgentId(task);
+    if (!agentId || !task.chatSessionId) throw new Error('Project chat needs an owning agent');
+    const sessionPath = getAgentSessionPath(this.storageManager, agentId, task.chatSessionId, {
+      ensureDirectory: true,
+    });
+    await writeSessionConfigFile(path.join(sessionPath, SESSION_CONFIG_FILENAME), {
+      agentId,
+      sessionId: task.chatSessionId,
+      taskId: task.id,
+      ticketId: task.ticketId,
+      ticketNumber: task.ticketNumber,
+      workspaceId: task.workspaceId,
+      title: task.name,
+      titleSource: 'task',
+    });
+    ensureSessionTimeline(sessionPath);
   }
 
   /** Internal authenticated delegation path only; public updates cannot change ownership. */
@@ -3772,7 +3806,11 @@ export class TaskService {
     };
   }
 
-  async updateTask(taskId: string, updates: UpdateTaskRequest): Promise<Task> {
+  async updateTask(
+    taskId: string,
+    updates: UpdateTaskRequest,
+    verifiedExternalProject?: { id: string; workspaceId: string }
+  ): Promise<Task> {
     if (Object.prototype.hasOwnProperty.call(updates, 'delegatedExecution')) {
       throw new Error('Delegated execution ownership is read-only');
     }
@@ -3889,12 +3927,29 @@ export class TaskService {
         ? toOptionalTaskId((existing as Record<string, unknown>).parentTaskId)
         : toOptionalTaskId(updateRecord.parentTaskId);
     const kind = updateRecord.kind === undefined ? (existing.kind ?? 'task') : updateRecord.kind;
+    if (!['task', 'project'].includes(kind)) throw new Error('Invalid task kind');
+    const requestedProjectColor = toTrimmedString(updateRecord.projectColor === undefined
+      ? existing.projectColor : updateRecord.projectColor);
+    if (requestedProjectColor && !/^#[0-9A-Fa-f]{6}$/.test(requestedProjectColor)) {
+      throw new Error('Invalid project color');
+    }
+    if (kind === 'project' && !chatSessionId) chatSessionId = randomUUID();
     if (kind === 'project' && parentTaskId) {
       throw new Error('Projects cannot be child tasks');
     }
     if (parentTaskId) {
       if (parentTaskId === canonicalTaskId) throw new Error('A task cannot parent itself');
       const parent = await this.getTaskForLifecycle(await this.resolveCanonicalTaskId(parentTaskId));
+      if (!parent && parentTaskId !== existing.parentTaskId && !(
+        verifiedExternalProject?.id === parentTaskId &&
+        verifiedExternalProject.workspaceId === workspaceId &&
+        existing.delegatedExecution?.role === 'employee'
+      )) {
+        throw new Error(`Parent task not found: ${parentTaskId}`);
+      }
+      if (verifiedExternalProject?.id === parentTaskId && parent && parent.kind !== 'project') {
+        throw new Error('Signed project parent conflicts with a local task');
+      }
       if (parent?.kind === 'project' && getTaskWorkspaceId(parent) !== workspaceId) {
         throw new Error('Project and child task must belong to the same workspace');
       }
@@ -3952,9 +4007,7 @@ export class TaskService {
       ...existing,
       ...updates,
       kind,
-      projectColor: kind === 'project'
-        ? toTrimmedString(updateRecord.projectColor === undefined ? existing.projectColor : updateRecord.projectColor) ?? '#6366F1'
-        : undefined,
+      projectColor: kind === 'project' ? requestedProjectColor ?? '#6366F1' : undefined,
       // nextRunAt is allowed to be explicitly cleared with null
       nextRunAt:
         updates.nextRunAt === undefined ? existing.nextRunAt : (updates.nextRunAt ?? undefined),
@@ -4009,6 +4062,9 @@ export class TaskService {
     });
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), merged);
+    if (kind === 'project' && !existing.chatSessionId) {
+      await this.ensureProjectChatSession(merged);
+    }
     this.clearTaskListCache();
     return merged;
   }

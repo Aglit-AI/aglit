@@ -279,6 +279,9 @@ components:
         canonicalTicketNumber:
           type: integer
           minimum: 1
+        projectParentTaskId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+          description: Signed manager assertion for a locally verified project in this workspace; mutable per request and never part of task ownership.
         requestId:
           $ref: '#/components/schemas/EmployeeDelegationId'
         creationRequestId:
