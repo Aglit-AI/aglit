@@ -6629,6 +6629,37 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   );
 }
 
+// CLI upgrades are independent of Electron/native addon repair and must reach
+// every target, including guests that missed an earlier dependency rollout.
+function stageManagedWindowsCodexRuntime(unpackedRootDir) {
+  const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
+  const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
+  const tempRoots = [];
+  try {
+    for (const packageName of ['@openai/codex', MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE]) {
+      const sourceDir = resolveRuntimePackageSourceDir({ packageName, searchRoots, tempRoots });
+      if (!sourceDir || !isPackageCompatibleWithTarget(sourceDir, { targetPlatform: 'win32', targetArch: 'x64' })) {
+        throw new Error(`Missing compatible managed Windows Codex package: ${packageName}`);
+      }
+      copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot });
+    }
+    const cliRoot = path.join(nodeModulesRoot, '@openai', 'codex');
+    const cli = JSON.parse(fs.readFileSync(path.join(cliRoot, 'package.json'), 'utf8'));
+    const required = JSON.parse(fs.readFileSync(path.join(DESKTOP_APP_DIR, 'package.json'), 'utf8')).dependencies['@openai/codex'];
+    const native = JSON.parse(fs.readFileSync(path.join(nodeModulesRoot, MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE, 'package.json'), 'utf8'));
+    const nativeSpec = cli.optionalDependencies?.[MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE];
+    const nativeVersion = typeof nativeSpec === 'string' ? nativeSpec.split('@').pop() : null;
+    if (!semver.satisfies(cli.version, required) || native.version !== nativeVersion ||
+        !fs.existsSync(path.join(cliRoot, 'bin', 'codex.js')) ||
+        !hasAnyRelativePath(nodeModulesRoot, MANAGED_WINDOWS_CODEX_NATIVE_BINARY_CANDIDATE_FILES)) {
+      throw new Error('Managed Windows Codex delta has mismatched versions or missing executables.');
+    }
+    log(`Staged managed Windows Codex ${cli.version} and matching native package without Electron/native addon repair.`);
+  } finally {
+    for (const tempRoot of tempRoots) fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+}
+
 function shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles) {
   if (process.env.AGLIT_MANAGED_WINDOWS_SKIP_REPAIR_ARCHIVE === '1') {
     return false;
@@ -7175,9 +7206,8 @@ async function prepareManagedWindowsFastPayload({
       copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
       validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
     } else {
-      log(
-        'Omitted Windows app.asar.unpacked root node_modules from fast payload; VM preserves existing Codex/runtime packages.'
-      );
+      stageManagedWindowsCodexRuntime(unpackedRootDir);
+      log('Preserved Windows Electron/native addon baseline while shipping the required Codex CLI delta.');
     }
     // Preserve the target's known-good SDK/types packages for ordinary app/API
     // deltas. Copying them into both runtime roots adds roughly twelve thousand
@@ -11595,6 +11625,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  stageManagedWindowsCodexRuntime,
   overlayManagedMacRuntimeResources,
   verifyManagedBundleIsolation,
   main,
