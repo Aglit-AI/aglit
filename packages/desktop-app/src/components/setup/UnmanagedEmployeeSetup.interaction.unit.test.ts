@@ -1,0 +1,105 @@
+/** @jest-environment jsdom */
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
+
+import { UnmanagedEmployeeSetup } from '../../../../shared-ui/src/components/UnmanagedEmployeeSetup';
+
+const ownerEmail = 'owner@example.com';
+const providerOptions = [
+  { value: 'codex' as const, label: 'Codex', models: ['gpt-6-astra', 'gpt-5.5'] },
+  { value: 'grok' as const, label: 'Grok', models: ['grok-4.6'] },
+  { value: 'claude' as const, label: 'Claude', models: ['claude-opus-4-6'] },
+];
+
+describe('unmanaged employee account picker', () => {
+  it('keeps account selection and submission disabled without the configuration backend', () => {
+    const onSubmit = jest.fn(async () => undefined);
+    render(
+      createElement(UnmanagedEmployeeSetup, {
+        hardwareDisplayName: 'MacBook Pro M1',
+        ownerEmail,
+        providerOptions,
+        onSubmit,
+        initialProviderAccountIds: ['codex-1'],
+        availableProviderAccounts: [
+          { id: 'codex-1', provider: 'codex', label: 'Primary', ownerEmail },
+          { id: 'codex-2', provider: 'codex', label: 'Backup', ownerEmail },
+        ],
+      })
+    );
+
+    fireEvent.change(screen.getByLabelText('Owner vault account'), {
+      target: { value: 'codex-2' },
+    });
+    expect(screen.getByRole('button', { name: 'Add account' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Set up locally' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Set up locally' }));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('adds multiple owner accounts and uses the canonical default until the model is overridden', async () => {
+    const onSubmit = jest.fn(async () => undefined);
+    render(
+      createElement(UnmanagedEmployeeSetup, {
+        hardwareDisplayName: 'MacBook Pro M1',
+        ownerEmail,
+        providerOptions,
+        configurationAvailable: true,
+        onSubmit,
+        availableProviderAccounts: [
+          { id: 'codex-1', provider: 'codex', label: 'Primary', ownerEmail },
+          { id: 'codex-2', provider: 'codex', label: 'Backup', ownerEmail },
+          { id: 'grok-1', provider: 'grok', label: 'Research', ownerEmail },
+          { id: 'other-codex', provider: 'codex', label: 'Private', ownerEmail: 'other@example.com' },
+        ],
+      })
+    );
+
+    const accountPicker = screen.getByLabelText('Owner vault account');
+    for (const accountId of ['codex-1', 'codex-2', 'grok-1']) {
+      fireEvent.change(accountPicker, { target: { value: accountId } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
+    }
+    expect(screen.queryByText('Private')).toBeNull();
+    expect(screen.getByRole('option', { name: 'Default · gpt-6-astra' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Grok · grok-4.6' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Employee name'), {
+      target: { value: 'Research assistant' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Set up locally' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provider: 'codex',
+        model: 'gpt-6-astra',
+        providerAccountIds: ['codex-1', 'codex-2', 'grok-1'],
+      })
+    );
+
+    fireEvent.change(screen.getByLabelText('Model'), {
+      target: { value: 'grok:grok-4.6' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Set up locally' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: 'grok', model: 'grok-4.6' })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Research from setup' }));
+    expect(screen.queryByRole('option', { name: 'Grok · grok-4.6' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Set up locally' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(3));
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provider: 'codex',
+        model: 'gpt-6-astra',
+        providerAccountIds: ['codex-1', 'codex-2'],
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Primary from setup' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Backup from setup' }));
+    expect(screen.getByLabelText('Model')).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Set up locally' })).toHaveProperty('disabled', true);
+  });
+});
