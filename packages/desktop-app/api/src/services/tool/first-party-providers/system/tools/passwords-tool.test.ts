@@ -3,14 +3,42 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { afterEach, describe, expect, it } from '@jest/globals';
+import { container } from 'tsyringe';
+import { getManagedWorkspaceDeviceAssignments } from '../../../../workspace/workspace-service';
 
 import { PasswordsTool } from './passwords-tool';
 
+jest.mock('../../../../workspace/workspace-service', () => ({
+  getManagedWorkspaceDeviceAssignments: jest.fn(),
+}));
+jest.mock('./workspace-scope', () => ({
+  resolveWorkspaceScope: jest.fn(async () => ({ workspaceId: 'workspace', workspaceIdSource: 'session' })),
+}));
+jest.mock('../../../../../../../../public-api/src/worker/registered-device-catalog.json', () => ({
+  devices: [
+    { descriptor: { deviceId: 'aglit-device', displayName: 'Agle', kind: 'laptop', platform: 'mac', capabilities: ['screen_view'] }, workspaceIds: ['workspace'] },
+    { descriptor: { deviceId: 'phone-target', displayName: 'Target iPhone', kind: 'phone', platform: 'ios', capabilities: ['screen_view'] }, workspaceIds: ['workspace'] },
+    { descriptor: { deviceId: 'phone-other', displayName: 'Other iPhone', kind: 'phone', platform: 'ios', capabilities: ['screen_view'] }, workspaceIds: ['workspace'] },
+  ],
+  runtimeRegistrations: [
+    { deviceId: 'phone-target', availability: 'online', connection: { transport: 'ios_bridge', hostDeviceId: 'aglit-device', udid: 'target-udid', bridgeUrl: 'http://private/' } },
+    { deviceId: 'phone-other', availability: 'online', connection: { transport: 'ios_bridge', hostDeviceId: 'aglit-device', udid: 'other-udid', bridgeUrl: 'http://private/' } },
+  ],
+}));
+
 const ORIGINAL_ENV = { ...process.env };
+const iosContext = { agentId: 'aglit-agent', sessionId: 'session' } as any;
+const assignedDevices = (additionalDeviceIds: string[]) => {
+  (getManagedWorkspaceDeviceAssignments as jest.Mock).mockResolvedValue([
+    { employeeId: 'employee', agentId: 'aglit-agent', primaryLaptopDeviceId: 'aglit-device', additionalDeviceIds },
+    { employeeId: 'unrelated', agentId: 'iris-agent', primaryLaptopDeviceId: 'unregistered-device', additionalDeviceIds: [] },
+  ]);
+};
 
 describe('PasswordsTool', () => {
   afterEach(() => {
     process.env = { ...ORIGINAL_ENV };
+    jest.restoreAllMocks();
   });
 
   it('returns managed-device credentials for google aliases', async () => {
@@ -219,6 +247,8 @@ describe('PasswordsTool', () => {
   });
 
   it('returns the managed iPhone passcode when website is omitted', async () => {
+    const storage = jest.spyOn(container, 'resolve').mockReturnValue({} as any);
+    assignedDevices(['phone-target']);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-passwords-tool-iphone-'));
     const registryPath = path.join(root, 'managed-device-registry.json');
     fs.writeFileSync(
@@ -231,7 +261,7 @@ describe('PasswordsTool', () => {
           iosDevices: [
             {
               name: 'iPhone',
-              udid: 'test-udid',
+              udid: 'target-udid',
               bundleId: 'ai.aglit.mobile',
               passcode: 'device-passcode',
             },
@@ -243,20 +273,29 @@ describe('PasswordsTool', () => {
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'aglit-device';
     process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE = registryPath;
 
-    const result = await new PasswordsTool().execute({});
+    const result = await new PasswordsTool().execute({}, iosContext);
+    assignedDevices([]);
+    const unassigned = await new PasswordsTool().execute({}, iosContext);
+    storage.mockRestore();
 
     expect(result.isError).toBe(false);
     expect(result._meta as any).toMatchObject({ sensitive: true });
     expect((result._meta as any).result).toMatchObject({
       success: true,
       website: 'iphone',
-      username: 'iPhone',
+      username: 'Target iPhone',
       password: 'device-passcode',
-      source: 'managed-device-registry:aglit-device',
+      source: 'registered-device:phone-target',
+    });
+    expect((unassigned._meta as any).result).toMatchObject({
+      success: false,
+      reason: 'credential_not_configured',
     });
   });
 
   it('matches a managed iPhone passcode by UDID when website is omitted', async () => {
+    const storage = jest.spyOn(container, 'resolve').mockReturnValue({} as any);
+    assignedDevices(['phone-target', 'phone-other']);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-passwords-tool-iphone-udid-'));
     const registryPath = path.join(root, 'managed-device-registry.json');
     fs.writeFileSync(
@@ -285,7 +324,8 @@ describe('PasswordsTool', () => {
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'aglit-device';
     process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE = registryPath;
 
-    const result = await new PasswordsTool().execute({ username: 'target-udid' });
+    const result = await new PasswordsTool().execute({ username: 'target-udid' }, iosContext);
+    storage.mockRestore();
 
     expect(result.isError).toBe(false);
     expect((result._meta as any).result).toMatchObject({

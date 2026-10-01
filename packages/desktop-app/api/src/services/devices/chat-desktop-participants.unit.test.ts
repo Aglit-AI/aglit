@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import { listChatDesktopParticipants } from './chat-desktop-participants';
 import { readEmployeeTaskReference } from './employee-task-dispatch';
 import { getDelegatedTaskAuthor } from '../chat/delegated-task-author';
+import { resolveEmployeeDeviceInventory } from './registered-device-service';
 jest.mock('../chat/delegated-task-author', () => ({ getDelegatedTaskAuthor: jest.fn() }));
 
 jest.mock('node:fs', () => ({ promises: { readdir: jest.fn() } }));
@@ -10,10 +11,11 @@ jest.mock('../workspace/workspace-service', () => ({
   getManagedWorkspaceAgent: jest.fn(async (_storage, _workspace, id) => ({ name: id })),
 }));
 jest.mock('./registered-device-service', () => ({
-  resolveEmployeeDeviceInventory: (_registry: unknown, assignments: any[], scope: any) => ({
+  selectEmployeeInventoryAssignments: jest.requireActual('./registered-device-service').selectEmployeeInventoryAssignments,
+  resolveEmployeeDeviceInventory: jest.fn((_registry: unknown, assignments: any[], scope: any) => ({
     assignment: assignments.find(entry => entry.agentId === scope.agentId),
     devices: [{ deviceId: scope.primaryLaptopDeviceId, platform: 'mac' }],
-  }),
+  })),
 }));
 
 describe('confirmed chat participants', () => {
@@ -29,6 +31,11 @@ describe('confirmed chat participants', () => {
         agentId: 'agle',
         primaryLaptopDeviceId: 'device-agle',
         managerEmployeeId: 'employee-manager',
+      },
+      {
+        employeeId: 'employee-unrelated',
+        agentId: 'unrelated',
+        primaryLaptopDeviceId: 'unregistered-device',
       },
     ];
     (fs.readdir as jest.Mock).mockRejectedValue(
@@ -67,6 +74,9 @@ describe('confirmed chat participants', () => {
       ['agle', 'employee-chat'],
     ]);
     expect(result.map(item => item.desktopLabel)).toEqual(['manager’s Mac', 'agle’s Mac']);
+    expect((resolveEmployeeDeviceInventory as jest.Mock).mock.calls.every(
+      ([, selected]) => selected.every((entry: any) => entry.employeeId !== 'employee-unrelated')
+    )).toBe(true);
     expect(
       (
         await listChatDesktopParticipants(

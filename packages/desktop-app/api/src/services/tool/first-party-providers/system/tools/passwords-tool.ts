@@ -2,7 +2,10 @@ import { container } from 'tsyringe';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { getManagedWorkspaceDeviceAssignments } from '../../../../workspace/workspace-service';
-import { resolveEmployeeDeviceInventory } from '../../../../devices/registered-device-service';
+import {
+  resolveEmployeeDeviceInventory,
+  selectEmployeeInventoryAssignments,
+} from '../../../../devices/registered-device-service';
 import { resolveWorkspaceScope } from './workspace-scope';
 import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
 import * as fs from 'fs';
@@ -185,11 +188,16 @@ const readManagedIosPasscode = async (
   if (scope.workspaceIdSource !== 'session' || !scope.workspaceId) return null;
   const hostDeviceId = resolveDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
-  const inventory = resolveEmployeeDeviceInventory(registeredDeviceCatalog, assignments, {
+  const deviceScope = {
     workspaceId: scope.workspaceId,
     agentId: context.agentId,
     primaryLaptopDeviceId: hostDeviceId,
-  });
+  };
+  const inventory = resolveEmployeeDeviceInventory(
+    registeredDeviceCatalog,
+    selectEmployeeInventoryAssignments(assignments, deviceScope),
+    deviceScope
+  );
   const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
   const requested = requestedUsername.toLowerCase();
   const candidates = inventory.devices.flatMap(device => {
