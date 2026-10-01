@@ -41,6 +41,28 @@ export const canRenderRemoteAuthenticatedScope = (options: {
     options.optimisticContext ||
     options.authorizedUnavailableScope);
 
+type BootstrapScope = { deviceId: string | null; workspaceId: string | null };
+
+/** Preserve UI readiness during revalidation, never across an employee/workspace change.
+ * Requests remain authorized by the backend; failed auth still clears readiness.
+ */
+export const shouldRetainRemoteBootstrapAuth = (input: {
+  authenticated: boolean;
+  runtimeAuthReady: boolean;
+  hasSessionCredentials: boolean;
+  currentScope: BootstrapScope;
+  authenticatedScope: BootstrapScope | null;
+}): boolean =>
+  Boolean(
+    input.authenticated &&
+    input.runtimeAuthReady &&
+    input.hasSessionCredentials &&
+    input.currentScope.deviceId &&
+    input.currentScope.workspaceId &&
+    input.authenticatedScope?.deviceId === input.currentScope.deviceId &&
+    input.authenticatedScope?.workspaceId === input.currentScope.workspaceId
+  );
+
 const TRANSIENT_DEVICE_STATUSES = new Set([404, 408, 425, 429, 502, 503, 504, 524, 530]);
 const TRANSIENT_DEVICE_CODES = new Set([
   'device_not_found',

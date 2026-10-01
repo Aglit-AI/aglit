@@ -3,6 +3,7 @@ import {
   classifyRemoteBootstrapFailure,
   isAuthorizedRemoteScope,
   isRemoteDeviceUnavailableText,
+  shouldRetainRemoteBootstrapAuth,
 } from './remoteBootstrapFailurePolicy';
 
 describe('employee switch shell authorization', () => {
@@ -32,6 +33,33 @@ describe('employee switch shell authorization', () => {
         runtimeReady: true,
       })
     ).toBe(true);
+  });
+});
+
+describe('bootstrap revalidation readiness', () => {
+  const currentScope = { deviceId: 'mike-device', workspaceId: 'squad' };
+  const ready = {
+    authenticated: true,
+    runtimeAuthReady: true,
+    hasSessionCredentials: true,
+    currentScope,
+    authenticatedScope: currentScope,
+  };
+
+  it('keeps an authenticated employee usable during a same-scope page refresh', () => {
+    expect(shouldRetainRemoteBootstrapAuth(ready)).toBe(true);
+  });
+
+  it.each([
+    { currentScope: { deviceId: 'other-device', workspaceId: 'squad' } },
+    { currentScope: { deviceId: 'mike-device', workspaceId: 'other-workspace' } },
+    { currentScope: { deviceId: 'mike-device', workspaceId: null } },
+    { authenticatedScope: null },
+    { authenticated: false },
+    { runtimeAuthReady: false },
+    { hasSessionCredentials: false },
+  ])('does not retain readiness without a matching authenticated binding: %o', change => {
+    expect(shouldRetainRemoteBootstrapAuth({ ...ready, ...change })).toBe(false);
   });
 });
 

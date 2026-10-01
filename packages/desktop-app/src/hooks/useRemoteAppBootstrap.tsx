@@ -78,6 +78,7 @@ import {
   classifyRemoteBootstrapFailure,
   isAuthorizedRemoteScope,
   isRemoteDeviceUnavailableText,
+  shouldRetainRemoteBootstrapAuth,
 } from '../utils/remoteBootstrapFailurePolicy';
 import { normalizeExplicitRemoteAgentId } from '../utils/remoteChatRouteSession';
 import {
@@ -2414,8 +2415,23 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     };
 
     try {
-      setIsInitializing(true);
-      setRemoteRuntimeAuthReady(false);
+      // Canonical Chats/Tasks URLs omit workspace metadata. Revalidating the
+      // same backend-resolved scope must not tear down its chat or roster.
+      const retainRuntimeAuth = shouldRetainRemoteBootstrapAuth({
+        authenticated: isAuthenticated,
+        runtimeAuthReady: remoteRuntimeAuthReady,
+        hasSessionCredentials: Boolean(getRemoteSessionId() && getRemoteSessionToken()),
+        currentScope: {
+          deviceId: effectiveDeviceId ?? null,
+          workspaceId:
+            effectiveRouteWorkspaceId ??
+            workspaceReferenceId ??
+            (isCanonicalDeviceSurface ? useRemoteScopeStore.getState().workspaceId : null),
+        },
+        authenticatedScope: lastAuthenticatedScopeRef.current,
+      });
+      setIsInitializing(!retainRuntimeAuth);
+      if (!retainRuntimeAuth) setRemoteRuntimeAuthReady(false);
       const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
         const publicChatSessionId =
           isConcreteChatSessionWithoutWorkspace &&
@@ -3094,6 +3110,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     bootstrapRouteTarget,
     canPromptForRemoteLogin,
     deviceId,
+    effectiveRouteWorkspaceId,
+    isAuthenticated,
+    remoteRuntimeAuthReady,
     localVanityRemoteWorkspaceHost,
     localRemoteDevHost,
     isCanonicalDeviceSurface,
