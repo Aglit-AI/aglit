@@ -112,7 +112,10 @@ interface UseLiveStreamUIResult {
   publicDesktopStreamError: string | null;
   terminalDialogOpen: boolean;
   setTerminalDialogOpen: Dispatch<SetStateAction<boolean>>;
-  handleOpenComputer: (options?: { auto?: boolean }) => Promise<void>;
+  handleOpenComputer: (options?: {
+    auto?: boolean;
+    targetSessionId?: string | null;
+  }) => Promise<void>;
   handleOpenTerminal: () => Promise<void>;
 }
 
