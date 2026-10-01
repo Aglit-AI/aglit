@@ -5,6 +5,10 @@ const { getDefaultConfig } = require('expo/metro-config');
 // Get the monorepo root
 const monorepoRoot = path.resolve(__dirname, '../..');
 const mobileNodeModules = path.resolve(__dirname, 'node_modules');
+// Metro must index symlink targets for transitive dependencies in isolated worktrees.
+const dependencySearchPaths = [mobileNodeModules, path.resolve(monorepoRoot, 'node_modules')]
+  .filter(modulePath => fs.existsSync(modulePath))
+  .map(modulePath => fs.realpathSync(modulePath));
 function resolvePackageRoot(packageName) {
   return fs.realpathSync(
     path.dirname(require.resolve(`${packageName}/package.json`, { paths: [__dirname] }))
@@ -13,6 +17,9 @@ function resolvePackageRoot(packageName) {
 const reactNativePackageRoot = resolvePackageRoot('react-native');
 const expoModulesCorePackageRoot = resolvePackageRoot('expo-modules-core');
 const typesPackageRoot = path.resolve(monorepoRoot, 'packages/types');
+const generatedTypesRoots = [path.join(typesPackageRoot, 'src/generated')]
+  .filter(modulePath => fs.existsSync(modulePath))
+  .map(modulePath => fs.realpathSync(modulePath));
 const publicApiClientPackageRoot = path.resolve(monorepoRoot, 'packages/public-api-client');
 const cryptoPackageRoot = path.resolve(monorepoRoot, 'packages/crypto');
 const mobilePackageJson = require('./package.json');
@@ -135,8 +142,10 @@ config.resolver.blockList = new RegExp(combinedPattern);
 config.watchFolders = Array.from(
   new Set([
     typesPackageRoot,
+    ...generatedTypesRoots,
     publicApiClientPackageRoot,
     cryptoPackageRoot,
+    ...dependencySearchPaths,
     reactNativePackageRoot,
     expoModulesCorePackageRoot,
     // Native WebRTC may be a pnpm/isolated dependency symlink outside this worktree.
@@ -147,10 +156,7 @@ const configuredMaxWorkers = Number.parseInt(process.env.AGLIT_METRO_MAX_WORKERS
 if (Number.isFinite(configuredMaxWorkers) && configuredMaxWorkers > 0) {
   config.maxWorkers = configuredMaxWorkers;
 }
-config.resolver.nodeModulesPaths = [
-  path.resolve(__dirname, 'node_modules'),
-  path.resolve(monorepoRoot, 'node_modules'),
-];
+config.resolver.nodeModulesPaths = dependencySearchPaths;
 config.resolver.disableHierarchicalLookup = true;
 const defaultResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {

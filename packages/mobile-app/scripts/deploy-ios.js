@@ -618,11 +618,11 @@ function reportXcodeFailure(result, label) {
 }
 
 function isRecoverableArchiveSigningFailure(logText) {
-  return (
-    /errSecInternalComponent/.test(logText) ||
-    /Command CodeSign failed/i.test(logText) ||
-    (/\bCodeSign\b/.test(logText) && /\.appex|\.app/.test(logText))
-  );
+  if (/errSecInternalComponent|Command CodeSign failed/i.test(logText)) return true;
+  // Successful CodeSign commands also appear before unrelated bundle/compiler failures.
+  const failedCommands =
+    logText.match(/The following build commands failed:\s*\n([\s\S]*?)(?=\n(?:\(\d+ failures?\)|\*\*)|$)/i)?.[1] || '';
+  return /^\s*CodeSign\s+.+(?:\.app|\.appex)(?:[\s/]|$)/m.test(failedCommands);
 }
 
 function listCodeSigningIdentityNames(keychainPath) {
@@ -3176,6 +3176,7 @@ module.exports = {
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,
   shouldCleanIosBuild,
+  isRecoverableArchiveSigningFailure,
   resolveSubmitForReview,
   requestHeavyDeployLeaseRelease,
   findOrCreateAppStoreVersion,
