@@ -27,11 +27,19 @@ export function selectDeployCanaryAgent(metadata: unknown): string {
 
 /** Select directly from code-owned workspace resources; mutable agent storage is not authoritative. */
 export function selectDeployCanaryAgentFromManagedResources(
-  entries: ReadonlyArray<{ agent: unknown }>
+  entries: ReadonlyArray<{ agent: unknown }>,
+  localAgentIds?: ReadonlySet<string>
 ): string {
   return selectDeployCanaryAgent({
     success: true,
-    agents: entries.map(entry => entry.agent),
+    agents: entries
+      .map(entry => entry.agent)
+      .filter(
+        agent =>
+          !localAgentIds ||
+          (typeof (agent as { id?: unknown })?.id === 'string' &&
+            localAgentIds.has((agent as { id: string }).id))
+      ),
   });
 }
 

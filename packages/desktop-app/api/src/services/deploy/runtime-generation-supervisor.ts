@@ -32,11 +32,11 @@ import { createCandidateDesktopClient } from './candidate-desktop-client';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
+import { selectDeployCanaryAgentFromManagedResources } from '../../utils/mcp-deploy-canary-policy';
 import {
-  selectDeployCanaryAgent,
-  selectDeployCanaryAgentFromManagedResources,
-} from '../../utils/mcp-deploy-canary-policy';
-import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
+  getManagedResourcesSnapshot,
+  getManagedWorkspaceDeviceAssignments,
+} from '../workspace/workspace-service';
 import { isProviderCliCommand } from '../../utils/provider-cli-process';
 import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
@@ -4870,7 +4870,24 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         // an explicit read-only agent config, so it must not require a duplicate mutable agent
         // record merely to select a visible managed employee.
         const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-        agentId = selectDeployCanaryAgentFromManagedResources(snapshot.agents);
+        const localDeviceId = getManagedRemoteAccessDeviceId();
+        if (!localDeviceId) {
+          throw new Error('Managed device identity is required for deployment MCP verification');
+        }
+        const workspaceIds = [...new Set(snapshot.agents.map(entry => entry.source.workspaceId))];
+        const assignments = (
+          await Promise.all(
+            workspaceIds.map(workspaceId =>
+              getManagedWorkspaceDeviceAssignments(this.storageManager, workspaceId)
+            )
+          )
+        ).flat();
+        const localAgentIds = new Set(
+          assignments
+            .filter(assignment => assignment.primaryLaptopDeviceId === localDeviceId)
+            .map(assignment => assignment.agentId)
+        );
+        agentId = selectDeployCanaryAgentFromManagedResources(snapshot.agents, localAgentIds);
         await assertTargetGeneration();
       }
       if (agentId === 'root-agent')
