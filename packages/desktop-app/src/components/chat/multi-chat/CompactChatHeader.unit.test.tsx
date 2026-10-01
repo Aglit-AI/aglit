@@ -79,6 +79,27 @@ describe('CompactChatHeader', () => {
     expect(container.querySelectorAll('.lucide-folder-kanban')).toHaveLength(0);
   });
 
+  it('replaces a reply projection with the authoritative task title after hydration', () => {
+    const chat: MiniChatDescriptor = {
+      sessionId: 'task-session-2568',
+      agentId: 'mike',
+      title: 'Mike replied',
+      taskId: 'task-2568',
+      participants: [{ id: 'mike', name: 'Mike' }],
+    };
+    const { getByText, queryByText, rerender } = render(<CompactChatHeader chat={chat} />);
+    expect(getByText('Mike replied')).toBeTruthy();
+    mockPersistedTaskMetadata = {
+      title: 'Current team work',
+      ticketLabel: '2568',
+      requestedByEmail: 'allen@aglit.ai',
+    };
+    rerender(<CompactChatHeader chat={chat} />);
+    expect(getByText('Current team work')).toBeTruthy();
+    expect(queryByText('Mike replied')).toBeNull();
+    expect(getByText('2568 • Mike')).toBeTruthy();
+  });
+
   it('shows the task ID before the agent and requester email', () => {
     const chat: MiniChatDescriptor = {
       sessionId: 'session-1',
