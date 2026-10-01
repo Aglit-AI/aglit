@@ -15,7 +15,7 @@ import {
   buildRecordedUserMessage,
   resolveTurnId,
   resolveCompletedSessionSendGates,
-  shouldQueueCompletedSessionFollowUp,
+  shouldQueueDurableSessionFollowUp,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
@@ -185,7 +185,7 @@ export const useChatInputStream = (
         updateAwaitingUserMessageState(activeSessionId);
       }
       if (
-        shouldQueueCompletedSessionFollowUp({
+        shouldQueueDurableSessionFollowUp({
           sessionEnded: isKnownEndedSession,
           sessionStopped: isKnownStoppedSession,
           hasSessionId: Boolean(activeSessionId),
@@ -198,7 +198,9 @@ export const useChatInputStream = (
           sessionId: activeSessionId,
           agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
           clientMessageId: requestedClientMessageId,
-          toolReason: 'UI: Resume completed session with durable follow-up',
+          toolReason: voiceMode
+            ? 'UI: Deliver completed spoken turn to its chat'
+            : 'UI: Resume completed session with durable follow-up',
           onDeliveryFailure: reportDeliveryFailure,
         });
         if (!delivered) reportDeliveryFailure();

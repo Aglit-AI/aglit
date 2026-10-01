@@ -17,6 +17,7 @@ jest.mock('../../../hooks/internal/sessionEventsManager', () => ({
 jest.mock('../../../config/notificationPreferences', () => ({
   getUserNotificationPreferences: jest.fn(),
 }));
+jest.mock('../../../config/app-execution-context', () => ({ isElectronDesktopContext: () => false }));
 jest.mock('../../../hooks/useProviderInvocationStream', () => ({
   streamProviderInvocation: jest.fn(),
   ProviderInvocationHttpError: class ProviderInvocationHttpError extends Error {},
@@ -90,4 +91,32 @@ describe('streamed follow-up with no owner binding', () => {
     expect(onDeliveryFailure).toHaveBeenCalledTimes(1);
     expect(setMessage).not.toHaveBeenCalled();
   });
+  it('accepts three spoken turns on the first attempt even without cached terminal state', async () => {
+    const queue = jest.fn().mockResolvedValue(true);
+    const showError = jest.fn();
+    let handleStream!: ReturnType<typeof useChatInputStream>['handleStream'];
+    const Harness = () => {
+      ({ handleStream } = useChatInputStream({
+        agentId: 'aglit-mike-agent',
+        sessionId: '2558', sessionIdRef: { current: '2558' },
+        currentSession: null, initialSession: null, deviceId: 'mike-device',
+        endedSessionsMap: {}, isSendingRef: { current: true },
+        shouldQueueTextInputForPendingApproval: () => false,
+        showError,
+      }, { app: false, desktop: false, browser: false, terminal: false }, queue));
+      return null;
+    };
+    await act(async () => root.render(createElement(Harness)));
+    await act(async () => {
+      for (const message of ['first request', 'second request', 'third request']) {
+        await handleStream({ message, voiceMode: true });
+      }
+    });
+    expect(showError).not.toHaveBeenCalled();
+    expect(queue.mock.calls.map(([text]) => text)).toEqual(['first request', 'second request', 'third request']);
+    for (const [, options] of queue.mock.calls) {
+      expect(options).toMatchObject({ sessionId: '2558', agentId: 'aglit-mike-agent' });
+    }
+  });
+
 });
