@@ -1,5 +1,6 @@
 const path = require('path');
 const fs = require('fs');
+const { resolveMobileReact } = require('./scripts/mobile-react-resolution');
 const { getDefaultConfig } = require('expo/metro-config');
 
 // Get the monorepo root
@@ -23,6 +24,10 @@ const generatedTypesRoots = [path.join(typesPackageRoot, 'src/generated')]
 const publicApiClientPackageRoot = path.resolve(monorepoRoot, 'packages/public-api-client');
 const cryptoPackageRoot = path.resolve(monorepoRoot, 'packages/crypto');
 const mobilePackageJson = require('./package.json');
+const mobileReact = resolveMobileReact({
+  mobileRoot: __dirname,
+  expectedVersion: mobilePackageJson.dependencies.react,
+});
 const mobileDependencyNames = Object.keys({
   ...(mobilePackageJson.dependencies || {}),
   ...(mobilePackageJson.devDependencies || {}),
@@ -58,6 +63,7 @@ config.transformer = {
 };
 
 const explicitWorkspaceModuleMap = new Map([
+  ['react', mobileReact.entry],
   ['react-native', path.join(reactNativePackageRoot, 'index.js')],
   ['@aglit-ai/public-api-client', path.resolve(publicApiClientPackageRoot, 'src/index.ts')],
   [
@@ -146,6 +152,8 @@ config.watchFolders = Array.from(
     publicApiClientPackageRoot,
     cryptoPackageRoot,
     ...dependencySearchPaths,
+    mobileReact.root,
+    ...[mobileDependencyModuleMap['react-dom']].filter(Boolean),
     reactNativePackageRoot,
     expoModulesCorePackageRoot,
     // Native WebRTC may be a pnpm/isolated dependency symlink outside this worktree.
@@ -188,7 +196,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
   ...mobileDependencyModuleMap,
-  react: resolvePackageRoot('react'),
+  react: mobileReact.root,
   'react-dom': resolvePackageRoot('react-dom'),
   'react-native': reactNativePackageRoot,
   'expo-modules-core': expoModulesCorePackageRoot,
