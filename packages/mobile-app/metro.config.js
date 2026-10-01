@@ -139,6 +139,8 @@ config.watchFolders = Array.from(
     cryptoPackageRoot,
     reactNativePackageRoot,
     expoModulesCorePackageRoot,
+    // Native WebRTC may be a pnpm/isolated dependency symlink outside this worktree.
+    ...[mobileDependencyModuleMap['react-native-webrtc']].filter(Boolean),
   ])
 );
 const configuredMaxWorkers = Number.parseInt(process.env.AGLIT_METRO_MAX_WORKERS || '', 10);
