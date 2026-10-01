@@ -13,3 +13,9 @@ The shared Tasks board lists Projects independently of the selected week. Select
 The manager requires an exact successful owner task response bound to the delegated task ID, workspace, and requested parent before mirroring an update. An ambiguous transport response uses a read of that same owner task, never a repeated mutation.
 
 Thrshld AI's six accounting and tax-certificate on-demand templates retain their IDs and reference the code-owned `thrshld-ai-accounting-tax-operations-project` parent in the same workspace.
+
+## Planning cycles
+
+Opening a task chat does not plan it or start execution. When a real chat turn is persisted, a task without a planning cycle receives the local Monday date for the current seven-day cycle. Projects remain outside cycles, and existing explicit cycle membership, pauses, execution schedules, and prior run history are preserved.
+
+`p1_task list` accepts `cycle_start_date` as a Monday ISO date or `backlog`. With a Monday selected, `include_cycleless: true` also includes tasks that have no cycle. The flag is ignored without a cycle filter or when selecting Backlog, and it does not include Projects as cycleless tasks. The shared Tasks search filter uses the same checked “Show tasks without a cycle” choice.

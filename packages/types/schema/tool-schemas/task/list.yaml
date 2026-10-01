@@ -50,6 +50,9 @@ $defs:
         type: string
         pattern: '^(?:\d{4}-\d{2}-\d{2}|backlog)$'
         description: Filter tasks by Monday planning-cycle date or backlog for tasks without a cycle. Independent of execution dates.
+      include_cycleless:
+        type: boolean
+        description: Include tasks without a cycle when filtering by a Monday cycle. Ignored without a selected cycle or when filtering backlog.
       limit:
         type: integer
         minimum: 1

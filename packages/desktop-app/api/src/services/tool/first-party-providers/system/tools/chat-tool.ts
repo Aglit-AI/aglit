@@ -1579,6 +1579,7 @@ export class ChatTool extends ChatInvocationTool {
     const taskMetadataPromise = this.ensureTaskForNewChatSession({
       sessionId,
       sessionPath,
+      startedByUserTurn: true,
       agentId,
       agentConfig,
       agentName: agentConfig.name ?? agentId,
@@ -3539,6 +3540,7 @@ export class ChatTool extends ChatInvocationTool {
   private async ensureTaskForNewChatSession(params: {
     sessionId: string;
     sessionPath: string;
+    startedByUserTurn?: boolean;
     agentId: string;
     agentConfig?: AgentConfig | null;
     agentName?: string | null;
@@ -3645,6 +3647,7 @@ export class ChatTool extends ChatInvocationTool {
     const taskMetadata = await taskService.ensureTaskForChatSession({
       sessionId: params.sessionId,
       agentId: params.agentId,
+      startedByUserTurn: params.startedByUserTurn,
       taskId: sourceTaskId,
       workspaceId,
       agentName: params.agentName,

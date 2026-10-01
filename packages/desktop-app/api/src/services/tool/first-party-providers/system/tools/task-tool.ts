@@ -98,6 +98,7 @@ type TaskToolRuntimeArgs = {
   default_workspace_id?: string;
   strict_workspace_scope?: boolean;
   prioritize_actionable?: boolean;
+  include_cycleless?: boolean;
 };
 
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
@@ -2788,6 +2789,8 @@ export class TaskTool extends BaseTool {
       scopedSnapshots = new Map();
       this.taskListSnapshots.set(tasks, scopedSnapshots);
     }
+    const includeCycleless =
+      !!cycleFilter && cycleFilter !== 'backlog' && args.include_cycleless === true;
     const scope = JSON.stringify([
       scopedWorkspaceId,
       defaultWorkspaceId,
@@ -2795,6 +2798,7 @@ export class TaskTool extends BaseTool {
       args.kind,
       projectId,
       cycleFilter,
+      includeCycleless,
     ]);
     let scopedTasks = scopedSnapshots.get(scope);
     if (!scopedTasks) {
@@ -2807,7 +2811,8 @@ export class TaskTool extends BaseTool {
           (!cycleFilter ||
             (cycleFilter === 'backlog'
               ? !task.cycleStartDate && task.kind !== 'project'
-              : task.cycleStartDate === cycleFilter)) &&
+              : task.cycleStartDate === cycleFilter ||
+                (includeCycleless && !task.cycleStartDate && task.kind !== 'project'))) &&
           (!projectId ||
             (projectId === 'unassigned'
               ? !task.parentTaskId && task.kind !== 'project'
