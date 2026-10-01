@@ -113,7 +113,11 @@ export async function resolveEmployeeTransferSource(
   );
   if (!toManager && !fromManager && !peers)
     throw new Error('File transfers require the same assigned team');
-  const sourceTask = await tasks.resolveTaskBySessionId(context.sessionId);
+  const sourceTask = fromManager
+    ? null
+    : toManager
+      ? await tasks.getTaskForExecution(args.task_id, scope.workspaceId)
+      : await tasks.resolveTaskBySessionId(context.sessionId);
   if (
     sourceTask &&
     (sourceTask.workspaceId !== scope.workspaceId ||
