@@ -1,13 +1,5 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import {
-  Bot,
-  CheckCircle2,
-  CircleDot,
-  Clock3,
-  Loader2,
-  PauseCircle,
-  Play,
-} from 'lucide-react';
+import { Bot, CheckCircle2, CircleDot, Clock3, Loader2, PauseCircle, Play } from 'lucide-react';
 
 import {
   type RecentConversationContext,
@@ -15,6 +7,7 @@ import {
 } from '../RecentConversationsPanel';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
+import { TaskCardDetails } from './TaskCardDetails';
 import {
   type ParentTaskLabel,
   TaskAssigneeAvatar,
@@ -304,8 +297,10 @@ export function TaskListPanel({
                     >
                       {summary.title || summary.id}
                     </div>
+                    <TaskCardDetails summary={summary} />
                     <TaskCompactMetadata
                       summary={summary}
+                      progressLoading={loading}
                       issueKey={issueKey}
                       project={project}
                       parentTaskLabels={parentTaskLabels}
@@ -401,23 +396,14 @@ export function TaskListPanel({
                   <div className="mt-1 hidden truncate text-xs font-medium text-neutral-400 md:block">
                     {issueKey}
                   </div>
-                  {!compactRows && project ? (
-                    <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full"
-                        style={{ backgroundColor: project.color }}
-                      />
-                      <span className="truncate">{project.name}</span>
-                    </span>
-                  ) : null}
-                  {compactRows ? (
-                    <TaskCompactMetadata
-                      summary={summary}
-                      project={project}
-                      onOpenParentTask={onOpenParentTask}
-                      parentTaskLabels={parentTaskLabels}
-                    />
-                  ) : null}
+                  <TaskCardDetails summary={summary} />
+                  <TaskCompactMetadata
+                    summary={summary}
+                    progressLoading={loading}
+                    project={project}
+                    onOpenParentTask={onOpenParentTask}
+                    parentTaskLabels={parentTaskLabels}
+                  />
                   {!compactRows && (isRunningTask || triggerTags.length > 0) ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {isRunningTask ? (
