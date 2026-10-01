@@ -327,6 +327,8 @@ function buildWavFromPCM(pcm: Buffer, sampleRate: number): Buffer {
 }
 
 export interface VoiceWebSocketConfig {
+  /** Capture speech without creating or dispatching a chat (new-chat composer). */
+  transcriptionOnly?: boolean;
   /** Chat session ID - required unless requesting server-side init */
   sessionId?: string;
   agentId?: string; // Optional - for context only, not used for LLM
@@ -1435,8 +1437,60 @@ class VoiceWebSocketService {
    * Handle JSON control message
    */
   private async handleJsonMessage(session: VoiceSession, msg: any): Promise<void> {
+    if (
+      session.config.transcriptionOnly === true &&
+      (!['config', 'mic_start', 'mic_stop', 'stop', 'ping'].includes(msg.type) ||
+        (msg.type === 'config' && msg.transcriptionOnly !== true))
+    ) {
+      this.sendJson(session.ws, {
+        type: 'error',
+        message: 'Transcription-only capture cannot dispatch a chat',
+      });
+      return;
+    }
     switch (msg.type) {
       case 'config': {
+        if (msg.transcriptionOnly === true) {
+          // This connection has no chat identity. Silence/cancel must never initialize
+          // a chat, prewarm a provider, subscribe to another chat, or resolve approvals.
+          if (
+            typeof msg.agentId !== 'string' ||
+            !msg.agentId.trim() ||
+            msg.sessionId ||
+            msg.activeSessionId ||
+            msg.serverLoop === true
+          ) {
+            this.sendJson(session.ws, {
+              type: 'error',
+              message: 'Transcription-only capture requires an agent and no chat session',
+            });
+            return;
+          }
+          if (session.isConfigured && session.config.transcriptionOnly !== true) {
+            this.sendJson(session.ws, {
+              type: 'error',
+              message: 'Start a separate connection for transcription-only capture',
+            });
+            return;
+          }
+          session.config = {
+            transcriptionOnly: true,
+            agentId: msg.agentId,
+            sampleRate: msg.sampleRate || SAMPLE_RATE,
+            language: msg.language,
+            serverLoop: false,
+            saveUserAudioClips: false,
+            diarize: false,
+          };
+          session.interactiveLearningEnabled = false;
+          session.wakeWordEnabled = false;
+          session.awaitingWakeWord = false;
+          session.wakeWords = [];
+          this.stopWakeWordListening(session);
+          session.isConfigured = true;
+          this.sendJson(session.ws, { type: 'config_ack', config: session.config });
+          return;
+        }
         let newSessionId = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
         const isHiddenSessionId = newSessionId.toLowerCase() === 'hidden';
         let createdSessionWasPrewarmed = false;
@@ -2963,6 +3017,14 @@ class VoiceWebSocketService {
     reason: 'complete' | 'timeout' | 'max_duration'
   ): Promise<void> {
     try {
+      if (session.config.transcriptionOnly === true) {
+        const text = transcription.trim();
+        if (text) {
+          this.sendJson(session.ws, { type: 'transcription', text, timestamp: Date.now() });
+        }
+        session.isProcessing = false;
+        return;
+      }
       // Resolve routing through the shared route selector so wake-word listener
       // sessions can still target active chat sessions (e.g. pending approvals).
       const resolvedRoute = this.resolveInvocationRoute(session);

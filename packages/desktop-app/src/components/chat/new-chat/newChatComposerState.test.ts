@@ -2,21 +2,25 @@ import { describe, expect, it } from '@jest/globals';
 
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
 
+jest.mock('../../../config/app-execution-context', () => ({
+  isElectronDesktopContext: () => false,
+}));
+
 describe('shouldShowNewChatSpeakAction', () => {
-  it('keeps voice entry disabled for an empty composer', () => {
+  it('offers voice entry for an empty web composer', () => {
     expect(
       shouldShowNewChatSpeakAction({
         hasTextDraft: false,
         hasPendingAttachments: false,
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it('keeps voice entry disabled while idle', () => {
+  it('keeps send available for attachments', () => {
     expect(
       shouldShowNewChatSpeakAction({
         hasTextDraft: false,
-        hasPendingAttachments: false,
+        hasPendingAttachments: true,
       })
     ).toBe(false);
   });

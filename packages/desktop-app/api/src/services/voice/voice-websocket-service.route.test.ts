@@ -19,6 +19,89 @@ if (!(globalThis as any).MessageChannel) {
 const { voiceWebSocketService } = require('./voice-websocket-service');
 const VoiceWebSocketServiceCtor = (voiceWebSocketService as any).constructor;
 
+describe('VoiceWebSocketService transcription-only capture', () => {
+  const prototype = VoiceWebSocketServiceCtor.prototype as any;
+
+  it('acknowledges capture without assigning a chat or enabling dispatch', async () => {
+    const session = { ws: {}, config: {}, isConfigured: false } as any;
+    const service = { sendJson: jest.fn(), stopWakeWordListening: jest.fn() };
+    await prototype.handleJsonMessage.call(service, session, {
+      type: 'config',
+      agentId: 'root-agent',
+      transcriptionOnly: true,
+    });
+    expect(session.config.sessionId).toBeUndefined();
+    expect(session.config.serverLoop).toBe(false);
+    expect(session.config.saveUserAudioClips).toBe(false);
+    expect(session.isConfigured).toBe(true);
+    expect(service.sendJson).toHaveBeenCalledWith(session.ws, {
+      type: 'config_ack',
+      config: session.config,
+    });
+  });
+
+  it.each([
+    { sessionId: 'existing-chat' },
+    { activeSessionId: 'existing-chat' },
+    { serverLoop: true },
+    { agentId: '' },
+  ])('rejects mixed capture configuration %p without mutating the session', async extra => {
+    const session = { ws: {}, config: {}, isConfigured: false } as any;
+    const service = { sendJson: jest.fn(), stopWakeWordListening: jest.fn() };
+    await prototype.handleJsonMessage.call(service, session, {
+      type: 'config',
+      agentId: 'root-agent',
+      transcriptionOnly: true,
+      ...extra,
+    });
+    expect(session.isConfigured).toBe(false);
+    expect(session.config).toEqual({});
+    expect(service.sendJson).toHaveBeenCalledWith(
+      session.ws,
+      expect.objectContaining({ type: 'error' })
+    );
+  });
+
+  it('returns a final transcript without resolving a chat route', async () => {
+    const session = { ws: {}, config: { transcriptionOnly: true }, isProcessing: true } as any;
+    const service = { sendJson: jest.fn(), resolveInvocationRoute: jest.fn() };
+    await prototype.processCompleteUtterance.call(service, session, '  Hello Miki  ', 'complete');
+    expect(service.sendJson).toHaveBeenCalledWith(
+      session.ws,
+      expect.objectContaining({
+        type: 'transcription',
+        text: 'Hello Miki',
+      })
+    );
+    expect(service.resolveInvocationRoute).not.toHaveBeenCalled();
+    expect(session.isProcessing).toBe(false);
+  });
+
+  it('ignores silence without emitting or routing a turn', async () => {
+    const session = { ws: {}, config: { transcriptionOnly: true }, isProcessing: true } as any;
+    const service = { sendJson: jest.fn(), resolveInvocationRoute: jest.fn() };
+    await prototype.processCompleteUtterance.call(service, session, '  ', 'timeout');
+    expect(service.sendJson).not.toHaveBeenCalled();
+    expect(service.resolveInvocationRoute).not.toHaveBeenCalled();
+    expect(session.isProcessing).toBe(false);
+  });
+
+  it.each([
+    { type: 'text_message', text: 'Hello', sessionId: 'existing-chat' },
+    { type: 'config', agentId: 'root-agent', sessionId: 'existing-chat' },
+  ])('cannot convert capture into dispatch through %p', async message => {
+    const session = { ws: {}, config: { transcriptionOnly: true } } as any;
+    const service = { sendJson: jest.fn(), resolveInvocationRoute: jest.fn() };
+    await prototype.handleJsonMessage.call(service, session, message);
+    expect(service.resolveInvocationRoute).not.toHaveBeenCalled();
+    expect(session.config).toEqual({ transcriptionOnly: true });
+    expect(service.sendJson).toHaveBeenCalledWith(
+      session.ws,
+      expect.objectContaining({ type: 'error' })
+    );
+  });
+});
+
 describe('VoiceWebSocketService resolveInvocationRoute', () => {
   it('forces prewarm routing for wake-word summon listener and ignores suggested sessionId', () => {
     const session = {
