@@ -292,6 +292,33 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
+  it.each([
+    ['application', buildMeridianStream()],
+    ['desktop', buildDesktopStream()],
+  ] as const)('expands %s resources from image and label taps', async (_kind, stream) => {
+    mockLiveStreamState = { streams: { 'session-1': { [stream.streamId]: stream } } };
+    const onExpand = jest.fn();
+    const { container, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: stream.streamId,
+      displayName: 'Selected resource',
+      allowLiveWebRtcPreview: false,
+      onExpand,
+    });
+    try {
+      const label = container.querySelector('.stream-preview-label-text') as HTMLElement;
+      const frame = container.querySelector('.stream-preview-frame') as HTMLElement;
+      expect(label).not.toBeNull();
+      expect(frame).not.toBeNull();
+      label.click();
+      expect(onExpand).toHaveBeenCalledTimes(1);
+      frame.click();
+      expect(onExpand).toHaveBeenCalledTimes(2);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('shows the device name and OS icon for a desktop thumbnail', async () => {
     mockLiveStreamState = {
       streams: {
