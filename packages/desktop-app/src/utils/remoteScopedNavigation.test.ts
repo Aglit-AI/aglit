@@ -25,18 +25,20 @@ jest.mock('../config/api', () => ({
   },
   buildRemoteBrowserRoutePath: (routeName: string, params: Record<string, string>) => {
     if (routeName === 'deviceChatSession') {
-      return `/employees/${params.deviceId}/chats/${params.sessionId}`;
+      return `/employees/${params.employeeId ?? params.deviceId}/chats/${params.sessionId}`;
     }
     if (routeName === 'deviceChat') {
-      return `/employees/${params.deviceId}/chats`;
+      return `/employees/${params.employeeId ?? params.deviceId}/chats`;
     }
-    return `/employees/${params.deviceId}`;
+    return `/employees/${params.employeeId ?? params.deviceId}`;
   },
 }));
 
 import {
   navigateToRemoteScopedChatSession,
   readPreferredRemoteChatDesktopSnapshot,
+  readPreferredRemoteChatSurface,
+  setPreferredRemoteChatSurface,
   setPreferredRemoteChatDesktopSnapshot,
   syncRemoteScopedUrlForView,
 } from './remoteScopedNavigation';
@@ -46,13 +48,13 @@ describe('navigateToRemoteScopedChatSession', () => {
     window.history.replaceState({}, '', '/employees/device_demo/chats');
     useRemoteRouteStore.getState().hydrateFromLocation();
     useRemoteWorkspaceSelectionStore.setState({
-      workspaceId: null,
-      deviceId: null,
-      primaryAgentId: null,
-      primaryAgentName: null,
-      selectedWorkspaceId: null,
-      headerWorkspaceId: null,
-      source: 'unknown',
+      workspaceId: 'ws_demo',
+      deviceId: 'device_demo',
+      primaryAgentId: 'ws_demo-primary-assistant',
+      primaryAgentName: 'Demo Assistant',
+      selectedWorkspaceId: 'ws_demo',
+      headerWorkspaceId: 'ws_demo',
+      source: 'workspace',
     });
   });
 
@@ -146,5 +148,14 @@ describe('navigateToRemoteScopedChatSession', () => {
     });
 
     expect(readPreferredRemoteChatDesktopSnapshot('session_demo')?.frames).toHaveLength(10);
+  });
+});
+
+describe('remote chat surface preference', () => {
+  it('can clear a desktop preference when launching a mobile text chat', () => {
+    setPreferredRemoteChatSurface('mobile_surface_qa', 'desktop');
+    expect(readPreferredRemoteChatSurface('mobile_surface_qa')).toBe('desktop');
+    setPreferredRemoteChatSurface('mobile_surface_qa', null);
+    expect(readPreferredRemoteChatSurface('mobile_surface_qa')).toBeNull();
   });
 });

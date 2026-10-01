@@ -4,13 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { resolveEmployeeDeviceInventory } from './registered-device-service';
+import {
+  resolveEmployeeDeviceInventory,
+  selectEmployeeDirectoryAssignments,
+} from './registered-device-service';
 
 // Exercise the actual roster function without starting runtime services or providers.
 const source = ts.createSourceFile(
   'dispatch.ts',
   fs.readFileSync(
-    path.resolve('packages/desktop-app/api/src/services/devices/employee-task-dispatch.ts'),
+    path.resolve('packages/desktop-app/api/src/services/devices/employee-directory.ts'),
     'utf8'
   ),
   ts.ScriptTarget.Latest,
@@ -103,6 +106,7 @@ function roster(
       description: 'Code profile',
     }),
     resolveEmployeeDeviceInventory,
+    selectEmployeeDirectoryAssignments,
     registeredDevices,
     referencePath: () => '/unused/receipts/task.json',
     fs: { readdir: async () => [] },

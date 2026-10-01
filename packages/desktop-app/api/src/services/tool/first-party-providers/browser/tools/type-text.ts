@@ -119,17 +119,23 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           return {
             ok: false,
             error: 'No editable element found for selector',
+            retryable: true,
             totalMatched: allMatches.length,
             candidateCount: candidates.length,
           };
         }
 
-        target.scrollIntoView({ block: 'center', inline: 'center' });
+        if (target.disabled || target.readOnly) return { ok: false, retryable: true, error: 'Editable element is disabled or read-only' };
+        const before = target.getBoundingClientRect();
+        if (before.top < 0 || before.left < 0 || before.bottom > innerHeight || before.right > innerWidth) {
+          target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        }
         const rect = target.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) {
           return {
             ok: false,
             error: 'Editable element has no clickable bounds',
+            retryable: true,
             totalMatched: allMatches.length,
             candidateCount: candidates.length,
           };
@@ -141,6 +147,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           return {
             ok: false,
             error: 'Editable element is obstructed at its center',
+            retryable: true,
             totalMatched: allMatches.length,
             candidateCount: candidates.length,
           };
@@ -148,6 +155,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
 
         return {
           ok: true,
+          focused: document.activeElement === target || target.contains(document.activeElement),
           x,
           y,
           selector: params.selector,
@@ -194,9 +202,20 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       matchIndex: options.matchIndex,
       visibleOnly: options.visibleOnly,
     });
-    const jsResult = await this.browserService.executeJavaScript(options.windowId, script, {
+    let jsResult = await this.browserService.executeJavaScript(options.windowId, script, {
       tabId: options.tabId,
     });
+    const readinessDeadline = Date.now() + 5000;
+    while (
+      jsResult.success &&
+      jsResult.returnValue?.retryable === true &&
+      Date.now() < readinessDeadline
+    ) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      jsResult = await this.browserService.executeJavaScript(options.windowId, script, {
+        tabId: options.tabId,
+      });
+    }
     if (!jsResult.success) {
       return {
         ok: false,
@@ -220,14 +239,42 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
       return { ok: false, error: 'Editable element has no usable click coordinates' };
     }
-    const clickResult = await this.browserService.clickAtCoordinates(
-      options.sessionId,
-      Math.round(x),
-      Math.round(y),
-      { tabId: options.tabId }
-    );
+    const clickResult =
+      payload.focused === true
+        ? { success: true }
+        : await this.browserService.clickAtCoordinates(
+            options.sessionId,
+            Math.round(x),
+            Math.round(y),
+            { tabId: options.tabId }
+          );
     if (clickResult?.success !== true) {
       return { ok: false, error: clickResult?.error || 'Failed to focus editable element' };
+    }
+
+    // A native click acknowledgement is not proof the renderer has applied focus.
+    // Poll only the exact intended field; never type into an unrelated editable or
+    // replay a click/submission when the input outcome is uncertain.
+    const focusScript = `(() => {
+      const candidates = Array.from(document.querySelectorAll(${JSON.stringify(options.selector)}))
+        .filter(el => el instanceof HTMLElement && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable || el.getAttribute('role') === 'textbox'))
+        .filter(el => !${JSON.stringify(options.visibleOnly)} || (el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none' && getComputedStyle(el).opacity !== '0'));
+      const target = candidates[${options.matchIndex}];
+      return { ok: Boolean(target && (document.activeElement === target || target.contains(document.activeElement))) };
+    })()`;
+    const focusDeadline = Date.now() + 1500;
+    for (;;) {
+      const focus = await this.browserService.executeJavaScript(options.windowId, focusScript, {
+        tabId: options.tabId,
+      });
+      if (focus.success && focus.returnValue?.ok === true) break;
+      if (Date.now() >= focusDeadline)
+        return {
+          ok: false,
+          error:
+            'Intended editable did not receive native focus; no characters were sent. Inspect the target and any native dialog.',
+        };
+      await new Promise(resolve => setTimeout(resolve, 50));
     }
 
     return {

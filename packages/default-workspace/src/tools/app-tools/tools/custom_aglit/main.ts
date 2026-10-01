@@ -13,7 +13,13 @@
  * - open: Open the Aglit app
  */
 import { resolveToolInput } from './shared/args';
-import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import {
+  runTool,
+  sleep,
+  unwrapToolResult,
+  readToolResultString,
+  readToolResultArray,
+} from './shared/runtime';
 import { runViewAction } from './actions/view';
 import { runLaunchAgentAction } from './actions/launch-agent';
 import { runExecuteJsAction } from './actions/execute-js';
@@ -160,7 +166,7 @@ const openApp = async (input: AglitInput): Promise<{ windowId?: string }> => {
     await sleep(DEFAULT_WAIT_MS);
   }
 
-  return { windowId: result.windowId };
+  return { windowId: parseString(result.windowId) };
 };
 
 /**
@@ -349,8 +355,8 @@ const executeJs = async (
   const result = unwrapToolResult(response) || {};
   return {
     result: result.result,
-    consoleLogs: result.consoleLogs,
-    error: result.isError ? result.error : undefined,
+    consoleLogs: readToolResultArray(result.consoleLogs),
+    error: result.isError ? readToolResultString(result.error) : undefined,
   };
 };
 
@@ -373,9 +379,9 @@ const viewLogs = async (
 
   const result = unwrapToolResult(response) || {};
   return {
-    logs: result.logs,
-    rawText: result.rawText,
-    error: result.isError ? result.error : undefined,
+    logs: readToolResultArray(result.logs),
+    rawText: readToolResultString(result.rawText),
+    error: result.isError ? readToolResultString(result.error) : undefined,
   };
 };
 

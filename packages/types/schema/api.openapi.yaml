@@ -1001,6 +1001,66 @@ paths:
                   requireTwoFactor:
                     type: boolean
   
+  /user/settings/local-guest:
+    get:
+      operationId: getLocalGuestSetup
+      summary: Read the authenticated owner's local guest setup draft
+      tags: [System]
+      security:
+        - oauthBearer: []
+      responses:
+        '200':
+          description: Owner's setup draft
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, setup]
+                properties:
+                  success:
+                    type: boolean
+                  setup:
+                    oneOf:
+                      - $ref: '#/components/schemas/LocalGuestSetup'
+                      - type: 'null'
+        '401':
+          description: Authentication required
+        '403':
+          description: Setup belongs to another owner
+    put:
+      operationId: putLocalGuestSetup
+      summary: Persist authenticated owner's local guest setup intent
+      tags: [System]
+      security:
+        - oauthBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalGuestSetupInput'
+      responses:
+        '200':
+          description: Saved setup intent; no access grants are created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, setup]
+                properties:
+                  success:
+                    type: boolean
+                  setup:
+                    $ref: '#/components/schemas/LocalGuestSetup'
+        '400':
+          description: Invalid or unsupported setup field
+        '401':
+          description: Authentication required
+        '403':
+          description: Setup belongs to another owner
+
   /system/user-settings:
     get:
       operationId: getUserSettings
@@ -3816,6 +3876,10 @@ components:
   # SECURITY SCHEMES
   # --------------------------------------------------------------------------
   securitySchemes:
+    oauthBearer:
+      type: http
+      scheme: bearer
+      description: Existing OAuth session bearer token, resolved to a user principal before any setup access.
     localSdkAuthorization:
       type: apiKey
       in: header
@@ -3864,6 +3928,53 @@ components:
   # SCHEMAS
   # --------------------------------------------------------------------------
   schemas:
+    LocalGuestSetupInput:
+      type: object
+      additionalProperties: false
+      required: [executionTarget, employeeName, provider, model, systemPrompt]
+      properties:
+        executionTarget:
+          type: string
+          enum: [vm, host]
+        vmId:
+          type: string
+        employeeName:
+          type: string
+        ownerEmail:
+          type: string
+          format: email
+        invitedEmails:
+          type: array
+          items:
+            type: string
+            format: email
+        provider:
+          type: string
+        model:
+          type: string
+        systemPrompt:
+          type: string
+        skillIds:
+          type: array
+          items:
+            type: string
+        requestedSharedFolders:
+          type: array
+          items:
+            type: string
+    LocalGuestSetup:
+      allOf:
+        - $ref: '#/components/schemas/LocalGuestSetupInput'
+        - type: object
+          required:
+            [ownerEmail, invitedEmails, skillIds, requestedSharedFolders, remotePublishingEnabled]
+          properties:
+            ownerEmail:
+              type: string
+              format: email
+            remotePublishingEnabled:
+              type: boolean
+
     EmployeeTaskHandoff:
       type: object
       description: Backend-owned presentation metadata for an assignment tool preview in web and mobile chat. Admission is distinct from task lifecycle and tool success.
@@ -5835,11 +5946,33 @@ components:
         reportedStatus:
           type: string
           enum: [progress, needs_input, completed]
+    TaskChatTarget:
+      type: object
+      additionalProperties: false
+      required: [sessionId, deviceId, agentId]
+      description: Resolved task chat navigation. Response-only routing metadata, not authorization.
+      properties:
+        sessionId:
+          type: string
+        deviceId:
+          type: string
+        agentId:
+          type: string
+        workspaceId:
+          type: string
     Task:
       type: object
       additionalProperties: true
       required: [id, name, status, trigger, sequence, createdAt, updatedAt]
       properties:
+        kind:
+          type: string
+          enum: [task, project]
+          description: Project tasks share task identity, chat, and lifecycle. Omitted on legacy tasks means task.
+        projectColor:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: Stable accent color for project pill and chat header.
         complexity:
           type: string
           enum: [low, medium, high]
@@ -5893,6 +6026,9 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        chatTarget:
+          readOnly: true
+          $ref: '#/components/schemas/TaskChatTarget'
         requestedByEmail:
           type: string
           format: email
@@ -5906,6 +6042,17 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
+        cycleStartDate:
+          type: string
+          format: date
+          description: Optional Monday date identifying the task's seven-day planning cycle. Absence means Backlog; unrelated to execution triggers.
+        workedCycleStartDates:
+          type: array
+          readOnly: true
+          description: Local Monday dates of cycles with persisted task-chat turns. Preserves actual work history independently of planned cycle membership.
+          items:
+            type: string
+            format: date
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.
@@ -6022,6 +6169,12 @@ components:
       additionalProperties: true
       required: [name, trigger, sequence]
       properties:
+        kind:
+          type: string
+          enum: [task, project]
+        projectColor:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
         complexity:
           type: string
           enum: [low, medium, high]
@@ -6059,6 +6212,10 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
+        cycleStartDate:
+          type: string
+          format: date
+          description: Optional Monday date identifying the task's seven-day planning cycle; omit for Backlog.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.
@@ -6094,6 +6251,12 @@ components:
       type: object
       additionalProperties: true
       properties:
+        kind:
+          type: string
+          enum: [task, project]
+        projectColor:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
         complexity:
           type: string
           enum: [low, medium, high]
@@ -6131,7 +6294,13 @@ components:
             format: email
         parentTaskId:
           type: string
+          nullable: true
           description: Parent task identifier used for task hierarchy display.
+        cycleStartDate:
+          type: string
+          format: date
+          nullable: true
+          description: Monday date identifying the task's seven-day planning cycle; null returns it to Backlog.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.

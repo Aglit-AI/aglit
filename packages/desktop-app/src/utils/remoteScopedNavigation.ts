@@ -89,9 +89,10 @@ export function syncRemoteScopedUrlForView(
   const routeMatchesCurrentScope =
     routeFromLocation?.matched &&
     routeFromLocation.deviceId &&
-    routeFromLocation.workspaceId &&
     (!state.deviceId || state.deviceId === routeFromLocation.deviceId) &&
-    (!state.workspaceId || state.workspaceId === routeFromLocation.workspaceId);
+    (!routeFromLocation.workspaceId ||
+      !state.workspaceId ||
+      state.workspaceId === routeFromLocation.workspaceId);
   if (
     options.history !== 'push' &&
     surface === 'new-chat' &&
@@ -101,7 +102,12 @@ export function syncRemoteScopedUrlForView(
   ) {
     state.replaceRoute({
       deviceId: routeFromLocation.deviceId,
-      workspaceId: routeFromLocation.workspaceId,
+      workspaceId:
+        routeFromLocation.workspaceId ??
+        state.workspaceId ??
+        (useRemoteWorkspaceSelectionStore.getState().deviceId === routeFromLocation.deviceId
+          ? useRemoteWorkspaceSelectionStore.getState().workspaceId
+          : null),
       view: 'chat',
       sessionId: routeFromLocation.sessionId,
       agentId: state.agentId,
@@ -166,13 +172,19 @@ const REMOTE_CHAT_DESKTOP_SNAPSHOT_FRAME_LIMIT = 120;
 
 export function setPreferredRemoteChatSurface(
   sessionId: string | null,
-  surface: RemoteChatPreferredSurface
+  surface: RemoteChatPreferredSurface | null
 ): void {
   const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
   if (!trimmedSessionId || typeof window === 'undefined') {
     return;
   }
   try {
+    if (surface === null) {
+      window.sessionStorage.removeItem(
+        `${REMOTE_CHAT_PREFERRED_SURFACE_PREFIX}${trimmedSessionId}`
+      );
+      return;
+    }
     window.sessionStorage.setItem(
       `${REMOTE_CHAT_PREFERRED_SURFACE_PREFIX}${trimmedSessionId}`,
       surface

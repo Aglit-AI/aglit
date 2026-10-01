@@ -1,6 +1,6 @@
 import { FileStorageManager } from '../core/file-storage-manager';
 import { emitEventToSession } from './chat-orchestrator-service';
-import { getCanonicalSessionPath } from './session-path-resolver';
+import { resolveSessionPath } from './session-path-resolver';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
@@ -54,7 +54,9 @@ export const deliverAssistantTimelineMessage = (
     return null;
   }
 
-  const sessionPath = getCanonicalSessionPath(assistantTimelineStorageManager, sessionId, {
+  const sessionPath = resolveSessionPath(assistantTimelineStorageManager, {
+    agentId,
+    sessionId,
     ensureDirectory: true,
   });
   const normalizedContent = normalizeAssistantTimelineContent(content);

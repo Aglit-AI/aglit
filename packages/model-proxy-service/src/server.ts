@@ -42,6 +42,24 @@ import {
   sanitizeCodexResponsesBody,
   wrapUpstreamResponseForCodexMcp,
 } from './sanitize-codex-responses.js';
+import {
+  buildCanonicalDispatch,
+  type LocalModelSessionGrant,
+} from './local-model-dispatch-contract.js';
+export {
+  buildCanonicalDispatch,
+  buildLocalModelDispatchSigningInput,
+} from './local-model-dispatch-contract.js';
+export type {
+  CanonicalModelDispatchInput,
+  LocalModelDispatchSigningInput,
+  LocalModelSessionGrant,
+} from './local-model-dispatch-contract.js';
+
+export type LocalModelAccountOwners = Record<
+  string,
+  { codex: Record<string, string>; grok: Record<string, string> }
+>;
 
 type ServiceConfig = GlmFallbackConfig & {
   host: string;
@@ -55,6 +73,11 @@ type ServiceConfig = GlmFallbackConfig & {
   codexHomes?: string[];
   codexAccountHomes?: Record<string, string>;
   codexAccountPools?: Record<string, string[]>;
+  localAccountOwners?: LocalModelAccountOwners;
+  localSignerPublicKey?: string;
+  resolveLocalSessionGrant?: (grantId: string) => LocalModelSessionGrant | null;
+  localAccountScoped?: boolean;
+  localCodexModels?: string[];
   grokApiBaseUrl?: string;
   grokHome?: string;
   grokHomes?: string[];
@@ -100,7 +123,10 @@ type StickyHomeAssignment = {
 
 type StickyProviderAssignment = 'codex' | 'grok' | 'glm';
 
+const DEFAULT_LOCAL_CODEX_MODELS = ['gpt-6.1-sol'];
+
 type RuntimeState = {
+  localDispatchNonces: Map<string, number>;
   activeCodexHomeIndex: number;
   activeCodexHomeIndexesByPool: Map<string, number>;
   nextCodexHomeIndexesByPool: Map<string, number>;
@@ -1346,23 +1372,6 @@ const verifyRsaSha256 = (
   }
 };
 
-const buildCanonicalDispatch = (params: {
-  method: string;
-  path: string;
-  timestamp: string;
-  nonce: string;
-  workerId: string;
-  bodySha256: string;
-}): string =>
-  [
-    `method=${params.method.toUpperCase()}`,
-    `path=${params.path}`,
-    `timestamp=${params.timestamp}`,
-    `nonce=${params.nonce}`,
-    `workerId=${params.workerId}`,
-    `bodySha256=${params.bodySha256}`,
-  ].join('\n');
-
 const safeEqual = (left: string, right: string): boolean => {
   const leftBuffer = Buffer.from(left);
   const rightBuffer = Buffer.from(right);
@@ -1521,6 +1530,7 @@ const resolveConfiguredCodexHomes = (config: ServiceConfig): string[] => {
   if (existingHomes.length > 0) {
     return Array.from(new Set(existingHomes));
   }
+  if (config.localAccountScoped) return [];
   const fallback = (config.codexHome || `${process.env.HOME}/.codex`).trim();
   return fallback && existsSync(fallback) ? [fallback] : [];
 };
@@ -1542,6 +1552,7 @@ export const resolveConfiguredGrokHomes = (config: ServiceConfig): string[] => {
   if (existingHomes.length > 0) {
     return Array.from(new Set(existingHomes));
   }
+  if (config.localAccountScoped) return [];
   const fallback = (config.grokHome || `${process.env.HOME}/.grok`).trim();
   if (fallback && existsSync(join(fallback, 'auth.json'))) {
     return [fallback];
@@ -2046,6 +2057,78 @@ const normalizePoolId = (value: string | null | undefined): string =>
 const normalizeAccountId = (value: string | null | undefined): string =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : '';
 
+const protectedLocalHome = (home: string): string | null => {
+  try {
+    const resolved = realpathSync(home);
+    const directory = statSync(resolved);
+    const credential = statSync(join(resolved, 'auth.json'));
+    if (!directory.isDirectory() || !credential.isFile()) return null;
+    if (process.platform === 'win32') return null;
+    const owner = process.getuid?.();
+    if (
+      owner === undefined ||
+      directory.uid !== owner ||
+      credential.uid !== owner ||
+      (directory.mode & 0o077) !== 0 ||
+      (credential.mode & 0o077) !== 0
+    )
+      return null;
+    return resolved;
+  } catch {
+    return null;
+  }
+};
+
+const resolveLocalAccountConfig = (
+  config: ServiceConfig,
+  ownerId: string,
+  poolId: string
+): ServiceConfig | null => {
+  if (poolId !== `local:${ownerId}` || !config.localAccountOwners) return null;
+  const owner = config.localAccountOwners[ownerId];
+  if (!owner || !owner.codex || !owner.grok) return null;
+  const usedByOtherOwner = new Set(
+    Object.entries(config.localAccountOwners)
+      .filter(([otherId]) => otherId !== ownerId)
+      .flatMap(([, accounts]) => [
+        ...Object.values(accounts.codex || {}),
+        ...Object.values(accounts.grok || {}),
+      ])
+      .map(home => (typeof home === 'string' ? protectedLocalHome(home) : null))
+      .filter((home): home is string => Boolean(home))
+  );
+  const homes = (accounts: Record<string, string>): Record<string, string> | null => {
+    const resolved: Record<string, string> = {};
+    for (const [accountId, home] of Object.entries(accounts)) {
+      if (!normalizeAccountId(accountId) || typeof home !== 'string') return null;
+      const protectedHome = protectedLocalHome(home);
+      if (!protectedHome || usedByOtherOwner.has(protectedHome)) return null;
+      resolved[normalizeAccountId(accountId)] = protectedHome;
+    }
+    return resolved;
+  };
+  const codex = homes(owner.codex);
+  const grok = homes(owner.grok);
+  if (!codex || !grok) return null;
+  return {
+    ...config,
+    localAccountScoped: true,
+    backend: 'codex',
+    codexHome: '',
+    codexHomes: Object.values(codex),
+    codexAccountHomes: codex,
+    codexAccountPools: { default: Object.keys(codex) },
+    grokHome: '',
+    grokHomes: Object.values(grok),
+    grokAccountHomes: grok,
+    grokApiKey: null,
+    upstreamBaseUrl: null,
+    upstreamAuthorization: null,
+    glmFallbackBaseUrl: null,
+    glmFallbackApiKey: null,
+  };
+};
+
 const resolveCodexHomeAccountId = (config: ServiceConfig, codexHome: string): string => {
   const auth = readCodexAuthJson(config, codexHome);
   const accessToken =
@@ -2465,8 +2548,29 @@ const verifyDispatch = (
   if (signedPath && signedPath !== requestUrl) {
     return { ok: false, status: 401, message: 'Dispatch signed path mismatch.' };
   }
-  if (version !== 'v1' || algorithm !== 'RSA-SHA256') {
+  if ((version !== 'v1' && version !== 'v2' && version !== 'v3') || algorithm !== 'RSA-SHA256') {
     return { ok: false, status: 401, message: 'Unsupported dispatch signature algorithm.' };
+  }
+  const localPoolId = singleHeader(req.headers, 'x-aglit-model-account-pool-id');
+  const localOwnerId = singleHeader(req.headers, 'x-aglit-authenticated-user-id');
+  const localGrantId = singleHeader(req.headers, 'x-aglit-local-grant-id');
+  const localSessionId = singleHeader(req.headers, 'x-aglit-session-id');
+  if (localPoolId?.startsWith('local:') && version !== 'v3') {
+    return { ok: false, status: 401, message: 'Local dispatch requires device-local signing.' };
+  }
+  if (
+    version === 'v3' &&
+    (!workerId ||
+      !localPoolId?.startsWith('local:') ||
+      !localOwnerId ||
+      !localGrantId ||
+      !localSessionId ||
+      deviceId)
+  ) {
+    return { ok: false, status: 401, message: 'Invalid local grant dispatch scope.' };
+  }
+  if (version === 'v2' && (!workerId || !localPoolId?.startsWith('local:') || !localOwnerId)) {
+    return { ok: false, status: 401, message: 'Invalid local account dispatch scope.' };
   }
 
   const path = signedPath ?? requestUrl;
@@ -2497,7 +2601,26 @@ const verifyDispatch = (
     nonce,
     workerId: workerId as string,
     bodySha256: actualBodySha,
+    localOwnerId: version === 'v2' || version === 'v3' ? localOwnerId! : undefined,
+    localPoolId: version === 'v2' || version === 'v3' ? localPoolId! : undefined,
+    localGrantId: version === 'v3' ? localGrantId! : undefined,
+    localSessionId: version === 'v3' ? localSessionId! : undefined,
   });
+  if (version === 'v3') {
+    const localKey = config.localSignerPublicKey?.trim();
+    if (
+      !localKey ||
+      normalizePublicKeyMaterial(localKey) ===
+        normalizePublicKeyMaterial(TRUSTED_WORKER_PUBLIC_KEY) ||
+      (config.trustedWorkerPublicKey &&
+        normalizePublicKeyMaterial(localKey) ===
+          normalizePublicKeyMaterial(config.trustedWorkerPublicKey)) ||
+      !verifyRsaSha256(localKey, canonical, normalizedSignature)
+    ) {
+      return { ok: false, status: 401, message: 'Invalid device-local dispatch signature.' };
+    }
+    return { ok: true };
+  }
   const configuredWorkerKey = config.trustedWorkerPublicKey
     ? normalizePublicKeyMaterial(config.trustedWorkerPublicKey)
     : '';
@@ -2536,6 +2659,7 @@ const stripHopByHopHeaders = (headers: IncomingHttpHeaders): Headers => {
     'x-aglit-device-host',
     'x-aglit-device-id',
     'x-aglit-dispatch-id',
+    'x-aglit-local-grant-id',
     'x-aglit-request-nonce',
     'x-aglit-request-signature',
     'x-aglit-request-timestamp',
@@ -2591,6 +2715,7 @@ const stripSignedProxyHeadersForUpgrade = (
     'x-aglit-device-host',
     'x-aglit-device-id',
     'x-aglit-dispatch-id',
+    'x-aglit-local-grant-id',
     'x-aglit-request-nonce',
     'x-aglit-request-signature',
     'x-aglit-request-timestamp',
@@ -4578,9 +4703,10 @@ const handleNativeCodexBackendUpgrade = async (
   req: IncomingMessage,
   socket: import('node:stream').Duplex,
   head: Buffer,
-  config: ServiceConfig,
+  initialConfig: ServiceConfig,
   runtimeState: RuntimeState
 ) => {
+  let config = initialConfig;
   const requestUrl = new URL(req.url || '/', 'http://model-proxy.local');
   const isResponsesWebSocket = isCodexResponsesWebSocketRelayPath(requestUrl.pathname);
   if (
@@ -4604,7 +4730,27 @@ const handleNativeCodexBackendUpgrade = async (
   const requestedModelAccountPoolId =
     singleHeader(req.headers, 'x-aglit-model-account-pool-id') ??
     stringField(requestUrl.searchParams.get('poolId'));
-  const pool = resolveCodexPool(config, requestedModelAccountPoolId);
+  if (requestedModelAccountPoolId?.startsWith('local:')) {
+    const scopedConfig =
+      !config.allowUnsignedRequests &&
+      singleHeader(req.headers, 'x-aglit-signature-version') === 'v2'
+        ? resolveLocalAccountConfig(
+            config,
+            singleHeader(req.headers, 'x-aglit-authenticated-user-id') || '',
+            requestedModelAccountPoolId
+          )
+        : null;
+    if (!scopedConfig) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      socket.end();
+      return;
+    }
+    config = scopedConfig;
+  }
+  const pool = resolveCodexPool(
+    config,
+    config === initialConfig ? requestedModelAccountPoolId : 'default'
+  );
   const attemptMetrics = createUpstreamAttemptMetrics();
   const auth = await resolveManagedCodexAccessToken(config, runtimeState, attemptMetrics, pool);
   if ('error' in auth) {
@@ -4974,18 +5120,22 @@ const handleCodexModelsRequest = (res: ServerResponse, config?: ServiceConfig) =
         owned_by: 'xai',
       }))
     : [];
-  const modelIds = [
-    'codex',
-    'gpt-5.5',
-    'gpt-5.4',
-    'gpt-5.3-codex',
-    'gpt-5.3-codex-spark',
-    'gpt-5.2',
-    'gpt-5.1-codex-max',
-    'gpt-5.1-codex',
-    'gpt-5.1-codex-mini',
-    'gpt-5.1',
-  ];
+  const modelIds = config?.localAccountScoped
+    ? resolveConfiguredCodexHomes(config).length > 0
+      ? config.localCodexModels || DEFAULT_LOCAL_CODEX_MODELS
+      : []
+    : [
+        'codex',
+        'gpt-5.5',
+        'gpt-5.4',
+        'gpt-5.3-codex',
+        'gpt-5.3-codex-spark',
+        'gpt-5.2',
+        'gpt-5.1-codex-max',
+        'gpt-5.1-codex',
+        'gpt-5.1-codex-mini',
+        'gpt-5.1',
+      ];
   json(res, 200, {
     object: 'list',
     data: [
@@ -5003,9 +5153,10 @@ const handleCodexModelsRequest = (res: ServerResponse, config?: ServiceConfig) =
 const handleProxyRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
-  config: ServiceConfig,
+  initialConfig: ServiceConfig,
   runtimeState: RuntimeState
 ) => {
+  let config = initialConfig;
   const requestStartedAt = Date.now();
   const requestUrl = new URL(req.url || '/', 'http://model-proxy.local');
   const requestPathname = requestUrl.pathname;
@@ -5021,7 +5172,7 @@ const handleProxyRequest = async (
   const requestedModelAccountPoolId =
     singleHeader(req.headers, 'x-aglit-model-account-pool-id') ??
     stringField(requestUrl.searchParams.get('poolId'));
-  const codexPool = resolveCodexPool(config, requestedModelAccountPoolId);
+  let codexPool = resolveCodexPool(config, requestedModelAccountPoolId);
   let bodyByteLength = 0;
   let transportBodyByteLength = 0;
   let responsesTransportMode: 'none' | 'full' | 'delta' = 'none';
@@ -5181,6 +5332,26 @@ const handleProxyRequest = async (
 
   const wireBody = await readBody(req);
   transportBodyByteLength = wireBody.length;
+  const localDispatch = requestedModelAccountPoolId?.startsWith('local:');
+  if (localDispatch) {
+    if (req.method !== 'POST' || !config.localSignerPublicKey || !config.resolveLocalSessionGrant) {
+      json(res, 403, { error: 'Local model grant verification is unavailable.' });
+      return;
+    }
+    if (singleHeader(req.headers, 'x-aglit-responses-transport')) {
+      json(res, 403, { error: 'Local model transport is unavailable.' });
+      return;
+    }
+    if (config.allowUnsignedRequests) {
+      json(res, 403, { error: 'Signed local model dispatch is required.' });
+      return;
+    }
+    const verification = verifyDispatch(req, wireBody, config);
+    if (!verification.ok) {
+      json(res, verification.status, { error: 'Unauthorized', message: verification.message });
+      return;
+    }
+  }
   const transportDecode = decodeResponsesTransportBody(req.headers, wireBody, runtimeState);
   if (!transportDecode.ok) {
     res.setHeader('x-aglit-responses-cache-miss', '1');
@@ -5199,17 +5370,17 @@ const handleProxyRequest = async (
   requestedReasoningEffort = requestSummary.reasoningEffort;
   requestedServiceTier = requestSummary.serviceTier;
   requestShape = requestSummary.shape;
-  const isCodexResponsesRequest =
+  let isCodexResponsesRequest =
     config.backend === 'codex' &&
     req.method === 'POST' &&
     req.url &&
     (req.url === '/v1/responses' ||
       req.url.startsWith('/v1/responses?') ||
       requestPathname === '/backend-api/codex/responses');
-  const codexHomeAffinityKey = isCodexResponsesRequest
+  let codexHomeAffinityKey = isCodexResponsesRequest
     ? resolveCodexHomeAffinityKey(body, { sessionId })
     : null;
-  if (!config.allowUnsignedRequests) {
+  if (!config.allowUnsignedRequests && !localDispatch) {
     const verification = verifyDispatch(req, body, config);
     if (!verification.ok) {
       console.warn('[ModelProxy] Dispatch verification failed', {
@@ -5225,8 +5396,101 @@ const handleProxyRequest = async (
     }
   }
 
+  if (requestedModelAccountPoolId?.startsWith('local:')) {
+    const grantId = singleHeader(req.headers, 'x-aglit-local-grant-id');
+    const nonce = singleHeader(req.headers, 'x-aglit-request-nonce');
+    let grant: LocalModelSessionGrant | null = null;
+    try {
+      grant = grantId ? (config.resolveLocalSessionGrant?.(grantId) ?? null) : null;
+    } catch {
+      grant = null;
+    }
+    const now = Date.now();
+    if (
+      !grant ||
+      !nonce ||
+      !sessionId ||
+      !requestedModel ||
+      grant.ownerId !== authenticatedUserId ||
+      grant.sessionId !== sessionId ||
+      grant.model !== requestedModel ||
+      !Number.isFinite(grant.expiresAt) ||
+      grant.expiresAt <= now ||
+      grant.expiresAt > now + 5 * 60_000 ||
+      !['codex', 'grok'].includes(grant.provider) ||
+      runtimeState.localDispatchNonces.has(`${grantId}:${nonce}`)
+    ) {
+      json(res, 403, { error: 'Local model grant is unavailable.' });
+      return;
+    }
+    const scopedConfig =
+      !config.allowUnsignedRequests &&
+      singleHeader(req.headers, 'x-aglit-signature-version') === 'v3'
+        ? resolveLocalAccountConfig(config, authenticatedUserId || '', requestedModelAccountPoolId)
+        : null;
+    const home =
+      scopedConfig &&
+      (grant.provider === 'codex'
+        ? scopedConfig.codexAccountHomes?.[grant.accountId]
+        : scopedConfig.grokAccountHomes?.[grant.accountId]);
+    if (
+      !scopedConfig ||
+      !home ||
+      (grant.provider === 'grok') !== isGrokRequestedModel(requestedModel)
+    ) {
+      json(res, 403, { error: 'Local model account scope unavailable.' });
+      return;
+    }
+    for (const [key, expiry] of runtimeState.localDispatchNonces) {
+      if (expiry <= now) runtimeState.localDispatchNonces.delete(key);
+    }
+    runtimeState.localDispatchNonces.set(`${grantId}:${nonce}`, grant.expiresAt);
+    config =
+      grant.provider === 'codex'
+        ? {
+            ...scopedConfig,
+            codexHomes: [home],
+            codexAccountHomes: { [grant.accountId]: home },
+            codexAccountPools: { default: [grant.accountId] },
+            grokHomes: [],
+            grokAccountHomes: {},
+          }
+        : {
+            ...scopedConfig,
+            codexHomes: [],
+            codexAccountHomes: {},
+            codexAccountPools: { default: [] },
+            grokHomes: [home],
+            grokAccountHomes: { [grant.accountId]: home },
+          };
+    codexPool = resolveCodexPool(config, 'default');
+    isCodexResponsesRequest =
+      req.method === 'POST' &&
+      (requestPathname === '/v1/responses' || requestPathname === '/backend-api/codex/responses');
+    codexHomeAffinityKey = isCodexResponsesRequest
+      ? resolveCodexHomeAffinityKey(body, { sessionId })
+      : null;
+    if (
+      req.method === 'POST' &&
+      (!requestedModel ||
+        (!GROK_PROXY_MODEL_IDS.includes(requestedModel as (typeof GROK_PROXY_MODEL_IDS)[number]) &&
+          !(config.localCodexModels || DEFAULT_LOCAL_CODEX_MODELS).includes(requestedModel)) ||
+        (isGrokRequestedModel(requestedModel)
+          ? resolveConfiguredGrokHomes(config).length === 0
+          : resolveConfiguredCodexHomes(config).length === 0))
+    ) {
+      json(res, 403, { error: 'Requested local model is unavailable.' });
+      return;
+    }
+  }
+
   if (requestPathname === '/status' && req.method === 'GET') {
     await handleStatusRequest(res, config, runtimeState, requestedModelAccountPoolId);
+    return;
+  }
+
+  if (config.localAccountScoped && requestPathname === '/v1/models' && req.method === 'GET') {
+    handleCodexModelsRequest(res, config);
     return;
   }
 
@@ -5336,7 +5600,11 @@ const handleProxyRequest = async (
     }
   }
 
-  if (config.backend === 'codex' && isNativeCodexRelayPath(requestPathname)) {
+  if (
+    config.backend === 'codex' &&
+    (isNativeCodexRelayPath(requestPathname) ||
+      (req.method === 'POST' && requestPathname === '/backend-api/wham/realtime/calls'))
+  ) {
     await handleNativeCodexBackendRelayRequest(
       req,
       res,
@@ -5431,20 +5699,23 @@ const withModelProxyRuntimeDefaults = (config: ServiceConfig): ServiceConfig => 
   glmFallbackSpendLimitUsd: resolveGlmFallbackSpendLimitUsd(config.glmFallbackSpendLimitUsd),
 });
 
+const createModelProxyRuntimeState = (config: ServiceConfig): RuntimeState => ({
+  localDispatchNonces: new Map(),
+  activeCodexHomeIndex: 0,
+  activeCodexHomeIndexesByPool: new Map(),
+  nextCodexHomeIndexesByPool: new Map(),
+  stickyHomesByAffinity: new Map(),
+  stickyProviderByAffinity: new Map(),
+  codexHomeFailures: new Map(),
+  responsesContinuations: new Map(),
+  responsesTransportBodies: new Map(),
+  responsesTransportCacheDir: config.responsesTransportCacheDir,
+  usageEvents: [],
+});
+
 export const createModelProxyServer = (config: ServiceConfig) => {
   const normalizedConfig: ServiceConfig = withModelProxyRuntimeDefaults(config);
-  const runtimeState: RuntimeState = {
-    activeCodexHomeIndex: 0,
-    activeCodexHomeIndexesByPool: new Map(),
-    nextCodexHomeIndexesByPool: new Map(),
-    stickyHomesByAffinity: new Map(),
-    stickyProviderByAffinity: new Map(),
-    codexHomeFailures: new Map(),
-    responsesContinuations: new Map(),
-    responsesTransportBodies: new Map(),
-    responsesTransportCacheDir: normalizedConfig.responsesTransportCacheDir,
-    usageEvents: [],
-  };
+  const runtimeState = createModelProxyRuntimeState(normalizedConfig);
   const server = http.createServer((req, res) => {
     void handleProxyRequest(req, res, normalizedConfig, runtimeState).catch(error => {
       if (
@@ -5477,18 +5748,7 @@ export const createModelProxyServer = (config: ServiceConfig) => {
 
 export const createModelProxyHttp2Server = (config: ServiceConfig) => {
   const normalizedConfig: ServiceConfig = withModelProxyRuntimeDefaults(config);
-  const runtimeState: RuntimeState = {
-    activeCodexHomeIndex: 0,
-    activeCodexHomeIndexesByPool: new Map(),
-    nextCodexHomeIndexesByPool: new Map(),
-    stickyHomesByAffinity: new Map(),
-    stickyProviderByAffinity: new Map(),
-    codexHomeFailures: new Map(),
-    responsesContinuations: new Map(),
-    responsesTransportBodies: new Map(),
-    responsesTransportCacheDir: normalizedConfig.responsesTransportCacheDir,
-    usageEvents: [],
-  };
+  const runtimeState = createModelProxyRuntimeState(normalizedConfig);
   return http2.createServer(
     { maxSessionMemory: MODEL_PROXY_HTTP2_MAX_SESSION_MEMORY_MB },
     (req, res) => {
@@ -5577,6 +5837,29 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   const grokAccountHomes = parseObjectJson<Record<string, string>>(
     env.MODEL_PROXY_GROK_ACCOUNT_HOMES_JSON
   );
+  let localAccountOwners: ServiceConfig['localAccountOwners'];
+  if (env.MODEL_PROXY_LOCAL_ACCOUNT_OWNERS_JSON) {
+    try {
+      const parsed: unknown = JSON.parse(env.MODEL_PROXY_LOCAL_ACCOUNT_OWNERS_JSON);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+      for (const [ownerId, accounts] of Object.entries(parsed)) {
+        if (
+          !ownerId ||
+          !accounts ||
+          typeof accounts !== 'object' ||
+          Array.isArray(accounts) ||
+          !('codex' in accounts) ||
+          !('grok' in accounts)
+        )
+          throw new Error();
+      }
+      localAccountOwners = parsed as ServiceConfig['localAccountOwners'];
+    } catch {
+      throw new Error(
+        'MODEL_PROXY_LOCAL_ACCOUNT_OWNERS_JSON must map owner ids to Codex and Grok account homes.'
+      );
+    }
+  }
 
   return {
     host: env.MODEL_PROXY_HOST?.trim() || DEFAULT_HOST,
@@ -5593,6 +5876,11 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       .filter(Boolean),
     codexAccountHomes,
     codexAccountPools,
+    localAccountOwners,
+    localCodexModels: (env.MODEL_PROXY_LOCAL_CODEX_MODELS || DEFAULT_LOCAL_CODEX_MODELS.join(','))
+      .split(',')
+      .map(model => model.trim())
+      .filter(Boolean),
     grokApiBaseUrl: env.MODEL_PROXY_GROK_API_BASE_URL?.trim() || DEFAULT_GROK_API_BASE_URL,
     grokHome: env.MODEL_PROXY_GROK_HOME?.trim() || `${process.env.HOME}/.grok`,
     grokHomes: (env.MODEL_PROXY_GROK_HOMES || '')

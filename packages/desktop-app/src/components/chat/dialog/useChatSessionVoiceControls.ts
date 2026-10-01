@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type MutableRefObject,
@@ -97,6 +98,7 @@ export const useChatVoiceControls = ({
   isMicMuted,
   setIsMicMuted,
 }: UseChatVoiceControlsParams) => {
+  const voiceRequestGeneration = useRef(0);
   const startVoiceSession = useCallback(async () => {
     if (recordingState !== 'idle' && recordingState !== 'error') {
       return;
@@ -113,6 +115,7 @@ export const useChatVoiceControls = ({
       return;
     }
 
+    const generation = ++voiceRequestGeneration.current;
     voiceModeTransitioningRef.current = true;
     try {
       if (!isVoiceMode) {
@@ -122,6 +125,7 @@ export const useChatVoiceControls = ({
         setIsVoiceMode(true);
       }
       const ensuredSessionId = await ensureSessionForVoice();
+      if (generation !== voiceRequestGeneration.current) return;
       if (!ensuredSessionId) {
         showError('Cannot start voice chat: session init failed');
         if (mode !== 'voice') {
@@ -147,7 +151,7 @@ export const useChatVoiceControls = ({
         setIsVoiceMode(false);
       }
     } finally {
-      voiceModeTransitioningRef.current = false;
+      if (generation === voiceRequestGeneration.current) voiceModeTransitioningRef.current = false;
     }
   }, [
     agentId,
@@ -169,15 +173,10 @@ export const useChatVoiceControls = ({
   ]);
 
   const stopVoiceSession = useCallback(async () => {
-    if (voiceModeTransitioningRef.current) {
-      return;
-    }
-
+    ++voiceRequestGeneration.current;
     voiceModeTransitioningRef.current = true;
     try {
-      if (recordingState === 'recording' || recordingState === 'connecting') {
-        await stopRecording();
-      }
+      await stopRecording();
       stopTTSPlayback();
       setVoiceTranscription(null);
       if (voiceTranscriptionTimerRef.current) {

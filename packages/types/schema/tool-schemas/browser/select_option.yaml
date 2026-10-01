@@ -10,18 +10,20 @@ $defs:
         description: CSS selector matching exactly one visible native select control.
       elementId:
         type: string
-        description: Select control ID from get_state. Use instead of selector; tabId is optional.
+        description: Select control ID from get_state. Use instead of selector; tabId is
+          optional.
       value:
         type: string
         description: Exact value of the option to select.
       tabId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
-            pattern: '^\\d+$'
+            pattern: ^[0-9]+$
         description: Exact browser tab identifier returned by open_tab or list_tabs.
-    required: [action, value]
-    additionalProperties: true
+    required: [ action, value ]
+    additionalProperties: false
   P1BrowserSelectOptionOutput:
     type: object
     properties:
@@ -30,5 +32,5 @@ $defs:
         const: select_option
       success:
         type: boolean
-    required: [success, action]
+    required: [ success, action ]
     additionalProperties: true

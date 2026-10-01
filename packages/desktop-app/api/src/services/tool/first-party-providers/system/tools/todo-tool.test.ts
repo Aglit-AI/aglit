@@ -495,6 +495,29 @@ describe('TodoTool', () => {
     expect(requiresRenderedProductProof('Run the regression unit tests')).toBe(false);
   });
 
+  it.each([
+    'Delegate read-only browser checks',
+    'Assign mobile layout verification',
+    'Reassign the desktop UI fix',
+    'Schedule web page review',
+    'Pause browser work for a higher priority task',
+    'Verify browser extension response',
+    'Read desktop socket capacity',
+    'Validate the browser API endpoint',
+  ])('does not demand an unrelated image for coordination or operational work: %s', content => {
+    expect(requiresRenderedProductProof(content)).toBe(false);
+  });
+
+  it.each([
+    'Fix browser extension thumbnail previews',
+    'Verify the desktop tool dialog layout',
+    'Inspect the provider UI screenshot',
+    'Verify browser tool screen recording',
+    'Verify provider stream reconnects',
+  ])('preserves rendered proof for actual visible operational outcomes: %s', content => {
+    expect(requiresRenderedProductProof(content)).toBe(true);
+  });
+
   it('requires a screen recording for flicker and other time-varying visual outcomes', () => {
     expect(requiresTimeVaryingVideoProof('Reproduce timestamp flicker')).toBe(true);
     expect(requiresTimeVaryingVideoProof('Record reconnect jump')).toBe(true);
@@ -633,7 +656,8 @@ describe('TodoTool', () => {
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
-  it('completes nonvisual work without media proof and delivers its summary', async () => {
+  it('rejects nonvisual completion without source evidence', async () => {
+    jest.mocked(deliverAssistantTimelineMessage).mockClear();
     const agentId = 'agent-test';
     const sessionId = 'session-test';
     const todoId = 'todo-1';
@@ -678,22 +702,10 @@ describe('TodoTool', () => {
       { agentId, sessionId, id: 'exec-1' } as any
     );
 
-    expect(result.isError).not.toBe(true);
-    expect(todoService.markTodoDone).toHaveBeenCalledWith(
-      agentId,
-      sessionId,
-      todoId,
-      undefined,
-      'Closed the owned review terminal and verified it exited.',
-      undefined
-    );
-    expect(deliverAssistantTimelineMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content:
-          '✅ Close the owned review terminal\nClosed the owned review terminal and verified it exited.',
-        proof: undefined,
-      })
-    );
+    expect(result.isError).toBe(true);
+    expect(String((result.content as any[])?.[0]?.text)).toMatch(/Attach concrete proof/i);
+    expect(todoService.markTodoDone).not.toHaveBeenCalled();
+    expect(deliverAssistantTimelineMessage).not.toHaveBeenCalled();
     expect(chatHistoryService.getConversationById).not.toHaveBeenCalled();
   });
 
@@ -982,18 +994,8 @@ describe('TodoTool', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(lifecycle).toEqual(['reviewed', 'persisted', 'timeline', 'notified']);
-    expect(reviewTodoCompletionProof).toHaveBeenCalledWith({
-      agentId,
-      sessionId,
-      todoId,
-      todoContent: completedTodo.content,
-      completionSummary: 'Verified the mobile stream is visible and stable.',
-      assetUri: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
-      mimeType: 'image/png',
-      thumbnailAssetUri: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
-      imageUrl: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
-    });
+    expect(lifecycle).toEqual(['persisted', 'timeline', 'notified']);
+    expect(reviewTodoCompletionProof).not.toHaveBeenCalled();
     expect(notifyTodoCompleted).toHaveBeenCalledTimes(1);
     fs.rmSync(sessionPath, { recursive: true, force: true });
   });
@@ -1186,100 +1188,6 @@ describe('TodoTool', () => {
     expect((result as any)._meta.result.status).toBe('completed');
   });
 
-  it('keeps a todo pending when proof review is not accepted', async () => {
-    const todoService = {
-      getSessionPath: jest.fn().mockReturnValue('/tmp/session-proof-review'),
-      getItem: jest.fn().mockResolvedValue({
-        id: 'todo-review',
-        content: 'Verify the visible result',
-        status: 'pending',
-        type: 'todo',
-      }),
-      markTodoDone: jest.fn(),
-    } as any;
-    const notifyTodoCompleted = jest.fn().mockResolvedValue({
-      verdict: 'inconclusive',
-      reason: 'The submitted image does not show the completed result.',
-      missingEvidence: ['A fresh product screenshot'],
-    });
-    const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
-    jest.spyOn(tool as any, 'resolveProof').mockResolvedValue({
-      proof: {
-        id: 'proof-review',
-        toolName: 'p1_browser',
-        timestamp: Date.now(),
-        assetUri: '/session-assets/agent-test/session-test/proofs/result.png',
-        framePath: '/session-assets/agent-test/session-test/proofs/result.png',
-        thumbnailAssetUri: '/session-assets/agent-test/session-test/proofs/result.png',
-        mimeType: 'image/png',
-      },
-    });
-
-    const result = await tool.execute(
-      {
-        action: 'mark_done',
-        todoId: 'todo-review',
-        proof: {
-          assetUri: '/session-assets/agent-test/session-test/proofs/result.png',
-          mimeType: 'image/png',
-        },
-        completionSummary: 'The visible result is complete.',
-      } as any,
-      { agentId: 'agent-test', sessionId: 'session-test', id: 'exec-review' } as any
-    );
-
-    expect(result.isError).toBe(true);
-    expect(String((result.content as any[])?.[0]?.text)).toContain('inconclusive');
-    expect(todoService.markTodoDone).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['the review callback is missing', undefined],
-    ['the review callback returns no verdict', jest.fn().mockResolvedValue(undefined)],
-  ])('fails closed before persistence when %s', async (_name, notifyTodoCompleted) => {
-    const pendingTodo = {
-      id: 'todo-review-unavailable',
-      content: 'Verify the visible result',
-      status: 'pending',
-      type: 'todo',
-    };
-    const todoService = {
-      getSessionPath: jest.fn().mockReturnValue('/tmp/session-proof-review-unavailable'),
-      getItem: jest.fn().mockResolvedValue(pendingTodo),
-      markTodoDone: jest.fn(),
-    } as any;
-    const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
-    jest.spyOn(tool as any, 'resolveProof').mockResolvedValue({
-      proof: {
-        id: 'proof-review-unavailable',
-        toolName: 'p1_browser',
-        timestamp: Date.now(),
-        assetUri: '/session-assets/agent-test/session-test/proofs/result.png',
-        framePath: '/session-assets/agent-test/session-test/proofs/result.png',
-        thumbnailAssetUri: '/session-assets/agent-test/session-test/proofs/result.png',
-        mimeType: 'image/png',
-      },
-    });
-
-    const result = await tool.execute(
-      {
-        action: 'mark_done',
-        todoId: pendingTodo.id,
-        proof: {
-          assetUri: '/session-assets/agent-test/session-test/proofs/result.png',
-          mimeType: 'image/png',
-        },
-        completionSummary: 'The visible result is complete.',
-      } as any,
-      { agentId: 'agent-test', sessionId: 'session-test', id: 'exec-review-unavailable' } as any
-    );
-
-    expect(result.isError).toBe(true);
-    expect(String((result.content as any[])?.[0]?.text)).toContain('error');
-    expect(todoService.markTodoDone).not.toHaveBeenCalled();
-    expect(await todoService.getItem()).toEqual(expect.objectContaining({ status: 'pending' }));
-  });
-
   it.each([0, 40])(
     'uses an audited terminal snapshot after %i newer tool executions',
     async newerTools => {
@@ -1361,7 +1269,13 @@ describe('TodoTool', () => {
         .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
 
       try {
-        const tool = new TodoTool(todoService, chatHistoryService, notifyTodoCompleted as any);
+        const tool = new TodoTool(
+          todoService,
+          chatHistoryService,
+          undefined,
+          undefined,
+          notifyTodoCompleted as any
+        );
         const result = await tool.execute(
           {
             action: 'mark_done',
@@ -1534,7 +1448,13 @@ describe('TodoTool', () => {
     const notifyTodoCompleted = jest
       .fn()
       .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
-    const tool = new TodoTool(todoService, chatHistoryService, notifyTodoCompleted as any);
+    const tool = new TodoTool(
+      todoService,
+      chatHistoryService,
+      undefined,
+      undefined,
+      notifyTodoCompleted as any
+    );
 
     const result = await tool.execute(
       {
@@ -1627,7 +1547,13 @@ describe('TodoTool', () => {
     const notifyTodoCompleted = jest
       .fn()
       .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
-    const tool = new TodoTool(todoService, chatHistoryService, notifyTodoCompleted as any);
+    const tool = new TodoTool(
+      todoService,
+      chatHistoryService,
+      undefined,
+      undefined,
+      notifyTodoCompleted as any
+    );
     const result = await tool.execute(
       {
         action: 'mark_done',
@@ -1698,7 +1624,13 @@ describe('TodoTool', () => {
     const notifyTodoCompleted = jest
       .fn()
       .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
-    const tool = new TodoTool(todoService, chatHistoryService, notifyTodoCompleted as any);
+    const tool = new TodoTool(
+      todoService,
+      chatHistoryService,
+      undefined,
+      undefined,
+      notifyTodoCompleted as any
+    );
 
     const result = await tool.execute(
       {
@@ -1853,6 +1785,8 @@ describe('TodoTool', () => {
       const tool = new TodoTool(
         todoService,
         completedProofHistory(legacyAgentScopedUri),
+        undefined,
+        undefined,
         notifyTodoCompleted as any
       );
       const result = await tool.execute(
@@ -1952,7 +1886,7 @@ describe('TodoTool', () => {
     }
   });
 
-  it('keeps the todo pending when the pre-completion reviewer fails to run', async () => {
+  it('persists audited completion without invoking the obsolete blocking reviewer', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-rejected-proof';
     const todoId = 'todo-rejected-proof';
@@ -2005,85 +1939,13 @@ describe('TodoTool', () => {
         { agentId, sessionId, id: 'exec-rejected-proof' } as any
       );
 
-      expect(result.isError).toBe(true);
-      expect(todoService.markTodoDone).not.toHaveBeenCalled();
-      expect(notifyTodoCompleted).toHaveBeenCalled();
+      expect(result.isError).toBe(false);
+      expect(todoService.markTodoDone).toHaveBeenCalled();
+      expect(notifyTodoCompleted).not.toHaveBeenCalled();
     } finally {
       fs.rmSync(sessionPath, { recursive: true, force: true });
     }
   });
-
-  it.each(['completed', 'pending'])(
-    'does not persist a %s status when the verifier returns an error',
-    async persistedStatus => {
-      const agentId = 'agent-test';
-      const sessionId = 'session-rejected-proof';
-      const todoId = 'todo-rejected-proof';
-      const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rejected-proof-'));
-      const proofPath = path.join(sessionPath, 'proof.png');
-      await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
-        .png()
-        .toFile(proofPath);
-      const proofImageAssetUri = `/session-assets/${agentId}/${sessionId}/proof.png`;
-      const todoService = {
-        getSessionPath: jest.fn().mockReturnValue(sessionPath),
-        getItem: jest.fn().mockResolvedValue({
-          id: todoId,
-          content: 'Verify the completed dialog',
-          status: 'pending',
-          type: 'todo',
-        }),
-        markTodoDone: jest.fn().mockResolvedValue({
-          id: todoId,
-          content: 'Verify the completed dialog',
-          status: 'completed',
-          type: 'todo',
-        }),
-        list: jest.fn().mockResolvedValue([]),
-        getSummary: jest.fn().mockResolvedValue({
-          total: 1,
-          pending: 0,
-          inProgress: 0,
-          completed: 1,
-          cancelled: 0,
-        }),
-      } as any;
-      const notifyTodoCompleted = jest.fn().mockImplementation(async () => {
-        todoService.getItem.mockResolvedValue({
-          id: todoId,
-          content: 'Verify the completed dialog',
-          status: persistedStatus,
-          type: 'todo',
-        });
-        return { verdict: 'error', reason: 'Tool runtime unavailable.', missingEvidence: [] };
-      });
-
-      try {
-        const tool = new TodoTool(
-          todoService,
-          completedProofHistory(proofImageAssetUri),
-          notifyTodoCompleted as any
-        );
-        const result = await tool.execute(
-          {
-            action: 'mark_done',
-            todoId,
-            proof: { imageAssetUri: proofImageAssetUri },
-            completionSummary: 'Verified the completed dialog.',
-          } as any,
-          { agentId, sessionId, id: 'exec-rejected-proof' } as any
-        );
-
-        expect(result.isError).toBe(true);
-        const text = (result.content as any[]).map(item => item.text || '').join(' ');
-        expect(text).toContain('Todo proof was not accepted');
-        expect(todoService.markTodoDone).not.toHaveBeenCalled();
-        expect(notifyTodoCompleted).toHaveBeenCalled();
-      } finally {
-        fs.rmSync(sessionPath, { recursive: true, force: true });
-      }
-    }
-  );
 
   it('rejects cancellation when reason is only transient tool instability', async () => {
     const agentId = 'agent-test';

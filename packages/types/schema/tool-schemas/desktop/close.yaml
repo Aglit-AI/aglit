@@ -7,16 +7,19 @@ $defs:
         const: close
       appId:
         type: string
-        description: Optional when windowId is provided; inferred from the target window when omitted.
+        description: Optional when windowId is provided; inferred from the target window
+          when omitted.
       windowId:
         oneOf:
           - type: string
-          - type: number
+            pattern: ^[0-9]+$
+          - type: integer
+            minimum: 0
         description: Target window id. When provided, appId can be omitted.
     required:
       - action
       - windowId
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopCloseOutput:
     type: object
     properties:

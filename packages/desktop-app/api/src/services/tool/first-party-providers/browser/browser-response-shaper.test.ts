@@ -223,6 +223,7 @@ describe('shapeBrowserActionResponse', () => {
       structuredContent: {
         action: 'click',
         success: false,
+        error: 'target disappeared',
         target: {
           windowId: 'window-1',
           tabId: 42,
@@ -240,12 +241,16 @@ describe('shapeBrowserActionResponse', () => {
   });
 
   it('returns the updated page state after an element ID action', () => {
-    const shaped = shapeBrowserActionResponse('click', noisyResult({
-      elementId: 'snapshot:1',
-      browserStateAfter: { title: 'Next page', elements: [] },
-    }));
+    const shaped = shapeBrowserActionResponse(
+      'click',
+      noisyResult({
+        elementId: 'snapshot:1',
+        browserStateAfter: { title: 'Next page', elements: [] },
+      })
+    );
     expect(shaped.structuredContent).toMatchObject({
-      action: 'click', success: true,
+      action: 'click',
+      success: true,
       state: { title: 'Next page', elements: [] },
     });
     expect(shaped._meta).toMatchObject({ elementId: 'snapshot:1' });
@@ -255,4 +260,17 @@ describe('shapeBrowserActionResponse', () => {
     const result = noisyResult();
     expect(shapeBrowserActionResponse('view', result)).toBe(result);
   });
+});
+
+it('keeps text-only browser failures actionable for structured-only clients', () => {
+  const result = shapeBrowserActionResponse('type_text', {
+    isError: true,
+    content: [{ type: 'text', text: 'Editable element is obstructed at its center' }],
+    _meta: { tabId: 42 },
+  });
+  expect(result.structuredContent).toMatchObject({
+    success: false,
+    error: 'Editable element is obstructed at its center',
+  });
+  expect(result.isError).toBe(true);
 });

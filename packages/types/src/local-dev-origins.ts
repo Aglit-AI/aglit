@@ -3,7 +3,8 @@ const DEFAULT_LOCAL_SUBDOMAIN_PROXY_PORT = '8788';
 const DEFAULT_LOCAL_WEB_VITE_PORT = '5173';
 const DEFAULT_LOCAL_APP_VITE_PORT = '6173';
 const DEFAULT_LOCAL_DESKTOP_VITE_PORT = '5174';
-const DEFAULT_LOCAL_DESKTOP_RUNTIME_PORT = '49217';
+// Match the isolated desktop-only launcher; 492xx belongs to managed generations.
+const DEFAULT_LOCAL_DESKTOP_RUNTIME_PORT = '55217';
 const DEFAULT_LOCAL_DEV_DOMAIN_ROOT = 'aglit.app';
 const DEFAULT_LOCAL_APP_HOSTNAME = `console.${DEFAULT_LOCAL_DEV_DOMAIN_ROOT}`;
 export const LEGACY_LOCAL_APP_HOSTNAME = 'app.localhost';

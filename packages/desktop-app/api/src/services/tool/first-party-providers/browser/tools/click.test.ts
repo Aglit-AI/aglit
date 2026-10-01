@@ -319,3 +319,68 @@ describe('BrowserClickTool', () => {
     });
   });
 });
+
+describe('styled native input hit testing', () => {
+  it.each(['radio', 'checkbox'])('targets the visible associated label for a styled %s', type => {
+    const tool = new BrowserClickTool({} as any);
+    const rect = { left: 100, top: 100, right: 200, bottom: 140, width: 100, height: 40 };
+    class Element {
+      disabled = false;
+      tagName = 'SPAN';
+      type = '';
+      labels: Element[] = [];
+      control?: Element;
+      getBoundingClientRect() {
+        return rect;
+      }
+      contains(value: unknown) {
+        return value === this || value === span;
+      }
+      closest() {
+        return null;
+      }
+    }
+    const input = new Element();
+    input.tagName = 'INPUT';
+    input.type = type;
+    input.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      right: 1,
+      bottom: 1,
+      width: 1,
+      height: 1,
+    });
+    const label = new Element();
+    label.tagName = 'LABEL';
+    label.control = input;
+    const span = new Element();
+    input.labels = [label];
+    const script = (tool as any).buildSelectorResolutionScript({
+      selector: '#choice',
+      matchIndex: 0,
+      visibleOnly: true,
+    });
+    const evaluate = new Function('document', 'window', 'HTMLElement', 'return ' + script);
+    const document = {
+      querySelectorAll: () => [input],
+      documentElement: {},
+      elementFromPoint: (x: number) => (x >= 100 ? span : new Element()),
+    };
+    const window = {
+      innerWidth: 1000,
+      innerHeight: 800,
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    };
+    const result = evaluate(document, window, Element);
+    expect(result.ok).toBe(true);
+    expect(result.obstructed).toBe(false);
+    expect(result.x).toBe(150);
+    expect(result.y).toBe(120);
+    // A link laid over the label remains an obstruction, never a forced click.
+    span.closest = () => span as any;
+    expect(evaluate(document, window, Element).obstructed).toBe(true);
+    input.disabled = true;
+    expect(evaluate(document, window, Element).error).toContain('disabled');
+  });
+});

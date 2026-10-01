@@ -21,12 +21,14 @@ test('model proxy allows fast and priority service tiers by default', () => {
 test('default proxy forwards fast and priority without changing model or reasoning', () => {
   const config = loadConfigFromEnv({ MODEL_PROXY_BACKEND: 'codex' } as NodeJS.ProcessEnv);
   for (const serviceTier of ['fast', 'priority']) {
-    const body = Buffer.from(JSON.stringify({
-      model: 'gpt-6-astra',
-      reasoning: { effort: 'high' },
-      input: 'ping',
-      service_tier: serviceTier,
-    }));
+    const body = Buffer.from(
+      JSON.stringify({
+        model: 'gpt-6-astra',
+        reasoning: { effort: 'high' },
+        input: 'ping',
+        service_tier: serviceTier,
+      })
+    );
     const result = maybeRewriteFastPriorityServiceTier(body, config);
     assert.equal(result.body, body);
     assert.equal(result.rewrite.applied, false);

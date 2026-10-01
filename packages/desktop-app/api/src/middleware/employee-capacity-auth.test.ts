@@ -61,6 +61,7 @@ function load(filename: string, mocks: Record<string, unknown>) {
     Headers,
     URL,
     globalThis,
+    process,
     console,
     Buffer,
   });
@@ -648,11 +649,35 @@ test('authorized peers use a caller-scoped control session without replacing the
 
 test('snapshot exposes only the assigned employee workspace tasks and retains unknown device measurements', async () => {
   const runs = [
-    { taskId: 'mine', state: 'running', enqueuedAt: 1000 },
-    { taskId: 'mine', state: 'waiting', enqueuedAt: 2000 },
-    { taskId: 'other-agent', state: 'running', enqueuedAt: 1000 },
-    { taskId: 'other-workspace', state: 'waiting', enqueuedAt: 1000 },
+    {
+      id: 'run-active',
+      sessionId: 'session-active',
+      taskId: 'mine',
+      state: 'running',
+      enqueuedAt: 1000,
+      updatedAt: 3000,
+      resourceKey: 'checkout-main',
+    },
+    {
+      id: 'run-waiting',
+      sessionId: null,
+      taskId: 'mine',
+      state: 'waiting',
+      enqueuedAt: 2000,
+      updatedAt: 4000,
+      resourceKey: null,
+    },
+    { taskId: 'other-agent', state: 'running', enqueuedAt: 1000, updatedAt: 1000 },
+    { taskId: 'other-workspace', state: 'waiting', enqueuedAt: 1000, updatedAt: 1000 },
   ];
+  const guard = load(
+    path.resolve('packages/desktop-app/api/src/services/chat/resource-pressure.ts'),
+    {
+      tsyringe: { inject: () => () => {}, singleton: () => (target: unknown) => target },
+      '../core/computer-metrics-service': {},
+    }
+  );
+  const providerCapacity = { activeCount: 3, maxConcurrent: 3, availableSlots: 0 };
   const services: Record<string, unknown> = {
     runs: { listCapacityRuns: async () => runs },
     tasks: {
@@ -666,6 +691,7 @@ test('snapshot exposes only the assigned employee workspace tasks and retains un
     metrics: {
       getFreshMetrics: async () => ({
         capturedAt: '2026-09-09T00:00:00.000Z',
+        aglit: {},
         system: {
           cpuPercent: 96,
           memoryPercent: null,
@@ -687,12 +713,9 @@ test('snapshot exposes only the assigned employee workspace tasks and retains un
       '../task/durable-task-runtime-store': { DurableTaskRuntimeStore: 'runs' },
       '../task/task-service': { TaskService: 'tasks' },
       '../task/task-definition-contract': { getTaskDefinitionAgentId: (task: any) => task.agentId },
+      '../chat/resource-pressure': guard,
       '../chat/chat-orchestrator-service': {
-        getAutomaticProviderCapacity: () => ({
-          activeCount: 3,
-          maxConcurrent: 3,
-          availableSlots: 0,
-        }),
+        getAutomaticProviderCapacity: () => providerCapacity,
       },
       '../workspace/workspace-service': {},
     }
@@ -706,6 +729,40 @@ test('snapshot exposes only the assigned employee workspace tasks and retains un
   assert.equal(snapshot.device.disk_free_bytes, null);
   assert.equal(snapshot.device.available_provider_slots, 0);
   assert.equal(JSON.stringify(snapshot).includes('secret'), false);
+  assert.equal(snapshot.device.load_status, 'unknown');
+  assert.equal(snapshot.device.cpu_core_count, null);
+  assert.equal(snapshot.device.resource_pressure.cpuCoreCount, null);
+  assert.equal(snapshot.device.sockets_open, null);
+  assert.equal(snapshot.device.resource_pressure.pressured, false);
+  assert.equal(snapshot.tasks[0].runs[0].run_id, 'run-active');
+  assert.equal(snapshot.tasks[0].runs[0].session_id, 'session-active');
+  assert.equal(snapshot.tasks[0].runs[0].resource_key, 'checkout-main');
+  assert.equal(snapshot.tasks[0].runs[0].updated_at, new Date(3000).toISOString());
+
+  // Known pressure must not become an idle admission recommendation, and an
+  // unconfigured provider ceiling must remain distinct from zero free slots.
+  (services.metrics as any).getFreshMetrics = async () => ({
+    capturedAt: '2026-09-09T00:00:01.000Z',
+    aglit: { socketsOpen: 7, socketsMax: 128 },
+    system: {
+      cpuPercent: 98,
+      cpuCoreCount: 4,
+      cpuCorePercents: [98, 97, 96, 99],
+      memoryPercent: 60,
+      diskPercent: null,
+      diskTotalBytes: null,
+      diskUsedBytes: null,
+    },
+  });
+  providerCapacity.maxConcurrent = Infinity;
+  providerCapacity.availableSlots = Infinity;
+  const pressured = await helper.readEmployeeCapacity(scope);
+  assert.equal(pressured.device.load_status, 'pressured');
+  assert.equal(pressured.device.saturated_cpu_core_count, 4);
+  assert.equal(pressured.device.resource_pressure.pressured, true);
+  assert.equal(pressured.device.sockets_open, 7);
+  assert.equal(pressured.device.max_concurrent_providers, null);
+  assert.equal(pressured.device.available_provider_slots, null);
 });
 
 test('file transfer admits signed teammates at both boundaries and denies cross-team/session scope', async () => {

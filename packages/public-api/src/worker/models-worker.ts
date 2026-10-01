@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { CODEX_REALTIME_PATH, createRealtimeCallBody } from './realtime-call';
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
@@ -18,12 +19,19 @@ type ModelCompanyAllowlistRecord = {
   };
   tier: 'demo' | 'business';
   modelAccountPoolId?: string;
+  localModelAccountRequired?: boolean;
 };
 
 type ModelDemoAccountAllowlistRecord = ModelCompanyAllowlistRecord & {
   email: string;
   allowedCompanyIds?: string[];
   deviceIds?: string[];
+};
+
+type ModelUserAccountAllowlistRecord = ModelCompanyAllowlistRecord & {
+  userId: string;
+  email: string;
+  enabled?: boolean;
 };
 
 type ModelDeviceAllowlistRecord = {
@@ -34,6 +42,7 @@ type ModelDeviceAllowlistRecord = {
   demoAccounts?: string[];
   emailPatterns?: string[];
   modelAccountPoolId?: string;
+  localModelAccountRequired?: boolean;
   enabled?: boolean;
 };
 
@@ -271,6 +280,36 @@ const getEmailDomain = (email: string | undefined): string | null => {
 const normalizeModelAccountPoolId = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
+const resolveUserLocalAllowlist = async (
+  c: Context<ModelsWorkerContext>,
+  user: AuthenticatedUser
+): Promise<ModelUserAccountAllowlistRecord | Response | null> => {
+  const userId = user.userId ?? user.id;
+  if (!userId || !user.email) return null;
+  const record = await readCachedAllowlistJson<ModelUserAccountAllowlistRecord>(
+    c.env.MODEL_COMPANY_ALLOWLIST,
+    `model-user:${userId}`
+  );
+  if (!record) return null;
+  if (
+    record.enabled === false ||
+    record.userId !== userId ||
+    typeof record.email !== 'string' ||
+    record.email.trim().toLowerCase() !== user.email.trim().toLowerCase() ||
+    !record.company?.id ||
+    !record.tier ||
+    !record.localModelAccountRequired ||
+    normalizeModelAccountPoolId(record.modelAccountPoolId) !== `local:${userId.toLowerCase()}`
+  ) {
+    return proxyError(
+      403,
+      'local_model_owner_unavailable',
+      'Owner-scoped model access is unavailable.'
+    );
+  }
+  return record;
+};
+
 const resolveAllowlistRecord = async (
   c: Context<ModelsWorkerContext>
 ): Promise<
@@ -298,13 +337,34 @@ const resolveAllowlistRecord = async (
     const firstCompany = Array.isArray(deviceRecord?.companies)
       ? deviceRecord.companies.find(company => company?.id)
       : null;
-    if (deviceRecord?.enabled !== false && firstCompany?.id) {
+    if (deviceRecord && deviceRecord.enabled !== false && firstCompany?.id) {
+      const userLocalRecord = await resolveUserLocalAllowlist(c, user);
+      if (userLocalRecord instanceof Response) return userLocalRecord;
+      if (userLocalRecord) {
+        if (!deviceRecord.companies?.some(company => company.id === userLocalRecord.company.id)) {
+          return proxyError(
+            403,
+            'local_model_device_unavailable',
+            'Device is not enabled for this owner.'
+          );
+        }
+        return {
+          user,
+          record: userLocalRecord,
+          modelAccountPoolId: normalizeModelAccountPoolId(userLocalRecord.modelAccountPoolId)!,
+        };
+      }
       const modelAccountPoolId =
         normalizeModelAccountPoolId(deviceRecord?.modelAccountPoolId) || 'default';
       return {
         user,
         modelAccountPoolId,
-        record: { company: firstCompany, tier: 'demo', modelAccountPoolId },
+        record: {
+          company: firstCompany,
+          tier: 'demo',
+          modelAccountPoolId,
+          localModelAccountRequired: deviceRecord.localModelAccountRequired,
+        },
       };
     }
     return proxyError(403, 'device_not_allowed', 'Device is not enabled for Aglit model proxy.');
@@ -323,6 +383,16 @@ const resolveAllowlistRecord = async (
   }
 
   const normalizedEmail = user.email.trim().toLowerCase();
+
+  const userLocalRecord = await resolveUserLocalAllowlist(c, user);
+  if (userLocalRecord instanceof Response) return userLocalRecord;
+  if (userLocalRecord) {
+    return {
+      user,
+      record: userLocalRecord,
+      modelAccountPoolId: normalizeModelAccountPoolId(userLocalRecord.modelAccountPoolId)!,
+    };
+  }
 
   const demoAccountRecord = await readCachedAllowlistJson<ModelDemoAccountAllowlistRecord>(
     c.env.MODEL_COMPANY_ALLOWLIST,
@@ -369,6 +439,8 @@ const buildCanonicalDispatch = (params: {
   nonce: string;
   workerId: string;
   bodySha256: string;
+  localOwnerId?: string;
+  localPoolId?: string;
 }) =>
   [
     `method=${params.method.toUpperCase()}`,
@@ -377,6 +449,12 @@ const buildCanonicalDispatch = (params: {
     `nonce=${params.nonce}`,
     `workerId=${params.workerId}`,
     `bodySha256=${params.bodySha256}`,
+    ...(params.localOwnerId !== undefined
+      ? [
+          `localOwnerId=${JSON.stringify(params.localOwnerId)}`,
+          `localPoolId=${JSON.stringify(params.localPoolId)}`,
+        ]
+      : []),
   ].join('\n');
 
 const stripHopByHopHeaders = (headers: Headers): Headers => {
@@ -450,7 +528,11 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     return allowlist;
   }
 
-  const proxyPath = resolveProxyPath(c.req.url, c.req.method);
+  const isRealtimeCall =
+    c.req.method === 'POST' && new URL(c.req.url).pathname === '/api/models/voice/realtime';
+  const proxyPath = isRealtimeCall
+    ? CODEX_REALTIME_PATH
+    : resolveProxyPath(c.req.url, c.req.method);
   // Quota-free authenticated POST used by managed device installers to prove
   // that the public origin dispatches model routes to Worker code instead of
   // letting the SPA asset layer answer GET with HTML and reject POST with 405.
@@ -474,13 +556,28 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   // delegated/background turns to hang after the model selects it. Aglit uses the audited
   // p1_system request_clarification flow instead, so remove only this unsupported native tool
   // before hashing, signing, and forwarding the exact sanitized body.
-  const requestBody = removeUnsupportedInteractiveModelTools(rawRequestBody, proxyPath);
+  let requestBody = removeUnsupportedInteractiveModelTools(rawRequestBody, proxyPath);
+  if (isRealtimeCall) {
+    try {
+      requestBody = createRealtimeCallBody(
+        JSON.parse(new TextDecoder().decode(rawRequestBody ?? new ArrayBuffer(0)))
+      );
+    } catch {
+      return proxyError(400, 'invalid_voice_offer', 'A valid audio WebRTC offer is required.');
+    }
+  }
   const bodySha256 = await sha256Hex(requestBody ?? '');
   const timestamp = new Date().toISOString();
   const nonce = crypto.randomUUID();
   const workerId = 'mike';
 
   const headers = stripHopByHopHeaders(c.req.raw.headers);
+  if (isRealtimeCall) {
+    headers.set('Content-Type', 'application/json');
+    headers.set('OpenAI-Alpha', 'quicksilver=v2');
+    headers.set('Thread-Id', crypto.randomUUID());
+    headers.set('originator', 'Codex Desktop');
+  }
   headers.set('x-aglit-worker-id', workerId);
   headers.set('x-aglit-dispatch-id', dispatchId);
   headers.set('x-aglit-request-timestamp', timestamp);
@@ -492,6 +589,23 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   headers.set('x-aglit-company-id', allowlist.record.company.id);
   headers.set('x-aglit-company-tier', allowlist.record.tier);
   headers.set('x-aglit-model-account-pool-id', allowlist.modelAccountPoolId);
+  if (
+    allowlist.record.localModelAccountRequired &&
+    allowlist.modelAccountPoolId !==
+      `local:${(allowlist.user.userId ?? allowlist.user.id ?? '').toLowerCase()}`
+  ) {
+    return proxyError(403, 'local_model_pool_unavailable', 'Owner-scoped model pool is required.');
+  }
+  const localOwnerId = allowlist.modelAccountPoolId.startsWith('local:')
+    ? (allowlist.user.userId ?? allowlist.user.id ?? '')
+    : undefined;
+  if (localOwnerId !== undefined && !localOwnerId) {
+    return proxyError(
+      403,
+      'local_model_owner_unavailable',
+      'A local model account owner is required.'
+    );
+  }
   const canonicalDispatch = buildCanonicalDispatch({
     method: c.req.method,
     path: proxyPath,
@@ -499,13 +613,18 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     nonce,
     workerId,
     bodySha256,
+    localOwnerId,
+    localPoolId: localOwnerId !== undefined ? allowlist.modelAccountPoolId : undefined,
   });
   if (workerIdentityPrivateKey) {
     const signature = await signDispatchWithWorkerIdentity(
       workerIdentityPrivateKey,
       canonicalDispatch
     );
-    headers.set('x-aglit-signature-version', WORKER_IDENTITY_VERSION);
+    headers.set(
+      'x-aglit-signature-version',
+      localOwnerId !== undefined ? 'v2' : WORKER_IDENTITY_VERSION
+    );
     headers.set('x-aglit-signature-algorithm', WORKER_IDENTITY_ALGORITHM);
     headers.set('x-aglit-request-signature', signature);
   } else {
@@ -627,6 +746,26 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     return proxyError(503, 'model_worker_unreachable', 'Aglit model worker is unreachable.');
   }
 
+  if (isRealtimeCall) {
+    if (!upstream.ok) {
+      await upstream.body?.cancel();
+      return proxyError(
+        upstream.status === 429 ? 429 : 503,
+        'voice_call_unavailable',
+        'Voice could not connect. Please try again.'
+      );
+    }
+    const sdp = await upstream.text();
+    if (!sdp.startsWith('v=0')) {
+      return proxyError(
+        503,
+        'invalid_voice_answer',
+        'Voice returned an invalid connection answer.'
+      );
+    }
+    return c.json({ sdp }, 200, { 'Cache-Control': 'no-store' });
+  }
+
   const responseHeaders = new Headers(upstream.headers);
   responseHeaders.set('x-aglit-dispatch-id', dispatchId);
   responseHeaders.set('x-aglit-model-worker', workerId);
@@ -640,6 +779,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
 export const createModelsWorker = (deps: ModelsWorkerDependencies) => {
   const app = new Hono<ModelsWorkerContext>();
 
+  app.post('/voice/realtime', deps.requireAuth, proxyModelRequest);
   app.get('/*', deps.requireAuth, proxyModelRequest);
   app.post('/*', deps.requireAuth, proxyModelRequest);
   app.put('/*', deps.requireAuth, proxyModelRequest);

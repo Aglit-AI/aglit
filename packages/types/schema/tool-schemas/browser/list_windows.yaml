@@ -13,7 +13,7 @@ $defs:
               resolvedToolId: p1_browser
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserListWindowsOutput:
     type: object
     properties:

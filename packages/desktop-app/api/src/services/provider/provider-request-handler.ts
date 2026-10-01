@@ -253,6 +253,7 @@ import {
 } from './model-proxy-token';
 export { createLocalDevModelProxyAccessToken, resolveAglitPublicModelProxyAccessToken };
 import { getProviderCliStatusSnapshot } from './provider-auth-status';
+import { resolveInstalledProxyHarnessProviders } from './proxy-harness-availability';
 import {
   claimProviderSessionLaunch,
   releaseProviderSessionLaunch,
@@ -1238,6 +1239,7 @@ const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown
 const DEFAULT_LOCAL_CODEX_SIGNED_PROXY_BASE_URL = 'http://127.0.0.1:49281/backend-api/codex';
 
 export const resolveHealthyLocalCodexSignedProxy = async (options?: {
+  expectedDeviceId?: string;
   baseUrl?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -1263,7 +1265,16 @@ export const resolveHealthyLocalCodexSignedProxy = async (options?: {
     if (!response.ok) {
       return null;
     }
-    const health = (await response.json()) as { ok?: unknown };
+    const health = (await response.json()) as {
+      ok?: unknown;
+      authMode?: unknown;
+      deviceId?: unknown;
+    };
+    if (
+      options?.expectedDeviceId &&
+      (health.authMode !== 'managed-device' || health.deviceId !== options.expectedDeviceId)
+    )
+      return null;
     // The signer owns reconnecting its HTTP/2 sessions to Mike. During GOAWAY
     // rotation it can briefly have no idle connected session while active streams
     // are still draining; falling back then would resend the full public payload.
@@ -4654,6 +4665,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             )
           : false;
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
+        const proxyHarnessProviders = resolveInstalledProxyHarnessProviders();
         const aglitPublicModelProxyTokenResolution = await resolveAglitPublicModelProxyAccessToken(
           storageManager,
           requestScopedModelProxyToken,
@@ -4681,6 +4693,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           availableProviders,
           providerPlanPriority,
           assignmentKey: actualSessionId,
+          proxyHarnessProviders,
           publicModelProxyAvailable: Boolean(
             aglitPublicModelProxyToken || localCodexSignedProxyBaseUrl
           ),
@@ -4763,6 +4776,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Aglit is only the initial router. Recreate its candidate context around the
         // persisted concrete lock so follow-ups retain both the model and transport.
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
+        const proxyHarnessProviders = resolveInstalledProxyHarnessProviders();
         const tokenResolution = await resolveAglitPublicModelProxyAccessToken(
           storageManager,
           requestScopedModelProxyToken,
@@ -4810,6 +4824,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           availableProviders,
           providerPlanPriority,
           assignmentKey: actualSessionId,
+          proxyHarnessProviders,
           publicModelProxyAvailable: Boolean(tokenResolution.token || localCodexSignedProxyBaseUrl),
           publicModelProxyOnly:
             isRemoteAccessProviderRequest &&
@@ -4817,13 +4832,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         });
         aglitRouteCandidates = resolveLockedAglitRouteCandidates(
           lockedCandidate,
-          fallbackCandidates
+          fallbackCandidates,
+          Date.now(),
+          proxyHarnessProviders
         );
         aglitRouteCandidateIndex = 0;
         aglitRoutedAttempt = true;
         const eligibleLockedCandidate = aglitRouteCandidates[0];
         if (!eligibleLockedCandidate) {
-          throw new Error('No eligible model remains after the temporary GLM fallback expired.');
+          throw new Error('No eligible installed provider harness remains for this Aglit session.');
         }
         aglitNativeModelChanged = eligibleLockedCandidate.model !== lockedCandidate.model;
         effectiveProviderForAgent = eligibleLockedCandidate.provider;
@@ -4845,10 +4862,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      if (effectiveProviderForAgent === 'codex' && process.env.AGLIT_MANAGED_DEVICE_ID?.trim()) {
+      // Dev isolation removes deployment claims. Its routing identity is derived
+      // from the installed dev key and managed registry by dev-user-data.
+      const codexSignerDeviceId =
+        process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+        (process.env.AGLIT_RUNTIME_MODE === 'development'
+          ? process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim()
+          : undefined);
+      if (effectiveProviderForAgent === 'codex' && codexSignerDeviceId) {
         // Managed identity owns Codex authentication. Keep any public token on
         // aglitModelProxyEnv so a later Grok failover can still use the proxy.
-        const localBaseUrl = await resolveHealthyLocalCodexSignedProxy();
+        const localBaseUrl = await resolveHealthyLocalCodexSignedProxy({
+          expectedDeviceId: codexSignerDeviceId,
+        });
         if (!localBaseUrl) {
           throw new Error(
             'Managed Codex signer is unavailable; restore the local model gateway before resuming this task.'
@@ -6097,6 +6123,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         // Only the registered launch owner may drain the mailbox. A recovered native thread
         // can answer without calling any tools, so tool-result delivery alone can strand input.
+        pendingUserMessageService.setNativeUserInput(
+          actualSessionId,
+          effectiveProviderForAgent === 'codex'
+        );
         followUpDelivery = takeProviderFollowUps(pendingUserMessageService, actualSessionId);
         userQuery = followUpDelivery.appendTo(userQuery);
 

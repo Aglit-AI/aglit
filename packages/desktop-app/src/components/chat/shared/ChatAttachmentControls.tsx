@@ -14,13 +14,9 @@ import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMe
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { AudioCaptureDialog, type CapturedAudioClip } from '../AudioCaptureDialog';
 import { CameraCaptureDialog, type CapturedCameraPhoto } from '../CameraCaptureDialog';
+import { SketchCaptureDialog } from '../SketchCaptureDialog';
 import { type CapturedVideoClip, VideoCaptureDialog } from '../VideoCaptureDialog';
-import {
-  SKETCH_APP_ID,
-  SKETCH_APP_NAME,
-  SKETCH_WINDOW_NAME,
-  createSketchCanvasId,
-} from '../sketch/sketchConstants';
+import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import {
   buildAttachmentFromAudioCapture,
   buildAttachmentFromCameraCapture,
@@ -106,12 +102,13 @@ export function ChatAttachmentControls({
   renderTrailing,
 }: ChatAttachmentControlsProps) {
   const { t } = useTypedTranslation();
-  const { error: showError, info: showInfo } = useToast();
+  const { error: showError } = useToast();
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const [appPickerOpen, setAppPickerOpen] = useState(false);
   const [cameraCaptureOpen, setCameraCaptureOpen] = useState(false);
   const [audioCaptureOpen, setAudioCaptureOpen] = useState(false);
   const [videoCaptureOpen, setVideoCaptureOpen] = useState(false);
+  const [sketchCaptureOpen, setSketchCaptureOpen] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastHandledAttachmentIntentRef = useRef<string | null>(null);
@@ -237,21 +234,6 @@ export function ChatAttachmentControls({
     };
   }, [pendingAttachment]);
   const hasAttachment = pendingAttachments.length > 0;
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (attachmentMenuRef.current && !attachmentMenuRef.current.contains(event.target as Node)) {
-        setAttachmentMenuOpen(false);
-      }
-    };
-
-    if (attachmentMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [attachmentMenuOpen]);
 
   const handleFileSelectInternal = (event: ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
@@ -506,40 +488,8 @@ export function ChatAttachmentControls({
       return;
     }
 
-    const normalizedSessionId = sessionId.trim();
-    if (!normalizedSessionId) {
-      showError('A chat session is required to open Sketch.');
-      return;
-    }
-
-    const canvasId = createSketchCanvasId();
-    const streamId = canvasId;
-    const now = Date.now();
-    const displayCanvasSuffix = canvasId.slice(-8);
-
-    useLiveStreamStore.getState().updateStream(normalizedSessionId, {
-      streamId,
-      appId: SKETCH_APP_ID,
-      appName: SKETCH_APP_NAME,
-      windowId: streamId,
-      windowName: `${SKETCH_WINDOW_NAME} (${displayCanvasSuffix})`,
-      sessionId: normalizedSessionId,
-      agentId: 'local',
-      timestamp: now,
-      createdAt: now,
-      updatedAt: now,
-      status: 'running',
-      frames: [],
-      annotations: [],
-    });
-
-    window.dispatchEvent(
-      new CustomEvent(`aglit-session-event-${normalizedSessionId}`, {
-        detail: { type: 'live_stream_expand', streamId },
-      })
-    );
+    setSketchCaptureOpen(true);
     trackInputTypeUsed('sketch', 'attachment_menu');
-    showInfo('Sketch opened. Draw, then click "Attach Sketch" in the stream header.');
   };
 
   useEffect(() => {
@@ -595,6 +545,8 @@ export function ChatAttachmentControls({
             className={attachmentButtonClasses}
             type="button"
             data-chat-attachment-trigger="true"
+            aria-haspopup="menu"
+            aria-expanded={attachmentMenuOpen}
             aria-label={t('chat.attachContent')}
             title={t('chat.attachContent')}
           >
@@ -613,6 +565,7 @@ export function ChatAttachmentControls({
             align="start"
             widthClassName="w-[300px]"
             title={t('chat.attachContent')}
+            mobilePresentation="popover"
           >
             <div className="space-y-1">
               <LauncherMenuItem
@@ -718,6 +671,9 @@ export function ChatAttachmentControls({
         </div>
       ) : null}
 
+      {sketchCaptureOpen ? (
+        <SketchCaptureDialog sessionId={sessionId} onClose={() => setSketchCaptureOpen(false)} />
+      ) : null}
       <AppPickerDialog
         isOpen={appPickerOpen}
         onClose={() => setAppPickerOpen(false)}

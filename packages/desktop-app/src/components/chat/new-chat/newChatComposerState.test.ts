@@ -1,10 +1,10 @@
-import { describe, expect, it } from '@jest/globals';
-
-import { shouldShowNewChatSpeakAction } from './newChatComposerState';
+import { describe, expect, it, jest } from '@jest/globals';
 
 jest.mock('../../../config/app-execution-context', () => ({
   isElectronDesktopContext: () => false,
 }));
+
+import { shouldShowNewChatSpeakAction } from './newChatComposerState';
 
 describe('shouldShowNewChatSpeakAction', () => {
   it('offers voice entry for an empty web composer', () => {

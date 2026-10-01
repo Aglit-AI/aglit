@@ -1,3 +1,4 @@
+import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { render } from '@testing-library/react';
 
 import { ToolIcon } from './ToolIcon';
@@ -56,6 +57,50 @@ describe('ToolIcon', () => {
     expect(queryByText('👀')).not.toBeNull();
     expect(container.querySelector('.lucide-file')).toBeNull();
   });
+
+  it('shows the wait hourglass even when the backend supplies a generic system icon', () => {
+    const { container } = render(
+      <ToolIcon
+        presentation={{ rawToolName: 'p1_system_wait', glyph: null, icon: '/icons/system.svg' }}
+      />
+    );
+
+    expect(container.querySelector('.lucide-hourglass')).not.toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+  });
+
+  it.each(['wait', 'respond_to_user'])(
+    'uses the canonical system action %s when selecting its icon',
+    action => {
+      const { container } = render(
+        <ToolIcon
+          presentation={{
+            rawToolName: 'p1_system',
+            execution: {
+              id: 'system-action',
+              toolName: 'p1_system',
+              arguments: { action },
+              result: null,
+              isError: false,
+              timestamp: new Date(0),
+              filePath: '',
+              presentation: { resolvedToolId: 'p1_system', displayName: 'System' },
+            } satisfies ToolExecutionRecord,
+            glyph: null,
+            icon: '/icons/system.svg',
+          }}
+          tone="dark"
+        />
+      );
+      if (action === 'wait') {
+        expect(container.querySelector('.lucide-hourglass')).toHaveStyle({ color: '#0a0a0a' });
+        expect(container.querySelector('img')).toBeNull();
+      } else {
+        expect(container.querySelector('.lucide-hourglass')).toBeNull();
+        expect(container.querySelector('img')).not.toBeNull();
+      }
+    }
+  );
 
   it('enforces a dark semantic glyph with an inline color contract', () => {
     const { container } = render(

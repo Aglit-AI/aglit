@@ -8,13 +8,14 @@ $defs:
       tabId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
-            pattern: '^\\d+$'
+            pattern: ^[0-9]+$
         description: Exact browser tab identifier returned by open_tab or list_tabs.
     required:
       - action
       - tabId
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserViewOutput:
     type: object
     properties:

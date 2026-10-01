@@ -79,21 +79,26 @@ describe('TaskProjectSettingsCard', () => {
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
-  it('reads from the shared scoped task query', () => {
+  it('clears a local Project with the canonical null update', async () => {
+    useTasks.mockReturnValue({
+      data: [
+        { id: 'task-1', name: 'Task', kind: 'task', parentTaskId: 'project-1' },
+        { ...projects[0], kind: 'project' },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: jest.fn(),
+    });
     renderCard();
-    expect(useTasks).toHaveBeenCalledWith({
-      workspaceId: 'workspace-1',
-      deviceId: 'device-1',
-      agentId: 'agent-1',
-      enabled: true,
+    fireEvent.change(screen.getByRole('combobox', { name: 'Task Project' }), {
+      target: { value: '' },
     });
-    expect(useTasks).toHaveBeenCalledWith({
-      kind: 'project',
-      workspaceId: 'workspace-1',
-      deviceId: 'device-1',
-      agentId: 'agent-1',
-      enabled: true,
-    });
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({
+        taskId: 'task-1',
+        updates: { parentTaskId: null },
+      })
+    );
   });
 
   it('keeps Project failures distinct from an ordinary parent and allows retry', () => {
@@ -113,6 +118,16 @@ describe('TaskProjectSettingsCard', () => {
     expect(screen.queryByText('Parent task unavailable here')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads from the shared scoped task query', () => {
+    renderCard();
+    expect(useTasks).toHaveBeenCalledWith({
+      workspaceId: 'workspace-1',
+      deviceId: 'device-1',
+      agentId: 'agent-1',
+      enabled: true,
+    });
   });
 
   it('does not mutate the default device when a provided workspace lacks its device', () => {

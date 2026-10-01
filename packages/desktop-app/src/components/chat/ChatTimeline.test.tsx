@@ -270,6 +270,130 @@ const baseProps = () => ({
 });
 
 describe('ChatTimeline', () => {
+  it.each([
+    { isError: true },
+    { status: 'error' },
+    { toolExecutionContext: { status: 'error' } },
+    { metadata: { status: 'error' } },
+  ])('does not present a skipped speak call as an acknowledgment (%s)', async failure => {
+    const tool = {
+      id: 'skipped-speak',
+      toolName: 'p1_system',
+      arguments: { action: 'speak', text: 'This acknowledgment never executed' },
+      timestamp: new Date(3000),
+      ...failure,
+    };
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      startTime: new Date(1000),
+      lastActivity: new Date(3000),
+      sessionContext: {},
+      toolExecutions: [tool],
+      messages: [{ role: 'user', content: 'New direction', timestamp: new Date(2000) }],
+    };
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} isChatActiveOverride />
+    );
+    try {
+      expect(host.textContent).not.toContain('This acknowledgment never executed');
+      expect(host.querySelector('[data-turn-activity]')).toBeNull();
+      expect(host.textContent).not.toContain('Waiting for response');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([false, true])(
+    'uses the existing thinking card for follow-up tools (conversationOnly=%s)',
+    async conversationOnly => {
+      const session = {
+        id: 'session-1',
+        agentId: 'test-agent',
+        agentName: 'Test Agent',
+        startTime: new Date(1000),
+        lastActivity: new Date(4000),
+        sessionContext: {},
+        toolExecutions: [],
+        messages: [
+          { role: 'user', content: 'Original request', timestamp: new Date(1000) },
+          { role: 'assistant', content: 'Working on it', timestamp: new Date(2000) },
+          { role: 'user', content: 'New direction', timestamp: new Date(4000) },
+        ],
+      };
+      const props = { ...baseProps(), conversationOnly, isChatActiveOverride: true };
+      const { host, rerender, cleanup } = await renderTimeline(
+        <ChatTimeline {...props} sessionProp={session as any} />
+      );
+      try {
+        expect(host.querySelector('[data-turn-activity]')).toBeNull();
+        expect(host.textContent).not.toContain('Waiting for response');
+        const running = {
+          id: 'running-after-follow-up',
+          toolName: 'p1_employee',
+          timestamp: new Date(5000),
+          metadata: { isExecuting: true, toolReason: 'Check commit checkpoint' },
+        };
+        await rerender(
+          <ChatTimeline {...props} sessionProp={{ ...session, toolExecutions: [running] } as any} />
+        );
+        const thoughts = Array.from(host.querySelectorAll('[data-chat-card-kind="thought"]'));
+        const activity = thoughts.filter(card =>
+          card.textContent?.includes('Check commit checkpoint')
+        );
+        expect(activity).toHaveLength(1);
+        expect(activity[0].querySelector('.assistant-text-glow')).not.toBeNull();
+        expect(host.querySelector('[data-turn-activity]')).toBeNull();
+        expect(host.textContent).not.toContain('Waiting for response');
+        expect(host.textContent).not.toContain('Last tool');
+        await rerender(
+          <ChatTimeline
+            {...props}
+            sessionProp={
+              {
+                ...session,
+                toolExecutions: [running],
+                messages: [
+                  ...session.messages,
+                  {
+                    role: 'assistant',
+                    content: 'I received the new direction',
+                    timestamp: new Date(5000),
+                  },
+                ],
+              } as any
+            }
+          />
+        );
+        expect(host.querySelector('[data-turn-activity]')).toBeNull();
+      } finally {
+        await cleanup();
+      }
+    }
+  );
+
+  it('does not show follow-up activity for an inactive session', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      startTime: new Date(1000),
+      lastActivity: new Date(2000),
+      sessionContext: {},
+      toolExecutions: [],
+      messages: [{ role: 'user', content: 'New direction', timestamp: new Date(2000) }],
+    };
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} isChatActiveOverride={false} />
+    );
+    try {
+      expect(host.querySelector('[data-turn-activity]')).toBeNull();
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('collapses reasoning into a worked-time link once another card follows', async () => {
     const session = {
       id: 'session-1',
@@ -2556,6 +2680,249 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('shows an employee delegation wait after a progress acknowledgment', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Create a sheet',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Completed the sheet and attached proof.',
+          timestamp: new Date('2026-02-25T16:52:30.000Z'),
+          messageType: 'message',
+          metadata: { fromRespondToUserTool: true },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'employee-wait',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'wait',
+            tool_execution_id: 'employee-dispatch',
+            x_aglit_ai_tool_reason: 'Waiting for Iris to accept the delegated work',
+          },
+          timestamp: new Date('2026-02-25T16:52:31.000Z'),
+          metadata: { isExecuting: true },
+          toolExecutionContext: { status: 'executing' },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const displayItems = filterThoughtCardsHiddenByLaterFinal(
+      collapseAssistantTimelineItems(buildTimelineItems(session as any))
+    );
+    const finalItem = displayItems.find(
+      item => item.data?.metadata?.fromRespondToUserTool === true
+    );
+    const latestActionItem = displayItems.find(item =>
+      item.data?.tools?.some((tool: any) => tool.id === 'employee-wait')
+    );
+
+    expect(finalItem).toBeDefined();
+    expect(latestActionItem).toBeDefined();
+    expect(latestActionItem).not.toBe(finalItem);
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('Completed the sheet and attached proof.');
+    expect(host.textContent).toContain('Waiting for Iris to accept the delegated work');
+
+    await cleanup();
+  });
+
+  it('renders the real wait reason and tool in a separate card after a task update', async () => {
+    const wait = {
+      id: 'after-task-wait',
+      toolId: 'p1_system',
+      toolName: 'p1_system',
+      arguments: {
+        action: 'wait',
+        seconds: 60,
+        x_aglit_ai_tool_reason: 'Waiting for Agle to finish host control',
+      },
+      timestamp: new Date(4000),
+      metadata: { toolReason: 'Waiting for Agle to finish host control' },
+      toolExecutionContext: { status: 'executing' },
+    };
+    const task = {
+      id: 'task-update',
+      toolId: 'p1_task',
+      toolName: 'p1_task',
+      arguments: { action: 'update', status: 'active' },
+      timestamp: new Date(3000),
+      metadata: { employeeTask: { handoff: { task_id: 'task-2564', task_name: 'Host control' } } },
+    };
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      startTime: new Date(1000),
+      lastActivity: new Date(4000),
+      sessionContext: {},
+      messages: [
+        { id: 'ask', role: 'user', content: 'Build host control', timestamp: new Date(1000) },
+        {
+          id: 'thought',
+          role: 'assistant',
+          messageType: 'thought',
+          content: 'Delegating host control',
+          timestamp: new Date(2000),
+        },
+      ],
+      toolExecutions: [task, wait],
+    };
+    const cards = getMemoizedCollapsedTimelineFromSession(session as any);
+    expect(cards.map(card => card.type)).toEqual([
+      'message',
+      'message',
+      'task-assignment',
+      'message',
+    ]);
+    expect(cards.at(-1)?.data.content).toBe('Waiting for Agle to finish host control');
+    expect(cards.at(-1)?.data.tools).toEqual([wait]);
+    expect(cards[1].data.tools.some((tool: any) => tool.id === wait.id)).toBe(false);
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} isChatActiveOverride />
+    );
+    expect(host.textContent).toContain('Waiting for Agle to finish host control');
+    expect(host.querySelector('[data-testid="task-update-active-thought"]')).toBeNull();
+    const receipt = host.querySelector('[data-task-assignment-entry]');
+    expect(
+      receipt?.nextElementSibling?.textContent ??
+        receipt?.parentElement?.nextElementSibling?.textContent
+    ).toContain('Waiting for Agle to finish host control');
+    await cleanup();
+  });
+
+  it('smoothly follows new messages and tools from above the bottom while preserving older-history position', async () => {
+    let now = 0;
+    let nextFrame = 0;
+    const frames = new Map<number, FrameRequestCallback>();
+    const clock = jest.spyOn(performance, 'now').mockImplementation(() => now);
+    const raf = jest.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+      frames.set(++nextFrame, callback);
+      return nextFrame;
+    });
+    const caf = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => {
+      frames.delete(id);
+    });
+    const advance = (steps: number) => {
+      for (let i = 0; i < steps; i++) {
+        now += 40;
+        const pending = [...frames.entries()];
+        pending.forEach(([id, callback]) => {
+          frames.delete(id);
+          callback(now);
+        });
+      }
+    };
+    const initial = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      startTime: new Date(1000),
+      lastActivity: new Date(2000),
+      sessionContext: {},
+      messages: [
+        { id: 'ask', role: 'user', content: 'Build it', timestamp: new Date(1000) },
+        {
+          id: 'thought',
+          role: 'assistant',
+          messageType: 'thought',
+          content: 'Starting work',
+          timestamp: new Date(2000),
+        },
+      ],
+      toolExecutions: [],
+    };
+    const rendered = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={initial as any} />
+    );
+    try {
+      const container = rendered.host.querySelector('.session-timeline-virtuoso') as HTMLElement;
+      Object.defineProperties(container, {
+        scrollHeight: { configurable: true, value: 1600 },
+        clientHeight: { configurable: true, value: 400 },
+      });
+      advance(12);
+      container.scrollTop = 200;
+      fireEvent.scroll(container);
+      const withMessage = {
+        ...initial,
+        messages: [
+          ...initial.messages,
+          {
+            id: 'new-thought',
+            role: 'assistant',
+            messageType: 'thought',
+            content: 'Next step',
+            timestamp: new Date(3000),
+          },
+        ],
+      };
+      await rendered.rerender(<ChatTimeline {...baseProps()} sessionProp={withMessage as any} />);
+      advance(3);
+      expect(container.scrollTop).toBeGreaterThan(200);
+      expect(container.scrollTop).toBeLessThan(1200);
+      advance(12);
+      expect(container.scrollTop).toBe(1200);
+      container.scrollTop = 150;
+      fireEvent.scroll(container);
+      const withTool = {
+        ...withMessage,
+        toolExecutions: [
+          {
+            id: 'new-tool',
+            toolId: 'p1_system',
+            toolName: 'p1_system',
+            arguments: {
+              action: 'wait',
+              seconds: 20,
+              x_aglit_ai_tool_reason: 'Waiting for the result',
+            },
+            timestamp: new Date(4000),
+          },
+        ],
+      };
+      await rendered.rerender(<ChatTimeline {...baseProps()} sessionProp={withTool as any} />);
+      advance(3);
+      expect(container.scrollTop).toBeGreaterThan(150);
+      advance(12);
+      expect(container.scrollTop).toBe(1200);
+      container.scrollTop = 150;
+      fireEvent.scroll(container);
+      const withHistory = {
+        ...withTool,
+        messages: [
+          { id: 'older', role: 'user', content: 'Earlier context', timestamp: new Date(500) },
+          ...withTool.messages,
+        ],
+      };
+      await rendered.rerender(<ChatTimeline {...baseProps()} sessionProp={withHistory as any} />);
+      advance(12);
+      expect(container.scrollTop).toBe(150);
+    } finally {
+      await rendered.cleanup();
+      raf.mockRestore();
+      caf.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   it('synthesizes a waiting respond_to_user reply before the persisted message hydrates', () => {
     const session = {
       id: 'session-waiting-reply',
@@ -2943,6 +3310,35 @@ describe('ChatTimeline', () => {
 
     expect(visibleText).toEqual([fullReply]);
     expect(assistantCards.some(item => item.data?.metadata?.fromSpeakTool === true)).toBe(false);
+  });
+
+  it('renders waiting text with the shared agent card and initial avatar', async () => {
+    const session = {
+      id: 'session-waiting',
+      agentId: 'test-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date(),
+      lastActivity: new Date(),
+      title: 'Waiting',
+      messages: [{ role: 'user', content: 'help', timestamp: new Date() }],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline
+        {...baseProps()}
+        sessionProp={session as any}
+        isRequestInFlight={true}
+        streamingText="Still thinking."
+        isStreamingTextSyntheticFiller={true}
+      />
+    );
+    const card = host.querySelector('[data-chat-card-kind="thought"][aria-live="polite"]');
+    expect(card?.textContent).toContain('Still thinking.');
+    expect(card?.querySelector('[role="img"]')?.textContent).toBe('A');
+    expect(card?.classList.contains('chat-message-assistant-plain')).toBe(true);
+    await cleanup();
   });
 
   it('hides synthetic filler text when an assistant thought is already visible', async () => {

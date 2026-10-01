@@ -8,7 +8,12 @@ import { executeTool } from './useToolsAPI';
 
 jest.mock('./useToolsAPI', () => ({ executeTool: jest.fn() }));
 jest.mock('../stores/remoteScopeStore', () => ({
-  useRemoteScopeStore: (select: (state: unknown) => unknown) => select({ authReady: true }),
+  useRemoteScopeStore: (select: (state: unknown) => unknown) =>
+    select({
+      authReady: true,
+      cacheEpoch: 0,
+      activeContext: { authenticatedEmail: 'viewer@example.com' },
+    }),
 }));
 jest.mock('../config/remote-runtime', () => ({
   getRemoteRuntime: () => ({ authReady: true }),
@@ -101,6 +106,8 @@ describe('task employee directory scope', () => {
     await waitFor(() => expect(result.current.error).toBeTruthy());
     expect(result.current.ready).toBe(false);
     expect(result.current.employees).toEqual([]);
+    expect(result.current.tasksReady).toBe(true);
+    expect(result.current.sourceScope.deviceId).toBe('mike-device');
   });
   it('does not carry the previous directory across workspace changes', async () => {
     mockExecute.mockImplementation(async ({ workspaceId }) =>

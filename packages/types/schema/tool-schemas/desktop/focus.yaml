@@ -14,11 +14,13 @@ $defs:
       windowId:
         oneOf:
           - type: string
-          - type: number
+            pattern: ^[0-9]+$
+          - type: integer
+            minimum: 0
     required:
       - action
       - windowId
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopFocusOutput:
     type: object
     properties:

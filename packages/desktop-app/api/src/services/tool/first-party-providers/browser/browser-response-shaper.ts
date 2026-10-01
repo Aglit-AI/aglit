@@ -209,17 +209,40 @@ export const shapeBrowserActionResponse = (
   const structuredTarget = isRecord(structured.target) ? structured.target : {};
   const nestedResult = isRecord(originalMeta.result) ? originalMeta.result : {};
   const source = { ...args, ...structured, ...structuredTarget, ...nestedResult, ...originalMeta };
-  const missingOpenedTarget = action === 'open_tab' &&
-    source.tabId === undefined && source.targetTabId === undefined;
-  const failed = result.isError === true || structured.success === false ||
-    nestedResult.success === false || originalMeta.success === false || missingOpenedTarget;
+  const missingOpenedTarget =
+    action === 'open_tab' && source.tabId === undefined && source.targetTabId === undefined;
+  const failed =
+    result.isError === true ||
+    structured.success === false ||
+    nestedResult.success === false ||
+    originalMeta.success === false ||
+    missingOpenedTarget;
   if (missingOpenedTarget && !source.error) {
-    source.error = 'Browser open outcome lacks an exact tab ID; do not retry or select another tab.';
+    source.error =
+      'Browser open outcome lacks an exact tab ID; do not retry or select another tab.';
   }
-  const outcome: CallToolResult = failed && !result.isError
-    ? { ...result, isError: true, content: [{ type: 'text', text:
-        asNonEmptyString(source.error) ?? 'Browser runtime reported that the action failed.' }] }
-    : result;
+  const outcome: CallToolResult =
+    failed && !result.isError
+      ? {
+          ...result,
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text:
+                asNonEmptyString(source.error) ??
+                'Browser runtime reported that the action failed.',
+            },
+          ],
+        }
+      : result;
+  // Some clients render only structuredContent. Keep the actionable failure there
+  // even when the underlying tool supplied it only as native text content.
+  const errorText = failed
+    ? (asNonEmptyString(source.error) ??
+      asNonEmptyString(buildActionSummary(action, source, outcome)) ??
+      'Browser runtime reported that the action failed.')
+    : undefined;
   const proofUri = findScopedProofUri(result, originalMeta);
   const meta: Record<string, unknown> = {
     action,
@@ -239,9 +262,7 @@ export const shapeBrowserActionResponse = (
   if (action === 'download_file') {
     meta.downloadStreamId ??= source.streamId;
   }
-  if (result.isError && meta.error === undefined) {
-    meta.error = asNonEmptyString(source.error);
-  }
+  if (errorText) meta.error = errorText;
   if (proofUri) {
     meta.imageAssetUri = proofUri;
   }
@@ -266,6 +287,7 @@ export const shapeBrowserActionResponse = (
   const structuredContent: Record<string, unknown> = {
     action,
     success: !failed,
+    ...(errorText ? { error: errorText } : {}),
     ...(Object.keys(target).length > 0 ? { target } : {}),
     ...(proofUri ? { imageAssetUri: proofUri } : {}),
     ...(meta.frameError !== undefined ? { frameError: meta.frameError } : {}),

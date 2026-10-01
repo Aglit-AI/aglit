@@ -5,11 +5,10 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import {
   CalendarClock,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Grid3X3,
   List,
+  ListFilter,
   Loader2,
   Mail,
   Plus,
@@ -35,6 +34,7 @@ import {
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
+import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
@@ -50,6 +50,11 @@ import {
   getLatestTaskActivity,
   shouldPreferTaskDefinition,
 } from '../components/tasks/taskSummaryFreshness';
+import {
+  planningCycleDate,
+  shiftPlanningCycle,
+  timelineDayKey,
+} from '../components/tasks/taskTimelineDate';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
@@ -63,6 +68,7 @@ import {
   type Task as UITask,
   useCancelTask,
   useCreateTask,
+  useOpenProjectChat,
   useRunTask,
   useTasks,
   useUpdateTask,
@@ -80,7 +86,6 @@ import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { useTaskChatReturnStore } from '../stores/taskChatReturnStore';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import { resolveMiniChatTitle, useWebChatDockStore } from '../stores/webChatDockStore';
@@ -425,9 +430,13 @@ const mergeTaskDefinitionWithSessionSummary = (
       recentPreviewLatestKind:
         preferredLatestKind || (preferredPreviewFramePath ? 'visual_proof' : '') || '',
       ...(typeof preferredContext.recentPreviewLatestIsReasoning === 'boolean'
-        ? { recentPreviewLatestIsReasoning: preferredContext.recentPreviewLatestIsReasoning }
+        ? {
+            recentPreviewLatestIsReasoning: preferredContext.recentPreviewLatestIsReasoning,
+          }
         : typeof fallbackContext.recentPreviewLatestIsReasoning === 'boolean'
-          ? { recentPreviewLatestIsReasoning: fallbackContext.recentPreviewLatestIsReasoning }
+          ? {
+              recentPreviewLatestIsReasoning: fallbackContext.recentPreviewLatestIsReasoning,
+            }
           : {}),
       recentPreviewFramePath: preferredPreviewFramePath,
     } as P1ChatConversationSummary['sessionContext'],
@@ -510,9 +519,10 @@ const taskToSummary = (
       ? taskRecord.__remoteAgentName.trim()
       : undefined;
   const chatSessionId =
-    typeof taskRecord.chatSessionId === 'string' && taskRecord.chatSessionId.trim()
+    task.chatTarget?.sessionId ||
+    (typeof taskRecord.chatSessionId === 'string' && taskRecord.chatSessionId.trim()
       ? taskRecord.chatSessionId.trim()
-      : undefined;
+      : undefined);
   const parentTaskId =
     typeof taskRecord.parentTaskId === 'string' && taskRecord.parentTaskId.trim()
       ? taskRecord.parentTaskId.trim()
@@ -759,8 +769,11 @@ const formatWeekRange = (weekStartMs: number): string => {
   return `${formatter.format(start)} - ${endFormatter.format(end)}`;
 };
 
-const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
-  { id: 'draft', label: 'Backlog' },
+const TASK_STATUS_COLUMN_OPTIONS: Array<{
+  id: TaskStatusBucket;
+  label: string;
+}> = [
+  { id: 'draft', label: 'Not Started' },
   { id: 'active', label: 'In Progress' },
   { id: 'paused', label: 'Needs Attention' },
   { id: 'completed', label: 'Done' },
@@ -817,13 +830,36 @@ const NEW_TASK_TRIGGER_OPTIONS: Array<{
   description: string;
   icon: typeof Clock;
 }> = [
-  { id: 'once', label: 'Run once', description: 'Start at a specific time.', icon: Clock },
-  { id: 'recurring', label: 'Recurring', description: 'Repeat on a schedule.', icon: Repeat },
-  { id: 'email', label: 'Email', description: 'Launch from matching mail.', icon: Mail },
-  { id: 'webhook', label: 'Webhook', description: 'Launch from an event.', icon: Webhook },
+  {
+    id: 'once',
+    label: 'Run once',
+    description: 'Start at a specific time.',
+    icon: Clock,
+  },
+  {
+    id: 'recurring',
+    label: 'Recurring',
+    description: 'Repeat on a schedule.',
+    icon: Repeat,
+  },
+  {
+    id: 'email',
+    label: 'Email',
+    description: 'Launch from matching mail.',
+    icon: Mail,
+  },
+  {
+    id: 'webhook',
+    label: 'Webhook',
+    description: 'Launch from an event.',
+    icon: Webhook,
+  },
 ];
 
-const NEW_TASK_FREQUENCY_OPTIONS: Array<{ id: NewTaskFrequency; label: string }> = [
+const NEW_TASK_FREQUENCY_OPTIONS: Array<{
+  id: NewTaskFrequency;
+  label: string;
+}> = [
   { id: 'daily', label: 'Daily' },
   { id: 'hourly', label: 'Hourly' },
   { id: 'weekly', label: 'Weekly' },
@@ -834,7 +870,7 @@ const NEW_TASK_FREQUENCY_OPTIONS: Array<{ id: NewTaskFrequency; label: string }>
 const getDefaultNewTaskCategoriesText = (_columnId?: TaskStatusBucket | null): string => '';
 
 const getNewTaskColumnLabel = (columnId?: TaskStatusBucket | null): string =>
-  TASK_STATUS_COLUMN_OPTIONS.find(option => option.id === columnId)?.label ?? 'Backlog';
+  TASK_STATUS_COLUMN_OPTIONS.find(option => option.id === columnId)?.label ?? 'Not Started';
 
 const padDatePart = (value: number): string => String(value).padStart(2, '0');
 
@@ -844,7 +880,11 @@ const getLocalDateInputValue = (date: Date): string =>
 const getLocalTimeInputValue = (date: Date): string =>
   `${padDatePart(date.getHours())}:${padDatePart(date.getMinutes())}`;
 
-const getDefaultNewTaskStart = (): { startDate: string; timeOfDay: string; timezone: string } => {
+const getDefaultNewTaskStart = (): {
+  startDate: string;
+  timeOfDay: string;
+  timezone: string;
+} => {
   const start = new Date(Date.now() + 5 * 60 * 1000);
   return {
     startDate: getLocalDateInputValue(start),
@@ -1042,6 +1082,7 @@ const buildNewTaskSequence = (
 type NewTaskDialogProps = {
   open: boolean;
   creating: boolean;
+  projects: UITask[];
   agentName: string;
   workspaceName: string;
   currentUserEmail?: string | null;
@@ -1061,9 +1102,10 @@ const NewTaskFieldLabel = ({ children }: { children: React.ReactNode }): React.R
   </span>
 );
 
-const NewTaskDialog = React.memo(function NewTaskDialog({
+export const NewTaskDialog = React.memo(function NewTaskDialog({
   open,
   creating,
+  projects,
   agentName,
   workspaceName,
   currentUserEmail,
@@ -1218,7 +1260,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                   autoFocus
                   value={draft.name}
                   onChange={event =>
-                    setDraft(current => ({ ...current, name: event.target.value }))
+                    setDraft(current => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
                   }
                   placeholder="Name the exact outcome"
                   className="h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 text-base font-semibold text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10 sm:h-12 sm:text-lg"
@@ -1303,7 +1348,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                     followUpMessage={draft.description}
                     placeholder="Describe the task in detail. Include acceptance criteria, context, links, and what the agent should verify."
                     onMessageChange={value =>
-                      setDraft(current => ({ ...current, description: value }))
+                      setDraft(current => ({
+                        ...current,
+                        description: value,
+                      }))
                     }
                     onSendClick={() => {
                       void handleSubmit();
@@ -1386,7 +1434,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                         type="date"
                         value={draft.startDate}
                         onChange={event =>
-                          setDraft(current => ({ ...current, startDate: event.target.value }))
+                          setDraft(current => ({
+                            ...current,
+                            startDate: event.target.value,
+                          }))
                         }
                         className={NEW_TASK_INPUT_CLASS}
                         disabled={creating || !timeTriggerActive}
@@ -1398,7 +1449,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                         type="time"
                         value={draft.timeOfDay}
                         onChange={event =>
-                          setDraft(current => ({ ...current, timeOfDay: event.target.value }))
+                          setDraft(current => ({
+                            ...current,
+                            timeOfDay: event.target.value,
+                          }))
                         }
                         className={NEW_TASK_INPUT_CLASS}
                         disabled={creating || !timeTriggerActive}
@@ -1411,7 +1465,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                       <input
                         value={draft.timezone}
                         onChange={event =>
-                          setDraft(current => ({ ...current, timezone: event.target.value }))
+                          setDraft(current => ({
+                            ...current,
+                            timezone: event.target.value,
+                          }))
                         }
                         placeholder="America/Los_Angeles"
                         className={NEW_TASK_INPUT_CLASS}
@@ -1457,7 +1514,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                     <input
                       value={draft.cronExpression}
                       onChange={event =>
-                        setDraft(current => ({ ...current, cronExpression: event.target.value }))
+                        setDraft(current => ({
+                          ...current,
+                          cronExpression: event.target.value,
+                        }))
                       }
                       placeholder="Optional for custom schedules"
                       className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -1475,7 +1535,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                     <input
                       value={draft.emailMailbox}
                       onChange={event =>
-                        setDraft(current => ({ ...current, emailMailbox: event.target.value }))
+                        setDraft(current => ({
+                          ...current,
+                          emailMailbox: event.target.value,
+                        }))
                       }
                       placeholder="default"
                       className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -1506,7 +1569,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                     <input
                       value={draft.emailFrom}
                       onChange={event =>
-                        setDraft(current => ({ ...current, emailFrom: event.target.value }))
+                        setDraft(current => ({
+                          ...current,
+                          emailFrom: event.target.value,
+                        }))
                       }
                       placeholder="Optional sender"
                       className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -1520,7 +1586,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                     <input
                       value={draft.emailTo}
                       onChange={event =>
-                        setDraft(current => ({ ...current, emailTo: event.target.value }))
+                        setDraft(current => ({
+                          ...current,
+                          emailTo: event.target.value,
+                        }))
                       }
                       placeholder="Optional recipient"
                       className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -1537,7 +1606,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                   <input
                     value={draft.webhookEventType}
                     onChange={event =>
-                      setDraft(current => ({ ...current, webhookEventType: event.target.value }))
+                      setDraft(current => ({
+                        ...current,
+                        webhookEventType: event.target.value,
+                      }))
                     }
                     placeholder="task.triggered"
                     className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -1555,7 +1627,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                   <input
                     value={draft.categoriesText}
                     onChange={event =>
-                      setDraft(current => ({ ...current, categoriesText: event.target.value }))
+                      setDraft(current => ({
+                        ...current,
+                        categoriesText: event.target.value,
+                      }))
                     }
                     placeholder="on-demand, launch"
                     className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -1564,17 +1639,26 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 </label>
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                    Parent
+                    Project
                   </span>
-                  <input
+                  <select
                     value={draft.parentTaskId}
                     onChange={event =>
-                      setDraft(current => ({ ...current, parentTaskId: event.target.value }))
+                      setDraft(current => ({
+                        ...current,
+                        parentTaskId: event.target.value,
+                      }))
                     }
-                    placeholder="TASK-12 or task id"
                     className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
                     disabled={creating}
-                  />
+                  >
+                    <option value="">No project</option>
+                    {projects.map(project => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               </div>
               <label className="mt-4 block">
@@ -1584,7 +1668,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 <input
                   value={draft.blockedByTaskIdsText}
                   onChange={event =>
-                    setDraft(current => ({ ...current, blockedByTaskIdsText: event.target.value }))
+                    setDraft(current => ({
+                      ...current,
+                      blockedByTaskIdsText: event.target.value,
+                    }))
                   }
                   placeholder="Comma-separated task ids"
                   className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -1604,7 +1691,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                   <input
                     value={draft.securityProfileId}
                     onChange={event =>
-                      setDraft(current => ({ ...current, securityProfileId: event.target.value }))
+                      setDraft(current => ({
+                        ...current,
+                        securityProfileId: event.target.value,
+                      }))
                     }
                     placeholder="default, browser-only, restricted"
                     className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -1618,7 +1708,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                   <input
                     value={draft.allowedToolsText}
                     onChange={event =>
-                      setDraft(current => ({ ...current, allowedToolsText: event.target.value }))
+                      setDraft(current => ({
+                        ...current,
+                        allowedToolsText: event.target.value,
+                      }))
                     }
                     placeholder="p1_chat, p1_browser"
                     className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -1767,6 +1860,7 @@ const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): Task
 
 type TaskSettingsDialogProps = {
   summary: P1ChatConversationSummary | null;
+  projects: UITask[];
   issueKey?: string;
   busyAction: 'save' | 'cancel' | 'duplicate' | null;
   onClose: () => void;
@@ -1777,6 +1871,7 @@ type TaskSettingsDialogProps = {
 
 const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   summary,
+  projects,
   issueKey,
   busyAction,
   onClose,
@@ -1924,7 +2019,10 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                   onChange={event =>
                     setDraft(current =>
                       current
-                        ? { ...current, status: event.target.value as TaskStatusBucket }
+                        ? {
+                            ...current,
+                            status: event.target.value as TaskStatusBucket,
+                          }
                         : current
                     )
                   }
@@ -1951,7 +2049,10 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                       onChange={event =>
                         setDraft(current =>
                           current
-                            ? { ...current, priority: event.target.value as TaskSettingsPriority }
+                            ? {
+                                ...current,
+                                priority: event.target.value as TaskSettingsPriority,
+                              }
                             : current
                         )
                       }
@@ -2008,18 +2109,30 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     />
                   </label>
                   <label className="block">
-                    <NewTaskFieldLabel>Parent task</NewTaskFieldLabel>
-                    <input
+                    <NewTaskFieldLabel>Project</NewTaskFieldLabel>
+                    <select
                       value={draft.parentTaskId}
                       onChange={event =>
                         setDraft(current =>
                           current ? { ...current, parentTaskId: event.target.value } : current
                         )
                       }
-                      placeholder="Task or ticket ID"
                       className={NEW_TASK_INPUT_CLASS}
                       disabled={isBusy}
-                    />
+                    >
+                      <option value="">No project</option>
+                      {draft.parentTaskId &&
+                      !projects.some(project => project.id === draft.parentTaskId) ? (
+                        <option value={draft.parentTaskId}>
+                          Existing project ({draft.parentTaskId})
+                        </option>
+                      ) : null}
+                      {projects.map(project => (
+                        <option key={project.id} value={project.id}>
+                          {project.name}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                   <label className="block">
                     <NewTaskFieldLabel>Blocked by</NewTaskFieldLabel>
@@ -2028,7 +2141,10 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                       onChange={event =>
                         setDraft(current =>
                           current
-                            ? { ...current, blockedByTaskIdsText: event.target.value }
+                            ? {
+                                ...current,
+                                blockedByTaskIdsText: event.target.value,
+                              }
                             : current
                         )
                       }
@@ -2169,7 +2285,10 @@ export const TasksPage = React.memo(function TasksPage() {
       employeeDirectory.owner &&
       employeeSelection?.scopeKey !== employeeSelectionKey
     ) {
-      setEmployeeSelection({ scopeKey: employeeSelectionKey, employeeId: selectedEmployeeId });
+      setEmployeeSelection({
+        scopeKey: employeeSelectionKey,
+        employeeId: selectedEmployeeId,
+      });
     }
   }, [
     employeeDirectory.ready,
@@ -2196,11 +2315,28 @@ export const TasksPage = React.memo(function TasksPage() {
   };
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
+  const [selectedProjectId, setSelectedProjectId] = React.useState('all');
+  const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
+  const [selectedCycleStartDate, setSelectedCycleStartDate] = React.useState('all');
+  const [showTasksWithoutCycle, setShowTasksWithoutCycle] = React.useState(false);
+  const [planningClock, setPlanningClock] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setPlanningClock(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
+  const [taskDateScope, setTaskDateScope] = React.useState<'all' | 'week'>('all');
+  const [taskStatusScope, setTaskStatusScope] = React.useState<'active' | 'completed' | 'all'>(
+    'active'
+  );
   const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
+  const currentCycleStartDate = React.useMemo(() => {
+    return planningCycleDate(new Date(planningClock));
+  }, [planningClock]);
   const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
   const selectedWeekEndMs = React.useMemo(
     () => addWeeks(new Date(selectedWeekStartMs), 1).getTime(),
@@ -2216,8 +2352,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const [taskSettingsBusyAction, setTaskSettingsBusyAction] = React.useState<
     'save' | 'cancel' | 'duplicate' | null
   >(null);
-  const [newTaskDefaultColumnId, setNewTaskDefaultColumnId] =
-    React.useState<TaskStatusBucket>('draft');
+  const [newTaskDefaultColumnId] = React.useState<TaskStatusBucket>('draft');
   const [creatingTask, setCreatingTask] = React.useState(false);
   const [runningTaskId, setRunningTaskId] = React.useState<string | null>(null);
   const taskMutationScope = isRemoteScopedPage
@@ -2228,6 +2363,7 @@ export const TasksPage = React.memo(function TasksPage() {
       }
     : undefined;
   const createTaskMutation = useCreateTask(taskMutationScope, employeeDirectory.ready);
+  const openProjectChatMutation = useOpenProjectChat(taskMutationScope, employeeDirectory.ready);
   const updateTaskMutation = useUpdateTask(taskMutationScope, employeeDirectory.ready);
   const cancelTaskMutation = useCancelTask(taskMutationScope, employeeDirectory.ready);
   const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.ready);
@@ -2443,18 +2579,34 @@ export const TasksPage = React.memo(function TasksPage() {
   );
   const remoteScopedAgentReady =
     !isRemoteScopedPage || Boolean(taskDeviceId && taskAgentId && selectedWorkspaceTaskScopeId);
-  const shouldLoadTasks = remoteScopedAgentReady && employeeDirectory.ready;
+  const shouldLoadTasks = remoteScopedAgentReady && employeeDirectory.tasksReady;
   const taskEmployeeScopes = React.useMemo(
     () =>
       isRemoteScopedPage && selectedWorkspaceTaskScopeId
-        ? employeeDirectory.employees.map(employee => ({
-            deviceId: employee.deviceId,
-            workspaceId: selectedWorkspaceTaskScopeId,
-            agentId: employee.agentId,
-            agentName: employee.name,
-          }))
+        ? [
+            {
+              deviceId: employeeDirectory.sourceScope.deviceId,
+              workspaceId: selectedWorkspaceTaskScopeId,
+              agentId: employeeDirectory.sourceScope.agentId,
+              agentName: employeeDirectory.sourceEmployee?.name || primaryAgentName,
+            },
+            ...employeeDirectory.employees.map(employee => ({
+              deviceId: employee.deviceId,
+              workspaceId: selectedWorkspaceTaskScopeId,
+              agentId: employee.agentId,
+              agentName: employee.name,
+            })),
+          ]
         : undefined,
-    [employeeDirectory.employees, isRemoteScopedPage, selectedWorkspaceTaskScopeId]
+    [
+      employeeDirectory.employees,
+      employeeDirectory.sourceScope.deviceId,
+      employeeDirectory.sourceScope.agentId,
+      employeeDirectory.sourceEmployee?.name,
+      primaryAgentName,
+      isRemoteScopedPage,
+      selectedWorkspaceTaskScopeId,
+    ]
   );
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
@@ -2465,6 +2617,66 @@ export const TasksPage = React.memo(function TasksPage() {
     scopes: taskEmployeeScopes,
     dateField: 'activity',
   });
+  const projectScopes = React.useMemo(() => {
+    if (!isRemoteScopedPage || !selectedWorkspaceTaskScopeId || !taskDeviceId || !taskAgentId) {
+      return taskEmployeeScopes;
+    }
+    return [
+      {
+        deviceId: taskDeviceId,
+        workspaceId: selectedWorkspaceTaskScopeId,
+        agentId: taskAgentId,
+      },
+      ...(taskEmployeeScopes ?? []),
+    ];
+  }, [
+    isRemoteScopedPage,
+    selectedWorkspaceTaskScopeId,
+    taskAgentId,
+    taskDeviceId,
+    taskEmployeeScopes,
+  ]);
+  const projectsQuery = useTasks({
+    enabled: shouldLoadTasks,
+    live: true,
+    workspaceId: selectedWorkspaceTaskScopeId,
+    agentId: isRemoteScopedPage ? taskAgentId : null,
+    deviceId: taskDeviceId,
+    scopes: projectScopes,
+    kind: 'project',
+  });
+  const projects = React.useMemo(() => {
+    const unique = new Map<string, UITask>();
+    for (const task of projectsQuery.data ?? []) {
+      if (task.kind === 'project' && !unique.has(task.id)) unique.set(task.id, task);
+    }
+    return [...unique.values()].sort((first, second) => first.name.localeCompare(second.name));
+  }, [projectsQuery.data]);
+  const projectLabels = React.useMemo(
+    () =>
+      new Map<string, { name: string; color: string }>(
+        projects.map(project => [
+          project.id,
+          {
+            name: project.name,
+            color: /^#[0-9A-Fa-f]{6}$/.test(project.projectColor ?? '')
+              ? project.projectColor!
+              : '#6366f1',
+          },
+        ])
+      ),
+    [projects]
+  );
+  const assigneeNames = React.useMemo(
+    () =>
+      new Map(
+        employeeDirectory.employees.map(employee => [
+          `${employee.deviceId}:${employee.agentId}`,
+          employee.name,
+        ])
+      ),
+    [employeeDirectory.employees]
+  );
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
   const agents = useAgentStore(state => state.agents);
   const taskStreamingRefreshKey = useSessionStreamingStore(state => {
@@ -2529,7 +2741,8 @@ export const TasksPage = React.memo(function TasksPage() {
     }
     return (tasksQuery.data ?? [])
       .filter(task => {
-        if (task.isSystemTask) return true;
+        if (task.kind === 'project') return false;
+        if (taskDateScope === 'all' || task.isSystemTask) return true;
         const activityAt = Date.parse(task.lastRunAt || task.createdAt);
         return activityAt >= selectedWeekStartMs && activityAt < selectedWeekEndMs;
       })
@@ -2541,6 +2754,7 @@ export const TasksPage = React.memo(function TasksPage() {
       );
   }, [
     employeeDirectory.ready,
+    taskDateScope,
     selectedWeekEndMs,
     selectedWeekStartMs,
     tasksAgentName,
@@ -2613,6 +2827,17 @@ export const TasksPage = React.memo(function TasksPage() {
     () => new Map((tasksQuery.data ?? []).map(task => [task.id, task])),
     [tasksQuery.data]
   );
+  const parentTaskLabels = React.useMemo(() => {
+    const labels = new Map<string, { name: string; color?: string }>(projectLabels);
+    for (const task of canonicalTasksById.values()) {
+      if (task.workspaceId !== selectedWorkspaceTaskScopeId) continue;
+      labels.set(task.id, {
+        name: task.name,
+        color: projectLabels.get(task.id)?.color,
+      });
+    }
+    return labels;
+  }, [canonicalTasksById, projectLabels, selectedWorkspaceTaskScopeId]);
   const visibleTaskSummaries = combinedTaskSummaries;
   const issueKeyBySummaryId = React.useMemo(
     () => buildTaskIssueKeyMap(visibleTaskSummaries, taskIssuePrefix),
@@ -2621,8 +2846,11 @@ export const TasksPage = React.memo(function TasksPage() {
   const authoritativeTaskChatEntries = React.useMemo(
     () =>
       combinedTaskSummaries.flatMap(summary => {
-        const delegation = canonicalTasksById.get(summary.id)?.delegatedExecution;
-        const sessionId = delegation ? delegation.sessionId : getSummaryChatSessionId(summary);
+        const canonicalTask = canonicalTasksById.get(summary.id);
+        const chatTarget = canonicalTask?.chatTarget;
+        const sessionId =
+          chatTarget?.sessionId ??
+          (canonicalTask?.delegatedExecution ? undefined : getSummaryChatSessionId(summary));
         if (!sessionId) {
           return [];
         }
@@ -2634,14 +2862,15 @@ export const TasksPage = React.memo(function TasksPage() {
             summary: {
               ...summary,
               id: sessionId,
-              ...(delegation ? { agentId: delegation.employeeAgentId } : {}),
+              ...(chatTarget ? { agentId: chatTarget.agentId } : {}),
               title: formatTaskConversationTitle(taskLabel, summary.title),
               sessionContext: {
                 ...context,
                 taskId,
                 ticketId: taskLabel,
                 chatSessionId: sessionId,
-                ...(delegation ? { deviceId: delegation.employeeDeviceId } : {}),
+                ...(chatTarget?.workspaceId ? { workspaceId: chatTarget.workspaceId } : {}),
+                ...(chatTarget ? { deviceId: chatTarget.deviceId } : {}),
               } as P1ChatConversationSummary['sessionContext'],
             },
             context: { source: 'custom' as const },
@@ -2699,18 +2928,19 @@ export const TasksPage = React.memo(function TasksPage() {
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);
       const taskId = getSummaryTaskId(summary);
-      const delegatedExecution = canonicalTasksById.get(taskId || summary.id)?.delegatedExecution;
-      if (delegatedExecution && !delegatedExecution.sessionId) return;
-      const sessionId =
-        delegatedExecution?.sessionId ??
-        getSummaryChatSessionId(summary) ??
-        (taskId ? sessionSummaryByTaskId.get(taskId)?.id?.trim() : undefined) ??
-        (!context?.task ? summary.id?.trim() : undefined);
+      const canonicalTask = canonicalTasksById.get(taskId || summary.id);
+      const delegatedExecution = canonicalTask?.delegatedExecution;
+      const chatTarget = canonicalTask?.chatTarget;
+      const sessionId = delegatedExecution
+        ? chatTarget?.sessionId
+        : (chatTarget?.sessionId ??
+          getSummaryChatSessionId(summary) ??
+          (taskId ? sessionSummaryByTaskId.get(taskId)?.id?.trim() : undefined) ??
+          (!context?.task ? summary.id?.trim() : undefined));
       if (!sessionId) {
         return;
       }
-      const resolvedAgentId =
-        delegatedExecution?.employeeAgentId || summary.agentId?.trim() || taskAgentId;
+      const resolvedAgentId = chatTarget?.agentId || summary.agentId?.trim() || taskAgentId;
       const resolvedAgentName =
         employeeDirectory.employees.find(
           employee => employee.employeeId === delegatedExecution?.employeeId
@@ -2719,14 +2949,14 @@ export const TasksPage = React.memo(function TasksPage() {
         tasksAgentName ||
         'Assistant';
       const resolvedWorkspaceId =
-        readTrimmedString(context?.workspaceId) || selectedWorkspaceTaskScopeId;
+        chatTarget?.workspaceId ||
+        readTrimmedString(context?.workspaceId) ||
+        selectedWorkspaceTaskScopeId;
       const resolvedDeviceId =
-        delegatedExecution?.employeeDeviceId ||
-        readTrimmedString(context?.deviceId) ||
-        taskDeviceId;
-      // The manager dock is device-scoped and cannot display an employee-device chat.
-      // Navigate delegated work to its explicit device/session instead of hiding a new dock entry.
-      if (!delegatedExecution && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
+        chatTarget?.deviceId || readTrimmedString(context?.deviceId) || taskDeviceId;
+      // The universal dock retains the authenticated device/workspace for each chat.
+      // Opening an existing task must not replace the collection or start a run.
+      if (typeof window !== 'undefined') {
         const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
         openMiniChat({
           sessionId,
@@ -2746,37 +2976,6 @@ export const TasksPage = React.memo(function TasksPage() {
         });
         return;
       }
-      if (
-        employeeDirectory.ready &&
-        employeeDirectory.owner &&
-        taskDeviceId &&
-        taskAgentId &&
-        selectedWorkspaceTaskScopeId &&
-        resolvedDeviceId &&
-        resolvedAgentId &&
-        resolvedWorkspaceId === selectedWorkspaceTaskScopeId
-      ) {
-        useTaskChatReturnStore.getState().setContext({
-          collection: {
-            deviceId: taskDeviceId,
-            workspaceId: selectedWorkspaceTaskScopeId,
-            agentId: taskAgentId,
-          },
-          chat: {
-            deviceId: resolvedDeviceId,
-            workspaceId: resolvedWorkspaceId,
-            agentId: resolvedAgentId,
-            sessionId,
-          },
-        });
-      }
-      navigateToRemoteScopedChatSession(sessionId, {
-        mode: 'text',
-        agentId: resolvedAgentId,
-        workspaceId: resolvedWorkspaceId,
-        deviceId: resolvedDeviceId,
-      });
-      setCurrentView('new-chat');
     },
     [
       canonicalTasksById,
@@ -2791,6 +2990,19 @@ export const TasksPage = React.memo(function TasksPage() {
       taskDeviceId,
       tasksAgentName,
     ]
+  );
+  const handleOpenParentTask = React.useCallback(
+    (parentId: string) => {
+      const parent = canonicalTasksById.get(parentId);
+      if (!parent || parent.workspaceId !== selectedWorkspaceTaskScopeId) return;
+      handleTaskClick(
+        taskToSummary(parent, {
+          fallbackAgentId: taskAgentId,
+          fallbackAgentName: tasksAgentName,
+        })
+      );
+    },
+    [canonicalTasksById, handleTaskClick, selectedWorkspaceTaskScopeId, taskAgentId, tasksAgentName]
   );
   const handleRecentChatClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
@@ -2809,76 +3021,84 @@ export const TasksPage = React.memo(function TasksPage() {
       });
     }
     if (deviceId) {
-      return buildRemoteBrowserRoutePath('deviceChat', { employeeId: deviceId });
+      return buildRemoteBrowserRoutePath('deviceChat', {
+        employeeId: deviceId,
+      });
     }
     return '/';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
-  const handleOpenNewChatPage = React.useCallback(() => {
-    pushRemoteRoute({
-      view: 'new-chat',
-      sessionId: null,
-      mode: 'text',
-      agentId: null,
-    });
-    setCurrentView('new-chat');
-    if (typeof window !== 'undefined' && isFloatingChatViewport(window) && taskAgentId) {
-      if (newMiniChatPromiseRef.current) {
+  const handleOpenNewChatPage = React.useCallback(
+    (openEmptyChat = true) => {
+      pushRemoteRoute({
+        view: 'new-chat',
+        sessionId: null,
+        mode: 'text',
+        agentId: null,
+      });
+      setCurrentView('new-chat');
+      if (
+        openEmptyChat &&
+        typeof window !== 'undefined' &&
+        isFloatingChatViewport(window) &&
+        taskAgentId
+      ) {
+        if (newMiniChatPromiseRef.current) {
+          return;
+        }
+        const promise = getRuntimeAPI()
+          .initSession({
+            agentId: taskAgentId,
+            ...(selectedWorkspaceTaskScopeId ? { workspaceId: selectedWorkspaceTaskScopeId } : {}),
+            userInitiated: true,
+            focus: false,
+          })
+          .then(result => {
+            const sessionId = result.sessionId?.trim();
+            if (!result.success || !sessionId) {
+              throw new Error(result.error || 'Failed to initialize chat session');
+            }
+            const sessionAgentId = result.agentId?.trim() || taskAgentId;
+            openMiniChat({
+              sessionId,
+              agentId: sessionAgentId,
+              title: '',
+              hasExplicitTitle: false,
+              participants: [{ id: sessionAgentId, name: tasksAgentName }],
+              workspaceId: selectedWorkspaceTaskScopeId,
+              deviceId: taskDeviceId,
+              returnView: 'new-chat',
+            });
+          })
+          .catch(error => {
+            console.error('[TasksPage] Failed to open empty mini chat:', error);
+            showError('Failed to start a new mini chat.');
+          })
+          .finally(() => {
+            newMiniChatPromiseRef.current = null;
+          });
+        newMiniChatPromiseRef.current = promise;
         return;
       }
-      const promise = getRuntimeAPI()
-        .initSession({
-          agentId: taskAgentId,
-          ...(selectedWorkspaceTaskScopeId ? { workspaceId: selectedWorkspaceTaskScopeId } : {}),
-          userInitiated: true,
-          focus: false,
-        })
-        .then(result => {
-          const sessionId = result.sessionId?.trim();
-          if (!result.success || !sessionId) {
-            throw new Error(result.error || 'Failed to initialize chat session');
-          }
-          const sessionAgentId = result.agentId?.trim() || taskAgentId;
-          openMiniChat({
-            sessionId,
-            agentId: sessionAgentId,
-            title: '',
-            hasExplicitTitle: false,
-            participants: [{ id: sessionAgentId, name: tasksAgentName }],
-            workspaceId: selectedWorkspaceTaskScopeId,
-            deviceId: taskDeviceId,
-            returnView: 'new-chat',
-          });
-        })
-        .catch(error => {
-          console.error('[TasksPage] Failed to open empty mini chat:', error);
-          showError('Failed to start a new mini chat.');
-        })
-        .finally(() => {
-          newMiniChatPromiseRef.current = null;
-        });
-      newMiniChatPromiseRef.current = promise;
-      return;
-    }
-  }, [
-    openMiniChat,
-    pushRemoteRoute,
-    selectedWorkspaceTaskScopeId,
-    setCurrentView,
-    showError,
-    taskAgentId,
-    taskDeviceId,
-    tasksAgentName,
-  ]);
+    },
+    [
+      openMiniChat,
+      pushRemoteRoute,
+      selectedWorkspaceTaskScopeId,
+      setCurrentView,
+      showError,
+      taskAgentId,
+      taskDeviceId,
+      tasksAgentName,
+    ]
+  );
 
-  const handleNewTask = React.useCallback((columnId?: TaskStatusBucket) => {
-    setNewTaskDefaultColumnId(columnId ?? 'draft');
-    setNewTaskDialogOpen(true);
-  }, []);
   const handleTasksChanged = React.useCallback(async () => {
     await Promise.all([
       tasksQuery.refetch(),
       taskAgentId && sessionHistoryMatchesCollection
-        ? loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, { force: true })
+        ? loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
+            force: true,
+          })
         : Promise.resolve({ success: true }),
     ]);
   }, [sessionHistoryMatchesCollection, loadRecentConversations, taskAgentId, tasksQuery]);
@@ -2918,7 +3138,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   description: draft.description,
                   status: draft.status,
                   categories,
-                  parentTaskId: draft.parentTaskId,
+                  parentTaskId: draft.parentTaskId || null,
                   blockedByTaskIds,
                   ...(typeof taskRecord.complexity === 'string'
                     ? { complexity: draft.complexity }
@@ -2957,10 +3177,16 @@ export const TasksPage = React.memo(function TasksPage() {
       const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
       const workspaceId =
         readTrimmedString(taskRecord.workspaceId) ?? readTrimmedString(context?.workspaceId);
+      const deviceId = readTrimmedString(context?.deviceId);
+      const agentId = readTrimmedString(taskRecord.__remoteAgentId) ?? taskSettingsSummary.agentId;
       setTaskSettingsBusyAction(resolution === 'cancelled' ? 'cancel' : 'duplicate');
       try {
         if (resolution === 'cancelled') {
-          await cancelTaskMutation.mutateAsync(taskId);
+          await cancelTaskMutation.mutateAsync({
+            taskId,
+            ...(deviceId ? { deviceId } : {}),
+            ...(agentId ? { agentId } : {}),
+          });
         }
         await updateTaskMutation.mutateAsync({
           taskId,
@@ -2974,6 +3200,8 @@ export const TasksPage = React.memo(function TasksPage() {
             ...(workspaceId ? { workspaceId } : {}),
           },
           skipTouchId: resolution === 'cancelled',
+          ...(deviceId ? { deviceId } : {}),
+          ...(agentId ? { agentId } : {}),
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
@@ -3122,18 +3350,87 @@ export const TasksPage = React.memo(function TasksPage() {
       });
     }
     if (deviceId) {
-      return buildRemoteBrowserRoutePath('deviceTasks', { employeeId: deviceId });
+      return buildRemoteBrowserRoutePath('deviceTasks', {
+        employeeId: deviceId,
+      });
     }
     return '/tasks';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
-  const tasksListHref = React.useMemo(
-    () => `${tasksBoardHref}${tasksBoardHref.includes('?') ? '&' : '?'}view=list`,
-    [tasksBoardHref]
+  const availableCycleStartDates = React.useMemo(
+    () =>
+      [
+        ...new Set(
+          visibleTaskSummaries
+            .flatMap(summary => {
+              const task = getTaskSettingsRecord(summary);
+              return [
+                readTrimmedString(task.cycleStartDate),
+                ...(Array.isArray(task.workedCycleStartDates) ? task.workedCycleStartDates : []),
+              ];
+            })
+            .filter(
+              (date): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+            )
+        ),
+      ]
+        .sort()
+        .reverse(),
+    [visibleTaskSummaries]
   );
-  const filteredTaskSummaries = React.useMemo(
-    () => visibleTaskSummaries.filter(summary => summaryMatchesSearch(summary, taskSearch)),
-    [taskSearch, visibleTaskSummaries]
+  const availableTaskTags = React.useMemo(
+    () =>
+      [
+        ...new Set(
+          visibleTaskSummaries.flatMap(summary =>
+            normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories)
+          )
+        ),
+      ].sort((first, second) => first.localeCompare(second)),
+    [visibleTaskSummaries]
   );
+  const filteredTaskSummaries = React.useMemo(() => {
+    const source =
+      selectedProjectId === 'all'
+        ? visibleTaskSummaries
+        : visibleTaskSummaries.filter(summary => {
+            const parentId = readTrimmedString(getTaskSettingsRecord(summary).parentTaskId);
+            return selectedProjectId === 'unassigned' ? !parentId : parentId === selectedProjectId;
+          });
+    return source.filter(
+      summary =>
+        summaryMatchesSearch(summary, taskSearch) &&
+        (selectedTaskTag === 'all' ||
+          normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
+            selectedTaskTag
+          )) &&
+        (selectedCycleStartDate === 'all' ||
+          (selectedCycleStartDate === 'backlog'
+            ? !readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate)
+            : (showTasksWithoutCycle &&
+                !readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate)) ||
+              readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate) ===
+                (selectedCycleStartDate === 'current'
+                  ? currentCycleStartDate
+                  : selectedCycleStartDate) ||
+              (Array.isArray(getTaskSettingsRecord(summary).workedCycleStartDates) &&
+                (getTaskSettingsRecord(summary).workedCycleStartDates as string[]).includes(
+                  selectedCycleStartDate === 'current'
+                    ? currentCycleStartDate
+                    : selectedCycleStartDate
+                )))) &&
+        (taskStatusScope === 'all' ||
+          (getTaskStatusBucket(summary) === 'completed') === (taskStatusScope === 'completed'))
+    );
+  }, [
+    currentCycleStartDate,
+    selectedCycleStartDate,
+    showTasksWithoutCycle,
+    selectedProjectId,
+    selectedTaskTag,
+    taskSearch,
+    taskStatusScope,
+    visibleTaskSummaries,
+  ]);
   const visibleTaskColumnIds = React.useMemo(
     () => TASK_STATUS_COLUMN_OPTIONS.map(option => option.id),
     []
@@ -3144,16 +3441,89 @@ export const TasksPage = React.memo(function TasksPage() {
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
   }, [filteredTaskSummaries, tasksView]);
-  const previousTaskWeekStart = addWeeks(new Date(selectedWeekStartMs), -1).getTime();
-  const nextTaskWeekStart = selectedWeekEndMs;
-  const handleSelectWeek = React.useCallback((weekStart: number | null) => {
-    if (weekStart == null) {
-      return;
+  const boardProjectGroups = React.useMemo(() => {
+    const groups = new Map<
+      string,
+      { name: string; color: string; summaries: P1ChatConversationSummary[] }
+    >();
+    for (const project of projects) {
+      if (selectedProjectId !== 'all' && selectedProjectId !== project.id) continue;
+      groups.set(project.id, {
+        name: project.name,
+        color: /^#[0-9A-Fa-f]{6}$/.test(project.projectColor ?? '')
+          ? project.projectColor!
+          : '#6366f1',
+        summaries: [],
+      });
     }
-    setSelectedWeekStartMs(weekStart);
-  }, []);
+    for (const summary of statusFilteredTaskSummaries) {
+      const parentId = readTrimmedString(getTaskSettingsRecord(summary).parentTaskId);
+      const groupId = parentId ?? 'unassigned';
+      if (!groups.has(groupId)) {
+        groups.set(groupId, {
+          name: parentId ? 'Project unavailable' : 'No Project',
+          color: '#9ca3af',
+          summaries: [],
+        });
+      }
+      groups.get(groupId)!.summaries.push(summary);
+    }
+    if (groups.size === 0) {
+      groups.set('unassigned', {
+        name: 'No Project',
+        color: '#9ca3af',
+        summaries: [],
+      });
+    }
+    return [...groups.entries()];
+  }, [projects, selectedProjectId, statusFilteredTaskSummaries]);
+  const timelineGroups = React.useMemo(() => {
+    const dated = new Map<string, P1ChatConversationSummary[]>();
+    const undated: P1ChatConversationSummary[] = [];
+    for (const summary of statusFilteredTaskSummaries) {
+      const task = getTaskSettingsRecord(summary);
+      const cycleStartDate = readTrimmedString(task.cycleStartDate);
+      const key = cycleStartDate ? timelineDayKey(cycleStartDate) : null;
+      if (!key) {
+        undated.push(summary);
+        continue;
+      }
+      dated.set(key, [...(dated.get(key) ?? []), summary]);
+    }
+    return [
+      ...[...dated.entries()].sort(([first], [second]) => first.localeCompare(second)),
+      ...(undated.length ? [['Backlog', undated] as const] : []),
+    ];
+  }, [statusFilteredTaskSummaries]);
+  const timelineCycleStartDate =
+    selectedCycleStartDate !== 'all' &&
+    selectedCycleStartDate !== 'current' &&
+    selectedCycleStartDate !== 'backlog'
+      ? selectedCycleStartDate
+      : currentCycleStartDate;
+  const changeTimelineWeek = (weeks: number) => {
+    setSelectedCycleStartDate(shiftPlanningCycle(timelineCycleStartDate, weeks));
+  };
+  const timelineDays = React.useMemo(() => {
+    const firstDay = new Date(`${timelineCycleStartDate}T12:00:00Z`);
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(firstDay);
+      date.setUTCDate(date.getUTCDate() + index);
+      return date.toISOString().slice(0, 10);
+    });
+  }, [timelineCycleStartDate]);
+  const timelineRows = React.useMemo(
+    () =>
+      timelineGroups.flatMap(([day, summaries]) =>
+        day === 'Backlog' ? [] : summaries.map(summary => ({ day, summary }))
+      ),
+    [timelineGroups]
+  );
+  const backlogTasks = timelineGroups.find(([day]) => day === 'Backlog')?.[1] ?? [];
+  const otherCycleTasks = timelineRows.filter(({ day }) => day !== timelineCycleStartDate);
   const handleSelectCurrentWeek = React.useCallback(() => {
     setSelectedWeekStartMs(currentWeekStartMs);
+    setTaskDateScope('week');
   }, [currentWeekStartMs]);
   const handleTasksViewChange = React.useCallback(
     (nextView: TasksSurfaceView) => {
@@ -3162,8 +3532,8 @@ export const TasksPage = React.memo(function TasksPage() {
         return;
       }
       const url = new URL(window.location.href);
-      if (nextView === 'list') {
-        url.searchParams.set('view', 'list');
+      if (nextView !== 'board') {
+        url.searchParams.set('view', nextView);
       } else {
         url.searchParams.delete('view');
       }
@@ -3316,31 +3686,35 @@ export const TasksPage = React.memo(function TasksPage() {
           onToggleTasks={() => undefined}
           tasksHref={tasksBoardHref}
           brandHref={newChatHref}
-          onBrandClick={handleOpenNewChatPage}
+          onBrandClick={() => handleOpenNewChatPage(false)}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
-          {tasksQuery.error || employeeDirectory.error ? (
+          {employeeDirectory.error ? (
             <div role="status" className="mb-2 flex items-center gap-2 text-sm text-amber-800">
-              <span>
-                {employeeDirectory.error
-                  ? 'Task employees could not be loaded.'
-                  : 'Workspace tasks could not be loaded.'}
-              </span>
+              <span>Task employees could not be loaded.</span>
               <button
                 type="button"
                 className="underline"
-                onClick={() =>
-                  void (employeeDirectory.error
-                    ? employeeDirectory.refetch()
-                    : tasksQuery.refetch())
-                }
+                onClick={() => void employeeDirectory.refetch()}
               >
                 Retry
               </button>
             </div>
           ) : null}
+          {tasksQuery.errors.map(({ scopeIndex, scope, retry }) => (
+            <div
+              key={scopeIndex}
+              role="status"
+              className="mb-2 flex items-center gap-2 text-sm text-amber-800"
+            >
+              <span>{scope?.agentName || 'Workspace'} tasks could not be loaded.</span>
+              <button type="button" className="underline" onClick={() => void retry()}>
+                Retry
+              </button>
+            </div>
+          ))}
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
             <div className="hidden min-w-0 flex-1 sm:block">
               <h1 className="text-[22px] font-semibold leading-7 text-neutral-950 sm:text-[28px] sm:leading-8">
@@ -3351,37 +3725,19 @@ export const TasksPage = React.memo(function TasksPage() {
                 work.
               </p>
             </div>
-            <div className="aglit-tasks-actions relative flex min-w-0 flex-nowrap items-center gap-1.5 lg:flex-wrap lg:gap-2">
-              <button
-                type="button"
-                onClick={() => handleSelectWeek(previousTaskWeekStart)}
-                disabled={previousTaskWeekStart == null}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:border-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-300 disabled:shadow-none sm:h-10 sm:w-10"
-                aria-label="Previous week"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
+            <div className="aglit-tasks-actions relative flex min-w-0 flex-wrap items-center gap-1.5 lg:gap-2">
               <button
                 type="button"
                 onClick={handleSelectCurrentWeek}
                 className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-semibold text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:flex-none sm:px-3 sm:text-sm"
               >
                 <span className="min-w-0 truncate sm:hidden">
-                  {formatWeekRange(selectedWeekStartMs)}
+                  {taskDateScope === 'all' ? 'All dates' : formatWeekRange(selectedWeekStartMs)}
                 </span>
                 <span className="hidden lg:inline">This week</span>
               </button>
-              <button
-                type="button"
-                onClick={() => handleSelectWeek(nextTaskWeekStart)}
-                disabled={nextTaskWeekStart == null}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:border-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-300 disabled:shadow-none sm:h-10 sm:w-10"
-                aria-label="Next week"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
               <span className="hidden min-w-0 flex-1 truncate px-1 text-xs font-medium text-slate-500 lg:inline lg:flex-none lg:px-2 lg:text-sm">
-                {formatWeekRange(selectedWeekStartMs)}
+                {taskDateScope === 'all' ? 'All dates' : formatWeekRange(selectedWeekStartMs)}
               </span>
               <button
                 type="button"
@@ -3411,6 +3767,17 @@ export const TasksPage = React.memo(function TasksPage() {
                   aria-label="Search tasks"
                 />
               </label>
+              <button
+                type="button"
+                onClick={() => setTaskFiltersOpen(open => !open)}
+                aria-label="Filter tasks"
+                title="Filter tasks"
+                aria-expanded={taskFiltersOpen}
+                aria-controls="task-filters"
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedProjectId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskDateScope !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
+              >
+                <ListFilter className="h-4 w-4" aria-hidden="true" />
+              </button>
               {mobileTaskSearchOpen ? (
                 <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:hidden">
                   <Search className="h-4 w-4 shrink-0 text-neutral-500" aria-hidden="true" />
@@ -3424,65 +3791,459 @@ export const TasksPage = React.memo(function TasksPage() {
                   />
                 </label>
               ) : null}
-              <a
-                href={tasksView === 'board' ? tasksListHref : tasksBoardHref}
-                onClick={event => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-                    return;
-                  }
-                  event.preventDefault();
-                  handleTasksViewChange(tasksView === 'board' ? 'list' : 'board');
+              <div
+                className={`${taskFiltersOpen ? 'flex' : 'hidden'} absolute right-0 top-full z-30 mt-2 max-h-[70vh] w-[min(28rem,calc(100vw-2rem))] flex-col items-stretch gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 shadow-lg`}
+                aria-label="Task filters"
+                id="task-filters"
+                onKeyDown={event => {
+                  if (event.key === 'Escape') setTaskFiltersOpen(false);
                 }}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:w-10"
-                aria-label={tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'}
-                title={tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'}
               >
-                {tasksView === 'board' ? (
-                  <List className="h-4 w-4" />
-                ) : (
-                  <Grid3X3 className="h-4 w-4" />
-                )}
-              </a>
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  Dates
+                  <select
+                    aria-label="Filter tasks by dates"
+                    value={taskDateScope}
+                    onChange={event => setTaskDateScope(event.target.value as 'all' | 'week')}
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="all">All dates</option>
+                    <option value="week">Selected week</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  Status
+                  <select
+                    aria-label="Filter tasks by status"
+                    value={taskStatusScope}
+                    onChange={event =>
+                      setTaskStatusScope(event.target.value as 'active' | 'completed' | 'all')
+                    }
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="active">Active</option>
+                    <option value="completed">Completed</option>
+                    <option value="all">All statuses</option>
+                  </select>
+                </label>
+                <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
+                  Project
+                  <select
+                    aria-label="Filter tasks by Project"
+                    value={selectedProjectId}
+                    disabled={
+                      projectsQuery.isLoading ||
+                      Boolean(projectsQuery.error && projects.length === 0)
+                    }
+                    onChange={event => setSelectedProjectId(event.target.value)}
+                    className="h-9 max-w-52 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="all">All tasks</option>
+                    <option value="unassigned">No project</option>
+                    {projects.map(project => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  Sprint
+                  <select
+                    aria-label="Filter tasks by cycle"
+                    value={selectedCycleStartDate}
+                    onChange={event => setSelectedCycleStartDate(event.target.value)}
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="all">All sprints</option>
+                    <option value="backlog">Backlog</option>
+                    <option value="current">Current week</option>
+                    {selectedCycleStartDate !== 'all' &&
+                    selectedCycleStartDate !== 'backlog' &&
+                    selectedCycleStartDate !== 'current' &&
+                    (!availableCycleStartDates.includes(selectedCycleStartDate) ||
+                      selectedCycleStartDate === currentCycleStartDate) ? (
+                      <option value={selectedCycleStartDate}>
+                        Week of {selectedCycleStartDate}
+                      </option>
+                    ) : null}
+                    {availableCycleStartDates
+                      .filter(date => date !== currentCycleStartDate)
+                      .map(date => (
+                        <option key={date} value={date}>
+                          Week of {date}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {selectedCycleStartDate !== 'all' && selectedCycleStartDate !== 'backlog' ? (
+                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
+                    <input
+                      type="checkbox"
+                      checked={showTasksWithoutCycle}
+                      onChange={event => setShowTasksWithoutCycle(event.target.checked)}
+                      className="h-4 w-4 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
+                    />
+                    Show tasks without a cycle
+                  </label>
+                ) : null}
+                {projectsQuery.isLoading ? (
+                  <span role="status" className="text-xs text-neutral-500">
+                    Loading Projects…
+                  </span>
+                ) : null}
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  Tag
+                  <select
+                    aria-label="Filter tasks by tag"
+                    value={selectedTaskTag}
+                    onChange={event => setSelectedTaskTag(event.target.value)}
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="all">All tags</option>
+                    {availableTaskTags.map(tag => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedProjectId('all');
+                    setSelectedTaskTag('all');
+                    setSelectedCycleStartDate('all');
+                    setShowTasksWithoutCycle(false);
+                    setTaskDateScope('all');
+                    setTaskStatusScope('all');
+                  }}
+                  className="rounded-lg border border-neutral-200 px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
+                >
+                  Clear filters
+                </button>
+                {projectsQuery.error ? (
+                  <span role="alert" className="flex items-center gap-2 text-xs text-red-700">
+                    Projects could not be loaded.
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void projectsQuery.refetch()}
+                    >
+                      Retry
+                    </button>
+                  </span>
+                ) : null}
+                {projects.some(project => project.id === selectedProjectId) ? (
+                  <button
+                    type="button"
+                    disabled={openProjectChatMutation.isPending}
+                    onClick={() => {
+                      const project = projects.find(entry => entry.id === selectedProjectId);
+                      if (!project) return;
+                      void openProjectChatMutation
+                        .mutateAsync(project.id)
+                        .then(readyProject => {
+                          handleTaskClick(
+                            taskToSummary(readyProject, {
+                              fallbackAgentId: taskAgentId,
+                              fallbackAgentName: tasksAgentName,
+                            })
+                          );
+                        })
+                        .catch(error =>
+                          showError(
+                            error instanceof Error ? error.message : 'Project chat unavailable'
+                          )
+                        );
+                    }}
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold"
+                  >
+                    Open Project chat
+                  </button>
+                ) : null}
+              </div>
+              <nav
+                aria-label="Task views"
+                className="inline-flex h-9 shrink-0 items-center rounded-lg border border-neutral-200 bg-white p-0.5 sm:h-10"
+              >
+                {(
+                  [
+                    ['board', 'Board', Grid3X3],
+                    ['list', 'List', List],
+                    ['timeline', 'Timeline', CalendarClock],
+                  ] as const
+                ).map(([view, label, Icon]) => (
+                  <button
+                    key={view}
+                    type="button"
+                    onClick={() => handleTasksViewChange(view)}
+                    aria-label={`${label} view`}
+                    title={`${label} view`}
+                    aria-pressed={tasksView === view}
+                    className={`inline-flex h-full w-9 items-center justify-center rounded-md text-xs font-semibold ${tasksView === view ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:bg-neutral-50'}`}
+                  >
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ))}
+              </nav>
             </div>
           </div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (
-              <TaskBoardPanel
-                issuePrefix={taskIssuePrefix}
-                agentName={tasksAgentName}
-                issueKeyBySummaryId={issueKeyBySummaryId}
-                focusedTaskId={focusedTaskId}
-                onTaskClick={handleTaskClick}
-                onTaskSettings={handleOpenTaskSettings}
-                onRunTask={handleRunTask}
-                runningTaskId={runningTaskId}
-                summaries={statusFilteredTaskSummaries}
-                dependencySummaries={combinedTaskSummaries}
-                visibleColumnIds={visibleTaskColumnIds}
-                loading={tasksLoading}
-                searchQuery=""
-                showHeader={false}
-                onNewTask={handleNewTask}
-                onTasksChanged={handleTasksChanged}
-              />
+              <div className="h-full overflow-y-auto" aria-label="Project Board">
+                {boardProjectGroups.map(([projectId, group]) => (
+                  <section
+                    key={projectId}
+                    className="mb-6 min-w-0"
+                    aria-label={`${group.name} tasks`}
+                  >
+                    <TaskProjectHeading
+                      name={group.name}
+                      color={group.color}
+                      count={group.summaries.length}
+                    />
+                    <div className="min-w-0">
+                      <TaskBoardPanel
+                        issuePrefix={taskIssuePrefix}
+                        agentName={tasksAgentName}
+                        issueKeyBySummaryId={issueKeyBySummaryId}
+                        focusedTaskId={focusedTaskId}
+                        onTaskClick={handleTaskClick}
+                        onTaskSettings={handleOpenTaskSettings}
+                        onRunTask={handleRunTask}
+                        runningTaskId={runningTaskId}
+                        summaries={group.summaries}
+                        dependencySummaries={combinedTaskSummaries}
+                        visibleColumnIds={visibleTaskColumnIds}
+                        includeRecurringColumn
+                        loading={tasksLoading}
+                        compactCards
+                        projectLabel={{ name: group.name, color: group.color }}
+                        assigneeNames={assigneeNames}
+                        onOpenParentTask={handleOpenParentTask}
+                        parentTaskLabels={parentTaskLabels}
+                        searchQuery=""
+                        showHeader={false}
+                        onTasksChanged={handleTasksChanged}
+                      />
+                    </div>
+                  </section>
+                ))}
+              </div>
+            ) : tasksView === 'list' ? (
+              <div className="h-full overflow-y-auto" aria-label="Task list">
+                <TaskListPanel
+                  focusedTaskId={focusedTaskId}
+                  onTaskClick={handleTaskClick}
+                  onTaskSettings={handleOpenTaskSettings}
+                  onRunTask={handleRunTask}
+                  runningTaskId={runningTaskId}
+                  summaries={statusFilteredTaskSummaries}
+                  issuePrefix={taskIssuePrefix}
+                  issueKeyBySummaryId={issueKeyBySummaryId}
+                  projectLabels={projectLabels}
+                  assigneeNames={assigneeNames}
+                  onOpenParentTask={handleOpenParentTask}
+                  parentTaskLabels={parentTaskLabels}
+                  compactRows
+                  loading={tasksLoading}
+                />
+              </div>
             ) : (
-              <TaskListPanel
-                focusedTaskId={focusedTaskId}
-                onTaskClick={handleTaskClick}
-                onTaskSettings={handleOpenTaskSettings}
-                onRunTask={handleRunTask}
-                runningTaskId={runningTaskId}
-                summaries={statusFilteredTaskSummaries}
-                issuePrefix={taskIssuePrefix}
-                issueKeyBySummaryId={issueKeyBySummaryId}
-                loading={tasksLoading}
-              />
+              <div
+                className="h-full overflow-y-auto rounded-xl border border-neutral-200 bg-white p-3 sm:p-5"
+                aria-label="Task timeline"
+              >
+                {timelineGroups.length === 0 ? (
+                  <p className="text-sm text-neutral-500">No tasks to display.</p>
+                ) : null}
+                {timelineDays.length > 0 ? (
+                  <div className="mb-5" aria-label="Selected planning cycle">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold text-neutral-700">
+                        Sprint · {timelineDays[0]} – {timelineDays[timelineDays.length - 1]}
+                      </h2>
+                      <div className="flex gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => changeTimelineWeek(-1)}
+                          aria-label="Previous planning week"
+                          className="rounded border border-neutral-200 px-2 py-1 hover:bg-neutral-50"
+                        >
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCycleStartDate('current')}
+                          aria-label="Current planning week"
+                          className="rounded border border-neutral-200 px-2 py-1 hover:bg-neutral-50"
+                        >
+                          Current
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => changeTimelineWeek(1)}
+                          aria-label="Next planning week"
+                          className="rounded border border-neutral-200 px-2 py-1 hover:bg-neutral-50"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-neutral-200">
+                      <div
+                        style={{
+                          minWidth: `${256 + timelineDays.length * 112}px`,
+                        }}
+                      >
+                        <div className="flex border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
+                          <span className="w-64 shrink-0 border-r border-neutral-200 px-3 py-2">
+                            Project / task
+                          </span>
+                          <div
+                            className="grid flex-1"
+                            style={{
+                              gridTemplateColumns: `repeat(${timelineDays.length}, minmax(112px, 1fr))`,
+                            }}
+                          >
+                            {timelineDays.map(day => (
+                              <span
+                                key={day}
+                                className="border-r border-neutral-200 px-2 py-2 text-center"
+                              >
+                                {new Date(`${day}T12:00:00`).toLocaleDateString(undefined, {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                        {timelineRows
+                          .filter(({ day }) => day === timelineCycleStartDate)
+                          .map(({ summary }) => {
+                            const parentId = readTrimmedString(
+                              getTaskSettingsRecord(summary).parentTaskId
+                            );
+                            const project = projects.find(entry => entry.id === parentId);
+                            const color =
+                              project?.projectColor &&
+                              /^#[0-9A-Fa-f]{6}$/.test(project.projectColor)
+                                ? project.projectColor
+                                : '#6366f1';
+                            return (
+                              <div
+                                key={summary.id}
+                                className="flex border-b border-neutral-100 text-sm last:border-b-0"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleTaskClick(summary)}
+                                  className="w-64 shrink-0 border-r border-neutral-200 px-3 py-2 text-left hover:bg-neutral-50"
+                                  title={summary.title}
+                                >
+                                  <span className="block break-words font-semibold text-neutral-900">
+                                    {summary.title}
+                                  </span>
+                                  <span className="block truncate text-xs text-neutral-500">
+                                    {project?.name ??
+                                      (parentId ? 'Project unavailable' : 'No Project')}
+                                  </span>
+                                </button>
+                                <div
+                                  className="grid flex-1"
+                                  style={{
+                                    gridTemplateColumns: `repeat(${timelineDays.length}, minmax(112px, 1fr))`,
+                                  }}
+                                >
+                                  <div
+                                    className="flex min-h-14 items-center px-2"
+                                    style={{ gridColumn: '1 / -1' }}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTaskClick(summary)}
+                                      className="w-full rounded-md px-3 py-1.5 text-left text-xs font-semibold text-white shadow-sm hover:opacity-85"
+                                      style={{ backgroundColor: color }}
+                                      aria-label={`Open ${summary.title}, planned for week of ${timelineCycleStartDate}`}
+                                    >
+                                      {TASK_STATUS_COLUMN_OPTIONS.find(
+                                        option => option.id === getTaskStatusBucket(summary)
+                                      )?.label ?? 'Task'}
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+                {otherCycleTasks.length > 0 ? (
+                  <section aria-label="Other planning cycles" className="mb-5">
+                    <h2 className="mb-2 text-sm font-semibold text-neutral-700">Other cycles</h2>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {otherCycleTasks.map(({ day, summary }) => (
+                        <button
+                          key={summary.id}
+                          type="button"
+                          onClick={() => handleTaskClick(summary)}
+                          className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-left hover:border-neutral-400"
+                        >
+                          <span className="block break-words text-sm font-semibold text-neutral-900">
+                            {summary.title}
+                          </span>
+                          <span className="text-xs text-neutral-600">
+                            Week of {day} ·{' '}
+                            {
+                              TASK_STATUS_COLUMN_OPTIONS.find(
+                                option => option.id === getTaskStatusBucket(summary)
+                              )?.label
+                            }
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+                {backlogTasks.length > 0 ? (
+                  <section aria-label="Backlog tasks">
+                    <h2 className="mb-2 text-sm font-semibold text-neutral-700">
+                      Backlog · No planning cycle
+                    </h2>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {backlogTasks.map(summary => (
+                        <button
+                          key={summary.id}
+                          type="button"
+                          onClick={() => handleTaskClick(summary)}
+                          className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-left hover:border-neutral-400"
+                        >
+                          <span className="block break-words text-sm font-semibold text-neutral-900">
+                            {summary.title}
+                          </span>
+                          <span className="text-xs text-neutral-600">
+                            {
+                              TASK_STATUS_COLUMN_OPTIONS.find(
+                                option => option.id === getTaskStatusBucket(summary)
+                              )?.label
+                            }
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+              </div>
             )}
           </section>
         </main>
       </div>
       <NewTaskDialog
         open={newTaskDialogOpen}
+        projects={projects}
         creating={creatingTask}
         agentName={tasksAgentName}
         workspaceName={selectedWorkspace.label || 'this workspace'}
@@ -3495,6 +4256,7 @@ export const TasksPage = React.memo(function TasksPage() {
       />
       <TaskSettingsDialog
         summary={taskSettingsSummary}
+        projects={projects}
         issueKey={
           taskSettingsSummary
             ? (issueKeyBySummaryId.get(taskSettingsSummary.id) ?? taskSettingsSummary.id)

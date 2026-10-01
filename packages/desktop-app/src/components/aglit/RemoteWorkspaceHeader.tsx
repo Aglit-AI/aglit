@@ -1,6 +1,7 @@
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
+import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import React, { useCallback, useRef } from 'react';
@@ -10,6 +11,7 @@ import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
+import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 
 type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
@@ -58,6 +60,9 @@ export function RemoteWorkspaceHeader({
   const showSettingsDialog = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
+  const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const previewAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
+  const previewWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
@@ -69,11 +74,14 @@ export function RemoteWorkspaceHeader({
 
   return (
     <>
+      {showChatToggle && previewAuthReady ? (
+        <EmployeeDesktopPreviewPrefetch devices={previewDevices} workspaceId={previewWorkspaceId} />
+      ) : null}
       <header className="aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center gap-2 sm:gap-4">
         <a
           href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
           onClick={event => {
-            const handler = onBrandClick ?? onNewChat;
+            const handler = onBrandClick;
             if (!handler || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
               return;
             }
@@ -81,7 +89,7 @@ export function RemoteWorkspaceHeader({
             handler();
           }}
           className="aglit-remote-workspace-brand select-none text-[15px] font-medium uppercase tracking-[0.24em] text-neutral-950 no-underline transition hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 sm:text-[18px] sm:tracking-[0.32em]"
-          aria-label={chatMode === 'existing' ? 'Open new chat' : 'New chat'}
+          aria-label="Go to Aglit"
         >
           Aglit
         </a>

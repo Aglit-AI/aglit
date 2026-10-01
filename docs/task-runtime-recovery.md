@@ -7,3 +7,33 @@ Session configuration persists the source device and retains it across stale con
 Same-manager peer coordination uses signed employee task authorization. Caller identity, assigned source and destination devices, workspace, and canonical receipt remain required. Never repair wrong-device execution by disabling these checks. Continue the existing task on its assigned employee device with a bounded handoff, preserving both histories when session IDs collide.
 
 An explicit scheduler pause survives deployment. During operator-authorized recovery, clear AGLIT_DISABLE_TASK_SCHEDULER and AGLIT_DISABLE_TASK_RESUMPTION in the managed launch configuration before promoting the repaired runtime. Do not change individual paused/cancelled tasks merely to restart scheduling.
+
+## Waiting chat presentation
+
+Task admission can lag a continuing provider within the same run. The chat polls authorized
+get_run activity for its persisted run/session binding. Live provider ownership hides a stale
+waiting banner. Assistant messages or tool activity prove that a single run already started, so
+a later wait says “Task waiting to continue.” A queued user message alone is not execution proof.
+Unavailable or mismatched activity never suppresses admission for a different chat. The admission
+query cache includes the device, task, session, and workspace.
+
+```mermaid
+sequenceDiagram
+    participant C as Task chat
+    participant T as Authorized task tool
+    participant P as Existing provider session
+    C->>T: Read task runs and exact bound run activity
+    T->>P: Observe provider ownership and bounded session history
+    T-->>C: Durable wait plus live activity for the same session
+    alt Provider owns this session
+        C->>C: Hide stale admission banner
+    else Existing assistant or tool activity
+        C->>C: Show task waiting to continue
+    else No execution evidence
+        C->>C: Show waiting to start
+    end
+```
+
+First-start copy uses “Waiting to start” and “The employee will start this task when ready.”
+Capacity and device waits use “Waiting for employee availability” and “Waiting for the device.”
+The UI does not restart or requeue an already active provider to reconcile this display.

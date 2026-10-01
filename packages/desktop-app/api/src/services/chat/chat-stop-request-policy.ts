@@ -31,11 +31,13 @@ export const runExplicitChatStop = async <T>(
 export const ensureExplicitChatStopCompleted = async ({
   waitForCompletion,
   forceStop,
+  isStillCurrent = () => true,
   gracefulTimeoutMs = 10_000,
   forcedTimeoutMs = 2_000,
 }: {
   waitForCompletion: (timeoutMs: number) => Promise<boolean>;
   forceStop: () => Promise<void> | void;
+  isStillCurrent?: () => boolean;
   gracefulTimeoutMs?: number;
   forcedTimeoutMs?: number;
 }): Promise<{ forced: boolean; finished: boolean }> => {
@@ -43,6 +45,8 @@ export const ensureExplicitChatStopCompleted = async ({
     return { forced: false, finished: true };
   }
 
+  // A new user turn may have replaced the invocation while graceful termination waited.
+  if (!isStillCurrent()) return { forced: false, finished: true };
   await forceStop();
   return {
     forced: true,

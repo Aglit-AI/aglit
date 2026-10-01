@@ -1,3 +1,4 @@
+import type { TaskContinuationSender } from '../chat/task-continuation-sender';
 import { createHash, randomUUID } from 'crypto';
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { execFile } from 'child_process';
@@ -1616,7 +1617,7 @@ function buildScopedTaskSessionContext(task: Task, context: WorkflowContext): st
     'TASK-SCOPED CONTEXT (bounded; no parent/root conversation history is inherited)',
     'Execution policy: This is a scheduled/delegated task run, not a live voice turn. Do not call p1_system action=speak merely to acknowledge the task. Start the requested work directly and keep todos current.',
     'Proof policy: Validate the requested outcome in the real product surface. Try production first when it is the target. If proof tooling, auth restore, transport, deployment, or the production runtime fails, repair the repo-owned failure, validate through the real local product UI, deploy the validated fix, and retry production proof. Do not cancel todos or claim completion until these checks pass.',
-    'Clarification policy: Request clarification only for a genuinely unavailable new credential, MFA, CAPTCHA, or physical/external approval. Repair and retry recoverable runtime, authentication, tooling, development, deployment, and proof failures.',
+    'Clarification policy: Request clarification only for genuinely unavailable input or a required user-only action. A CAPTCHA label alone is not a blocker: solve the visible challenge with supported browser or desktop input, inspect failed attempts, and retry with corrections. Ask for help only after multiple genuine attempts fail. Repair and retry recoverable runtime, authentication, tooling, development, deployment, and proof failures.',
     `Task ID: ${task.id}`,
     `Run ID: ${context.runId}`,
     `Objective: ${String(objective).slice(0, 6_000)}`,
@@ -4085,6 +4086,7 @@ export class TaskSchedulerService {
       runId?: string;
       focus?: boolean;
       author?: TaskContinuationAuthor;
+      userMetadata?: TaskContinuationSender['userMetadata'];
     }
   ): Promise<{ runId: string; sessionId: string; agentId: string } | null> {
     const sessionId = input.sessionId.trim();
@@ -4252,6 +4254,7 @@ export class TaskSchedulerService {
               taskRunId: activeRun.id,
               ...(queuedForCapacity ? {} : { taskRunOwnerId: activeRun.ownerId }),
               explicitTaskContinuation: true,
+              ...(input.userMetadata ?? {}),
             },
           },
           input.author
@@ -5214,7 +5217,7 @@ export class TaskSchedulerService {
         return { matchedTaskIds: [] };
       }
 
-      const mappedSessionId = this.emailRelayService.resolveSessionForInbound(emailInbound);
+      const mappedSessionId = await this.emailRelayService.resolveSessionForInbound(emailInbound);
       if (mappedSessionId) {
         if (await this.resolveEmailApprovalReply(mappedSessionId, emailInbound, 'email_webhook')) {
           return { matchedTaskIds: [] };
@@ -5444,7 +5447,7 @@ export class TaskSchedulerService {
             `📨 [TaskScheduler] Processing inbound email for task ${task.id}: messageId=${inbound.messageId} threadId=${inbound.threadId} from=${inbound.fromEmail} subject=${JSON.stringify(inbound.subject)} pickupLatencyMs=${pickupLatencyMs ?? 'unknown'}`
           );
 
-          const mappedSessionId = this.emailRelayService.resolveSessionForInbound(inbound);
+          const mappedSessionId = await this.emailRelayService.resolveSessionForInbound(inbound);
           if (mappedSessionId) {
             const mappedReplyMailboxEmail = this.resolveEmailReplyMailboxForAgent(
               eligibleTasks,
@@ -8451,7 +8454,7 @@ export class TaskSchedulerService {
       ? this.slackRelayService.resolveSessionForInbound(slackInbound)
       : null;
     const mappedEmailSessionId = emailInbound
-      ? this.emailRelayService.resolveSessionForInbound(emailInbound)
+      ? await this.emailRelayService.resolveSessionForInbound(emailInbound)
       : null;
     const runtimeExecutionContext = context.runtime?.toolExecutionContext ?? {};
     const runtimeExistingSessionId = coerceOptionalString(runtimeExecutionContext.sessionId);
@@ -9206,6 +9209,20 @@ export class TaskSchedulerService {
       // relay once a real chat exists; task-created delivery already deduplicates.
       const requester = coerceOptionalString(task.requestedByEmail)?.toLowerCase();
       if (requester) {
+        const assignmentAuthor =
+          task.delegatedExecution?.role === 'employee'
+            ? await getDelegatedTaskAuthor(task, container.resolve(FileStorageManager)).catch(
+                error => {
+                  context.logs.push({
+                    timestamp: new Date().toISOString(),
+                    level: 'warn',
+                    message: 'Could not resolve delegated assignment sender for notification.',
+                    metadata: { error: error instanceof Error ? error.message : String(error) },
+                  });
+                  return undefined;
+                }
+              )
+            : undefined;
         const { AgentManagementService } = await import('../agent/agent-management-service');
         await container
           .resolve(AgentManagementService)
@@ -9214,6 +9231,7 @@ export class TaskSchedulerService {
             workspaceId,
             sessionId,
             toolReason: task.name,
+            assignedByName: assignmentAuthor?.displayName,
             allowedNotificationRecipientEmails: [requester],
           });
       }

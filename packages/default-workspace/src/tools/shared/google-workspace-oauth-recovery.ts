@@ -1,4 +1,5 @@
-import { parseGoogleBrowserNavigateResponse, type GoogleBrowserNavigateRequest } from './google-browser-navigation';
+import type { P1BrowserNavigateInput, P1BrowserViewInput } from '@aglit-ai/types';
+import { parseGoogleBrowserNavigateResponse } from './google-browser-navigation';
 import {
   autoCompleteGoogleSignIn,
   resolveGooglePassword,
@@ -31,7 +32,7 @@ type NavigationOverrides = {
 const DEFAULT_GOOGLE_OAUTH_BROWSER_TYPE = 'chrome';
 const LUCAS_REAL_BROWSER_PROFILE_ID = 'browser-profile-lucas-real';
 
-const resolveGoogleOauthBrowserType = (value: unknown): string => {
+const resolveGoogleOauthBrowserType = (value: unknown): 'chrome' | 'safari' => {
   const normalized = toNonEmptyString(value)?.toLowerCase();
   return normalized === 'safari' ? 'safari' : DEFAULT_GOOGLE_OAUTH_BROWSER_TYPE;
 };
@@ -116,7 +117,6 @@ const readPageInfo = async (
         title: String(document.title || ''),
         host: String(location.hostname || '').toLowerCase()
       }))()`,
-      timeout: 10_000,
     },
     `${reasonPrefix}: inspect oauth page`,
     15_000
@@ -248,14 +248,16 @@ export const recoverGoogleWorkspaceOauth = async (params: {
       : {}),
     url: oauthUrl,
     openInBackground: false,
-  } satisfies GoogleBrowserNavigateRequest;
+  } satisfies P1BrowserNavigateInput;
   const navigateResult = await browserCall(
     params.runtime,
     navigateRequest.action,
     navigateRequest,
     `${params.reasonPrefix}: open oauth consent`,
     45_000
-  ).then(parseGoogleBrowserNavigateResponse).catch(() => null);
+  )
+    .then(parseGoogleBrowserNavigateResponse)
+    .catch(() => null);
   if (navigateResult?.success) {
     const navigatedTabId = toTabId(navigateResult.tabId);
     if (navigatedTabId !== undefined) {
@@ -265,10 +267,11 @@ export const recoverGoogleWorkspaceOauth = async (params: {
 
   let oauthViewStarted = false;
   if (oauthTabId !== undefined) {
+    const viewRequest = { action: 'view', tabId: oauthTabId } satisfies P1BrowserViewInput;
     const viewResult = await browserCall(
       params.runtime,
-      'view',
-      { tabId: oauthTabId },
+      viewRequest.action,
+      viewRequest,
       `${params.reasonPrefix}: view oauth tab`,
       45_000
     ).catch(() => null);
@@ -276,7 +279,10 @@ export const recoverGoogleWorkspaceOauth = async (params: {
   }
 
   const preferredEmail = resolvePreferredGoogleEmail(
-    params.input.userEmail ?? params.input.email ?? params.input.username ?? params.input.googleEmail,
+    params.input.userEmail ??
+      params.input.email ??
+      params.input.username ??
+      params.input.googleEmail,
     'GOOGLE'
   );
   const credential = await resolveGoogleLoginCredential({
@@ -290,7 +296,9 @@ export const recoverGoogleWorkspaceOauth = async (params: {
     credentialSource: credential.source || null,
   };
 
-  if (!credential.password || oauthTabId === undefined) {
+  // An existing browser session may need only account selection or consent.
+  // The sign-in helper requests a password only if Google actually shows that field.
+  if (oauthTabId === undefined) {
     return {
       apiResult: params.initialResult,
       attempted: true,
@@ -301,7 +309,7 @@ export const recoverGoogleWorkspaceOauth = async (params: {
       retries: 0,
       login: {
         ...loginMetadata,
-        reason: credential.password ? 'google_oauth_tab_missing' : 'google_password_required',
+        reason: 'google_oauth_tab_missing',
       },
     };
   }

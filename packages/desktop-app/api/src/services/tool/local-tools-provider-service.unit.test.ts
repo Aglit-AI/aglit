@@ -1,8 +1,14 @@
+import 'reflect-metadata';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { LocalToolsProviderService, buildActionToolSearchPaths } from './local-tools-provider-service';
+import {
+  LocalToolsProviderService,
+  buildActionToolSearchPaths,
+  normalizeCustomPreviewPayload,
+  sanitizeTopLevelFunctionSchema,
+} from './local-tools-provider-service';
 
 describe('buildActionToolSearchPaths', () => {
   const sourcePaths = ['/src/tools'];
@@ -70,7 +76,9 @@ describe('editable action tool startup preparation', () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'action-overlay-'));
     service = Object.create(LocalToolsProviderService.prototype);
     service.getPackagedActionToolRootsByPackage = () => ({
-      tools: [root], 'app-tools': [root], 'device-tools': [root],
+      tools: [root],
+      'app-tools': [root],
+      'device-tools': [root],
     });
     service.getEditableActionToolRoot = (id: string) => path.join(root, id);
     service.hasLoadableActionToolMetadata = (dir: string) =>
@@ -94,5 +102,65 @@ describe('editable action tool startup preparation', () => {
     fs.writeFileSync(path.join(root, 'metadata.json'), '{}');
     service.prepareEditableActionToolsDistRoots(true);
     expect(service.syncActionToolsRootToEditableOverlay).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('custom tool conditional contracts', () => {
+  it('preserves nested action requirements for model-visible registration', () => {
+    const schema = {
+      type: 'object' as const,
+      properties: { body: { type: 'object' as const } },
+      oneOf: [
+        {
+          properties: {
+            action: { enum: ['build_evidence_workbook'] },
+            body: {
+              type: 'object',
+              required: ['rows'],
+              properties: {
+                rows: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    required: ['outcome'],
+                    properties: { outcome: { enum: ['observed', 'blocked'] } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    };
+    const actual = sanitizeTopLevelFunctionSchema(schema);
+    expect(actual.oneOf).toEqual(schema.oneOf);
+    expect(schema.oneOf).toHaveLength(1);
+  });
+});
+
+
+describe('custom tool preview fields', () => {
+  it('keeps safe links in authored previews and discards unsafe schemes', () => {
+    const preview = normalizeCustomPreviewPayload({
+      previewMode: 'message',
+      text: 'Read Values',
+      fields: [
+        {
+          name: 'url',
+          type: 'link',
+          label: 'Open Sheet',
+          value: 'https://docs.google.com/spreadsheets/d/example/edit',
+        },
+        { name: 'bad', type: 'link', value: 'javascript:alert(1)' },
+      ],
+    });
+    expect(preview?.fields).toEqual([
+      {
+        name: 'url',
+        type: 'link',
+        label: 'Open Sheet',
+        value: 'https://docs.google.com/spreadsheets/d/example/edit',
+      },
+    ]);
   });
 });

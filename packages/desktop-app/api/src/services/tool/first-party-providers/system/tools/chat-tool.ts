@@ -371,7 +371,14 @@ export class ChatTool extends ChatInvocationTool {
       if (authenticatedUserAuthor) return { author: authenticatedUserAuthor };
       // The receiving device's root-agent persona is not the external operator.
       if (context.metadata.localSdkOperator === true) {
-        return { author: { kind: 'agent', id: 'local-sdk-operator', displayName: 'Local SDK operator', role: 'operator' } };
+        return {
+          author: {
+            kind: 'agent',
+            id: 'local-sdk-operator',
+            displayName: 'Local SDK operator',
+            role: 'operator',
+          },
+        };
       }
       return {};
     }
@@ -412,6 +419,38 @@ export class ChatTool extends ChatInvocationTool {
       senderEmail,
       getTaskContinuationAuthor(context)?.role === 'manager'
     );
+  }
+
+  private notifyAgentToAgentMessage(
+    targetAgentId: string,
+    targetAgentName: string,
+    sessionId: string,
+    message: string,
+    authorMetadata: Record<string, unknown>,
+    context?: ToolExecutionContext,
+    initialTaskDispatch = false
+  ): void {
+    const author = authorMetadata.author as
+      | { kind?: string; id?: string; displayName?: string; role?: string }
+      | undefined;
+    if (
+      author?.kind !== 'agent' ||
+      !author.id ||
+      author.id === targetAgentId ||
+      author.role === 'operator' ||
+      context?.metadata?.completionProofFollowUp === true ||
+      (initialTaskDispatch && Boolean(getTaskContinuationAuthor(context)))
+    )
+      return;
+    void this.agentService
+      .sendAgentMessagePushNotification(
+        targetAgentId,
+        targetAgentName,
+        sessionId,
+        author.displayName?.trim() || author.id,
+        message
+      )
+      .catch(error => console.warn('[ChatTool] Failed to send agent message push:', error));
   }
 
   private isPassiveCoordinationMessage(
@@ -551,6 +590,10 @@ export class ChatTool extends ChatInvocationTool {
       (!requestedSessionConfig?.agentId || requestedSessionConfig.agentId === requestedAgentId)
         ? existingSession
         : null;
+    const requestedAgent =
+      requestedAgentId && resolvedSession?.agentId === requestedAgentId
+        ? await this.agentService.getAgent(requestedAgentId, { skipProviderHydration: true })
+        : null;
     // A queue receipt must refer to an existing local chat. Never turn a misspelled
     // agent/employee id or a remote session id into a new local mailbox, and never
     // silently retarget an explicit agent through the legacy session lookup.
@@ -558,7 +601,7 @@ export class ChatTool extends ChatInvocationTool {
       !requestedAgentId ||
       !resolvedSession ||
       resolvedSession.agentId !== requestedAgentId ||
-      !(await this.agentService.getAgent(requestedAgentId, { skipProviderHydration: true }))
+      !requestedAgent
     ) {
       return this.createErrorResult(
         'queue_message requires an existing local chat owned by the canonical agent_id. It cannot create a chat or route a message to another device.'
@@ -650,6 +693,16 @@ export class ChatTool extends ChatInvocationTool {
         source: queuedMessageSource,
         ...(clientMessageId ? { idempotencyKey: clientMessageId } : {}),
       });
+      if (!alreadyLogged) {
+        this.notifyAgentToAgentMessage(
+          agentId,
+          requestedAgent.name ?? agentId,
+          sessionId,
+          message,
+          authorMetadata,
+          context
+        );
+      }
       let resumedInactiveSession = false;
       let resumedPausedTaskRun = false;
       let deliveredToWaitingClarification = false;
@@ -658,14 +711,18 @@ export class ChatTool extends ChatInvocationTool {
         // Human composer follow-ups supersede a pending approval. Treat any message other than an
         // explicit approval as rejection so the unresolved tool result releases immediately and
         // the provider can handle the new direction. Passive agent coordination remains excluded.
-        const waitingReply = passiveCoordination
-          ? undefined
-          : await this.agentService.resolvePendingApprovalFromUserMessage?.({
-              sessionId,
-              message,
-              unknownIntentBehavior: 'reject',
-              explicitIntentOnly: false,
-            });
+        const waitingReply =
+          passiveCoordination ||
+          !userInitiated ||
+          continuationAuthor ||
+          isEmployeeReportContext(context)
+            ? undefined
+            : await this.agentService.resolvePendingApprovalFromUserMessage?.({
+                sessionId,
+                message,
+                unknownIntentBehavior: 'reject',
+                explicitIntentOnly: false,
+              });
         if (waitingReply?.action === 'reply' && waitingReply.success) {
           if (waitingReply.handled) {
             deliveredToWaitingClarification = true;
@@ -1476,6 +1533,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
+    const authorMetadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
     this.appendConversationEntry(
       sessionPath,
       {
@@ -1484,7 +1542,7 @@ export class ChatTool extends ChatInvocationTool {
         metadata: {
           provider: providerForSession,
           source: this.id,
-          ...(await this.getMessageAuthorMetadata(agentId, context, sessionId)),
+          ...authorMetadata,
           ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
           ...getTaskDispatchVisibilityMetadata(context, true),
           attachments: attachmentMetadata,
@@ -1500,6 +1558,15 @@ export class ChatTool extends ChatInvocationTool {
         windowTitle: message,
       }
     );
+    this.notifyAgentToAgentMessage(
+      agentId,
+      agentConfig.name ?? agentId,
+      sessionId,
+      message,
+      authorMetadata,
+      context,
+      true
+    );
     // A persisted user turn starts a new response lifecycle even when it reuses
     // a durable task session. Leaving the prior turn's finalized flag set makes
     // respond_to_user reject the new answer and strands the task run in
@@ -1512,6 +1579,7 @@ export class ChatTool extends ChatInvocationTool {
     const taskMetadataPromise = this.ensureTaskForNewChatSession({
       sessionId,
       sessionPath,
+      startedByUserTurn: true,
       agentId,
       agentConfig,
       agentName: agentConfig.name ?? agentId,
@@ -1881,6 +1949,14 @@ export class ChatTool extends ChatInvocationTool {
         agentName: agentConfig.name ?? agentId,
         windowTitle: message,
       }
+    );
+    this.notifyAgentToAgentMessage(
+      agentId,
+      agentConfig.name ?? agentId,
+      sessionId,
+      message,
+      authorMetadata,
+      context
     );
     if (!passiveCoordination) {
       clearFinalizedFlag(sessionId);
@@ -3464,6 +3540,7 @@ export class ChatTool extends ChatInvocationTool {
   private async ensureTaskForNewChatSession(params: {
     sessionId: string;
     sessionPath: string;
+    startedByUserTurn?: boolean;
     agentId: string;
     agentConfig?: AgentConfig | null;
     agentName?: string | null;
@@ -3570,6 +3647,7 @@ export class ChatTool extends ChatInvocationTool {
     const taskMetadata = await taskService.ensureTaskForChatSession({
       sessionId: params.sessionId,
       agentId: params.agentId,
+      startedByUserTurn: params.startedByUserTurn,
       taskId: sourceTaskId,
       workspaceId,
       agentName: params.agentName,

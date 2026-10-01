@@ -17,6 +17,8 @@ export const resolveInitialLocalView = (pathname: string): View | undefined => {
     case '/devices':
     case '/security/devices':
       return 'devices';
+    case '/setup/local-employee':
+      return 'local-employee-setup';
     case '/security/devices/tv':
       return 'devices-tv';
     case '/security/devices/printers':
@@ -56,6 +58,8 @@ export const resolveLocalViewPath = (view: View): string | undefined => {
       return '/skills';
     case 'devices':
       return '/security/devices';
+    case 'local-employee-setup':
+      return '/setup/local-employee';
     case 'devices-tv':
       return '/security/devices/tv';
     case 'devices-printers':

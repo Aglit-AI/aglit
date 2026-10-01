@@ -2,7 +2,16 @@ $defs:
   P1FileTransferInput:
     type: object
     additionalProperties: false
-    required: [action, employee_id, task_id, target_session_id, source_path, asset_name]
+    required: [action, employee_id, task_id, target_session_id]
+    oneOf:
+      - required: [source_path, asset_name]
+        not:
+          required: [files]
+      - required: [files]
+        not:
+          anyOf:
+            - required: [source_path]
+            - required: [asset_name]
     properties:
       action:
         type: string
@@ -21,6 +30,25 @@ $defs:
       target_session_id:
         type: string
         description: Existing receiving employee task session or manager inbox. The receiver verifies agent, workspace, device, and exact employee task/run ownership; it never creates a session.
+      files:
+        type: array
+        minItems: 1
+        maxItems: 32
+        description: Batch handoff to this one verified receiving task/session. Supply files instead of source_path and asset_name. All paths, names and team scopes are validated before transfer. Up to three existing authenticated byte-stream transfers run concurrently. No archives, base64 or shell packaging are needed. The result includes one verified receiver-local receipt per file; never resend successful files. Total batch size is at most 256 MiB.
+        items:
+          type: object
+          additionalProperties: false
+          required: [source_path, asset_name]
+          properties:
+            source_path:
+              type: string
+              minLength: 1
+              description: Existing absolute regular-file path copied verbatim from a capture or file result.
+            asset_name:
+              type: string
+              maxLength: 160
+              pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$'
+              description: Unique receiver filename, case-insensitively distinct within this batch.
       source_path:
         type: string
         description: Existing absolute regular-file path on this computer, copied verbatim from the file, terminal, or capture result. Any readable local file may be sent; no session-directory relocation is needed, and managers and teammates use the same rule. Do not reconstruct a path or pass a session-asset URL. Bytes stream directly without model or tool-log encoding.
@@ -38,4 +66,42 @@ $defs:
         const: transfer
       success:
         type: boolean
+      transfers:
+        type: array
+        description: Ordered outcomes for files mode. Each success has a verified receiving receipt; failures preserve successful receipts and never replay automatically.
+        items:
+          type: object
+          required: [source_path, asset_name, success]
+          properties:
+            source_path:
+              type: string
+            asset_name:
+              type: string
+            success:
+              type: boolean
+            receipt:
+              type: object
+              properties:
+                filePath:
+                  type: string
+                  description: Exact receiver-local absolute path for direct use by the receiving agent.
+                byteCount:
+                  type: integer
+                sha256:
+                  type: string
+                sessionAssetUrl:
+                  type: string
+                agentId:
+                  type: string
+                sessionId:
+                  type: string
+                deviceId:
+                  type: string
+              required: [filePath, byteCount, sha256, sessionAssetUrl, agentId, sessionId, deviceId]
+              additionalProperties: true
+            error:
+              type: string
+          additionalProperties: false
+      recovery:
+        type: string
     additionalProperties: true

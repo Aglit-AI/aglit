@@ -6,6 +6,7 @@ import type {
   EmployeeDeviceAssignment,
   RegisteredDeviceDescriptor,
 } from '@aglit-ai/types/device-registration';
+import { getEmployeeDesktopLabel } from '@aglit-ai/types/device-registration';
 import { parseEmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { readEmployeeTaskReference } from './employee-task-dispatch';
@@ -21,13 +22,6 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
-const deviceTypes: Record<string, string> = {
-  mac: 'Mac',
-  win: 'Windows PC',
-  linux: 'Linux PC',
-  ios: 'iPhone',
-  android: 'Android device',
-};
 
 /** Metadata only. Called after consolidated chat authorization; media retains its own
  * target-device authorization. Neither reporting lines nor task IDs grant screen access. */
@@ -53,7 +47,7 @@ export async function listChatDesktopParticipants(
       deviceId: device.deviceId,
       sessionId,
       displayName: profile.name,
-      desktopLabel: `${profile.name}’s ${deviceTypes[device.platform ?? ''] ?? 'computer'}`,
+      desktopLabel: getEmployeeDesktopLabel(profile.name, device.platform),
       // Read the already cached asset. Listing participants must never capture a screen.
       thumbnailUri: `/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png?${new URLSearchParams(
         {

@@ -9,23 +9,38 @@ jest.mock('@tanstack/react-query', () => ({
 jest.mock('../../hooks/useToolsAPI', () => ({
   executeTool: jest.fn(),
 }));
-jest.mock('../../config/remote-runtime', () => ({
-  getRemoteRuntime: () => ({ authReady: true }),
-  hasRemoteWorkspaceContext: () => false,
-}));
-jest.mock('../../stores/remoteScopeStore', () => ({
-  useRemoteScopeStore: (selector: (state: unknown) => unknown) => selector({
-    cacheEpoch: 0, authReady: true, activeContext: null,
-  }),
+jest.mock('../../hooks/useTaskQueryIdentity', () => ({
+  useTaskQueryIdentity: jest.fn(),
 }));
 
 const useQuery = jest.requireMock('@tanstack/react-query').useQuery as jest.Mock;
 const executeTool = jest.requireMock('../../hooks/useToolsAPI').executeTool as jest.Mock;
+const useTaskQueryIdentity = jest.requireMock('../../hooks/useTaskQueryIdentity')
+  .useTaskQueryIdentity as jest.Mock;
 
 describe('TaskTriggerSettingsCard', () => {
   beforeEach(() => {
     useQuery.mockReset();
     executeTool.mockReset();
+    useTaskQueryIdentity.mockReset().mockReturnValue({ key: '["local-device",0]', ready: true });
+  });
+
+  it('waits for authenticated identity and partitions trigger reads by that identity', () => {
+    useQuery.mockReturnValue({ data: null });
+    useTaskQueryIdentity.mockReturnValue({ key: '[null,2]', ready: false });
+    const card = render(
+      <TaskTriggerSettingsCard taskId="task-1" sessionId="session-1" agentId="agent-1" />
+    );
+    expect(useQuery.mock.calls[0][0].enabled).toBe(false);
+    expect(executeTool).not.toHaveBeenCalled();
+    useTaskQueryIdentity.mockReturnValue({ key: '["user@example.com",3]', ready: true });
+    card.rerender(
+      <TaskTriggerSettingsCard taskId="task-1" sessionId="session-1" agentId="agent-1" />
+    );
+    const readyQuery = useQuery.mock.calls[1][0];
+    expect(readyQuery.enabled).toBe(true);
+    expect(readyQuery.queryKey).toContain('["user@example.com",3]');
+    expect(readyQuery.queryKey).not.toEqual(useQuery.mock.calls[0][0].queryKey);
   });
 
   it('opens trigger details without starting the linked task', () => {
@@ -73,7 +88,9 @@ describe('TaskTriggerSettingsCard', () => {
           name: 'Daily Standup',
           status: 'active',
           trigger: [{ type: 'time', frequency: 'daily' }],
-          sequence: { tool: { config: { arguments: { message: 'Review exact persisted work.' } } } },
+          sequence: {
+            tool: { config: { arguments: { message: 'Review exact persisted work.' } } },
+          },
         },
       },
     });
@@ -111,8 +128,19 @@ describe('TaskTriggerSettingsCard', () => {
   it('shows an absent sequence message without inventing instructions', () => {
     useQuery.mockReturnValue({
       data: {
-        name: 'Weekly Retro', status: 'active', nextRunAt: null, sequenceMessage: null,
-        triggers: [{ type: 'time', frequency: 'weekly', daysOfWeek: [5], timeOfDay: '16:00', timezone: 'America/Los_Angeles' }],
+        name: 'Weekly Retro',
+        status: 'active',
+        nextRunAt: null,
+        sequenceMessage: null,
+        triggers: [
+          {
+            type: 'time',
+            frequency: 'weekly',
+            daysOfWeek: [5],
+            timeOfDay: '16:00',
+            timezone: 'America/Los_Angeles',
+          },
+        ],
       },
     });
     render(
@@ -123,7 +151,9 @@ describe('TaskTriggerSettingsCard', () => {
       />
     );
     fireEvent.click(screen.getByRole('button', { name: 'View task triggers' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Weekly on Fri at 16:00 America/Los_Angeles');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Weekly on Fri at 16:00 America/Los_Angeles'
+    );
     expect(screen.getByRole('dialog')).toHaveTextContent('Next run: Not scheduled');
     expect(screen.getByRole('dialog')).toHaveTextContent('No chat message is configured');
     expect(executeTool).not.toHaveBeenCalled();

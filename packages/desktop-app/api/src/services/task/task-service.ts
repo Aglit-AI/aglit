@@ -19,8 +19,12 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
-import { resolveSessionPath } from '../chat/session-path-resolver';
-import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
+import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
+import {
+  ensureSessionTimeline,
+  readRecentSessionTimelineEntries,
+} from '../chat/session-timeline-log';
+import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
 import {
   getManagedResourcesSnapshot,
@@ -67,6 +71,21 @@ const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
 const SESSION_CONFIG_FILENAME = 'session-config.json';
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
+const normalizeCycleStartDate = (value: unknown): string | undefined => {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error('Cycle start must be a Monday ISO date');
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (
+    !Number.isFinite(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== value ||
+    date.getUTCDay() !== 1
+  ) {
+    throw new Error('Cycle start must be a Monday ISO date');
+  }
+  return value;
+};
 const TASK_COUNTER_KEY_PREFIX = 'counter:';
 const TASK_COUNTER_LOCK_STALE_MS = 30_000;
 const TASK_COUNTER_LOCK_RETRY_MS = 25;
@@ -546,6 +565,7 @@ const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unkn
 export type EnsureTaskForChatSessionParams = {
   sessionId: string;
   agentId: string;
+  startedByUserTurn?: boolean;
   taskId?: string | null;
   workspaceId?: string | null;
   agentName?: string | null;
@@ -1124,6 +1144,7 @@ function matchesLegacyImportedTaskId(candidateId: string | null, requestedTaskId
 export class TaskService {
   private readonly taskListCache = new Map<string, CachedTaskList>();
   private readonly taskListComputations = new Map<string, Promise<Task[]>>();
+  private readonly projectChatComputations = new Map<string, Promise<Task>>();
   private taskListCacheRevision = 0;
   private bundledTaskExecutionCache: CachedBundledTaskDefinitions | null = null;
   private readonly computerMetricsService: ComputerMetricsService;
@@ -1408,7 +1429,10 @@ export class TaskService {
     workspaceId: string | undefined,
     agentId?: string
   ): Promise<string> {
-    const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId, agentId);
+    const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(
+      workspaceId,
+      agentId
+    );
     if (configuredPrefix) return configuredPrefix;
 
     if (!agentId) return 'TASK';
@@ -1483,7 +1507,8 @@ export class TaskService {
         if (expectedPrefix && expectedPrefix !== existingPrefix) {
           const candidateTicketId = `${expectedPrefix}-${resolvedExistingTicketNumber}`;
           const alreadyClaimed = (await this.listLocalTasks()).some(
-            candidate => candidate.id !== task.id && getTaskTicketId(candidate) === candidateTicketId
+            candidate =>
+              candidate.id !== task.id && getTaskTicketId(candidate) === candidateTicketId
           );
           const ticketNumber = alreadyClaimed
             ? await this.getNextTicketNumber(workspaceId, taskAgentId)
@@ -2028,8 +2053,7 @@ export class TaskService {
         if (
           currentTask?.trigger?.some(
             trigger =>
-              trigger.type === 'email' ||
-              (trigger.type === 'time' && trigger.frequency !== 'once')
+              trigger.type === 'email' || (trigger.type === 'time' && trigger.frequency !== 'once')
           )
         ) {
           // The scheduler owns repeat delivery for time and email triggers. A chat reply
@@ -2964,6 +2988,11 @@ export class TaskService {
       taskCount: snapshot.tasks.length,
       elapsedMs: Math.round(snapshotLoadedAt - dedupedSystemTasksAt),
     });
+    const scopedManagedEntries = scopedWorkspaceId
+      ? snapshot.tasks.filter(entry =>
+          isTaskAccessibleForWorkspaceScope(entry.task, scopedWorkspaceId, defaultWorkspaceId)
+        )
+      : snapshot.tasks;
     const reconciledLocalTasks: Task[] = [];
     for (const task of dedupedSystemTasks) {
       const retirement = findRetiredPackageTaskCopy(
@@ -2977,25 +3006,29 @@ export class TaskService {
       }
       const resolution = retirement.reason === 'retired' ? 'wont_do' : 'duplicate';
       try {
+        const runs = await this.listTaskRunsForCanonicalTaskId(task.id);
+        const hasInFlightRun = runs.some(
+          run => run.status === 'pending' || run.status === 'running'
+        );
         const updated = await this.updateTask(task.id, {
-          status: 'completed',
-          resolution,
-          resolutionNote: 'Retired manager cadence schedule; run history preserved.',
+          // Disable future deliveries while an existing run drains; do not project it as completed.
+          ...(hasInFlightRun
+            ? {}
+            : {
+                status: 'completed' as const,
+                resolution,
+                resolutionNote: 'Retired manager cadence schedule; run history preserved.',
+              }),
           trigger: [],
           nextRunAt: null,
         });
         reconciledLocalTasks.push(updated);
       } catch (error) {
         console.warn('[TaskService] Failed to retire package task copy:', task.id, error);
-        // Never offer a known retired schedule to the scheduler during a storage failure.
+        // Do not offer the retired schedule to the scheduler during a storage failure.
         reconciledLocalTasks.push({ ...task, status: 'paused', trigger: [], nextRunAt: undefined });
       }
     }
-    const scopedManagedEntries = scopedWorkspaceId
-      ? snapshot.tasks.filter(entry =>
-          isTaskAccessibleForWorkspaceScope(entry.task, scopedWorkspaceId, defaultWorkspaceId)
-        )
-      : snapshot.tasks;
     const managedTasks = scopedManagedEntries.map(entry => entry.task);
     appendTaskServiceDebugLog('list_tasks.phase.start', {
       phase: 'prune_legacy_imported_task_copies',
@@ -3146,6 +3179,8 @@ export class TaskService {
    * cancellation, run inspection, and terminal updates even when they are no longer safe to run.
    */
   async getTaskForLifecycle(taskId: string, workspaceId?: string): Promise<Task | null> {
+    const managerReplica = await this.getCanonicalManagerReplica(taskId, workspaceId, false);
+    if (managerReplica !== undefined) return managerReplica;
     const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
     if (bundledTask) {
       return normalizeTask(synchronizeGeneratedChatTaskObjective(bundledTask));
@@ -3179,6 +3214,8 @@ export class TaskService {
    * session cannot block execution of the task itself.
    */
   async getTaskForExecution(taskId: string, workspaceId?: string): Promise<Task | null> {
+    const managerReplica = await this.getCanonicalManagerReplica(taskId, workspaceId, true);
+    if (managerReplica !== undefined) return managerReplica;
     const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
     if (bundledTask) {
       const admission = validateTaskDefinition(synchronizeGeneratedChatTaskObjective(bundledTask), {
@@ -3267,6 +3304,48 @@ export class TaskService {
     return normalizeTask(admission.task);
   }
 
+  private async getCanonicalManagerReplica(
+    taskId: string,
+    workspaceId: string | undefined,
+    forExecution: boolean
+  ): Promise<Task | null | undefined> {
+    if (!/^et-[a-f0-9]{40}$/.test(taskId)) return undefined;
+    const stored = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
+    if (workspaceId && stored && stored.workspaceId !== workspaceId) return null;
+    if (!stored) return undefined;
+    const execution = stored?.delegatedExecution;
+    const tool = stored?.sequence?.tool?.config;
+    // Employee replicas follow the existing scoped task read and validation path.
+    // A manager dispatch with altered provenance must still be rejected below.
+    if (execution?.role !== 'manager' && tool?.toolId !== 'p1_employee') return undefined;
+    if (
+      execution?.role !== 'manager' ||
+      execution.taskId !== taskId ||
+      !execution.managerEmployeeId ||
+      !execution.managerDeviceId ||
+      !execution.managerAgentId ||
+      !execution.employeeId ||
+      !execution.employeeDeviceId ||
+      !execution.employeeAgentId ||
+      !execution.originSessionId
+    )
+      return null;
+    if (!forExecution) {
+      return normalizeTask(synchronizeGeneratedChatTaskObjective(stored));
+    }
+    const argumentsRecord = tool?.arguments as Record<string, unknown> | undefined;
+    const hasInvalidExecutionPath =
+      tool?.toolId !== 'p1_employee' ||
+      tool.agentId !== execution.managerAgentId ||
+      argumentsRecord?.action !== 'run' ||
+      argumentsRecord.taskId !== taskId ||
+      argumentsRecord.employee_id !== execution.employeeId;
+    if (hasInvalidExecutionPath) return null;
+    const admission = migrateAndValidatePersistedTaskDefinition(JSON.parse(JSON.stringify(stored)));
+    if (!admission.accepted) return null;
+    return (await this.getDelegatedTaskForExecution(taskId)) ?? null;
+  }
+
   private readBundledTaskForExecution(taskId: string, workspaceId?: string): Task | null {
     const normalizedTaskId = toTrimmedString(taskId);
     if (!normalizedTaskId) {
@@ -3285,6 +3364,7 @@ export class TaskService {
     );
     const cacheIdentity = JSON.stringify({
       generationId: toTrimmedString(process.env.AGLIT_DEPLOY_GENERATION_ID) ?? null,
+      localDeviceId: toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID) ?? null,
       resourcesPath:
         typeof process.resourcesPath === 'string' ? path.resolve(process.resourcesPath) : null,
       roots: roots.map(root => path.resolve(root)),
@@ -3333,34 +3413,38 @@ export class TaskService {
         if (!fs.existsSync(filePath)) continue;
         const templates = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
         if (!Array.isArray(templates)) continue;
+        let metadata: Record<string, unknown> = {};
         const metadataPath = path.join(path.dirname(path.dirname(filePath)), 'metadata.json');
-        let metadata: Record<string, unknown> | null = null;
         try {
           if (fs.existsSync(metadataPath)) {
-            metadata = asRecord(JSON.parse(fs.readFileSync(metadataPath, 'utf8')));
+            metadata = asRecord(JSON.parse(fs.readFileSync(metadataPath, 'utf8'))) ?? {};
           }
         } catch {
-          // A missing or malformed roster denies manager-scoped templates only.
+          // Missing or malformed roster metadata denies only manager-scoped templates.
         }
-        const teams = Array.isArray(metadata?.employeeTeams)
-          ? metadata.employeeTeams as Array<{ id: string; managerDeviceId: string }>
-          : [];
-        const assignments = Array.isArray(metadata?.deviceAssignments)
-          ? metadata.deviceAssignments as Array<{ agentId: string; primaryLaptopDeviceId: string }>
-          : [];
         const bundleTimestamp = fs.statSync(filePath).mtime.toISOString();
         for (const value of templates) {
           const record = asRecord(value);
           const bundledTaskId = record ? toTrimmedString(record.id) : undefined;
           const task = record ? asRecord(record.task) : null;
           if (!record || !bundledTaskId || !task || tasksById.has(bundledTaskId)) continue;
-          if (!shouldInstallManagerTask({
-            task: record,
-            localDeviceId: process.env.AGLIT_MANAGED_DEVICE_ID,
-            teams,
-            assignments,
-            selectedAgents: null,
-          })) continue;
+          if (
+            Array.isArray(metadata.retiredTaskIds) &&
+            metadata.retiredTaskIds.includes(bundledTaskId)
+          )
+            continue;
+          if (
+            !shouldInstallManagerTask({
+              task: record,
+              localDeviceId: process.env.AGLIT_MANAGED_DEVICE_ID,
+              teams: Array.isArray(metadata.employeeTeams) ? metadata.employeeTeams : [],
+              assignments: Array.isArray(metadata.deviceAssignments)
+                ? metadata.deviceAssignments
+                : [],
+              selectedAgents: null,
+            })
+          )
+            continue;
           tasksById.set(bundledTaskId, {
             ...task,
             id: bundledTaskId,
@@ -3447,8 +3531,37 @@ export class TaskService {
     const now = new Date().toISOString();
     const payloadRecord = payload as Record<string, unknown>;
     const workspaceId = toTrimmedString(payloadRecord.workspaceId);
-    const chatSessionId = toTrimmedString(payloadRecord.chatSessionId);
+    if (
+      payloadRecord.kind !== undefined &&
+      !['task', 'project'].includes(String(payloadRecord.kind))
+    ) {
+      throw new Error('Invalid task kind');
+    }
+    const kind = payloadRecord.kind === 'project' ? 'project' : 'task';
+    const cycleStartDate = normalizeCycleStartDate(payloadRecord.cycleStartDate);
+    if (kind === 'project' && cycleStartDate) throw new Error('Projects cannot belong to a cycle');
+    const requestedProjectColor = toTrimmedString(payloadRecord.projectColor);
+    if (requestedProjectColor && !/^#[0-9A-Fa-f]{6}$/.test(requestedProjectColor)) {
+      throw new Error('Invalid project color');
+    }
+    const projectColor = kind === 'project' ? (requestedProjectColor ?? '#6366F1') : undefined;
+    const suppliedChatSessionId = toTrimmedString(payloadRecord.chatSessionId);
+    const chatSessionId = suppliedChatSessionId ?? (kind === 'project' ? randomUUID() : null);
     const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
+    if (kind === 'project' && parentTaskId) {
+      throw new Error('Projects cannot be child tasks');
+    }
+    if (parentTaskId) {
+      const parent = await this.getTaskForLifecycle(
+        await this.resolveCanonicalTaskId(parentTaskId)
+      );
+      if (!parent && !trustedIdentity?.delegatedExecution) {
+        throw new Error(`Parent task not found: ${parentTaskId}`);
+      }
+      if (parent?.kind === 'project' && getTaskWorkspaceId(parent) !== workspaceId) {
+        throw new Error('Project and child task must belong to the same workspace');
+      }
+    }
     const blockedByTaskIds = toTaskIdList(payloadRecord.blockedByTaskIds);
     const priority = toOptionalTaskPriority(payloadRecord.priority);
     const resolution = toOptionalTaskResolution(payloadRecord.resolution);
@@ -3469,6 +3582,8 @@ export class TaskService {
         ? { ticketId: trustedIdentity.ticketId, ticketNumber: trustedIdentity.ticketNumber }
         : {}),
       name: payload.name || 'Untitled Task',
+      kind,
+      ...(projectColor ? { projectColor } : {}),
       description: payload.description || '',
       categories: normalizeTaskCategories(payload.categories),
       status: requestedStatus,
@@ -3488,6 +3603,7 @@ export class TaskService {
         ? { allowedNotificationRecipientEmails }
         : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
+      ...(cycleStartDate ? { cycleStartDate } : {}),
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       ...(priority ? { priority } : {}),
       complexity: taskComplexity(payload.complexity),
@@ -3518,8 +3634,54 @@ export class TaskService {
       );
     }
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), admission.task);
+    if (kind === 'project' && !suppliedChatSessionId) {
+      await this.ensureProjectChatSession(admission.task);
+    }
     this.clearTaskListCache();
     return admission.task;
+  }
+
+  private async ensureProjectChatSession(task: Task): Promise<void> {
+    const agentId = getTaskDefinitionAgentId(task);
+    if (!agentId || !task.chatSessionId) throw new Error('Project chat needs an owning agent');
+    const sessionPath = getAgentSessionPath(this.storageManager, agentId, task.chatSessionId, {
+      ensureDirectory: true,
+    });
+    await writeSessionConfigFile(path.join(sessionPath, SESSION_CONFIG_FILENAME), {
+      agentId,
+      sessionId: task.chatSessionId,
+      taskId: task.id,
+      ticketId: task.ticketId,
+      ticketNumber: task.ticketNumber,
+      workspaceId: task.workspaceId,
+      title: task.name,
+      titleSource: 'task',
+    });
+    ensureSessionTimeline(sessionPath);
+  }
+
+  async openProjectChat(taskId: string): Promise<Task> {
+    const pending = this.projectChatComputations.get(taskId);
+    if (pending) return pending;
+    const computation = (async () => {
+      const task = await this.getTaskForLifecycle(taskId);
+      if (!task || task.id !== taskId || task.kind !== 'project') {
+        throw new Error('Project not found');
+      }
+      if (task.chatSessionId) return task;
+      if (await isManagedTaskId(this.storageManager, taskId)) {
+        const updated = await this.updateTask(taskId, { chatSessionId: randomUUID() });
+        await this.ensureProjectChatSession(updated);
+        return updated;
+      }
+      return this.updateTask(taskId, { kind: 'project' });
+    })();
+    this.projectChatComputations.set(taskId, computation);
+    try {
+      return await computation;
+    } finally {
+      this.projectChatComputations.delete(taskId);
+    }
   }
 
   /** Internal authenticated delegation path only; public updates cannot change ownership. */
@@ -3555,14 +3717,43 @@ export class TaskService {
     )
       throw new Error('Invalid manager ticket linkage');
     if (existing?.role === 'employee' && ticket && task.ticketId !== ticket.ticketId) {
+      // Older delegation creation allocated an employee-local label before the manager
+      // reserved its canonical ticket. Admit that first adoption only when the saved
+      // creation envelope proves the same authenticated relationship and never carried
+      // a canonical ticket. A second adoption remains forbidden by legacyTicketId.
+      const creation = (
+        task.sequence?.tool?.config as
+          | {
+              metadata?: { employeeTaskDelegation?: Record<string, unknown> };
+            }
+          | undefined
+      )?.metadata?.employeeTaskDelegation;
+      const initialCanonicalAdoption = Boolean(
+        creation &&
+        creation.version === 1 &&
+        Boolean(task.workspaceId) &&
+        Boolean(
+          execution.managerDeviceId && execution.employeeDeviceId && execution.originSessionId
+        ) &&
+        !creation.canonicalTicketId &&
+        !creation.canonicalTicketNumber &&
+        creation.employeeTaskId === execution.taskId &&
+        creation.managerEmployeeId === execution.managerEmployeeId &&
+        creation.employeeId === execution.employeeId &&
+        creation.sourceDeviceId === execution.managerDeviceId &&
+        creation.targetDeviceId === execution.employeeDeviceId &&
+        creation.agentId === execution.employeeAgentId &&
+        creation.originSessionId === execution.originSessionId &&
+        creation.workspaceId === task.workspaceId
+      );
       const legacyPrefix = task.ticketId?.replace(/-[1-9][0-9]*$/, '');
       const managerPrefix = ticket.ticketId.replace(/-[1-9][0-9]*$/, '');
       if (
         existing.legacyTicketId ||
         !task.ticketId ||
         !task.ticketNumber ||
-        ticket.ticketNumber !== task.ticketNumber ||
-        legacyPrefix === managerPrefix ||
+        (!initialCanonicalAdoption && ticket.ticketNumber !== task.ticketNumber) ||
+        (!initialCanonicalAdoption && legacyPrefix === managerPrefix) ||
         task.ticketId !== `${legacyPrefix}-${task.ticketNumber}`
       ) {
         throw new Error('Canonical manager ticket cannot change');
@@ -3631,6 +3822,23 @@ export class TaskService {
     const parentTaskId = toOptionalTaskId(params.parentTaskId);
     const blockedByTaskIds = toTaskIdList(params.blockedByTaskIds);
     const now = new Date().toISOString();
+    const monday = new Date();
+    monday.setHours(0, 0, 0, 0);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const currentCycle = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+    const shouldAssignCycle = (task: Task) =>
+      params.startedByUserTurn === true &&
+      task.kind !== 'project' &&
+      (!task.cycleStartDate || !task.workedCycleStartDates?.includes(currentCycle));
+    const cycleUpdates = (task: Task): Partial<Task> =>
+      shouldAssignCycle(task)
+        ? {
+            ...(!task.cycleStartDate ? { cycleStartDate: currentCycle } : {}),
+            workedCycleStartDates: [
+              ...new Set([...(task.workedCycleStartDates ?? []), currentCycle]),
+            ],
+          }
+        : {};
     const sourceTaskId = toOptionalTaskId(params.taskId);
     const sourceTask = sourceTaskId ? await this.getTask(sourceTaskId) : null;
     if (sourceTask) {
@@ -3641,6 +3849,7 @@ export class TaskService {
       const shouldPatch =
         !existingSourceChatSessionId ||
         shouldRepairSequence ||
+        shouldAssignCycle(sourceTask) ||
         (workspaceId && getTaskWorkspaceId(sourceTask) !== workspaceId) ||
         (requestedByEmail && toTrimmedString(sourceRecord.requestedByEmail) !== requestedByEmail) ||
         (parentTaskId && sourceRecord.parentTaskId !== parentTaskId) ||
@@ -3651,6 +3860,7 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...sourceTask,
+              ...cycleUpdates(sourceTask),
               chatSessionId: canonicalChatSessionId,
               ...(shouldRepairSequence
                 ? {
@@ -3705,6 +3915,7 @@ export class TaskService {
         !getTaskTicketId(existing) ||
         !getTaskTicketNumber(existing) ||
         shouldRepairSequence ||
+        shouldAssignCycle(existing) ||
         (workspaceId && getTaskWorkspaceId(existing) !== workspaceId) ||
         (requestedByEmail &&
           toTrimmedString((existingRecord as Record<string, unknown>).requestedByEmail) !==
@@ -3718,6 +3929,7 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...existing,
+              ...cycleUpdates(existing),
               ...(shouldRepairSequence
                 ? {
                     sequence: this.createDefaultSequence({
@@ -3775,6 +3987,9 @@ export class TaskService {
       categories: [],
       status: 'active',
       source: 'chat-session',
+      ...(params.startedByUserTurn
+        ? { cycleStartDate: currentCycle, workedCycleStartDates: [currentCycle] }
+        : {}),
       ...(workspaceId ? { workspaceId } : {}),
       ...(requestedByEmail ? { requestedByEmail } : {}),
       chatSessionId: sessionId,
@@ -3812,7 +4027,11 @@ export class TaskService {
     };
   }
 
-  async updateTask(taskId: string, updates: UpdateTaskRequest): Promise<Task> {
+  async updateTask(
+    taskId: string,
+    updates: UpdateTaskRequest,
+    verifiedExternalProject?: { id: string; workspaceId: string }
+  ): Promise<Task> {
     if (Object.prototype.hasOwnProperty.call(updates, 'delegatedExecution')) {
       throw new Error('Delegated execution ownership is read-only');
     }
@@ -3928,6 +4147,49 @@ export class TaskService {
       updateRecord.parentTaskId === undefined
         ? toOptionalTaskId((existing as Record<string, unknown>).parentTaskId)
         : toOptionalTaskId(updateRecord.parentTaskId);
+    const kind = String(
+      updateRecord.kind === undefined ? (existing.kind ?? 'task') : updateRecord.kind
+    );
+    if (kind !== 'task' && kind !== 'project') throw new Error('Invalid task kind');
+    const cycleStartDate = normalizeCycleStartDate(
+      updateRecord.cycleStartDate === undefined
+        ? existing.cycleStartDate
+        : updateRecord.cycleStartDate
+    );
+    if (kind === 'project' && cycleStartDate) throw new Error('Projects cannot belong to a cycle');
+    const requestedProjectColor = toTrimmedString(
+      updateRecord.projectColor === undefined ? existing.projectColor : updateRecord.projectColor
+    );
+    if (requestedProjectColor && !/^#[0-9A-Fa-f]{6}$/.test(requestedProjectColor)) {
+      throw new Error('Invalid project color');
+    }
+    if (kind === 'project' && !chatSessionId) chatSessionId = randomUUID();
+    if (kind === 'project' && parentTaskId) {
+      throw new Error('Projects cannot be child tasks');
+    }
+    if (parentTaskId) {
+      if (parentTaskId === canonicalTaskId) throw new Error('A task cannot parent itself');
+      const parent = await this.getTaskForLifecycle(
+        await this.resolveCanonicalTaskId(parentTaskId)
+      );
+      if (
+        !parent &&
+        parentTaskId !== existing.parentTaskId &&
+        !(
+          verifiedExternalProject?.id === parentTaskId &&
+          verifiedExternalProject.workspaceId === workspaceId &&
+          existing.delegatedExecution?.role === 'employee'
+        )
+      ) {
+        throw new Error(`Parent task not found: ${parentTaskId}`);
+      }
+      if (verifiedExternalProject?.id === parentTaskId && parent && parent.kind !== 'project') {
+        throw new Error('Signed project parent conflicts with a local task');
+      }
+      if (parent?.kind === 'project' && getTaskWorkspaceId(parent) !== workspaceId) {
+        throw new Error('Project and child task must belong to the same workspace');
+      }
+    }
     // Parentage does not confer ownership of the parent's native chat. Independent child
     // tasks receive their session from the scheduler, including previously inherited mappings.
     if (chatSessionId && parentTaskId) {
@@ -3980,9 +4242,17 @@ export class TaskService {
     const mergedWithoutTicket: Task = {
       ...existing,
       ...updates,
+      kind,
+      projectColor: kind === 'project' ? (requestedProjectColor ?? '#6366F1') : undefined,
       // nextRunAt is allowed to be explicitly cleared with null
       nextRunAt:
-        updates.nextRunAt === undefined ? existing.nextRunAt : (updates.nextRunAt ?? undefined),
+        updates.nextRunAt !== undefined
+          ? (updates.nextRunAt ?? undefined)
+          : updates.trigger !== undefined &&
+              JSON.stringify(normalizeTaskTriggers(updates.trigger)) !==
+                JSON.stringify(normalizeTaskTriggers(existing.trigger))
+            ? undefined
+            : existing.nextRunAt,
       categories:
         updates.categories === undefined
           ? normalizeTaskCategories(existing.categories)
@@ -4000,7 +4270,8 @@ export class TaskService {
       ...(allowedNotificationRecipientEmails.length > 0
         ? { allowedNotificationRecipientEmails }
         : {}),
-      ...(parentTaskId ? { parentTaskId } : {}),
+      parentTaskId: parentTaskId ?? undefined,
+      cycleStartDate,
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       priority,
       complexity: taskComplexity(updates.complexity ?? existing.complexity),
@@ -4034,6 +4305,9 @@ export class TaskService {
     });
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), merged);
+    if (kind === 'project' && !existing.chatSessionId) {
+      await this.ensureProjectChatSession(merged);
+    }
     this.clearTaskListCache();
     return merged;
   }

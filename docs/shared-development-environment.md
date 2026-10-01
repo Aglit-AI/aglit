@@ -1,5 +1,17 @@
 # Shared development environment
 
+For authenticated chat validation, select the registered employee and use its scoped `/employees/<deviceId>/chats` route on the canonical local app host. Confirm that the page uses the remote Vite shell and completes a real chat response. An unscoped page calling the local SDK is not equivalent evidence; do not loosen SDK authentication to make that route work.
+
+Long-lived supervisors can retain both the old public origin and the higher-precedence `AGLIT_APP_ORIGIN`. The local development migration handles both slash spellings of the known obsolete origin when the selected development file explicitly opts into the canonical replacement. Custom origins remain unchanged.
+
+Chat messages use persisted sender metadata for attribution. The task requester is not evidence of the sender; historical messages without provenance display as Unknown sender. Only an explicit human composer follow-up may resolve a pending tool approval. Scheduled messages, signed manager continuations, and employee reports must preserve the pending approval and the original task/session identity.
+
+Terminal requests forwarded to a surviving runtime generation retain their approval lifetime. After authentication and generated input validation, the owner sends an informational HTTP 100 response before waiting for approval. The forwarder then clears its 30-second startup timer while preserving the final status, headers, approval decision, and disconnect cleanup. A pending approval is a wait state: do not launch additional diagnostics or restart services while that approval is unresolved.
+
+Local hosted validation uses `https://console.aglit.app/`. When migrating an existing development supervisor from the obsolete `aglit.dev` defaults, set the local domain root, app hostname, public origin, and demo domain root in `.env.development` to the canonical `.app` values. The local Public API loader refreshes only those known legacy defaults when the development file explicitly selects their canonical replacements; custom overrides and production mode retain their existing precedence. Restart only the supervised Public API owner to consume updated routing, preserving the model gateway and Vite services.
+
+The local workers consume compiled `@aglit-ai/types` origin helpers. If source and live OAuth origin validation disagree after an upstream update, refresh the shared artifact with `pnpm --filter @aglit-ai/types exec tsc --incremental` and verify the same canonical callback. Do not loosen authentication or callback validation to compensate for stale build output.
+
 Keep team development settings in Google Secret Manager's `aglit-env-development` bundle. Authenticate with an engineering account that has secret-version access; authentication alone (including a deployment service account) does not grant access. Use `gcloud auth login` to recover expired user authentication.
 
 Download only the approved settings needed for the feature into a new private file, then merge that explicit list into the checkout's `.env.development`:

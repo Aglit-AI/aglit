@@ -28,14 +28,27 @@ const employee = (value: unknown) => {
   return {
     ...pick(source, ['name', 'description']),
     registered_devices: rows(source.registered_devices).map(device =>
-      pick(device, ['displayName', 'availability'])
+      pick(device, ['displayName', 'availability', 'kind', 'platform'])
     ),
     delegated_tasks: tasks(source.delegated_tasks),
     ...(source.capacity
       ? {
           capacity: {
-            ...pick(capacity, ['status', 'incomplete', 'observed_at']),
-            device: pick(capacity.device, ['available_provider_slots', 'max_concurrent_providers']),
+            ...pick(capacity, [
+              'status',
+              'incomplete',
+              'observed_at',
+              'active_count',
+              'queued_count',
+              'paused_count',
+            ]),
+            device: pick(capacity.device, [
+              'available_provider_slots',
+              'max_concurrent_providers',
+              'cpu_percent',
+              'memory_percent',
+              'metrics_captured_at',
+            ]),
             ...(Array.isArray(capacity.tasks) ? { tasks: tasks(capacity.tasks) } : {}),
           },
         }

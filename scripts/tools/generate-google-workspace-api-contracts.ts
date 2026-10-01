@@ -425,6 +425,15 @@ const buildActionInputSchema = methodEntry => {
       description:
         'Optional Google OAuth access token override. If omitted, tool resolves token from local Google OAuth session.',
     },
+    ...(toolId === 'custom_web_google_sheets'
+      ? {
+          openLiveView: {
+            type: 'boolean',
+            description:
+              'For create_spreadsheet or get_sheet, explicitly open the sheet in a browser and capture a preview. Defaults to false; the API result and URL return immediately without browser navigation.',
+          },
+        }
+      : {}),
   };
 
   const required = ['action'];
@@ -501,7 +510,7 @@ const buildActionOutputSchema = methodEntry => ({
   },
 });
 
-const buildTopLevelInputSchema = (schemaName, actions) => ({
+const buildTopLevelInputSchema = (schemaName, actions, toolId) => ({
   type: 'object',
   additionalProperties: false,
   required: ['action'],
@@ -690,7 +699,7 @@ const generateForTool = async config => {
     };
   }
 
-  const topInputSchema = buildTopLevelInputSchema(config.inputSchemaName, actions);
+  const topInputSchema = buildTopLevelInputSchema(config.inputSchemaName, actions, config.toolId);
   const topOutputSchema = buildTopLevelOutputSchema(config.outputSchemaName);
   const discoverySchemas = resolver.resolveAllSchemas();
 

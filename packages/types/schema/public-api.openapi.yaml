@@ -551,6 +551,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
+  /api/models/voice/realtime:
+    post:
+      operationId: createRealtimeVoiceCall
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      summary: Create an OAuth realtime audio call
+      description: Authenticates and allowlists the user through the model gateway. Returns only a WebRTC answer; upstream OAuth credentials remain server-side. Actions are dispatched through the normal authorized chat API.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sdp]
+              properties:
+                sdp:
+                  type: string
+                  maxLength: 65536
+      responses:
+        '200':
+          description: WebRTC answer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sdp]
+                properties:
+                  sdp:
+                    type: string
+        '400':
+          description: Invalid offer
+        '401':
+          description: Sign in required
+        '403':
+          description: Model access denied
+        '503':
+          description: Voice service unavailable
   /api/models/{proxyPath}:
     parameters:
       - name: proxyPath
@@ -2878,6 +2917,12 @@ components:
           type: string
         deviceName:
           type: string
+        desktopLabel:
+          type: string
+          description: Backend desktop stream label, shared with chat stream thumbnails. Presentation only; does not grant device access.
+        isDemoComputer:
+          type: boolean
+          description: True when the selected managed device is designated for demos.
         enabled:
           type: boolean
         isHealthy:

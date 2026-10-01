@@ -19,6 +19,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
+const { copyRuntimeDependencies } = require('./tool-runtime-dependencies.cjs');
+const { collectRelativeImportSpecifiers } = require('./relative-import-specifiers.cjs');
 const { withWorkspaceDistLock } = require('../build/workspace-dist-lock.cjs');
 
 // Root of the monorepo
@@ -477,24 +479,18 @@ const transpileTsToJs = (
 
   // Add .js extensions to relative imports for ESM compatibility
   let outputText = result.outputText;
-  outputText = outputText.replace(
-    /from\s+['"](\.[^'"]+)['"]/g,
-    (match, importPath) => {
-      const rewrittenImportPath = options?.rewriteWebSdkImports
-        ? rewriteWebSdkImportPath(importPath)
-        : importPath;
-      return `from '${resolveRelativeImportPath(inputPath, outputPath, rewrittenImportPath)}'`;
-    }
-  );
-  outputText = outputText.replace(
-    /require\(['"](\.[^'"]+)['"]\)/g,
-    (match, importPath) => {
-      const rewrittenImportPath = options?.rewriteWebSdkImports
-        ? rewriteWebSdkImportPath(importPath)
-        : importPath;
-      return `require('${resolveRelativeImportPath(inputPath, outputPath, rewrittenImportPath)}')`;
-    }
-  );
+  outputText = outputText.replace(/from\s+['"](\.[^'"]+)['"]/g, (match, importPath) => {
+    const rewrittenImportPath = options?.rewriteWebSdkImports
+      ? rewriteWebSdkImportPath(importPath)
+      : importPath;
+    return `from '${resolveRelativeImportPath(inputPath, outputPath, rewrittenImportPath)}'`;
+  });
+  outputText = outputText.replace(/require\(['"](\.[^'"]+)['"]\)/g, (match, importPath) => {
+    const rewrittenImportPath = options?.rewriteWebSdkImports
+      ? rewriteWebSdkImportPath(importPath)
+      : importPath;
+    return `require('${resolveRelativeImportPath(inputPath, outputPath, rewrittenImportPath)}')`;
+  });
 
   const output = hasShebang ? `${shebang}\n${outputText}` : outputText;
   ensureDir(path.dirname(outputPath));
@@ -538,7 +534,7 @@ const transpileToolSupportTsFiles = (toolDir: string) => {
   }
 };
 
-const SOURCE_SHARED_RUNTIME_FILES = ['args.ts', 'runtime.ts'] as const;
+const SOURCE_SHARED_RUNTIME_FILES = ['args.ts', 'compact-preview.ts', 'runtime.ts'] as const;
 const SOURCE_SHARED_LEGACY_FILES = [
   'action-tool-types.js',
   'app-tool.js',
@@ -741,11 +737,7 @@ const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
   const bridgeTargetPath = path.join(toolPackage.distToolsRoot, 'web-sdk.js');
   const bridgeIndexDir = path.join(toolPackage.distToolsRoot, 'web-sdk');
   const bridgeIndexPath = path.join(bridgeIndexDir, 'index.js');
-  const webActionsSourcePath = path.join(
-    defaultWorkspaceToolsRoot,
-    'web-sdk',
-    'web-actions.ts'
-  );
+  const webActionsSourcePath = path.join(defaultWorkspaceToolsRoot, 'web-sdk', 'web-actions.ts');
   const webActionsTargetPath = path.join(toolPackage.distToolsRoot, 'web-actions.js');
   const suppliedTextSourcePath = path.join(
     defaultWorkspaceToolsRoot,
@@ -791,13 +783,6 @@ const copySdkDist = (targetDir: string) => {
     'utf-8'
   );
 };
-
-const STATIC_IMPORT_SPECIFIER_PATTERNS = [
-  /(?:import\s+[^'"]*?\s+from\s+|export\s+[^'"]*?\s+from\s+)['"]([^'"]+)['"]/g,
-  /import\s+['"]([^'"]+)['"]/g,
-  /import\(\s*['"]([^'"]+)['"]\s*\)/g,
-  /require\(\s*['"]([^'"]+)['"]\s*\)/g,
-];
 
 const collectFilesRecursively = (
   rootDir: string,
@@ -857,19 +842,13 @@ const verifyDistRelativeImports = (distToolsRoot: string, packageId: string) => 
 
   for (const filePath of jsFiles) {
     const source = fs.readFileSync(filePath, 'utf-8');
-    for (const pattern of STATIC_IMPORT_SPECIFIER_PATTERNS) {
-      for (const match of source.matchAll(pattern)) {
-        const specifier = (match[1] || '').trim();
-        if (!specifier.startsWith('.')) {
-          continue;
-        }
-        const resolvedBasePath = path.resolve(path.dirname(filePath), specifier);
-        if (!hasResolvableRelativeImportTarget(resolvedBasePath)) {
-          missing.push({
-            importer: path.relative(monorepoRoot, filePath),
-            specifier,
-          });
-        }
+    for (const specifier of collectRelativeImportSpecifiers(source)) {
+      const resolvedBasePath = path.resolve(path.dirname(filePath), specifier);
+      if (!hasResolvableRelativeImportTarget(resolvedBasePath)) {
+        missing.push({
+          importer: path.relative(monorepoRoot, filePath),
+          specifier,
+        });
       }
     }
   }
@@ -911,7 +890,10 @@ const verifyNoBlockedToolArtifacts = (distToolsRoot: string, packageId: string) 
   }
 
   if (violations.length > 0) {
-    const details = violations.slice(0, 25).map(pathName => `- ${pathName}`).join('\n');
+    const details = violations
+      .slice(0, 25)
+      .map(pathName => `- ${pathName}`)
+      .join('\n');
     const suffix =
       violations.length > 25 ? `\n...and ${violations.length - 25} more blocked artifacts.` : '';
     throw new Error(
@@ -969,8 +951,7 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   const requiresAuth =
     typeof spec['x-tool-requires-auth'] === 'boolean' ? spec['x-tool-requires-auth'] : undefined;
   const oauthProviderId =
-    typeof spec['x-tool-oauth-provider-id'] === 'string' &&
-    spec['x-tool-oauth-provider-id'].trim()
+    typeof spec['x-tool-oauth-provider-id'] === 'string' && spec['x-tool-oauth-provider-id'].trim()
       ? spec['x-tool-oauth-provider-id'].trim()
       : undefined;
   const dependencyAlias =
@@ -981,7 +962,9 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     spec['x-tool-dependencies'] && typeof spec['x-tool-dependencies'] === 'object'
       ? spec['x-tool-dependencies']
       : {};
-  const sampleUtterances: SampleUtteranceConfig[] | undefined = Array.isArray(spec['x-tool-sample-utterances'])
+  const sampleUtterances: SampleUtteranceConfig[] | undefined = Array.isArray(
+    spec['x-tool-sample-utterances']
+  )
     ? spec['x-tool-sample-utterances']
         .map((entry: any): SampleUtteranceConfig | null => {
           if (typeof entry === 'string') {
@@ -991,14 +974,19 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
           if (entry && typeof entry === 'object' && typeof entry.utterance === 'string') {
             const trimmed = entry.utterance.trim();
             if (!trimmed) return null;
-            const fixedInputs = entry.fixedInputs && typeof entry.fixedInputs === 'object' && !Array.isArray(entry.fixedInputs)
-              ? entry.fixedInputs
-              : undefined;
+            const fixedInputs =
+              entry.fixedInputs &&
+              typeof entry.fixedInputs === 'object' &&
+              !Array.isArray(entry.fixedInputs)
+                ? entry.fixedInputs
+                : undefined;
             return fixedInputs ? { utterance: trimmed, fixedInputs } : { utterance: trimmed };
           }
           return null;
         })
-        .filter((entry: SampleUtteranceConfig | null): entry is SampleUtteranceConfig => entry !== null)
+        .filter(
+          (entry: SampleUtteranceConfig | null): entry is SampleUtteranceConfig => entry !== null
+        )
     : undefined;
 
   const inputPointer =
@@ -1032,6 +1020,49 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
 
   // Copy any extra support files alongside main.js/metadata.json (e.g. python helpers).
   copyToolSupportFiles(srcToolDir, distToolDir);
+  // Action-specific OpenAPI branches are executable contracts, not prose hints.
+  // Preserve discovery-generated actions and add locally authored action bodies.
+  const contractPath = path.join(distToolDir, 'action-schemas.generated.json');
+  const explicitBranches = Array.isArray(resolvedInputSchema.oneOf)
+    ? resolvedInputSchema.oneOf
+    : [];
+  if (explicitBranches.length) {
+    const contract = fs.existsSync(contractPath)
+      ? JSON.parse(fs.readFileSync(contractPath, 'utf8'))
+      : { toolId };
+    const topProperties = (resolvedInputSchema.properties ?? {}) as Record<string, any>;
+    const aliases = topProperties.action?.x_aglit_ai_action_aliases ?? {};
+    for (const branch of explicitBranches as Array<Record<string, any>>) {
+      if (!branch.properties?.body) continue;
+      for (const action of branch.properties.action?.enum ?? []) {
+        const canonical = aliases[action] ?? action;
+        const exact = {
+          type: 'object',
+          additionalProperties: false,
+          required: [
+            ...new Set([
+              ...((resolvedInputSchema.required as string[]) ?? []),
+              ...(branch.required ?? []),
+            ]),
+          ],
+          properties: {
+            ...topProperties,
+            ...branch.properties,
+            action: { type: 'string', enum: [action, canonical] },
+          },
+        };
+        contract.inputSchemasByAction ??= {};
+        contract.inputSchemasByAction[canonical] = exact;
+        contract.actions ??= {};
+        contract.actions[canonical] = {
+          ...contract.actions[canonical],
+          inputSchema: exact,
+          input: exact,
+        };
+      }
+    }
+    fs.writeFileSync(contractPath, `${JSON.stringify(contract, null, 2)}\n`);
+  }
   // Support modules are often authored in TypeScript and imported by main.js.
   // Ensure sibling .js files exist in dist so packaged runtime imports resolve.
   transpileToolSupportTsFiles(distToolDir);
@@ -1051,6 +1082,7 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     language = 'javascript';
   }
 
+  copyRuntimeDependencies(srcToolDir, distToolDir);
   stripTypeScriptArtifacts(distToolDir);
 
   const metadata = buildMetadata({
@@ -1076,7 +1108,11 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   });
 
   writeEsmPackageJson(distToolDir);
-  fs.writeFileSync(path.join(distToolDir, 'metadata.json'), `${JSON.stringify(metadata, null, 2)}\n`, 'utf-8');
+  fs.writeFileSync(
+    path.join(distToolDir, 'metadata.json'),
+    `${JSON.stringify(metadata, null, 2)}\n`,
+    'utf-8'
+  );
 
   const mainPath = path.join(srcToolDir, 'main.ts');
   if (!fs.existsSync(mainPath)) {
@@ -1086,6 +1122,9 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   return toolId;
 };
 
+const selectedTool = process.argv.find(arg => arg.startsWith('--tool='))?.slice('--tool='.length);
+if (selectedTool && !/^[a-zA-Z0-9_-]+$/.test(selectedTool)) throw new Error('Invalid --tool name');
+
 const run = () => {
   const activePackages = toolPackages.filter(pkg => fs.existsSync(pkg.toolsRoot));
   if (activePackages.length === 0) {
@@ -1093,13 +1132,14 @@ const run = () => {
     return;
   }
 
-  if (fs.existsSync(sharedRoot)) {
+  if (!selectedTool && fs.existsSync(sharedRoot)) {
     syncGeneratedRuntimeArtifacts(sharedRoot);
   }
 
   const synced: string[] = [];
+  const failed: string[] = [];
   for (const pkg of activePackages) {
-    if (fs.existsSync(pkg.distToolsRoot)) {
+    if (!selectedTool && fs.existsSync(pkg.distToolsRoot)) {
       fs.rmSync(pkg.distToolsRoot, { recursive: true, force: true });
     }
     ensureDir(pkg.distToolsRoot);
@@ -1110,7 +1150,7 @@ const run = () => {
 
     const toolDirs = fs
       .readdirSync(pkg.toolsRoot, { withFileTypes: true })
-      .filter(entry => entry.isDirectory())
+      .filter(entry => entry.isDirectory() && (!selectedTool || entry.name === selectedTool))
       .map(entry => entry.name);
     ensureToolWebSdkBridges(pkg, toolDirs);
 
@@ -1131,16 +1171,23 @@ const run = () => {
       try {
         synced.push(syncSpec(specPath, pkg));
       } catch (error) {
+        failed.push(specPath);
         console.error(`Failed to sync ${specPath}:`, error);
       }
     }
 
     ensureToolWebSdkBridges(pkg, toolDirs);
     ensureWebToolsRuntimeBridge(pkg);
-    verifyDistRelativeImports(pkg.distToolsRoot, pkg.id);
-    verifyNoBlockedToolArtifacts(pkg.distToolsRoot, pkg.id);
+    if (!selectedTool) verifyDistRelativeImports(pkg.distToolsRoot, pkg.id);
+    if (!selectedTool) verifyNoBlockedToolArtifacts(pkg.distToolsRoot, pkg.id);
   }
 
+  if (failed.length)
+    throw new Error(
+      `Action tool generation failed for ${failed.length} spec(s): ${failed.join(', ')}`
+    );
+  if (selectedTool && !synced.length)
+    throw new Error(`No matching action tool spec: ${selectedTool}`);
   console.log(`Synced ${synced.length} action tool spec(s): ${synced.join(', ')}`);
 };
 

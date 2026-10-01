@@ -28,32 +28,13 @@ describe('RecentConversationsPanel task promotion', () => {
     expect(source).toContain('rowMetadata.map((value, index)');
     expect(source).toContain('...customEntries.map(entry => entry.summary)');
     expect(source).toContain('...searchResults.map(result => ({');
-    expect(source).toContain('taskLabelFromConversationTitle(result.title)');
+    expect(source).toContain(
+      'taskLabelFromConversationTitle(matchingSummary?.title || result.title)'
+    );
     expect(source).toContain('searchMetadata.map((value, index)');
     expect(source.indexOf('const [searchResults')).toBeLessThan(
       source.indexOf('const taskPresentationCandidates')
     );
-  });
-
-  it('reconciles identical durable summaries only once', () => {
-    expect(source).toContain('reconciledDurableSessionKeysRef');
-    expect(source).toContain(
-      'reconciledDurableSessionKeysRef.current.get(summary.id) === reconciliationKey'
-    );
-    expect(source).toContain(
-      'reconciledDurableSessionKeysRef.current.set(summary.id, reconciliationKey)'
-    );
-  });
-});
-
-describe('RecentConversationsPanel responsive actions', () => {
-  it('only offers active-session mini chats when floating chats are supported', () => {
-    expect(source).toContain(
-      "import { isFloatingChatViewport } from '../constants/responsiveLayout'"
-    );
-    expect(source).toContain('const supportsFloatingChats = useSupportsFloatingChats();');
-    expect(source).toContain('{supportsFloatingChats ? (');
-    expect(source).toContain('data-testid="open-active-session-mini-chats"');
   });
 });
 

@@ -68,7 +68,7 @@ import { Dialog } from '../Dialog';
 import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
-import { SettingsSectionShell, type SettingsSectionShellItem } from './SettingsSectionShell';
+import { type SettingsSectionShellItem } from './SettingsSectionShell';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
 
 type SystemBugReportRow = AggregatedBugReport;
@@ -1619,6 +1619,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const selectedSettingsSectionMeta =
     settingsSectionItems.find(item => item.id === activeSettingsSectionId) ??
     settingsSectionItems[0];
+  const SettingsHeaderIcon = selectedSettingsSectionMeta?.Icon ?? selectedSettingsTabMeta.Icon;
   const canNavigateToOrganizationStep = Boolean(selectedCompanyId);
   const canNavigateToTeamStep = Boolean(selectedCompanyId && selectedOrganizationId);
   const companyCrumbActive = companyHierarchyStep === 'company';
@@ -3587,28 +3588,37 @@ export const SettingsDialog = memo(function SettingsDialog({
       <Dialog
         isOpen={isOpen}
         onClose={onClose}
-        maxWidth="5xl"
-        showCloseButton={false}
-        headerContent={null}
-        contentScrollable={false}
-        contentClassName="p-0"
-        overlayPaddingClassName="px-3 py-4 sm:px-6 sm:py-8"
-        className="!max-w-[700px]"
+        maxWidth="3xl"
+        title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
+        description={
+          selectedSettingsSectionMeta?.description ?? selectedSettingsTabMeta.description
+        }
+        headerIcon={<SettingsHeaderIcon className="h-[18px] w-[18px]" />}
       >
-        <SettingsSectionShell
-          sectionLabel={selectedSettingsTabMeta.label}
-          activeItemId={selectedSettingsSectionMeta?.id || ''}
-          items={settingsSectionItems}
-          onItemSelect={setActiveSettingsSectionId}
-          onClose={onClose}
-          desktopSidebarColumnsClassName={
-            settingsTab === 'system'
-              ? 'md:grid-cols-[320px,minmax(0,1fr)]'
-              : 'md:grid-cols-[300px,minmax(0,1fr)]'
-          }
-        >
-          {renderActiveSettingsContent()}
-        </SettingsSectionShell>
+        <div className="settings-section-shell grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
+          <nav
+            aria-label="Settings sections"
+            className="flex gap-1 overflow-x-auto border-b border-neutral-200 pb-2 sm:flex-col sm:border-b-0 sm:border-r sm:pr-3"
+          >
+            {settingsSectionItems.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveSettingsSectionId(id)}
+                aria-current={selectedSettingsSectionMeta?.id === id ? 'page' : undefined}
+                className={`flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold ${
+                  selectedSettingsSectionMeta?.id === id
+                    ? 'bg-neutral-950 text-white'
+                    : 'text-neutral-600 hover:bg-neutral-100'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="whitespace-nowrap sm:whitespace-normal">{label}</span>
+              </button>
+            ))}
+          </nav>
+          <section className="min-w-0">{renderActiveSettingsContent()}</section>
+        </div>
       </Dialog>
       <SettingsLoginDialog
         isOpen={isLoginDialogOpen}

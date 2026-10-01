@@ -1,4 +1,5 @@
 import { getEmployeeCoordinationAuthor } from '../../../../chat/delegated-task-author';
+import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -27,6 +28,7 @@ import {
 
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TaskService } from '../../../../task/task-service';
+import { getTaskDefinitionAgentId } from '../../../../task/task-definition-contract';
 import {
   getConfiguredTaskAgentId,
   TaskSchedulerService,
@@ -50,6 +52,7 @@ import {
 } from '../../../../task/task-image-context';
 
 import { compactTasksForList } from '../../../../task/task-list-output';
+import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
 import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { container } from 'tsyringe';
@@ -61,6 +64,7 @@ import {
 } from '../../../../workspace/workspace-service';
 import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
+import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
 import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import {
@@ -71,6 +75,7 @@ import {
 } from './workspace-scope';
 import {
   authorizeTaskAction,
+  isTaskPauseAction,
   MANAGER_ROUTED_TASK_ACTIONS,
   taskActionNeedsManagedEmployeeCheck,
   taskActionIdentifier,
@@ -93,6 +98,7 @@ type TaskToolRuntimeArgs = {
   default_workspace_id?: string;
   strict_workspace_scope?: boolean;
   prioritize_actionable?: boolean;
+  include_cycleless?: boolean;
 };
 
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
@@ -568,7 +574,11 @@ const extractTaskPreview = (task: Task): Record<string, string> | undefined => {
 
 const materializeTaskForOutput = (task: Task): Task => {
   const preview = extractTaskPreview(task);
-  return preview ? ({ ...task, preview } as Task) : task;
+  return withResolvedTaskChatTarget(
+    preview ? ({ ...task, preview } as Task) : task,
+    getLocalSessionDeviceId(),
+    getConfiguredTaskAgentId(task)
+  );
 };
 
 const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);
@@ -759,7 +769,9 @@ export class TaskTool extends BaseTool {
       if (
         !context?.employeeTaskDelegation &&
         requestedTaskId &&
-        (MANAGER_ROUTED_TASK_ACTIONS.has(action) || managedEmployeeHasManager)
+        (MANAGER_ROUTED_TASK_ACTIONS.has(action) ||
+          managedEmployeeHasManager ||
+          action === 'add_participant')
       ) {
         requestedTask = await this.taskService.getTaskForExecution(requestedTaskId);
       }
@@ -772,6 +784,10 @@ export class TaskTool extends BaseTool {
         callerSessionId: context?.sessionId,
         employeeIdProvided: args.employee_id !== undefined,
         managedEmployeeHasManager,
+        requireLocalOwnership:
+          action === 'add_participant' ||
+          ((context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio') &&
+            isTaskPauseAction(args)),
         delegation: context?.employeeTaskDelegation,
       });
       if (!authorization.allowed) return this.createErrorResult(authorization.reason);
@@ -1018,6 +1034,10 @@ export class TaskTool extends BaseTool {
           return await this.listTasks(scopedArgs);
         case 'get':
           return await this.getTask(scopedArgs);
+        case 'add_participant':
+          return await this.addTaskParticipant(scopedArgs);
+        case 'open_project_chat':
+          return await this.openProjectChat(scopedArgs);
         case 'get_active_count':
           return await this.getActiveTaskCount(scopedArgs, context);
         case 'run':
@@ -1224,6 +1244,12 @@ export class TaskTool extends BaseTool {
     if (!name) {
       return this.createErrorResult('name is required for creating a new task.');
     }
+    const cycleStartDate = args.cycle_start_date;
+    if (cycleStartDate === null) {
+      return this.createErrorResult(
+        'cycle_start_date cannot be null on create; omit it for Backlog. Use update to clear an existing cycle.'
+      );
+    }
 
     const imageAttachments = resolveTaskImageAttachments({
       images: (args as Record<string, unknown>).images,
@@ -1309,6 +1335,46 @@ export class TaskTool extends BaseTool {
       callerConfig && callerSessionId
         ? await this.taskService.resolveTaskBySessionId(callerSessionId)
         : null;
+    const explicitParentId = parseOptionalNonEmptyString(args.parentTaskId);
+    const projectId = parseOptionalNonEmptyString((args as Record<string, unknown>).project_id);
+    if (projectId && (explicitParentId || args.kind === 'project')) {
+      return this.createErrorResult(
+        'A Project task cannot also have another parent or be a Project'
+      );
+    }
+    if (
+      args._employeeTaskDelegation?.projectParentTaskId &&
+      (explicitParentId !== args._employeeTaskDelegation.projectParentTaskId || projectId)
+    ) {
+      return this.createErrorResult('Signed Project creation scope mismatch');
+    }
+    const inheritedProjectId =
+      callerTask?.kind === 'project'
+        ? callerTask.id
+        : callerTask?.parentTaskId
+          ? (await this.resolveAccessibleTask(callerTask.parentTaskId, args))?.kind === 'project'
+            ? callerTask.parentTaskId
+            : undefined
+          : undefined;
+    const requestedParentId =
+      projectId ?? explicitParentId ?? (args.kind === 'project' ? undefined : inheritedProjectId);
+    if (projectId) {
+      const project = await this.resolveAccessibleTask(projectId, args);
+      if (
+        !project ||
+        project.kind !== 'project' ||
+        project.workspaceId !== scopedWorkspaceId ||
+        getTaskDefinitionAgentId(project) !== callerAgentId
+      ) {
+        return this.createErrorResult('Project is not owned by this agent in the task workspace');
+      }
+    } else if (
+      requestedParentId &&
+      !args._employeeTaskDelegation?.projectParentTaskId &&
+      !(await this.resolveAccessibleTask(requestedParentId, args))
+    ) {
+      return this.createErrorResult(`Parent task not found or inaccessible: ${requestedParentId}`);
+    }
     const inheritedRequester =
       args._employeeTaskDelegation?.requestedByEmail ??
       parseOptionalNonEmptyString(callerConfig?.requestedByEmail) ??
@@ -1320,6 +1386,8 @@ export class TaskTool extends BaseTool {
       chatSessionId?: string;
     } = {
       name: String(name),
+      kind: args.kind ?? 'task',
+      ...(args.kind === 'project' ? { projectColor: args.project_color ?? '#6366F1' } : {}),
       description: description ? String(description) : undefined,
       // Creating independent work does not bind it to the caller's provider session.
       // The scheduler assigns its owning session on run; set_chat_title handles chat conversion.
@@ -1335,9 +1403,8 @@ export class TaskTool extends BaseTool {
       source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
-      parentTaskId: args._employeeTaskDelegation
-        ? undefined
-        : parseOptionalNonEmptyString((args as Record<string, unknown>).parentTaskId),
+      parentTaskId: requestedParentId,
+      ...(cycleStartDate !== undefined ? { cycleStartDate } : {}),
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
       requiredResources: Array.isArray((args as Record<string, unknown>).required_resources)
         ? ((args as Record<string, unknown>).required_resources as unknown[])
@@ -1854,6 +1921,11 @@ export class TaskTool extends BaseTool {
     const updateRequest: UpdateTaskRequest = {};
     if (cleanUpdates.complexity !== undefined) updateRequest.complexity = cleanUpdates.complexity;
     if (cleanUpdates.name !== undefined) updateRequest.name = String(cleanUpdates.name);
+    if (cleanUpdates.kind !== undefined) updateRequest.kind = cleanUpdates.kind;
+    if (cleanUpdates.project_color !== undefined)
+      updateRequest.projectColor = cleanUpdates.project_color;
+    if (cleanUpdates.cycle_start_date !== undefined)
+      updateRequest.cycleStartDate = cleanUpdates.cycle_start_date;
     if (cleanUpdates.description !== undefined)
       updateRequest.description = String(cleanUpdates.description);
     if (Array.isArray(cleanUpdates.categories))
@@ -1864,10 +1936,17 @@ export class TaskTool extends BaseTool {
       updateRequest.isSystemTask = cleanUpdates.isSystemTask;
     if (cleanUpdates.systemTaskKey !== undefined)
       updateRequest.systemTaskKey = parseOptionalNonEmptyString(cleanUpdates.systemTaskKey);
-    if ((cleanUpdates as Record<string, unknown>).parentTaskId !== undefined)
-      (updateRequest as Record<string, unknown>).parentTaskId = parseOptionalNonEmptyString(
-        (cleanUpdates as Record<string, unknown>).parentTaskId
-      );
+    if ((cleanUpdates as Record<string, unknown>).parentTaskId !== undefined) {
+      const parentId = parseOptionalNonEmptyString(cleanUpdates.parentTaskId);
+      if (
+        parentId &&
+        !(await this.resolveAccessibleTask(parentId, args)) &&
+        args._employeeTaskDelegation?.projectParentTaskId !== parentId
+      ) {
+        return this.createErrorResult(`Parent task not found or inaccessible: ${parentId}`);
+      }
+      (updateRequest as Record<string, unknown>).parentTaskId = parentId ?? null;
+    }
     if ((cleanUpdates as Record<string, unknown>).blockedByTaskIds !== undefined)
       (updateRequest as Record<string, unknown>).blockedByTaskIds = readStringList(
         (cleanUpdates as Record<string, unknown>).blockedByTaskIds
@@ -1966,7 +2045,16 @@ export class TaskTool extends BaseTool {
     }
 
     const task = materializeTaskForOutput(
-      await this.taskService.updateTask(existingTask.id, updateRequest)
+      await this.taskService.updateTask(
+        existingTask.id,
+        updateRequest,
+        args._employeeTaskDelegation?.projectParentTaskId
+          ? {
+              id: args._employeeTaskDelegation.projectParentTaskId,
+              workspaceId: args._employeeTaskDelegation.workspaceId,
+            }
+          : undefined
+      )
     );
     if (task.priority && updateRequest.priority !== undefined) {
       const durableRuntime = container.resolve(DurableTaskRuntimeStore);
@@ -1975,7 +2063,11 @@ export class TaskTool extends BaseTool {
         await durableRuntime.setPriority(activeRun.id, task.priority);
       }
     }
-    if (existingTask.status === 'paused' && task.status === 'active') {
+    if (
+      updateRequest.status === 'active' &&
+      existingTask.status === 'paused' &&
+      task.status === 'active'
+    ) {
       const scheduler = container.resolve(TaskSchedulerService);
       await scheduler.prepareTaskForContinuation(task, {
         sessionId:
@@ -1984,6 +2076,7 @@ export class TaskTool extends BaseTool {
       });
     }
     if (
+      (requestsTerminalState || updateRequest.status === 'paused') &&
       task.delegatedExecution?.role !== 'manager' &&
       (task.status === 'completed' || task.status === 'paused')
     ) {
@@ -2093,7 +2186,7 @@ export class TaskTool extends BaseTool {
 
   private async continueTask(
     args: TaskToolArgs,
-    _context?: ToolExecutionContext
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const objective = parseOptionalNonEmptyString((args as Record<string, unknown>).objective);
     if (!objective) {
@@ -2170,7 +2263,11 @@ export class TaskTool extends BaseTool {
         return this.createErrorResult(`Task not found or inaccessible: ${top.taskId}`);
       }
       const scheduler = container.resolve(TaskSchedulerService);
+      const sender = await resolveTaskContinuationSender(context, id =>
+        (this.agentManagementService ?? container.resolve(AgentManagementService)).getAgent(id)
+      );
       continuationRun = await scheduler.continueTaskRun(continuedTask, {
+        ...sender,
         sessionId: top.chatSessionId,
         message: followUpMessage,
         ...(runId ? { runId } : {}),
@@ -2627,8 +2724,12 @@ export class TaskTool extends BaseTool {
         startingCount,
         runningCount,
         activeProviderCount: capacity.activeCount,
-        maxConcurrentProviders: Number.isFinite(capacity.maxConcurrent) ? capacity.maxConcurrent : null,
-        availableProviderSlots: Number.isFinite(capacity.availableSlots) ? capacity.availableSlots : null,
+        maxConcurrentProviders: Number.isFinite(capacity.maxConcurrent)
+          ? capacity.maxConcurrent
+          : null,
+        availableProviderSlots: Number.isFinite(capacity.availableSlots)
+          ? capacity.availableSlots
+          : null,
         shouldQueueNewTasks,
         tasks: visibleRuns.slice(0, 20),
         advisory,
@@ -2646,6 +2747,27 @@ export class TaskTool extends BaseTool {
   private async listTasks(args: TaskToolArgs): Promise<CallToolResult> {
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
+    const projectId = parseOptionalNonEmptyString(args.project_id);
+    const cycleFilter = parseOptionalNonEmptyString(args.cycle_start_date);
+    if (cycleFilter && cycleFilter !== 'backlog' && !/^\d{4}-\d{2}-\d{2}$/.test(cycleFilter)) {
+      return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
+    }
+    if (cycleFilter && cycleFilter !== 'backlog') {
+      const date = new Date(`${cycleFilter}T00:00:00.000Z`);
+      if (
+        !Number.isFinite(date.getTime()) ||
+        date.toISOString().slice(0, 10) !== cycleFilter ||
+        date.getUTCDay() !== 1
+      ) {
+        return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
+      }
+    }
+    if (projectId && projectId !== 'unassigned') {
+      const project = await this.resolveAccessibleTask(projectId, args);
+      if (!project || project.kind !== 'project') {
+        return this.createErrorResult(`Project not found or inaccessible: ${projectId}`);
+      }
+    }
 
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
@@ -2667,13 +2789,35 @@ export class TaskTool extends BaseTool {
       scopedSnapshots = new Map();
       this.taskListSnapshots.set(tasks, scopedSnapshots);
     }
-    const scope = JSON.stringify([scopedWorkspaceId, defaultWorkspaceId, strictWorkspaceScope]);
+    const includeCycleless =
+      !!cycleFilter && cycleFilter !== 'backlog' && args.include_cycleless === true;
+    const scope = JSON.stringify([
+      scopedWorkspaceId,
+      defaultWorkspaceId,
+      strictWorkspaceScope,
+      args.kind,
+      projectId,
+      cycleFilter,
+      includeCycleless,
+    ]);
     let scopedTasks = scopedSnapshots.get(scope);
     if (!scopedTasks) {
-      scopedTasks = tasks.filter(task =>
-        isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
-          strict: strictWorkspaceScope,
-        })
+      scopedTasks = tasks.filter(
+        task =>
+          isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+            strict: strictWorkspaceScope,
+          }) &&
+          (!args.kind || (task.kind ?? 'task') === args.kind) &&
+          (!cycleFilter ||
+            (cycleFilter === 'backlog'
+              ? !task.cycleStartDate && task.kind !== 'project'
+              : task.cycleStartDate === cycleFilter ||
+                task.workedCycleStartDates?.includes(cycleFilter) ||
+                (includeCycleless && !task.cycleStartDate && task.kind !== 'project'))) &&
+          (!projectId ||
+            (projectId === 'unassigned'
+              ? !task.parentTaskId && task.kind !== 'project'
+              : task.parentTaskId === projectId))
       );
       scopedSnapshots.set(scope, scopedTasks);
     }
@@ -2725,9 +2869,67 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Task data is incomplete for ${taskId}`);
     }
 
+    // A delegated create may start its run even if the manager's signed response
+    // times out. Include the persisted run identity in the exact recovery read so
+    // the manager can link its canonical task to the already-running chat.
+    const latestRun =
+      task.delegatedExecution?.role === 'employee'
+        ? (await this.taskService.listTaskRuns(task.id))[0]
+        : undefined;
     return this.createSuccessResult(
-      { success: true, action: 'get', task: materializeTaskForOutput(task) },
+      {
+        success: true,
+        action: 'get',
+        task: materializeTaskForOutput(task),
+        ...(latestRun
+          ? {
+              runId: latestRun.id,
+              ...(latestRun.chatSessionId ? { sessionId: latestRun.chatSessionId } : {}),
+            }
+          : {}),
+      },
       this.formatTaskSummary(task)
+    );
+  }
+
+  private async addTaskParticipant(args: TaskToolArgs): Promise<CallToolResult> {
+    const email = parseOptionalNonEmptyString(args.email);
+    if (!args.task_id || !email) {
+      return this.createErrorResult('task_id and email are required for add_participant');
+    }
+    const task = await this.resolveAccessibleTask(args.task_id, args, { requireExecutable: true });
+    if (!task) return this.createErrorResult(`Task not found: ${args.task_id}`);
+    const target = materializeTaskForOutput(task).chatTarget;
+    if (!target || target.deviceId !== getLocalSessionDeviceId()) {
+      return this.createErrorResult(
+        'Participant access requires an existing task chat on its owning device.'
+      );
+    }
+    const participants = await container
+      .resolve(ChatHistoryService)
+      .addSessionParticipantEmail(target.agentId, target.sessionId, email);
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'add_participant',
+        task_id: task.id,
+        email: email.toLowerCase(),
+        participant_emails: participants,
+      },
+      `Added ${email} to the existing task chat.`
+    );
+  }
+
+  private async openProjectChat(args: TaskToolArgs): Promise<CallToolResult> {
+    if (!args.task_id) return this.createErrorResult('task_id is required');
+    const task = await this.resolveAccessibleTask(args.task_id, args, { requireExecutable: true });
+    if (!task || task.kind !== 'project' || task.id !== args.task_id) {
+      return this.createErrorResult('Project not found in this workspace');
+    }
+    const project = await this.taskService.openProjectChat(task.id);
+    return this.createSuccessResult(
+      { success: true, action: 'open_project_chat', task: materializeTaskForOutput(project) },
+      `Project chat ready: ${project.name}`
     );
   }
 

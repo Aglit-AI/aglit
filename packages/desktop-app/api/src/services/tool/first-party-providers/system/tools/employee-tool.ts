@@ -23,6 +23,7 @@ const EMPLOYEE_ACTIONS = new Set([
   'update',
   'resume',
   'pause_until',
+  'cancel',
 ]);
 
 const EMPLOYEE_ID_REQUIRED = new Set([
@@ -36,6 +37,7 @@ const EMPLOYEE_ID_REQUIRED = new Set([
   'update',
   'resume',
   'pause_until',
+  'cancel',
 ]);
 
 const recoveredDraftHasNoRun = (result: CallToolResult): boolean => {
@@ -89,7 +91,7 @@ export class EmployeeTool extends BaseTool {
     const action = typeof args.action === 'string' ? args.action : '';
     if (!action || !EMPLOYEE_ACTIONS.has(action)) {
       return this.createErrorResult(
-        'action is required. Valid p1_employee actions: list, computer_load, create, continue, run, get, get_run, list_runs, update, resume, pause_until. Local tasks stay on p1_task.'
+        'action is required. Valid p1_employee actions: list, computer_load, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'
       );
     }
     if (action === 'list') {

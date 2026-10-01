@@ -13,6 +13,7 @@ import { GLM_FALLBACK_MODEL, assignAglitProxyPeer } from './glm-fallback';
 describe('Aglit provider routing', () => {
   it('never includes the retired GLM model in proxy candidates', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       publicModelProxyAvailable: true,
       publicModelProxyOnly: true,
       requiresVision: true,
@@ -23,6 +24,7 @@ describe('Aglit provider routing', () => {
 
   it('normalizes a persisted GLM selection away from the retired model', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       publicModelProxyAvailable: true,
       publicModelProxyOnly: true,
       requestedModel: GLM_FALLBACK_MODEL,
@@ -35,6 +37,7 @@ describe('Aglit provider routing', () => {
     for (let index = 0; index < 90; index += 1) {
       const assignmentKey = `session-${index}`;
       const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+        proxyHarnessProviders: ['codex', 'grok'],
         publicModelProxyAvailable: true,
         publicModelProxyOnly: true,
         assignmentKey,
@@ -50,6 +53,7 @@ describe('Aglit provider routing', () => {
 
   it('keeps only non-GLM candidates after a provider lock', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       publicModelProxyAvailable: true,
       publicModelProxyOnly: true,
     });
@@ -80,6 +84,7 @@ describe('Aglit provider routing', () => {
 
   it('places the Aglit public model proxy before local CLI candidates', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       availableProviders: new Set<AglitRouteTarget>(['claude', 'codex', 'gemini', 'copilot']),
       publicModelProxyAvailable: true,
     });
@@ -102,6 +107,7 @@ describe('Aglit provider routing', () => {
 
   it('does not drop Codex when a leftover Grok model is still on the session', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       availableProviders: new Set<AglitRouteTarget>(['claude', 'codex', 'gemini', 'copilot']),
       requestedModel: 'grok-4.6',
       publicModelProxyAvailable: true,
@@ -123,19 +129,21 @@ describe('Aglit provider routing', () => {
   it('keeps an explicitly requested Sol model ahead of balanced fallback peers', () => {
     for (const assignmentKey of ['sol-a', 'sol-b', 'sol-c', 'sol-d']) {
       const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+        proxyHarnessProviders: ['codex', 'grok'],
         availableProviders: new Set<AglitRouteTarget>(['codex', 'grok']),
-        requestedModel: 'gpt-5.6-sol',
+        requestedModel: 'gpt-6.1-sol',
         preferRequestedModel: true,
         assignmentKey,
         publicModelProxyAvailable: true,
         publicModelProxyOnly: true,
       });
-      expect(candidates[0]).toMatchObject({ provider: 'codex', model: 'gpt-5.6-sol' });
+      expect(candidates[0]).toMatchObject({ provider: 'codex', model: 'gpt-6.1-sol' });
     }
   });
 
   it('places Codex public model proxy before Grok when both are available', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       availableProviders: new Set<AglitRouteTarget>([
         'grok',
         'claude',
@@ -158,6 +166,7 @@ describe('Aglit provider routing', () => {
 
   it('does not add a local Codex duplicate when public proxy is available', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       providerSettings: { aglitRouteTargets: ['codex'] } as ProviderModelSettings,
       availableProviders: new Set<AglitRouteTarget>(['codex']),
       requestedModel: 'gpt-5.1-codex',
@@ -175,6 +184,7 @@ describe('Aglit provider routing', () => {
 
   it('can restrict routed candidates to the public model proxy for remote scoped sessions', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       availableProviders: new Set<AglitRouteTarget>(['claude', 'codex', 'gemini', 'copilot']),
       publicModelProxyAvailable: true,
       publicModelProxyOnly: true,
@@ -186,6 +196,7 @@ describe('Aglit provider routing', () => {
 
   it('falls back to local CLI candidates when public proxy is unavailable', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       availableProviders: new Set<AglitRouteTarget>(['claude', 'gemini']),
       publicModelProxyAvailable: false,
     });
@@ -201,6 +212,7 @@ describe('Aglit provider routing', () => {
       transport: 'public-model-proxy' as const,
     };
     const fallbacks = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       availableProviders: new Set<AglitRouteTarget>(['claude', 'codex', 'gemini', 'copilot']),
       publicModelProxyAvailable: true,
     });
@@ -221,6 +233,7 @@ describe('Aglit provider routing', () => {
       transport: 'public-model-proxy' as const,
     };
     const fallbacks = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       availableProviders: new Set<AglitRouteTarget>(['claude', 'codex', 'gemini', 'copilot']),
       publicModelProxyAvailable: true,
       publicModelProxyOnly: true,
@@ -239,6 +252,7 @@ describe('Aglit provider routing', () => {
       transport: 'public-model-proxy' as const,
     };
     const fallbacks = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       availableProviders: new Set<AglitRouteTarget>(['claude', 'codex', 'gemini', 'copilot']),
       publicModelProxyAvailable: true,
       publicModelProxyOnly: true,
@@ -251,6 +265,7 @@ describe('Aglit provider routing', () => {
 
   it('does not add the public model proxy when Codex is not an enabled route target', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      proxyHarnessProviders: ['codex', 'grok'],
       providerSettings: {
         aglitRouteTargets: ['claude', 'gemini'],
       } as ProviderModelSettings,
@@ -260,5 +275,56 @@ describe('Aglit provider routing', () => {
 
     expect(candidates.map(candidate => candidate.provider)).toEqual(['gemini', 'claude']);
     expect(candidates.every(candidate => candidate.transport === 'local')).toBe(true);
+  });
+});
+
+describe('installed proxy harness routing', () => {
+  it('does not choose a proxy CLI that is not installed', () => {
+    const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      publicModelProxyAvailable: true,
+      publicModelProxyOnly: true,
+      availableProviders: [],
+      proxyHarnessProviders: ['codex'],
+      assignmentKey: 'session-1',
+    });
+    expect(candidates.map(candidate => candidate.provider)).toEqual(['codex']);
+  });
+
+  it('allows an installed harness without a personal CLI login', () => {
+    const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      publicModelProxyAvailable: true,
+      publicModelProxyOnly: true,
+      availableProviders: [],
+      proxyHarnessProviders: ['grok'],
+    });
+    expect(candidates).toEqual([
+      expect.objectContaining({ provider: 'grok', transport: 'public-model-proxy' }),
+    ]);
+  });
+
+  it('returns no proxy route when no native harness is installed', () => {
+    expect(
+      resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+        publicModelProxyAvailable: true,
+        publicModelProxyOnly: true,
+        proxyHarnessProviders: [],
+      })
+    ).toEqual([]);
+  });
+
+  it('recovers a persisted proxy lock whose CLI has been removed', () => {
+    const fallback = {
+      provider: 'codex' as const,
+      model: 'gpt-6.1-sol',
+      transport: 'public-model-proxy' as const,
+    };
+    expect(
+      resolveLockedAglitRouteCandidates(
+        { provider: 'grok', model: 'grok-4.6', transport: 'public-model-proxy' },
+        [fallback],
+        Date.now(),
+        ['codex']
+      )
+    ).toEqual([fallback]);
   });
 });

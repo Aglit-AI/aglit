@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 describe('persisted markdown media links', () => {
-  const source = fs.readFileSync(path.join(__dirname, 'MarkdownRenderer.tsx'), 'utf8');
+  const source =
+    fs.readFileSync(path.join(__dirname, 'MarkdownRenderer.tsx'), 'utf8') +
+    fs.readFileSync(path.join(__dirname, 'markdownMediaIdentity.ts'), 'utf8');
 
   it('turns session recording links into authenticated playable media', () => {
     expect(source).toContain('const sessionMediaKind = getSessionMediaLinkKind(href);');
@@ -26,7 +28,7 @@ describe('persisted markdown media links', () => {
 
   it('exports canonical media identities for markdown links that also arrive as attachments', () => {
     expect(source).toContain('export const getSessionMediaIdentitiesFromMarkdown');
-    expect(source).toContain('content.matchAll(markdownTargetPattern)');
+    expect(source).toContain('renderedContent.matchAll(markdownTargetPattern)');
     expect(source).toContain('identities.add(getSessionMediaIdentity(href))');
   });
 

@@ -34,7 +34,9 @@ describe('scoped remote chat dock', () => {
     expect(appSource).toContain("remote.status === 'authenticated' || remote.status === 'booting'");
     expect(appSource).toContain('remote.remoteAuthenticated &&');
     expect(appSource).toContain('{retainedChatDock}');
-    expect(appSource).toContain('{!remoteScoped ? <UniversalChatDock /> : null}');
+    expect(appSource).toContain(
+      '{!remoteScoped ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}'
+    );
     expect(appSource).toContain("if (remote.status === 'needs_2fa')");
     expect(appSource).toContain("if (remote.status === 'error')");
     expect(appSource).toContain("if (remote.status !== 'authenticated')");

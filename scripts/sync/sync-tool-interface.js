@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const fs = require('fs');
+const { booleanSchemaType } = require('./boolean-schema-type');
 const { writeFileIfChanged } = require('./write-file-if-changed');
 const path = require('path');
 const yaml = require('yaml');
@@ -19,6 +20,8 @@ const disabledProviderSchemaFiles = new Set([]);
 const optional = (property, schema) => !(schema.required || []).includes(property);
 
 const buildType = (schema, schemas) => {
+  const booleanType = booleanSchemaType(schema);
+  if (booleanType) return booleanType;
   if (!schema) return 'unknown';
   if (Array.isArray(schema.type) && schema.type.length > 0) {
     const variants = Array.from(
@@ -352,6 +355,8 @@ const toolIdToTypeName = toolId => {
  * Handles $ref, arrays, objects, primitives, enums, and union/intersection types
  */
 // Names that are likely to be local/variant types (will be prefixed per-tool)
+const { resolveToolSchemaReference } = require('./tool-schema-reference');
+
 const isLocalDefName = name => {
   return /^(List|Get|Create|Update|Delete|Clone|Status|Launch|Close|Cancel|Search|Integrate|Add|Mark|View|Running|Windows|Capture|Record|Rollback|Test|Metrics|OAuth|Reconnect|Enable|Disable|Import|Export|Activate|Deactivate|Start|Stop|Error).*?(Input|Output)$/.test(
     name
@@ -396,6 +401,8 @@ const resolveObjectConstraintUnions = (schema, unionKey) => {
 };
 
 const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
+  const booleanType = booleanSchemaType(schema);
+  if (booleanType) return booleanType;
   if (!schema) return 'unknown';
 
   if (Array.isArray(schema.type) && schema.type.length > 0) {
@@ -431,20 +438,15 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
     return types.length ? types.map(type => `(${type})`).join(' & ') : 'unknown';
   }
 
-  // Handle $ref
+  // Named references stay named; property pointers keep their actual nested shape.
   if (schema.$ref) {
-    const refName = schema.$ref.split('/').pop();
-    // Try prefixed name first for local types, then unprefixed for shared types
-    if (toolId && isLocalDefName(refName)) {
-      const prefixedName = `${toolIdToTypeName(toolId)}_${refName}`;
-      if (defs[prefixedName]) {
-        return prefixedName;
-      }
-    }
-    if (defs[refName]) {
-      return refName;
-    }
-    return 'unknown';
+    const referenceName = schema.$ref.split('/').pop();
+    const prefixedName =
+      toolId && isLocalDefName(referenceName)
+        ? `${toolIdToTypeName(toolId)}_${referenceName}`
+        : undefined;
+    const resolved = resolveToolSchemaReference(schema.$ref, defs, prefixedName);
+    return resolved.nested ? jsonSchemaToTs(resolved.schema, defs, indent, toolId) : resolved.name;
   }
 
   // Handle enums
@@ -601,34 +603,22 @@ const generateToolSchemas = () => {
   const resolveRefs = (schema, defs, visited = new Set(), toolId = null) => {
     if (!schema || typeof schema !== 'object') return schema;
 
-    // Handle $ref
+    // Resolve the full pointer. Unknown definitions are a build error, never an open object.
     if (schema.$ref) {
-      const refName = schema.$ref.split('/').pop();
-
-      // Try prefixed name first for local types, then unprefixed for shared types
-      let actualRefName = refName;
-      if (toolId && isLocalDefName(refName)) {
-        const prefixedName = `${toolIdToTypeName(toolId)}_${refName}`;
-        if (defs[prefixedName]) {
-          actualRefName = prefixedName;
-        }
+      const referenceName = schema.$ref.split('/').pop();
+      const prefixedName =
+        toolId && isLocalDefName(referenceName)
+          ? `${toolIdToTypeName(toolId)}_${referenceName}`
+          : undefined;
+      const reference = resolveToolSchemaReference(schema.$ref, defs, prefixedName);
+      if (visited.has(reference.key)) {
+        return { type: 'object', description: `(circular reference to ${reference.key})` };
       }
-
-      if (visited.has(actualRefName)) {
-        // Circular reference - return a simple object type to avoid infinite recursion
-        return { type: 'object', description: `(circular reference to ${actualRefName})` };
-      }
-      if (defs[actualRefName]) {
-        visited.add(actualRefName);
-        const resolved = resolveRefs(defs[actualRefName], defs, visited, toolId);
-        visited.delete(actualRefName);
-        // Merge any additional properties from the $ref object (like description)
-        const { $ref, ...rest } = schema;
-        return { ...resolved, ...rest };
-      }
-      // Reference not found, return as-is but without $ref
+      visited.add(reference.key);
+      const resolved = resolveRefs(reference.schema, defs, visited, toolId);
+      visited.delete(reference.key);
       const { $ref, ...rest } = schema;
-      return { type: 'object', ...rest };
+      return { ...resolved, ...rest };
     }
 
     // Handle arrays

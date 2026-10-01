@@ -15,6 +15,7 @@ import {
 } from './durableQueuedMessages';
 import { resolveSessionActionAgentId } from './resolveInvocationAgentId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
+import { resolveRuntimeChatConversation } from './runtimeChatResponse';
 
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS = 15000;
@@ -130,6 +131,7 @@ export const useChatInputQueue = (runtime: any) => {
   const {
     resolvedAgent,
     deviceId,
+    workspaceId,
     currentSession,
     resolvedApiAgent,
     sessionId,
@@ -219,6 +221,7 @@ export const useChatInputQueue = (runtime: any) => {
         timestamp: now,
       };
       queueSubmittingRef.current[activeSessionId] = true;
+      setQueueSubmitting(true);
       useSessionStreamingStore.getState().clearLocalStoppedSession(activeSessionId);
       markSessionActive(activeSessionId, {
         agentId: activeAgentId ?? undefined,
@@ -242,6 +245,8 @@ export const useChatInputQueue = (runtime: any) => {
         ...(options.clientMessageId ? { clientMessageId: options.clientMessageId } : {}),
       };
       const clientMessageId = ensureClientMessageId(queuedMessage);
+      // This mounted composer owns delivery; rerenders must not replay its outbox entry.
+      replayedPersistedMessageIdsRef.current.add(clientMessageId);
       persistQueuedMessage({
         sessionId: activeSessionId,
         agentId: activeAgentId,
@@ -378,6 +383,46 @@ export const useChatInputQueue = (runtime: any) => {
         }
       };
 
+      const confirmPersistedDelivery = async (): Promise<boolean | null> => {
+        try {
+          // Read the owning runtime, not the selected employee or the optimistic cache.
+          // A failed acknowledgement can arrive after this exact turn was persisted.
+          const receipt = await runtimeAPI.instance.getChat(
+            activeSessionId,
+            activeAgentId,
+            { includeMessages: true, includeToolExecutions: false, messageLimit: 256 },
+            storeConversation?.sessionContext?.workspaceId ?? workspaceId,
+            actionDeviceId
+          );
+          const conversation = resolveRuntimeChatConversation(receipt);
+          if (
+            receipt.success === false ||
+            !conversation ||
+            conversation.id !== activeSessionId ||
+            conversation.agentId !== activeAgentId
+          ) {
+            return null;
+          }
+          const receiptDeviceId = resolveSessionActionDeviceId(conversation, null, null);
+          if (actionDeviceId && receiptDeviceId && receiptDeviceId !== actionDeviceId) return null;
+          return Boolean(
+            conversation.messages?.some(
+              message =>
+                message.role === 'user' &&
+                (message.clientMessageId === clientMessageId ||
+                  message.metadata?.clientMessageId === clientMessageId)
+            )
+          );
+        } catch (receiptError) {
+          console.warn('[ChatDialogController] Could not reconcile queue delivery receipt', {
+            sessionId: activeSessionId,
+            clientMessageId,
+            error: receiptError,
+          });
+          return null;
+        }
+      };
+
       const deliverQueuedMessage = async () => {
         const requestId = `queue:${activeSessionId}:${clientMessageId}`;
         const request = {
@@ -453,13 +498,21 @@ export const useChatInputQueue = (runtime: any) => {
         }
       };
 
-      setQueueSubmitting(true);
+      // Local acceptance is complete. Network acknowledgement must not lock the composer:
+      // a subsequent draft gets its own durable ID and may be submitted immediately.
+      queueSubmittingRef.current[activeSessionId] = false;
+      setQueueSubmitting(false);
       try {
         await deliverQueuedMessage();
         markQueuedMessageDelivered(options.toast);
         return true;
       } catch (error) {
-        if (shouldRetryQueueDelivery(error)) {
+        const persistedDelivery = await confirmPersistedDelivery();
+        if (persistedDelivery === true) {
+          markQueuedMessageDelivered(options.toast);
+          return true;
+        }
+        if (persistedDelivery === null || shouldRetryQueueDelivery(error)) {
           console.warn('[ChatDialogController] Queue delivery acknowledgement delayed', {
             sessionId: activeSessionId,
             clientMessageId,
@@ -480,8 +533,19 @@ export const useChatInputQueue = (runtime: any) => {
                 markQueuedMessageDelivered();
                 return;
               } catch (retryError) {
-                lastError = retryError;
-                if (!shouldRetryQueueDelivery(retryError)) {
+                const persistedDelivery = await confirmPersistedDelivery();
+                lastError =
+                  persistedDelivery === null
+                    ? new QueueDeliveryAcknowledgementError(
+                        'Could not confirm follow-up rejection',
+                        retryError
+                      )
+                    : retryError;
+                if (persistedDelivery === true) {
+                  markQueuedMessageDelivered();
+                  return;
+                }
+                if (!shouldRetryQueueDelivery(lastError)) {
                   break;
                 }
                 console.warn('[ChatDialogController] Queue retry awaiting acknowledgement', {
@@ -494,16 +558,14 @@ export const useChatInputQueue = (runtime: any) => {
               }
             }
             if (shouldRetryQueueDelivery(lastError)) {
-              // Every attempt reached an ambiguous acknowledgement boundary. The idempotent
-              // backend may already have persisted the message, so rolling back the visible row
-              // and showing a hard failure would misreport a successfully delivered follow-up.
-              // Treat it as accepted locally; timeline reconciliation remains authoritative.
+              // Keep the original durable ID and queued row until a receipt confirms delivery.
+              // Removing the outbox or marking it sent here could silently lose an unaccepted turn.
               console.warn('[ChatDialogController] Queue delivery remains unconfirmed', {
                 sessionId: activeSessionId,
                 clientMessageId,
                 error: lastError,
               });
-              markQueuedMessageDelivered();
+              info('Follow-up saved locally. Delivery is still awaiting confirmation.');
               return;
             }
             failQueuedMessage(lastError);
@@ -513,13 +575,11 @@ export const useChatInputQueue = (runtime: any) => {
         console.error('❌ [ChatDialog] Failed to queue message:', error);
         failQueuedMessage(error);
         return false;
-      } finally {
-        queueSubmittingRef.current[activeSessionId] = false;
-        setQueueSubmitting(false);
       }
     },
     [
       deviceId,
+      workspaceId,
       appendMessageToSessionEvents,
       currentSession,
       info,

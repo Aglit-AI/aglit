@@ -4,9 +4,8 @@ import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { CalendarClock, X } from 'lucide-react';
 
+import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { executeTool } from '../../hooks/useToolsAPI';
-import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../../config/remote-runtime';
-import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 
 type Props = {
   taskId: string;
@@ -23,6 +22,14 @@ type Trigger = {
   timezone?: string;
   daysOfWeek?: number[];
   eventType?: string;
+};
+
+export type TaskTriggerCardData = {
+  name: string;
+  status: string;
+  sequenceMessage: string | null;
+  nextRunAt: string | null;
+  triggers: Trigger[];
 };
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -56,24 +63,18 @@ export function TaskTriggerSettingsCard({
   deviceId,
   workspaceId,
 }: Props) {
-  const [open, setOpen] = useState(false);
-  const cacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
-  const authReady = useRemoteScopeStore(state => state.authReady);
-  const principal = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
-  const remoteRuntime = getRemoteRuntime();
-  const remoteScoped = hasRemoteWorkspaceContext(remoteRuntime);
+  const identity = useTaskQueryIdentity();
   const query = useQuery({
     queryKey: [
       'chat-task-triggers',
-      cacheEpoch,
-      principal || 'anonymous',
+      identity.key,
       workspaceId || 'local-workspace',
       deviceId || 'local-device',
       agentId,
       sessionId,
       taskId,
     ],
-    enabled: !remoteScoped || authReady || remoteRuntime.authReady,
+    enabled: Boolean(taskId) && identity.ready,
     queryFn: async () => {
       const result = await executeTool({
         toolName: 'p1_task',
@@ -105,8 +106,12 @@ export function TaskTriggerSettingsCard({
     },
   });
 
-  const task = query.data;
-  if (task?.status !== 'active' || task.triggers.length === 0) return null;
+  return query.data ? <TaskTriggerSettingsView task={query.data} /> : null;
+}
+
+export function TaskTriggerSettingsView({ task }: { task: TaskTriggerCardData }) {
+  const [open, setOpen] = useState(false);
+  if (task.status !== 'active' || task.triggers.length === 0) return null;
 
   const summary =
     task.triggers.length === 1

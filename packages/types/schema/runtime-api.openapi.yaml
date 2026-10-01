@@ -41,6 +41,8 @@ tags:
     description: Agent configuration
   - name: Auth
     description: Authentication
+  - name: Local Model Accounts
+    description: Local-host account metadata; never exposed through remote access
 
 # =============================================================================
 # Components (Shared across all schemas)
@@ -83,6 +85,74 @@ components:
       description: Private localhost SDK credential. Routing identifiers and loopback headers do not grant access.
 
   schemas:
+    LocalHostShellMetadata:
+      type: object
+      additionalProperties: false
+      required: [surface, host, owner, capabilities]
+      properties:
+        surface: { type: string, enum: [isolated-local-host] }
+        host:
+          type: object
+          additionalProperties: false
+          required: [platform, hardwareModel, hardwareDisplayName, provenance]
+          properties:
+            platform: { type: string, enum: [darwin, win32] }
+            hardwareModel: { type: string, minLength: 1 }
+            hardwareDisplayName: { type: string, minLength: 1 }
+            provenance: { type: string, enum: [native-physical-host] }
+        owner:
+          type: object
+          additionalProperties: false
+          required: [id, email]
+          properties:
+            id: { type: string, minLength: 1 }
+            email: { type: string, format: email }
+        capabilities:
+          type: object
+          additionalProperties: false
+          required: [configuration, onDevice, guestActivation, inference, publishing]
+          properties:
+            configuration: { type: boolean, enum: [false] }
+            onDevice: { type: boolean, enum: [false] }
+            guestActivation: { type: boolean, enum: [false] }
+            inference: { type: boolean, enum: [false] }
+            publishing: { type: boolean, enum: [false] }
+    LocalModelAccountReference:
+      type: object
+      additionalProperties: false
+      required: [id, provider, models]
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+          enum: [codex, grok]
+        models:
+          type: array
+          items:
+            type: string
+    LocalModelAccountList:
+      type: object
+      additionalProperties: false
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/LocalModelAccountReference'
+    LocalModelAccountEnrollment:
+      type: object
+      additionalProperties: false
+      required: [provider, loginSessionId]
+      properties:
+        provider:
+          type: string
+          enum: [codex, grok]
+        loginSessionId:
+          type: string
+          format: uuid
+          description: One-time local provider login result bound to this OAuth owner and provider; not an authorization grant.
     ChatViewedUpdateState:
       type: object
       additionalProperties: false
@@ -241,6 +311,9 @@ components:
         canonicalTicketNumber:
           type: integer
           minimum: 1
+        projectParentTaskId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+          description: Signed manager assertion for a locally verified project in this workspace; mutable per request and never part of task ownership.
         requestId:
           $ref: '#/components/schemas/EmployeeDelegationId'
         creationRequestId:
@@ -1060,6 +1133,93 @@ components:
 # =============================================================================
 
 paths:
+  /oauth/google/callback:
+    get:
+      operationId: completeIsolatedLocalHostGoogleLogin
+      tags: [Auth]
+      summary: Complete fresh sign-in to a temporary isolated host shell
+      description: Only the isolated non-production bootstrap mounts this metadata-free public callback. Requires an unexpired cryptographic single-use state held by that fresh process. Exchanges the code through the configured Aglit public API and persists only to the private temporary profile. Never mounted by this change in the managed runtime.
+      security: []
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 4096 } }
+        - { name: state, in: query, required: true, schema: { type: string, minLength: 43, maxLength: 43 } }
+        - { name: scope, in: query, schema: { type: string, maxLength: 4096 } }
+        - { name: authuser, in: query, schema: { type: string, maxLength: 32 } }
+        - { name: prompt, in: query, schema: { type: string, maxLength: 32 } }
+      responses:
+        '200': { description: Metadata-free sign-in completion }
+        '400': { description: Invalid callback input }
+        '401': { description: Expired, replayed or incorrect state }
+        '502': { description: Configured public API denied the exchange }
+  /local-host-shell/metadata:
+    get:
+      operationId: getLocalHostShellMetadata
+      tags: [Auth]
+      summary: Read native hardware and authenticated owner for an isolated local host shell
+      description: Mounted only by the read-only isolated host shell, never the managed or remote runtime. Requires loopback, private local SDK authorization and a live matching OAuth owner. No query, body, caller hardware or owner input is accepted. All activation capabilities remain false.
+      security:
+        - localSdk: []
+          oauth: []
+      responses:
+        '200':
+          description: Native physical-host provenance and held capabilities
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalHostShellMetadata'
+        '400': { description: Unexpected input }
+        '401': { description: Missing or invalid SDK authorization or live OAuth owner }
+        '403': { description: Remote caller or nonphysical runtime }
+        '503': { description: Native host metadata unavailable }
+  /local-model-accounts:
+    get:
+      operationId: listLocalModelAccounts
+      tags: [Local Model Accounts]
+      summary: List protected local account references for the active OAuth owner
+      description: Local-host-only route. Requires both local SDK authorization and an active matching OAuth user session. Not mounted on remote access.
+      security:
+        - localSdk: []
+          oauth: []
+      responses:
+        '200':
+          description: Account references without credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalModelAccountList'
+        '401':
+          description: Missing or invalid local SDK authorization or OAuth session
+        '503':
+          description: Protected account storage unavailable
+    post:
+      operationId: enrollLocalModelAccount
+      tags: [Local Model Accounts]
+      summary: Consume a protected local provider login for the active OAuth owner
+      description: Local-host-only route. Requires both local SDK authorization and an active matching OAuth user session. Owner ID comes only from that session. The login result must be single-use and owner/provider bound. No owner ID or provider secret is accepted from the caller. Not mounted on remote access.
+      security:
+        - localSdk: []
+          oauth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalModelAccountEnrollment'
+      responses:
+        '200':
+          description: Account reference without credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalModelAccountReference'
+        '400':
+          description: Unknown or invalid input
+        '401':
+          description: Missing or invalid local SDK authorization or OAuth session
+        '403':
+          description: Login belongs to another owner or provider
+        '503':
+          description: Protected login or account storage unavailable
   /chats/{sessionId}/viewed-update:
     get:
       operationId: getChatViewedUpdate

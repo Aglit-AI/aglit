@@ -42,6 +42,7 @@ import {
   resolveChatInputPlaceholderHints,
 } from './chatInputPlaceholder';
 import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
+import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
 
 type MobileChatLaunchIntentPayload = {
   type?: unknown;
@@ -183,17 +184,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const [submissionVersion, setSubmissionVersion] = useState(0);
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
+  useMobileVoiceComposerFocus(composerRef, isVoiceActive);
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
-  const sessionHasStopped = useSessionStreamingStore(
-    state => state.getActivityState(sessionId).isStopped
-  );
-  const sessionHasEnded = useSessionStreamingStore(state =>
-    Boolean(state.endedSessions[sessionId])
-  );
-  const activeSessionCanShowRunControls = useSessionStreamingStore(
-    state =>
-      state.getActivityState(sessionId, { optimisticRunActive: isLoadingOverride === true })
-        .canShowRunControls
+  // Hydration/loading alone is not an executing task. The parent's onAbort handles
+  // the immediate pending-send interval before authoritative run state arrives.
+  const activeSessionHasRun = useSessionStreamingStore(
+    state => state.getActivityState(sessionId).isRunActive
   );
   const pendingAttachments = useAttachmentStore(state =>
     normalizePendingAttachments(state.attachments[sessionId])
@@ -204,10 +200,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const isStreaming = useMemo(() => {
     if (isLoadingOverride !== undefined) return isLoadingOverride;
-    if (!activeSessionCanShowRunControls) return false;
+    if (!activeSessionHasRun) return false;
     return Boolean(activeSessionEntry?.isStreaming || activeSessionEntry?.hasPendingApproval);
   }, [
-    activeSessionCanShowRunControls,
+    activeSessionHasRun,
     isLoadingOverride,
     activeSessionEntry?.isStreaming,
     activeSessionEntry?.hasPendingApproval,
@@ -448,13 +444,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
-  const shouldShowSpeakAction =
-    !hasContent &&
-    !hasAttachment &&
-    !onAbort &&
-    !activeSessionCanShowRunControls &&
-    !sessionHasStopped &&
-    !sessionHasEnded;
+  const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort && !activeSessionHasRun;
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
     canEnqueueMessage: shouldShowEnqueueButton,

@@ -2,49 +2,42 @@
 
 Static code-owned configuration for Aglit's managed-device agent.
 
-The package contains:
-
-- stable workspace/company identity needed for routing and branding;
-- code-owned manager and employee agent records and prompts;
-- task templates for the workspace, including manager cadence tasks.
+The package contains stable workspace and agent configuration, demo-team guidance, task templates, skills, and a demo inquiry tool. The inquiry tool sends a summary through the public hire-request endpoint and reads the signed-in customer email from the authenticated chat session.
 
 The managed-device registry owns device identity, platform, routing, access, rollout, and public-key
-metadata. A managed device's user-facing agent name is always its device name. Runtime stream
-startup and dev-process orchestration do not belong in this workspace package. Task templates are
-registered here; the local task runtime owns their active records, schedules, and run history.
-
-The template catalog defines one hourly `Sprint` per configured manager, starting at 09:00 in their configured
-IANA timezone (currently `America/Los_Angeles` for both). There is no separate weekly retro; the
-hourly objective includes delivery lessons, recurring issues, and verified skill improvements. The
-two templates retain their stable standup IDs. `installOnManager` restricts each template to the
-primary device assigned to that team's manager; a missing or inconsistent assignment denies the
-installation. Both the managed-resource catalog and exact bundled-task execution lookup apply
-that gate. The removed weekly IDs are retained as retirement markers. On reload the task
-runtime resolves provenance-bearing local copies of denied or retired package tasks through its
-normal task update path, clears their triggers, and preserves run history. Owning-device readbacks
-must still confirm actual survivors and any independently created schedule copies before deletion.
-Standups review actual owner and provider progress since the prior check, inspect authorized
-employee-device screens, address visible dialogs and bounded device or task blockers through
-existing authorized paths, plan realistic dates, and close only
-evidence-backed work. Retrospective review inside the hourly check turns verified recurring
-methods or issues into reusable skills or bounded bug-fix tasks. Weekly planning and worked-cycle
-history are independent of the time
-triggers; a scheduled task does not prove that the cadence fired or a report was persisted.
-The hourly check also audits all accessible unfinished tasks, including manager-owned work: it
-marks only inspected, evidence-backed completed todos through supported scoped APIs and asks the
-original owner when cross-device todo mutation is unavailable.
-Board cleanup groups evidenced multi-day outcomes as Projects and shorter work as tasks or
-subtasks, preserves inactive legacy work outside the selected cycle, and closes stale work only
-from original completion evidence. A manual hourly smoke needs before/after task records and a
-persisted report; it does not prove timer delivery.
+metadata. A managed device's user-facing agent name is always its device name. Runtime stream startup, dev-process orchestration, and device access remain outside this workspace package.
 
 Email allowlists, mailbox aliases, and `emailTaskTriggers` remain in the managed-device registry.
 They feed the runtime's built-in email-task router and are intentionally independent of workspace
 task templates.
 
+## Manager cadence
+
+`resources.tasks` combines the accounting templates with `MANAGER_CADENCE_TASKS`. The existing
+`aglit-squad-daily-standup` and `demo-team-daily-standup` IDs export `Hourly Standup` in the manager's
+local time zone. Each description names the manager reviewing tasks with the team and cleaning up
+completed or stale work and Project associations. Retrospective work runs within Hourly Standup;
+no separate weekly retro template is exported.
+Every cadence template keeps tool
+auto-approval disabled. Preserve the rest of the workspace resources when provisioning these
+templates, and reconcile existing task IDs instead of creating duplicate timers. Updating these
+exports alone does not prove retirement of already-installed weekly retros or engineer copies.
+`installOnManager` restricts both catalog and exact bundled-task lookup to the assigned manager
+device. Package-owned old copies are retired through their provenance without deleting history or
+resuming paused tasks. The release owner must deploy this reconciliation, then verify each owning
+device's persisted trigger and next-run state while preserving history and user pauses.
+
+Hourly Standup reviews accessible unfinished tasks and todos, including the manager's own, against
+original proof and owner updates. It preserves pauses and history, reserves Needs attention for real
+approval/input/actionable blockers, groups evidence-backed multi-day outcomes as Projects, and leaves
+inactive unplanned work cycleless unless explicitly planned. Selected-cycle views include that work
+only when Show tasks without a cycle is enabled or the cycle filter is cleared. Source templates do
+not prove activation: inspect canonical schedule readbacks and one real manual run with before/after
+task records and a persisted report; manual execution does not prove timer delivery.
+
 ```mermaid
 flowchart LR
-  Agent[Static base agent + prompt] --> Bootstrap[Small generated bootstrap summary]
+  Agent[Agent configuration + demo guidance] --> Bootstrap[Small generated bootstrap summary]
   Device[Managed device registry] -->|device name, identity, access, email| Access[Scoped device access]
   Bootstrap --> Access
   Access --> Product[Web / mobile / desktop]

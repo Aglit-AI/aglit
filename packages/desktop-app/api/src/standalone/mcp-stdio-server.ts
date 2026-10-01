@@ -18,6 +18,7 @@ import {
 import type { AgentToolContext, ExtendedJSONSchema, P1Agent_GetOutput } from '@aglit-ai/types';
 import { getToolSchema } from '@aglit-ai/types';
 import { exactActionSchema } from './mcp-exact-action-schema';
+import { executeWithMcpTransportDeadline, resolveMcpTransportDeadline } from './mcp-tool-transport';
 import { getRoleToolActions, resolveOrgRole } from '@aglit-ai/types';
 import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types/tool-types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -75,7 +76,7 @@ const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to 
 const DEFAULT_AGENT_ID = 'executive-assistant';
 const SDK_TOOL_TIMEOUT_MS = 2147483647;
 const SDK_TRANSPORT_WATCHDOG_MS =
-  Number.parseInt(process.env.AGLIT_MCP_SDK_TRANSPORT_WATCHDOG_MS || '', 10) || 15_000;
+  Number.parseInt(process.env.AGLIT_MCP_SDK_TRANSPORT_WATCHDOG_MS || '', 10) || 60_000;
 const SDK_HANDOFF_GRACE_MS =
   Number.parseInt(process.env.AGLIT_MCP_SDK_HANDOFF_GRACE_MS || '', 10) || 2_000;
 process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
@@ -112,49 +113,18 @@ const runtimeHandoffListeners = new Set<() => void>();
 const RUNTIME_HANDOFF = Symbol('runtime-handoff');
 let runtimeHandoffEpoch = 0;
 
+// Initialization reads use the same bounded transport, without replaying the request.
 const executeToolWithTransportWatchdog = async (
   params: Parameters<typeof executeTool>[0],
   label: string
-): ReturnType<typeof executeTool> => {
-  await refreshActiveServerPort();
-  const timeoutMs = Math.max(1_000, SDK_TRANSPORT_WATCHDOG_MS);
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      return await Promise.race([
-        executeTool(params),
-        new Promise<never>((_, reject) => {
-          controller.signal.addEventListener(
-            'abort',
-            () => reject(new Error(`SDK transport watchdog timeout after ${timeoutMs}ms`)),
-            { once: true }
-          );
-        }),
-      ]);
-    } catch (error) {
-      const isLastAttempt = attempt >= 2;
-      const message = error instanceof Error ? error.message : String(error);
-      process.stderr.write(
-        `⚠️ [MCP Stdio] ${label} SDK transport attempt ${attempt} failed: ${message}\n`
-      );
-      if (isLastAttempt) {
-        throw error;
-      }
-      await new Promise(resolve => setTimeout(resolve, 250));
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  throw new Error(`${label} SDK transport attempts exhausted`);
-};
-
-const shouldUseTransportWatchdogForTool = (
-  toolId: string,
-  args: Record<string, unknown>
-): boolean =>
-  (toolId === 'p1_system' && args.action === 'set_chat_title') ||
-  (toolId === 'p1_task' && args.action === 'run');
+): ReturnType<typeof executeTool> =>
+  executeWithMcpTransportDeadline(
+    signal => executeTool({ ...params, signal }),
+    SDK_TRANSPORT_WATCHDOG_MS,
+    typeof params.request._meta?.requestedToolExecutionId === 'string'
+      ? params.request._meta.requestedToolExecutionId
+      : label
+  );
 
 const isReadOnlyTaskToolAction = (toolId: string, args: Record<string, unknown>): boolean =>
   toolId === 'p1_task' &&
@@ -175,7 +145,13 @@ const executeReadOnlyToolAcrossRuntimeHandoff = async (
     });
     const notifyHandoff = () => resolveHandoff(RUNTIME_HANDOFF);
     runtimeHandoffListeners.add(notifyHandoff);
-    const invocation = executeTool(params);
+    const controller = new AbortController();
+    const invocation = executeTool({
+      ...params,
+      signal: params.signal
+        ? AbortSignal.any([params.signal, controller.signal])
+        : controller.signal,
+    });
     if (runtimeHandoffEpoch !== attemptHandoffEpoch) {
       notifyHandoff();
     }
@@ -205,18 +181,23 @@ const executeReadOnlyToolAcrossRuntimeHandoff = async (
         throw afterGrace.error;
       }
 
-      // This path is restricted to a read-only list operation. Recycling an unresolved socket
-      // is safe here and lets the retry load the generation-promoted sdk-ipc.json.
+      // Abort this HTTP request before retrying the read. Closing legacy IPC connections
+      // cannot release a localhost HTTP request.
       process.stderr.write(
-        `⚠️ [MCP Stdio] ${label} did not settle after handoff; recycling IPC before retry ${attempt + 1}\n`
+        `⚠️ [MCP Stdio] ${label} did not settle after handoff; aborting its HTTP request before retry ${attempt + 1}\n`
       );
-      closeLocalSdkIpcConnections();
+      controller.abort(new Error(`${label} read superseded by runtime handoff`));
+      // Preserve explicit legacy IPC handoffs; the default HTTP path now cancels its own request.
+      if (['ipc', 'unix', 'xpc', 'socket'].includes(process.env.AGLIT_SDK_TRANSPORT || '')) {
+        closeLocalSdkIpcConnections();
+      }
       await invocation.catch(() => undefined);
       if (attempt >= 2) {
         throw new Error(`${label} did not settle across runtime handoff`);
       }
       await new Promise(resolve => setTimeout(resolve, 150));
     } finally {
+      controller.abort();
       runtimeHandoffListeners.delete(notifyHandoff);
     }
   }
@@ -1487,16 +1468,25 @@ function setupMCPHandlers(server: Server) {
             `🔄 [MCP Stdio] Runtime generation changed before ${toolId}; continuing against the promoted supervisor target\n`
           );
         }
-        const response = isReadOnlyTaskToolAction(toolId, args)
-          ? (
-              await executeReadOnlyToolAcrossRuntimeHandoff(
-                executeToolRequest,
-                `tool p1_task ${String(args.action)}`
-              )
-            ).data
-          : shouldUseTransportWatchdogForTool(toolId, args)
-            ? (await executeToolWithTransportWatchdog(executeToolRequest, `tool ${toolId}`)).data
-            : (await executeTool(executeToolRequest)).data;
+        const transportDeadlineMs = resolveMcpTransportDeadline(
+          toolId,
+          args,
+          toolRequiresApprovalMap.get(aliasName || toolId) === true,
+          SDK_TRANSPORT_WATCHDOG_MS
+        );
+        const response = (
+          await executeWithMcpTransportDeadline(
+            signal =>
+              isReadOnlyTaskToolAction(toolId, args)
+                ? executeReadOnlyToolAcrossRuntimeHandoff(
+                    { ...executeToolRequest, signal },
+                    `tool p1_task ${String(args.action)}`
+                  )
+                : executeTool({ ...executeToolRequest, signal }),
+            transportDeadlineMs,
+            requestedToolExecutionId
+          )
+        ).data;
 
         process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
 

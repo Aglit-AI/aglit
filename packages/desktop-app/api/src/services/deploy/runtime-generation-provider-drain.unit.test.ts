@@ -411,7 +411,12 @@ describe('essential fast deployment readiness', () => {
     const generation = { id: 'candidate', pid: process.pid, status: 'starting' };
     supervisor.state = { generations: { candidate: generation } };
     supervisor.persistState = jest.fn();
-    supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({ ok: true });
+    supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({
+      ok: true,
+      mainOk: true,
+      remoteOk: true,
+      processStartup: { state: 'ready' },
+    });
     await expect(supervisor.waitForGenerationReady('candidate', 1000)).resolves.toBe(generation);
     expect(supervisor.checkGenerationHealth).toHaveBeenCalledWith(generation);
   });
@@ -428,4 +433,121 @@ describe('essential fast deployment readiness', () => {
     expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
     expect(supervisor.state.activeGenerationId).toBe('old');
   });
+});
+
+describe('sustained partial runtime failure recovery', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    { mainOk: false, remoteOk: true },
+    { mainOk: true, remoteOk: false },
+  ])('recovers either API after six failures over two minutes: %j', health => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.activeHealthFailures = new Map();
+    supervisor.suppressActiveHealthRecoveryUntil = 0;
+    const generation = { id: 'partial-failure' };
+    const now = jest.spyOn(Date, 'now');
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (let index = 0; index < 6; index += 1) {
+      now.mockReturnValue(1_000_000 + index * 24_000);
+      expect(supervisor.shouldRecoverActiveGenerationAfterHealthFailure(generation, health)).toBe(
+        index === 5
+      );
+    }
+  });
+
+  it('does not turn a burst of concurrent failed probes into immediate recovery', () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.activeHealthFailures = new Map();
+    supervisor.suppressActiveHealthRecoveryUntil = 0;
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (let index = 0; index < 20; index += 1) {
+      expect(
+        supervisor.shouldRecoverActiveGenerationAfterHealthFailure(
+          { id: 'burst' },
+          { mainOk: false, remoteOk: true }
+        )
+      ).toBe(false);
+    }
+  });
+});
+
+describe('explicit runtime maintenance recovery', () => {
+  it('repairs an existing unhealthy generation instead of accepting its live PID', async () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    const active = { id: 'wedged' };
+    const replacement = { id: 'replacement' };
+    supervisor.getActiveGeneration = jest
+      .fn()
+      .mockReturnValueOnce(active)
+      .mockReturnValue(replacement);
+    supervisor.checkGenerationHealth = jest
+      .fn()
+      .mockResolvedValueOnce({ mainOk: false, remoteOk: true })
+      .mockResolvedValueOnce({ mainOk: true, remoteOk: true, processStartup: { state: 'ready' } });
+    supervisor.recoverActiveGeneration = jest.fn();
+    expect(await supervisor.recoverActiveRuntime()).toBe(true);
+    expect(supervisor.recoverActiveGeneration).toHaveBeenCalledWith(
+      active,
+      'manual recovery of unhealthy runtime'
+    );
+    expect(supervisor.checkGenerationHealth).toHaveBeenLastCalledWith(replacement, {
+      includePublicAlias: false,
+      recoveryMode: 'none',
+    });
+  });
+
+  it('reports failure when replacement remains unhealthy', async () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.getActiveGeneration = jest.fn().mockReturnValue({ id: 'wedged' });
+    supervisor.checkGenerationHealth = jest
+      .fn()
+      .mockResolvedValue({ mainOk: false, remoteOk: false });
+    supervisor.recoverActiveGeneration = jest.fn();
+    expect(await supervisor.recoverActiveRuntime()).toBe(false);
+  });
+
+  it('preserves a healthy active runtime without restarting it', async () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.getActiveGeneration = jest.fn().mockReturnValue({ id: 'healthy' });
+    supervisor.checkGenerationHealth = jest
+      .fn()
+      .mockResolvedValue({ mainOk: true, remoteOk: true, processStartup: { state: 'ready' } });
+    supervisor.recoverActiveGeneration = jest.fn();
+    expect(await supervisor.recoverActiveRuntime()).toBe(true);
+    expect(supervisor.recoverActiveGeneration).not.toHaveBeenCalled();
+  });
+});
+
+describe('generation proxy cancellation ownership', () => {
+  it.each([true, false])(
+    'only aborts upstream when the client response is unfinished: finished=%s',
+    finished => {
+      const { EventEmitter } = require('node:events');
+      const upstream = Object.assign(new EventEmitter(), {
+        destroy: jest.fn(),
+        setTimeout: jest.fn(),
+        end: jest.fn(),
+      });
+      const request = jest.spyOn(http, 'request').mockReturnValue(upstream);
+      const req = Object.assign(new EventEmitter(), {
+        url: '/read',
+        method: 'GET',
+        headers: { host: '127.0.0.1' },
+        socket: { localPort: 1 },
+      });
+      const res = Object.assign(new EventEmitter(), { writableFinished: finished });
+      const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+      supervisor.options = { stableMainPort: 1 };
+      try {
+        supervisor.proxyHttp(req, res, { id: 'active', mainPort: 2, remotePort: 3 });
+        res.emit('close');
+        expect(upstream.destroy).toHaveBeenCalledTimes(finished ? 0 : 1);
+        expect(request).toHaveBeenCalledTimes(1);
+      } finally {
+        request.mockRestore();
+      }
+    }
+  );
 });

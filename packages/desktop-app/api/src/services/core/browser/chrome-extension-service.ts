@@ -997,6 +997,10 @@ export class ChromeExtensionService {
     }
 
     if (type === 'dispatchKeyEvent') {
+      if (message.events !== undefined)
+        throw new Error(
+          'Paced keyboard batch requires the extension transport; input was not replayed'
+        );
       const params = {
         type: message.keyEventType || 'keyDown',
         key: message.key,
@@ -1502,6 +1506,8 @@ export class ChromeExtensionService {
     userScriptsLastError?: string | null;
     extensionId?: string | null;
     extensionVersion?: string | null;
+    protocolVersion?: number;
+    capabilities?: string[];
     fileSchemeAccessAllowed?: boolean | null;
   }> {
     try {
@@ -1512,6 +1518,8 @@ export class ChromeExtensionService {
       return {
         extensionId: response.extensionId ?? null,
         extensionVersion: response.extensionVersion ?? null,
+        protocolVersion: response.protocolVersion ?? 1,
+        capabilities: Array.isArray(response.capabilities) ? response.capabilities : [],
         userScriptsSupported: response.userScriptsSupported,
         userScriptsEnabled: response.userScriptsEnabled,
         userScriptsRegistered: response.userScriptsRegistered,
@@ -1637,6 +1645,41 @@ export class ChromeExtensionService {
   }
 
   private getExpectedManagedExtensionId(): string | undefined {
+    // An operator may pin dev to the already-installed managed extension instead
+    // of whichever legacy native host happens to have the lowest port.
+    const explicit = process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID?.trim();
+    if (explicit) return /^[a-p]{32}$/.test(explicit) ? explicit : '';
+    const ownerMetadata = path.join(
+      this.getNativeHostUserDataPath(),
+      MANAGED_EXTENSION_METADATA_RELATIVE_PATH
+    );
+    if (fs.existsSync(ownerMetadata)) {
+      try {
+        const metadata = JSON.parse(fs.readFileSync(ownerMetadata, 'utf8')) as {
+          extensionId?: string;
+        };
+        const manifest = JSON.parse(
+          fs.readFileSync(
+            path.join(path.dirname(ownerMetadata), 'unpacked', 'manifest.json'),
+            'utf8'
+          )
+        ) as { key?: string };
+        if (!manifest.key) return '';
+        const alphabet = 'abcdefghijklmnop';
+        const derived = Array.from(
+          crypto
+            .createHash('sha256')
+            .update(Buffer.from(manifest.key, 'base64'))
+            .digest()
+            .subarray(0, 16)
+        )
+          .map(byte => alphabet[byte >> 4] + alphabet[byte & 15])
+          .join('');
+        return derived === metadata.extensionId ? derived : '';
+      } catch {
+        return '';
+      }
+    }
     const managed =
       process.env.AGLIT_MANAGED_DEVICE === '1' ||
       process.env.AGLIT_MANAGED_DEVICE_ID ||
@@ -2077,10 +2120,16 @@ export class ChromeExtensionService {
       if (!available) {
         return { success: false, error: 'Chrome extension not available' };
       }
-      const response = await this.sendNativeMessage(
-        { type: 'attach', tabId, persist: true },
-        12000
-      );
+      let response = await this.sendNativeMessage({ type: 'attach', tabId, persist: true }, 12000);
+      // Older installed extensions already support sendDebuggerCommand, but not attach.
+      // Runtime.enable is idempotent and its handler attaches the exact requested tab.
+      // Never replay an arbitrary browser mutation after a timeout.
+      if (!response.ok && /unknown native message type/i.test(response.error || '')) {
+        response = await this.sendNativeMessage(
+          { type: 'sendDebuggerCommand', tabId, method: 'Runtime.enable', params: {} },
+          12000
+        );
+      }
       if (response.ok) {
         return { success: true, tabId: response.tabId ?? tabId };
       }
@@ -4060,6 +4109,7 @@ export class ChromeExtensionService {
           )
       );
 
+      console.log('[BrowserNativeInputTiming]', JSON.stringify(response.inputTiming ?? {}));
       if (response.ok) {
         return {
           success: true,
@@ -4218,6 +4268,7 @@ export class ChromeExtensionService {
     nativeVirtualKeyCode?: number;
     modifiers?: number;
     commands?: string[];
+    events?: Array<Record<string, unknown>>;
     skipAvailabilityCheck?: boolean;
     agentId?: string;
     agentName?: string;
@@ -4249,8 +4300,9 @@ export class ChromeExtensionService {
             nativeVirtualKeyCode: options.nativeVirtualKeyCode,
             modifiers: options.modifiers,
             commands: options.commands,
+            events: options.events,
           },
-          10000
+          options.events ? 30000 : 10000
         )
       );
 

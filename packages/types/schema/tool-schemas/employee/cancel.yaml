@@ -1,0 +1,25 @@
+$defs:
+  P1EmployeeCancelInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, taskId, reason]
+    properties:
+      action:
+        type: string
+        const: cancel
+        description: Manager requests cancellation of the exact employee task's current run. This does not complete or delete the task, or disable future triggers. Pause the task separately if future work must stop, and read get_run to verify termination.
+      employee_id:
+        type: string
+        minLength: 1
+      taskId:
+        type: string
+        minLength: 1
+        description: Existing delegated task ID belonging to this manager's direct report.
+      reason:
+        type: string
+        minLength: 1
+        maxLength: 2000
+        pattern: '\S'
+        description: Why this work is being abandoned, superseded, or reassigned; retained in the audited tool execution.
+  P1EmployeeCancelOutput:
+    $ref: ../task/cancel.yaml#/$defs/P1TaskCancelOutput

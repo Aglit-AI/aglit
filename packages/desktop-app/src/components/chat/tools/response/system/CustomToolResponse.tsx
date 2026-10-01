@@ -3,7 +3,19 @@ import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useMemo, useState } from 'react';
 
-import { AlertCircle, Box, ChevronDown, ChevronRight, Info, Play, Search } from 'lucide-react';
+import {
+  AlertCircle,
+  Box,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FileText,
+  Info,
+  Play,
+  Presentation,
+  Search,
+  Table2,
+} from 'lucide-react';
 
 import { AnchoredDialog } from '../../../../AnchoredDialog';
 import { AttachmentPill } from '../../../shared/AttachmentPill';
@@ -210,9 +222,79 @@ const coercePreviewFields = (value: unknown): PreviewField[] => {
     .filter((field): field is PreviewField => Boolean(field));
 };
 
+// Inspect the original asset URI: session/file attachments may resolve to HTTPS too.
+const getExternalAssetUrl = (asset: ResolvedPreviewAsset): URL | null => {
+  if (!/^https?:\/\//i.test(asset.url)) return null;
+  try {
+    const url = new URL(asset.url);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url : null;
+  } catch {
+    return null;
+  }
+};
+
+const getDocumentPresentation = (asset: ResolvedPreviewAsset) => {
+  const url = getExternalAssetUrl(asset);
+  if (url?.hostname === 'docs.google.com') {
+    if (url.pathname.startsWith('/spreadsheets/')) {
+      return { label: 'Google Sheet', Icon: Table2, color: 'text-emerald-600 bg-emerald-500/10' };
+    }
+    if (url.pathname.startsWith('/document/')) {
+      return { label: 'Google Doc', Icon: FileText, color: 'text-blue-600 bg-blue-500/10' };
+    }
+    if (url.pathname.startsWith('/presentation/')) {
+      return {
+        label: 'Google Slides',
+        Icon: Presentation,
+        color: 'text-amber-600 bg-amber-500/10',
+      };
+    }
+  }
+  return {
+    label: url?.hostname ?? 'Document',
+    Icon: ExternalLink,
+    color: 'text-muted-foreground bg-muted',
+  };
+};
+
+const DocumentLink = ({ asset }: { asset: ResolvedPreviewAsset }) => {
+  const { label, Icon, color } = getDocumentPresentation(asset);
+  return (
+    <a
+      href={asset.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={event => event.stopPropagation()}
+      className="group flex min-w-0 items-center gap-2.5 rounded-lg border border-border/60 bg-card px-3 py-2 text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${color}`}>
+        <Icon size={16} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[11px] font-medium">{getAssetDisplayName(asset)}</span>
+        <span className="block text-[10px] text-muted-foreground">{label}</span>
+      </span>
+      <ExternalLink
+        size={12}
+        className="shrink-0 text-muted-foreground group-hover:text-foreground"
+      />
+    </a>
+  );
+};
+
 const getAssetDisplayName = (asset: ResolvedPreviewAsset): string => {
-  if (asset.label && asset.label.trim().length > 0) {
+  if (asset.label && asset.label.trim().length > 0 && !/^(url|link)$/i.test(asset.label.trim())) {
     return asset.label;
+  }
+  const destination = getExternalAssetUrl(asset);
+  if (destination) {
+    if (
+      destination.hostname === 'docs.google.com' &&
+      destination.pathname.startsWith('/spreadsheets/')
+    ) {
+      return 'Open Google Sheet';
+    }
+    return `Open ${getDocumentPresentation(asset).label}`;
   }
   const pathWithoutQuery = asset.resolvedUrl.split('?')[0];
   const fileNameCandidate = pathWithoutQuery.split(/[\\/]/).pop();
@@ -241,21 +323,28 @@ const resolveStructuredPreview = (
       .map(field => toNonEmptyString(field.value))
       .find((value): value is string => Boolean(value)) ?? null;
   const previewAssetsFromFields = previewFields
-    .filter(field => field.type === 'asset')
-    .flatMap(field => coercePreviewAssets(field.value));
-  const previewAssets = (() => {
-    if (previewAssetsFromFields.length > 0) {
-      return previewAssetsFromFields;
-    }
-    const candidates: unknown[] = [preview.asset, preview.attachments];
-    for (const candidate of candidates) {
-      const assets = coercePreviewAssets(candidate);
-      if (assets.length > 0) {
-        return assets;
+    .filter(field => field.type === 'asset' || field.type === 'link')
+    .flatMap(field => {
+      if (field.type !== 'link') return coercePreviewAssets(field.value);
+      const url = toNonEmptyString(field.value);
+      if (!url) return [];
+      try {
+        const parsed = new URL(url);
+        if (!['https:', 'http:'].includes(parsed.protocol)) return [];
+      } catch {
+        return [];
       }
-    }
-    return [] as PreviewAsset[];
-  })();
+      return [{ kind: 'file' as const, url, label: field.label }];
+    });
+  const previewAssets = Array.from(
+    new Map(
+      [
+        ...previewAssetsFromFields,
+        ...coercePreviewAssets(preview.asset),
+        ...coercePreviewAssets(preview.attachments),
+      ].map(asset => [asset.url, asset])
+    ).values()
+  );
 
   const hostFileContext =
     options?.agentId && options?.sessionId
@@ -270,6 +359,18 @@ const resolveStructuredPreview = (
     return null;
   }
   return { messagePreview, assets };
+};
+
+// Older custom tools return browser proof directly rather than a preview payload.
+const browserProofPreview = (payload: Record<string, unknown> | null) => {
+  const url = toNonEmptyString(payload?.url);
+  if (!url) return undefined;
+  try {
+    if (!['https:', 'http:'].includes(new URL(url).protocol)) return undefined;
+  } catch {
+    return undefined;
+  }
+  return { asset: { url, label: toNonEmptyString(payload?.title) ?? undefined } };
 };
 
 const resolveGenericCustomToolPreviewImage = (
@@ -288,10 +389,10 @@ const resolveGenericCustomToolPreviewImage = (
   );
 };
 
-const previewTextClassName = 'text-[10px] text-slate-700 whitespace-pre-wrap break-words';
-const previewImageFrameClassName =
-  'rounded overflow-hidden border border-slate-200 bg-white shadow-sm';
-const previewImageClassName = 'w-full h-auto max-h-[220px] object-contain bg-white';
+const previewTextClassName =
+  'max-h-36 overflow-y-auto font-sans text-[11px] leading-relaxed text-foreground/80 whitespace-pre-wrap break-words';
+const previewImageFrameClassName = 'rounded-lg overflow-hidden border border-border/60 bg-muted/30';
+const previewImageClassName = 'w-full h-auto max-h-[220px] object-contain';
 const previewJsonFrameClassName =
   'mt-1 rounded border border-slate-200 bg-white p-1.5 text-[10px] shadow-sm max-h-[150px] overflow-y-auto';
 const previewJsonTextClassName =
@@ -400,11 +501,10 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
       ? []
       : preview.assets.filter(asset => asset.kind === 'image').slice(0, 1);
     const fileAssets = preview.assets.filter(asset => asset.kind !== 'image');
-    const shouldHideText = imageAssets.length > 0;
 
     return (
       <>
-        {!shouldHideText && preview.messagePreview ? (
+        {preview.messagePreview ? (
           <pre className={previewTextClassName}>{preview.messagePreview}</pre>
         ) : null}
 
@@ -427,18 +527,22 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
           </div>
         ) : null}
 
-        {!shouldHideText && fileAssets.length > 0 ? (
+        {fileAssets.length > 0 ? (
           <div className="space-y-1">
-            <div className="-mx-1 flex overflow-x-auto pb-1">
-              <div className="flex flex-nowrap items-center gap-2 px-1">
-                {fileAssets.map(asset => (
-                  <AttachmentPill
-                    key={asset.resolvedUrl}
-                    name={getAssetDisplayName(asset)}
-                    title={asset.resolvedUrl}
-                    onClick={() => setSelectedAsset(asset)}
-                  />
-                ))}
+            <div className="min-w-0">
+              <div className="grid min-w-0 gap-1.5">
+                {fileAssets.map(asset =>
+                  getExternalAssetUrl(asset) ? (
+                    <DocumentLink key={asset.resolvedUrl} asset={asset} />
+                  ) : (
+                    <AttachmentPill
+                      key={asset.resolvedUrl}
+                      name={getAssetDisplayName(asset)}
+                      title={asset.resolvedUrl}
+                      onClick={() => setSelectedAsset(asset)}
+                    />
+                  )
+                )}
               </div>
             </div>
           </div>
@@ -546,7 +650,8 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
       invokeDataRecord?.previewPayload ??
         invokeDataRecord?.preview ??
         _meta?.previewPayload ??
-        _meta?.preview,
+        _meta?.preview ??
+        browserProofPreview(invokeDataRecord),
       {
         agentId: previewAgentId,
         sessionId: previewSessionId,
@@ -583,9 +688,11 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
 
         {invokeError && <div className="text-[10px] text-rose-400">{invokeError}</div>}
 
-        {!shouldHideTextForInvoke && invokeResponseText && (
-          <pre className={previewTextClassName}>{invokeResponseText}</pre>
-        )}
+        {!shouldHideTextForInvoke &&
+          invokeResponseText &&
+          invokeResponseText.trim() !== structuredPreview?.messagePreview?.trim() && (
+            <pre className={previewTextClassName}>{invokeResponseText}</pre>
+          )}
 
         {previewImageSrc && !structuredPreviewHasImage && (
           <div className={previewImageFrameClassName}>
@@ -640,6 +747,7 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
             </div>
           )}
 
+        {renderSelectedAssetDialog()}
         {showRawDetails &&
           !shouldHideTextForInvoke &&
           invokeData !== undefined &&
@@ -689,7 +797,8 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
     genericResultRecord?.previewPayload ??
       genericResultRecord?.preview ??
       _meta?.previewPayload ??
-      _meta?.preview,
+      _meta?.preview ??
+      browserProofPreview(genericResultRecord),
     {
       agentId: previewAgentId,
       sessionId: previewSessionId,
@@ -712,9 +821,11 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
         tone={success ? 'success' : 'error'}
       />
 
-      {!shouldHideGenericText && genericSummary && (
-        <pre className={previewTextClassName}>{genericSummary}</pre>
-      )}
+      {!shouldHideGenericText &&
+        genericSummary &&
+        genericSummary.trim() !== structuredPreview?.messagePreview?.trim() && (
+          <pre className={previewTextClassName}>{genericSummary}</pre>
+        )}
 
       {genericPreviewImageSrc && !genericStructuredPreviewHasImage && (
         <div className={previewImageFrameClassName}>

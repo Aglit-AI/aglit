@@ -60,6 +60,52 @@ import { TaskTool } from './task-tool';
 import * as callerChatHistory from '../../../../chat/chat-history-service';
 
 describe('TaskTool', () => {
+  it.each(['employee-agent', 'other-agent', undefined])(
+    'limits participant mutation to the task owner: %s',
+    async callerAgentId => {
+      const addSessionParticipantEmail = jest
+        .fn()
+        .mockResolvedValue(['owner@example.com', 'qa@example.com']);
+      const task = {
+        id: 'owned-task',
+        name: 'Owned task',
+        status: 'active',
+        workspaceId: 'managed-workspace',
+        chatSessionId: 'owned-chat',
+        trigger: [],
+        sequence: { tool: { config: { agentId: 'employee-agent' } } },
+      };
+      mockResolveWorkspaceScope.mockResolvedValue({
+        workspaceId: 'managed-workspace',
+        workspaceIdSource: 'session',
+        defaultWorkspaceId: 'managed-workspace',
+      });
+      mockContainerResolve.mockImplementation((token: { name?: string }) =>
+        token?.name === 'ChatHistoryService' ? { addSessionParticipantEmail } : {}
+      );
+      const tool = new TaskTool(
+        { getTaskForExecution: jest.fn().mockResolvedValue(task) } as any,
+        {} as any
+      );
+      (tool as any).resolveAccessibleTask = jest.fn().mockResolvedValue(task);
+      const result = await tool.execute(
+        { action: 'add_participant', task_id: task.id, email: 'qa@example.com' },
+        { agentId: callerAgentId, sessionId: 'caller-chat' } as any
+      );
+      if (callerAgentId === 'employee-agent') {
+        expect(result.isError).toBe(false);
+        expect(addSessionParticipantEmail).toHaveBeenCalledWith(
+          'employee-agent',
+          'owned-chat',
+          'qa@example.com'
+        );
+      } else {
+        expect(result.isError).toBe(true);
+        expect(addSessionParticipantEmail).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   beforeEach(() => {
     mockResolveWorkspaceScope.mockReset();
     mockContainerResolve.mockReset();
@@ -161,6 +207,41 @@ describe('TaskTool', () => {
     expect(resumeTaskRun).not.toHaveBeenCalled();
   });
 
+  it('returns an existing delegated run identity on an exact task read', async () => {
+    const task = {
+      id: 'et-existing',
+      name: 'Existing employee task',
+      status: 'active',
+      workspaceId: 'managed-workspace',
+      delegatedExecution: { role: 'employee' },
+      trigger: [],
+      sequence: { steps: [] },
+    };
+    const taskService = {
+      listTaskRuns: jest.fn().mockResolvedValue([
+        {
+          id: 'already-running',
+          chatSessionId: 'employee-session',
+          startedAt: '2026-09-29T22:00:00Z',
+        },
+      ]),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+    (tool as any).resolveAccessibleTask = jest.fn().mockResolvedValue(task);
+
+    const result = await (tool as any).getTask({ taskId: task.id });
+
+    expect(result.isError).toBe(false);
+    expect(result._meta.result).toEqual(
+      expect.objectContaining({
+        action: 'get',
+        runId: 'already-running',
+        sessionId: 'employee-session',
+      })
+    );
+    expect(taskService.listTaskRuns).toHaveBeenCalledWith(task.id);
+  });
+
   it('keeps lifecycle reads separate from executable task admission', async () => {
     const lifecycleTask = {
       id: 'legacy-task',
@@ -225,8 +306,7 @@ describe('TaskTool', () => {
       getTask: jest.fn().mockResolvedValue(existingTask),
       updateTask: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
     };
-    const verifyTaskCompleted = jest.fn().mockResolvedValue(undefined);
-    const tool = new TaskTool(taskService as any, {} as any, undefined, verifyTaskCompleted);
+    const tool = new TaskTool(taskService as any, {} as any);
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,
@@ -238,15 +318,59 @@ describe('TaskTool', () => {
       expect.objectContaining({ id: existingTask.id, status: 'completed' }),
       { callerSessionId: undefined }
     );
-    expect(verifyTaskCompleted).toHaveBeenCalledWith({
-      task: expect.objectContaining({ id: existingTask.id, status: 'completed' }),
-      agentId: 'root-agent',
-      sessionId: undefined,
-      proofImageAssetUri: undefined,
-    });
-    expect(stopTaskForTerminalStatus.mock.invocationCallOrder[0]).toBeLessThan(
-      verifyTaskCompleted.mock.invocationCallOrder[0]
+    expect(taskService.updateTask).toHaveBeenCalledWith(
+      existingTask.id,
+      expect.objectContaining({ status: 'completed' }),
+      undefined
     );
+    expect(taskService.updateTask.mock.invocationCallOrder[0]).toBeLessThan(
+      stopTaskForTerminalStatus.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('does not finalize an existing paused run when promoting Project metadata', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'workspace-agent-home',
+      defaultWorkspaceId: 'workspace-agent-home',
+    });
+    const stopTaskForTerminalStatus = jest.fn();
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      if (token?.name === 'TaskSchedulerService') return { stopTaskForTerminalStatus };
+      return {};
+    });
+    const existingTask = {
+      id: 'paused-project-promotion',
+      name: 'Original work',
+      status: 'paused',
+      latestRunStatus: 'running',
+      latestRunChatSessionId: 'existing-chat',
+      workspaceId: 'workspace-agent-home',
+      trigger: [],
+    };
+    const promotedTask = { ...existingTask, kind: 'project' };
+    const taskService = {
+      getTaskForExecution: jest.fn().mockResolvedValue(existingTask),
+      getTask: jest.fn().mockResolvedValue(existingTask),
+      updateTask: jest.fn().mockResolvedValue(promotedTask),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const result = await tool.execute(
+      { action: 'update', taskId: existingTask.id, kind: 'project' } as any,
+      { agentId: 'root-agent', workspaceId: 'workspace-agent-home' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(taskService.updateTask).toHaveBeenCalledWith(
+      existingTask.id,
+      expect.objectContaining({ kind: 'project' }),
+      undefined
+    );
+    expect(promotedTask.latestRunStatus).toBe('running');
+    expect(promotedTask.latestRunChatSessionId).toBe('existing-chat');
+    expect(stopTaskForTerminalStatus).not.toHaveBeenCalled();
   });
 
   it('preserves terminal cleanup when the post-completion reviewer fails to run', async () => {
@@ -276,7 +400,12 @@ describe('TaskTool', () => {
     const verifyTaskCompleted = jest
       .fn()
       .mockRejectedValue(new Error('A screen recording is required for this workflow.'));
-    const tool = new TaskTool(taskService as any, {} as any, undefined, verifyTaskCompleted);
+    const tool = new (TaskTool as any)(
+      taskService as any,
+      {} as any,
+      undefined,
+      verifyTaskCompleted
+    );
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,

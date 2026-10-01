@@ -568,7 +568,7 @@ const openApp = async (input: NormalizedInput): Promise<{ appId: string; windowI
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
-  return { appId, windowId: result.windowId };
+  return { appId, windowId: parseString(result.windowId) };
 };
 
 const viewApp = async (

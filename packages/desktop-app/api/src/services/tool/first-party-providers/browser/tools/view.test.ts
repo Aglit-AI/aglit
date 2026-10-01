@@ -167,6 +167,39 @@ describe('BrowserViewTool', () => {
     expect(runResult.result.isError).toBe(false);
   });
 
+  it('retries one native timeout for an explicit view on the same tab', async () => {
+    const browserService = {
+      ensureSessionForAgent: jest.fn().mockResolvedValue({ windowId: 'browser-window', tabId: 123 }),
+      screenshot: jest
+        .fn()
+        .mockResolvedValueOnce({ success: false, error: 'Native messaging timeout' })
+        .mockResolvedValueOnce({ success: true, screenshotPath: '/tmp/recovered.png' }),
+      toSessionAssetUri: jest.fn().mockReturnValue('asset://recovered.png'),
+      publishBrowserViewFrame: jest.fn().mockResolvedValue(undefined),
+      isExtensionSession: jest.fn().mockReturnValue(true),
+      resolveExtensionStreamWindowId: jest.fn().mockReturnValue('123'),
+      getExtensionAppId: jest.fn().mockReturnValue('com.google.Chrome'),
+      getExtensionStreamId: jest.fn().mockReturnValue('123'),
+      getPageInfo: jest.fn().mockResolvedValue({ url: 'https://example.com', title: 'Example' }),
+      getSession: jest.fn(),
+    };
+    const tool = new BrowserViewTool(
+      browserService as any,
+      { getSessionPath: jest.fn().mockReturnValue('/tmp/aglit-session') } as any
+    );
+
+    const runResult = await (tool as any).executeWithBrowser(
+      { action: 'view', windowId: 'browser-window', tabId: 123, agentId: 'agent-1' },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.screenshot).toHaveBeenCalledTimes(2);
+    expect(browserService.screenshot.mock.calls[0][2]).toEqual(
+      browserService.screenshot.mock.calls[1][2]
+    );
+  });
+
   it('recaptures a blank frame without focusing or publishing the blank image', async () => {
     jest
       .mocked(isEffectivelyBlankProofImage)

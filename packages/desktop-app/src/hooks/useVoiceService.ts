@@ -19,7 +19,7 @@ import type { SpeakerSegment } from './useAudioRecorder';
 
 type RecordingState = 'idle' | 'connecting' | 'recording' | 'processing' | 'error';
 
-interface UseVoiceServiceOptions {
+export interface UseVoiceServiceOptions {
   /** Agent ID for this voice session */
   agentId: string;
   /** Chat session ID */
@@ -60,7 +60,7 @@ interface UseVoiceServiceOptions {
   onBargeIn?: () => void;
 }
 
-interface UseVoiceServiceResult {
+export interface UseVoiceServiceResult {
   /** Recording state */
   recordingState: RecordingState;
   /** Audio level (0-1) */

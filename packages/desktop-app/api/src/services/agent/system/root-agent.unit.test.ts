@@ -7,9 +7,9 @@ describe('desktop root agent prompt identity', () => {
     expect(BASE_SYSTEM_PROMPT).toMatch(/Runtime injects your actual name/i);
   });
 
-  it('creates tasks for research and debug work', () => {
-    expect(BASE_SYSTEM_PROMPT).toMatch(/Keep createTask false only for super-simple chats/i);
-    expect(BASE_SYSTEM_PROMPT).toMatch(/Create a Task for research, debugging, investigation/i);
+  it('defers task initialization to runtime role guidance', () => {
+    expect(BASE_SYSTEM_PROMPT).toMatch(/role-specific task initialization guidance/i);
+    expect(BASE_SYSTEM_PROMPT).not.toMatch(/createTask/i);
   });
 
   it('reconciles stale tracked work before continuing', () => {

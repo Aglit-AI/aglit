@@ -15,6 +15,7 @@ import { compareStreamThumbnailOrder } from '@/components/chat/dialog/useLiveStr
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
+import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
 import {
   useAssignedStreamDevices,
   useDeviceDesktopAgentId,
@@ -28,12 +29,6 @@ import {
   liveStreamSessionBelongsToRemoteDevice,
   resolveSelectedRemoteDesktopDeviceId,
 } from '@/components/chat/remoteDesktopSessionIds';
-import {
-  SKETCH_APP_ID,
-  SKETCH_APP_NAME,
-  SKETCH_WINDOW_NAME,
-  createSketchCanvasId,
-} from '@/components/chat/sketch/sketchConstants';
 import {
   buildRemoteAccessViewPath,
   getPublicChatAuthSessionId,
@@ -2884,6 +2879,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   >({});
   const configuredStreamMetadataRepairKeysRef = React.useRef<Set<string>>(new Set());
   const streamSessionIdRef = React.useRef<string | null>(null);
+  const chatDrawerElementRef = React.useRef<HTMLElement | null>(null);
   const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
   const lastStreamWorkspaceKeyRef = React.useRef<string | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
@@ -3474,7 +3470,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             {
               action: 'switch_tab',
               tabId: selectedStream.tabId,
-              ...(selectedStream.windowId != null ? { windowId: selectedStream.windowId } : {}),
+              focus_window: true,
             } as any,
             'UI: Focus browser tab selected from stream picker',
             {
@@ -3780,9 +3776,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     streamStagePrimaryStream,
     visibleConfiguredStreams,
   ]);
-  const handleToggleLiveStreamFullscreen = React.useCallback((streamId: string) => {
-    setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
-  }, []);
+  const handleToggleLiveStreamFullscreen = React.useCallback(
+    (streamId: string) => {
+      if (
+        fullscreenLiveStreamId === streamId &&
+        isCompactStreamViewport &&
+        concreteRouteSessionId
+      ) {
+        setParticipantDesktopOpenScope(null);
+        setFocusedLiveStreamId(null);
+      }
+      setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
+    },
+    [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId]
+  );
   const handleCloseEmbeddedLiveStream = React.useCallback(() => {
     setFocusedLiveStreamId(null);
     setFullscreenLiveStreamId(null);
@@ -4162,7 +4169,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (trimmedSessionId) {
         if (shouldUseRemoteRoute) {
           if (desktopLiveStream?.streamId) {
-            setPreferredRemoteChatSurface(trimmedSessionId, 'desktop');
+            setPreferredRemoteChatSurface(
+              trimmedSessionId,
+              isCompactStreamViewport ? null : 'desktop'
+            );
             setPreferredRemoteChatDesktopSnapshot(trimmedSessionId, desktopLiveStream);
             const liveStreamSessionId = desktopLiveStream.sessionId?.trim();
             if (liveStreamSessionId && liveStreamSessionId !== trimmedSessionId) {
@@ -4227,6 +4237,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       desktopLiveStream,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
+      isCompactStreamViewport,
       setCurrentView,
     ]
   );
@@ -6816,7 +6827,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           const voiceAgentId =
             getCreatedSessionAgentId(voiceSessionId, sessionLaunchAgentId || agentId) || agentId;
           markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
-          openChatViewForSession(voiceSessionId, { mode: 'voice' });
+          openChatViewForSession(voiceSessionId, { mode: 'voice', agentId: voiceAgentId });
           const voiceModeResult = await runtimeAPI.updateVoiceMode(
             voiceAgentId,
             voiceSessionId,
@@ -6891,37 +6902,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       queuePendingRemoteNewChatLaunch,
     ]
   );
-
-  const handleOpenSketch = React.useCallback(async () => {
-    const sessionId = await ensureDraftSession();
-    if (!sessionId) {
-      return;
-    }
-
-    const canvasId = createSketchCanvasId();
-    const streamId = canvasId;
-    const now = Date.now();
-    const displayCanvasSuffix = canvasId.slice(-8);
-
-    useLiveStreamStore.getState().updateStream(sessionId, {
-      streamId,
-      appId: SKETCH_APP_ID,
-      appName: SKETCH_APP_NAME,
-      windowId: streamId,
-      windowName: `${SKETCH_WINDOW_NAME} (${displayCanvasSuffix})`,
-      sessionId,
-      agentId: 'local',
-      timestamp: now,
-      createdAt: now,
-      updatedAt: now,
-      status: 'running',
-      frames: [],
-      annotations: [],
-    });
-
-    setFocusedLiveStreamId(streamId);
-    setSelectedLiveStream({ sessionId, streamId });
-  }, [ensureDraftSession, setSelectedLiveStream]);
 
   const handleAddTodo = React.useCallback(
     async (content: string) => {
@@ -7133,6 +7113,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const focusedEmployeeDesktop = isDesktopLiveStream(participantBaseStream)
     ? selectedEmployeeDesktop
     : null;
+  const primaryStreamDeviceId = focusedEmployeeDesktop?.deviceId ?? headerSelectorSelectedDeviceId;
+  const primaryStreamIsDemoComputer = isDemoDesktopStreamDevice({
+    deviceId: primaryStreamDeviceId,
+    devices: headerSelectorDevices,
+    fallbackIsDemoComputer: isDemoComputer === true,
+  });
   const participantPrimaryStream = React.useMemo(() => {
     if (!selectedDesktopParticipant || !isDesktopLiveStream(participantBaseStream))
       return participantBaseStream;
@@ -7182,6 +7168,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       defaultCompactDesktopPreview
     );
   const rightChatPanelOpen = Boolean(activeChatSessionId);
+  React.useEffect(() => {
+    if (!activeChatSessionId || routeView !== 'chat') return;
+    const frame = window.requestAnimationFrame(() => {
+      chatDrawerElementRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeChatSessionId, routeView]);
   const handleChatPanelResizePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
       if (typeof window === 'undefined' || !rightChatPanelOpen) return;
@@ -7243,80 +7236,83 @@ export const NewChatPage = React.memo(function NewChatPage() {
     routeChatAgentId,
     setCurrentView,
   ]);
-  const handleOpenNewChatPage = React.useCallback(() => {
-    if (activeChatSessionId) {
-      if (activeChatAgentId && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
-        const conversationRecord =
-          useSessionConversationStore.getState().conversations[activeChatSessionId];
-        const taskId = resolveSessionTaskId(conversationRecord) || null;
-        const title = resolveMiniChatTitle(
-          conversationRecord?.title,
-          conversationRecord?.sessionContext,
-          { taskId }
-        );
-        openMiniChat({
-          sessionId: activeChatSessionId,
-          agentId: activeChatAgentId,
-          title: title.title,
-          hasExplicitTitle: title.hasExplicitTitle,
-          participants: [{ id: activeChatAgentId, name: agentDisplayName }],
-          taskId,
-          workspaceId: effectiveRemoteWorkspaceTaskScopeId,
-          deviceId: effectiveRemoteDeviceId,
-          returnView: 'new-chat',
-        });
+  const handleOpenNewChatPage = React.useCallback(
+    (openEmptyChat = true) => {
+      if (activeChatSessionId) {
+        if (activeChatAgentId && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
+          const conversationRecord =
+            useSessionConversationStore.getState().conversations[activeChatSessionId];
+          const taskId = resolveSessionTaskId(conversationRecord) || null;
+          const title = resolveMiniChatTitle(
+            conversationRecord?.title,
+            conversationRecord?.sessionContext,
+            { taskId }
+          );
+          openMiniChat({
+            sessionId: activeChatSessionId,
+            agentId: activeChatAgentId,
+            title: title.title,
+            hasExplicitTitle: title.hasExplicitTitle,
+            participants: [{ id: activeChatAgentId, name: agentDisplayName }],
+            taskId,
+            workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+            deviceId: effectiveRemoteDeviceId,
+            returnView: 'new-chat',
+          });
+        }
+        closeActiveChatPanel();
       }
-      closeActiveChatPanel();
-    }
-    if (shouldOpenNewChatAsMiniChat()) {
-      if (newMiniChatPromiseRef.current) {
+      if (openEmptyChat && shouldOpenNewChatAsMiniChat()) {
+        if (newMiniChatPromiseRef.current) {
+          return;
+        }
+        const promise = createSession({ focus: false })
+          .then(nextSessionId => {
+            const nextAgentId =
+              createdSessionAgentIdsRef.current[nextSessionId] ||
+              workspaceLaunchAgentId ||
+              sessionLaunchAgentId ||
+              agentId;
+            openLaunchedTextChat(nextSessionId, nextAgentId);
+          })
+          .catch(error => {
+            console.error('[NewChatPage] Failed to open empty mini chat:', error);
+            showError('Failed to start a new mini chat.');
+          })
+          .finally(() => {
+            newMiniChatPromiseRef.current = null;
+          });
+        newMiniChatPromiseRef.current = promise;
         return;
       }
-      const promise = createSession({ focus: false })
-        .then(nextSessionId => {
-          const nextAgentId =
-            createdSessionAgentIdsRef.current[nextSessionId] ||
-            workspaceLaunchAgentId ||
-            sessionLaunchAgentId ||
-            agentId;
-          openLaunchedTextChat(nextSessionId, nextAgentId);
-        })
-        .catch(error => {
-          console.error('[NewChatPage] Failed to open empty mini chat:', error);
-          showError('Failed to start a new mini chat.');
-        })
-        .finally(() => {
-          newMiniChatPromiseRef.current = null;
-        });
-      newMiniChatPromiseRef.current = promise;
-      return;
-    }
-    pushRemoteRoute({
-      view: 'new-chat',
-      sessionId: null,
-      mode: 'text',
-      agentId: routeChatAgentId || agentId,
-    });
-    setCurrentView('new-chat');
-  }, [
-    activeChatAgentId,
-    activeChatSessionId,
-    agentId,
-    agentDisplayName,
-    closeActiveChatPanel,
-    createSession,
-    effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceTaskScopeId,
-    openLaunchedTextChat,
-    openMiniChat,
-    pushRemoteRoute,
-    routeChatAgentId,
-    sessionLaunchAgentId,
-    setCurrentView,
-    shouldOpenNewChatAsMiniChat,
-    showError,
-    workspaceLaunchAgentId,
-  ]);
+      pushRemoteRoute({
+        view: 'new-chat',
+        sessionId: null,
+        mode: 'text',
+        agentId: routeChatAgentId || agentId,
+      });
+      setCurrentView('new-chat');
+    },
+    [
+      activeChatAgentId,
+      activeChatSessionId,
+      agentId,
+      agentDisplayName,
+      closeActiveChatPanel,
+      createSession,
+      effectiveRemoteDeviceId,
+      effectiveRemoteWorkspaceTaskScopeId,
+      openLaunchedTextChat,
+      openMiniChat,
+      pushRemoteRoute,
+      routeChatAgentId,
+      sessionLaunchAgentId,
+      setCurrentView,
+      shouldOpenNewChatAsMiniChat,
+      showError,
+      workspaceLaunchAgentId,
+    ]
+  );
   const handleOpenTasksPage = React.useCallback(() => {
     setChatsDrawerOpen(false);
     if (activeRouteSessionId && liveStreams.length > 0) {
@@ -7496,7 +7492,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={handleOpenNewChatPage}
+            onBrandClick={() => handleOpenNewChatPage(false)}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
@@ -7573,7 +7569,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={handleOpenNewChatPage}
+            onBrandClick={() => handleOpenNewChatPage(false)}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
@@ -7663,7 +7659,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               onToggleTasks={handleOpenTasksPage}
               tasksHref={tasksHref}
               brandHref={newChatHref}
-              onBrandClick={handleOpenNewChatPage}
+              onBrandClick={() => handleOpenNewChatPage(false)}
               onNewChat={handleOpenNewChatPage}
               newChatHref={newChatHref}
             />
@@ -7715,7 +7711,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={handleOpenNewChatPage}
+            onBrandClick={() => handleOpenNewChatPage(false)}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
@@ -7813,7 +7809,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   }}
                   onOpenStream={handleOpenStreamFromStage}
                   onOpenComputer={handleOpenComputerFromStreamStage}
-                  isDemoComputer={isDemoComputer === true}
+                  isDemoComputer={primaryStreamIsDemoComputer}
                   onAskMillyAboutHiring={handleAskMillyAboutHiring}
                   onRetry={() => {
                     if (participantDesktopOpen && participantPrimaryStream?.sessionId) {
@@ -7897,9 +7893,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       onStartVoice={transcript => {
                         void handleStartVoice(transcript);
                       }}
-                      onOpenSketch={() => {
-                        void handleOpenSketch();
-                      }}
                       launchingText={launchingText}
                       launchingVoice={launchingVoice}
                       initializingSession={initializingSession}
@@ -7912,6 +7905,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               ) : null}
 
               <aside
+                ref={chatDrawerElementRef}
                 className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none transition-all duration-300 ease-out sm:rounded-[20px] ${
                   rightChatPanelOpen
                     ? 'translate-x-0 opacity-100'
@@ -7932,7 +7926,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 {activeChatSessionId ? (
                   <RemoteChatPage
                     key={activeChatSessionId}
-                    initialSurface="desktop"
+                    initialSurface={isCompactStreamViewport ? undefined : 'desktop'}
                     publicStreamSessionIdOverride={
                       preservedStreamSessionId ??
                       latestDesktopStreamSessionId ??

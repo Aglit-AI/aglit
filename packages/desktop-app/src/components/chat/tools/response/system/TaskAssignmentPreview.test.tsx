@@ -4,6 +4,10 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { addTaskAssignmentEntries } from '../../../text/taskAssignmentTimeline';
 import { TaskAssignmentPreview, isTaskAssignment } from './TaskAssignmentPreview';
 
+jest.mock('../../../../employeeChatLinkNavigation', () => ({
+  navigateEmployeeChatLink: jest.fn(),
+}));
+
 jest.mock('../../../../../utils/remoteScopedNavigation', () => ({
   navigateToRemoteScopedChatSession: jest.fn(),
 }));
@@ -42,7 +46,7 @@ it('shows an assignment activity with the public ticket and real employee chat l
   expect(screen.getByText(/AGLI-21: Check metrics/)).toBeVisible();
   expect(screen.getByRole('link')).toHaveAttribute(
     'href',
-    '/devices/device/workspaces/workspace/chats/chat'
+    '/employees/device/chats/chat?workspaceId=workspace'
   );
   expect(container.textContent).not.toContain('internal-task');
 });

@@ -1146,8 +1146,8 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
             setIsOpen(true);
             refreshSelectorOptionsInBackground();
           }}
-          className={`relative flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden rounded-full border border-white/70 bg-white/90 px-4 py-1.5 text-left text-neutral-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_2px_8px_rgba(0,0,0,0.06)] backdrop-blur-xl backdrop-saturate-150 transition duration-200 supports-[backdrop-filter]:bg-white/65 hover:border-white/90 hover:bg-white/85 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-            pendingEmployeeSelection ? 'border-neutral-400 bg-neutral-50 shadow-md' : ''
+          className={`relative flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden rounded-full border border-neutral-200 bg-white px-4 py-1.5 text-left text-neutral-950 transition-colors duration-200 hover:border-neutral-300 hover:bg-neutral-50 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+            pendingEmployeeSelection ? 'border-neutral-400 shadow-md' : ''
           }`}
           aria-haspopup="dialog"
           aria-expanded={isOpen}
@@ -1186,7 +1186,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
         {isOpen ? (
           <div
             data-employee-selector-dialog="true"
-            className={`absolute left-0 top-[calc(100%+0.6rem)] z-[1000] max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-white/80 bg-white/95 p-2 text-neutral-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_16px_40px_rgba(0,0,0,0.12)] backdrop-blur-xl backdrop-saturate-150 supports-[backdrop-filter]:bg-white/80 max-sm:!fixed max-sm:!inset-0 max-sm:!h-[100dvh] max-sm:!max-h-[100dvh] max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-white max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
+            className={`absolute left-0 top-[calc(100%+0.6rem)] z-[1000] max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-neutral-200 bg-neutral-50 p-2 text-neutral-950 shadow-lg max-sm:!fixed max-sm:!inset-0 max-sm:!h-[100dvh] max-sm:!max-h-[100dvh] max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-neutral-50 max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
             onPointerDown={event => event.stopPropagation()}
             onPointerUp={event => event.stopPropagation()}
             onClick={event => event.stopPropagation()}

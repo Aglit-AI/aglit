@@ -1,0 +1,30 @@
+$defs:
+  P1TaskOpenProjectChatInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - task_id
+    properties:
+      action:
+        type: string
+        const: open_project_chat
+      task_id:
+        type: string
+        description: Canonical Project task ID.
+  P1TaskOpenProjectChatOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - task
+    properties:
+      action:
+        type: string
+        const: open_project_chat
+      success:
+        type: boolean
+        const: true
+      task:
+        $ref: '#/$defs/TaskDef'

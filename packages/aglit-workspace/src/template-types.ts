@@ -15,7 +15,7 @@ import type {
 export interface AglitTaskTemplate {
   id: string;
   runMode: 'on_demand' | 'scheduled';
-  /** Install this template only on the configured manager's primary device. */
+  /** Restrict installation to the code-owned team's assigned manager device. */
   installOnManager?: { teamId: string; agentId: string };
   task: CreateTaskRequest;
 }
@@ -23,18 +23,20 @@ export interface AglitTaskTemplate {
 export interface AglitRepoResources {
   /** Team display membership; authorization remains in deviceAssignments. */
   retiredEmployeeDeviceIds?: string[];
-  /** Stable package task IDs retired without deleting their run history. */
-  retiredTaskIds?: string[];
   employeeTeams?: WorkspaceEmployeeTeam[];
   toolHints?: WorkspaceToolHint[];
 
   /** Independent employee roster; assignments cannot define roster completeness. */
   employeeIds?: string[];
+  /** Package task identities retired without deleting their persisted history. */
+  retiredTaskIds?: string[];
   /** Code-owned device assignments; primary laptops are mandatory when registering employees. */
   deviceAssignments?: EmployeeDeviceAssignment[];
   agents: AgentConfig[];
   tasks: AglitTaskTemplate[];
   customTools: CustomToolRecordDef[];
+  /** Code-owned facts inherited by every employee in this workspace. */
+  workspaceMemories?: Array<{ id: string; content: string }>;
   skills: Array<{
     id: string;
     name: string;

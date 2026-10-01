@@ -1,3 +1,8 @@
+import {
+  buildDeferredActionResult,
+  buildDeferredActionAudit,
+} from '../../../../desktop-app/api/src/services/tool/deferred-tool-result-contract';
+import { validateGeneratedToolInput } from '../../../../desktop-app/api/src/services/tool/tool-input-schema-validation';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -36,6 +41,7 @@ describe('web tool runtime wrapper', () => {
     delete process.env.AGLIT_SESSION_ID;
     delete process.env.CUSTOM_TOOL_ID;
     delete process.env.CONTEXT;
+    delete process.env.AGLIT_BROWSER_PROFILE_ID;
     global.fetch = ORIGINAL_FETCH;
     resetWebToolRuntimeState();
   });
@@ -78,12 +84,11 @@ describe('web tool runtime wrapper', () => {
   it('backgrounds custom-web navigation unless focus is explicitly requested', async () => {
     const fetchMock = jest.fn(async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as any;
+      expect(validateGeneratedToolInput('p1_browser', body.params.arguments)).toEqual({ ok: true });
       expect(body.params.arguments).toMatchObject({
         action: 'navigate',
         url: 'https://example.com/',
         openInBackground: true,
-        background: true,
-        active: false,
       });
       return {
         ok: true,
@@ -107,12 +112,11 @@ describe('web tool runtime wrapper', () => {
     const exactText = '  Period. Question? Exclamation! Colon: semicolon; comma,  ';
     const fetchMock = jest.fn(async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as any;
+      expect(validateGeneratedToolInput('p1_browser', body.params.arguments)).toEqual({ ok: true });
       expect(body.params.arguments).toMatchObject({
         action: 'type_text',
         tabId: 77,
         text: exactText,
-        background: true,
-        active: false,
       });
       return {
         ok: true,
@@ -130,6 +134,108 @@ describe('web tool runtime wrapper', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a schema-valid view through the actual runtime without navigation defaults', async () => {
+    let captured: Record<string, unknown> | undefined;
+    global.fetch = jest.fn(async (_url: unknown, init?: RequestInit) => {
+      captured = JSON.parse(String(init?.body)).params.arguments;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ success: true }) };
+    }) as unknown as typeof fetch;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    process.env.AGLIT_BROWSER_PROFILE_ID = 'configured-profile';
+    await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'view', tabId: 77 },
+      reason: 'View an existing tab',
+    });
+    expect(captured).toBeDefined();
+    expect(validateGeneratedToolInput('p1_browser', captured!)).toEqual({ ok: true });
+    expect(captured).not.toHaveProperty('openInBackground');
+    expect(captured).not.toHaveProperty('background');
+    expect(captured).not.toHaveProperty('active');
+    expect(captured).not.toHaveProperty('browserProfileId');
+  });
+
+  it.each([
+    { overrides: {}, expectedAgent: 'root-agent', expectedSession: 'runtime-test-session' },
+    {
+      overrides: { agentId: 'aglit-milly-agent', sessionId: 'delegated-session' },
+      expectedAgent: 'aglit-milly-agent',
+      expectedSession: 'delegated-session',
+    },
+  ])(
+    'preserves screenshot ownership in the SDK envelope: $expectedSession',
+    async ({ overrides, expectedAgent, expectedSession }) => {
+      let captured:
+        | { context: Record<string, unknown>; params: { arguments: Record<string, unknown> } }
+        | undefined;
+      let requestUrl: unknown;
+      global.fetch = jest.fn(async (url: unknown, init?: RequestInit) => {
+        requestUrl = url;
+        captured = JSON.parse(String(init?.body));
+        return { ok: true, status: 200, text: async () => JSON.stringify({ success: true }) };
+      }) as unknown as typeof fetch;
+      process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+      await runTool({
+        toolName: 'p1_browser',
+        args: { action: 'view', tabId: 77 },
+        reason: 'Capture evidence in caller session',
+        ...overrides,
+      });
+      expect(requestUrl).toBe(`http://127.0.0.1:49118/agents/${expectedAgent}/tools/execute`);
+      expect(captured?.context).toEqual({ agentId: expectedAgent, sessionId: expectedSession });
+      expect(captured?.params.arguments).not.toHaveProperty('assetAgentId');
+      expect(captured?.params.arguments).not.toHaveProperty('assetSessionId');
+      expect(validateGeneratedToolInput('p1_browser', captured!.params.arguments)).toEqual({
+        ok: true,
+      });
+    }
+  );
+
+  it('recovers a deferred child through the declared view_tool_result contract', async () => {
+    const requests: Array<{ name: string; arguments: Record<string, unknown> }> = [];
+    const completed = { content: [{ type: 'text', text: 'done' }], isError: false };
+    global.fetch = jest.fn(async (_url: unknown, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body)).params;
+      requests.push(request);
+      const result =
+        requests.length === 1
+          ? { isExecuting: true, executionId: 'deferred-test' }
+          : (() => {
+              const payload = buildDeferredActionResult({
+                status: 'completed',
+                toolExecutionId: 'deferred-test',
+                toolName: 'p1_browser',
+                isExecuting: false,
+                isError: false,
+                response: completed,
+              });
+              return {
+                content: [{ type: 'text', text: JSON.stringify(payload) }],
+                _meta: { result: buildDeferredActionAudit(payload) },
+              };
+            })();
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ jsonrpc: '2.0', id: 'test', result }),
+      };
+    }) as unknown as typeof fetch;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    const result = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'view', tabId: 77 },
+      reason: 'Capture deferred proof',
+      timeoutMs: 2000,
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests[1].arguments).toMatchObject({
+      action: 'view_tool_result',
+      toolExecutionId: 'deferred-test',
+    });
+    expect(validateGeneratedToolInput('p1_system', requests[1].arguments)).toEqual({ ok: true });
+    expect(result).toMatchObject({ data: { result: completed } });
   });
 
   it('drops explicit windowId without fabricating tabId', () => {

@@ -4,7 +4,7 @@
  * Zustand store for voice/avatar mode state management.
  * Eliminates prop drilling between ChatDialog and VoiceChat.
  *
- * State is keyed by sessionId to support multiple concurrent voice sessions.
+ * State is keyed by sessionId; only one chat may own voice mode at a time.
  * Uses crossWindowSync for overlay window support.
  */
 import { useCallback } from 'react';
@@ -37,6 +37,18 @@ export {
   unregisterTTSPlayer,
   type VoiceSessionState,
 } from './voiceSessionStoreShared';
+
+function stopOtherVoiceSessions(sessions: Record<string, VoiceSessionState>, sessionId: string) {
+  return Object.fromEntries(
+    Object.entries(sessions).map(([id, state]) => [
+      id,
+      id !== sessionId &&
+      (state.isVoiceMode || state.voiceCommand === 'start' || state.recordingState !== 'idle')
+        ? { ...state, isVoiceMode: false, voiceCommand: 'stop' as const }
+        : state,
+    ])
+  );
+}
 
 export const useVoiceSessionStore = create<VoiceSessionStore>()(
   crossWindowSync<VoiceSessionStore>('voice-session-store', {
@@ -77,7 +89,7 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
     setVoiceMode: (sessionId, enabled) => {
       set(store => ({
         sessions: {
-          ...store.sessions,
+          ...(enabled ? stopOtherVoiceSessions(store.sessions, sessionId) : store.sessions),
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             isVoiceMode: enabled,
@@ -89,7 +101,7 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
     requestVoiceStart: sessionId => {
       set(store => ({
         sessions: {
-          ...store.sessions,
+          ...stopOtherVoiceSessions(store.sessions, sessionId),
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             voiceCommand: 'start',

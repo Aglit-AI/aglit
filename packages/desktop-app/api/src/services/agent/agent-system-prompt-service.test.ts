@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import { buildSystemPromptWithAssets } from './agent-system-prompt-service';
-import { ROOT_AGENT_ID } from './system/root-agent';
+import { BASE_SYSTEM_PROMPT, ROOT_AGENT_ID } from './system/root-agent';
 
 describe('agent system prompt tool approval guidance', () => {
   it('tracks manager-owned consolidation without duplicate employee tasks', () => {
@@ -9,15 +9,35 @@ describe('agent system prompt tool approval guidance', () => {
       id: 'manager-agent',
       name: 'Manager Agent',
       orgRole: 'manager',
-      systemPrompt: '',
+      systemPrompt: BASE_SYSTEM_PROMPT,
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('Use createTask=true when you own substantial review or consolidation');
-    expect(prompt).toContain('false for a pure handoff');
+    expect(prompt).toContain('Use createTask=false for pure delegation and routine oversight');
+    expect(prompt).toContain('only for substantial own work beyond reviewing');
+    expect(prompt).toContain('never create a duplicate manager Task around delegated work');
     expect(prompt).toContain('Assign independent outcomes once');
     expect(prompt).not.toContain('convert this chat into a Task');
     expect(prompt).not.toContain('split independently useful outcomes into child tasks');
+    expect(prompt).not.toContain('Keep createTask false only for super-simple chats');
+    expect(prompt).toContain('Reviewing multiple outcomes alone does not qualify');
+    expect(prompt).toContain('conversational command center');
+    expect(prompt).toContain('docs/managed-manager-recovery.md');
+    expect(prompt).toContain('real tool progress on the original task');
+  });
+  it('initializes IC work without manager exceptions or default recovery skills', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'ic-agent',
+      name: 'IC Agent',
+      orgRole: 'employee',
+      systemPrompt: BASE_SYSTEM_PROMPT,
+      toolIds: [],
+    } as any);
+    expect(prompt).toContain('For trackable work, convert this chat into a Task');
+    expect(prompt).toContain('including the existing assigned employee task');
+    expect(prompt).not.toContain('pure delegation and routine oversight');
+    expect(prompt).not.toContain('substantial own work beyond reviewing');
+    expect(prompt).not.toContain('docs/managed-manager-recovery.md');
   });
 
   it('keeps approval metadata guidance concise', () => {
@@ -672,7 +692,7 @@ describe('agent system prompt identity and task creation', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,
       name: 'Agle',
-      systemPrompt: '',
+      systemPrompt: BASE_SYSTEM_PROMPT,
       toolIds: [],
     } as any);
 
@@ -729,4 +749,31 @@ it('teaches root agents optional device-scoped Markdown resource links', () => {
   expect(prompt).toContain('authorized teammate delegation');
   expect(prompt).toContain('Never substitute the manager’s device');
   expect(prompt).toContain('Never bypass ownership checks');
+});
+
+describe('bounded browser workflow visibility', () => {
+  it('provides sequence discovery to existing employee configurations with browser access', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'existing-employee',
+      name: 'Employee',
+      systemPrompt: 'Use browser click and typing actions for native input.',
+      toolIds: ['p1_browser', 'p1_system'],
+    } as any);
+    expect(prompt).toContain('Start page discovery with p1_browser action="get_state"');
+    expect(prompt).toContain('prefer p1_browser action="run_sequence"');
+    expect(prompt).toContain('Use the exact action schemas already supplied by MCP registration');
+    expect(prompt).toContain('open a new tab and retain its returned handle');
+    expect(prompt).toContain('preserve approvals and live streams');
+    expect(prompt).toContain('never guess controls or replay an uncertain submission');
+  });
+
+  it('does not advertise browser sequences to agents without browser access', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'text-employee',
+      name: 'Text Employee',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+    expect(prompt).not.toContain('BROWSER WORKFLOW:');
+  });
 });

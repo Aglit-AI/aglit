@@ -1,4 +1,11 @@
 import {
+  MAX_TIMELINE_ENTRY_BYTES,
+  TimelineUserMessageIntegrityError,
+  serializeTimelineEntry,
+  parseTimelineLine,
+} from './session-timeline-entry-codec';
+export { TimelineUserMessageIntegrityError } from './session-timeline-entry-codec';
+import {
   SESSION_TIMELINE_VERSION,
   DEFAULT_CHUNK_SIZE,
   emptyCounts,
@@ -16,8 +23,6 @@ import type { ConversationLogEntry } from '@aglit-ai/types';
 export const SESSION_TIMELINE_DIRNAME = 'timeline';
 const SESSION_TIMELINE_MANIFEST_FILE = 'manifest.json';
 const MAX_CHUNK_BYTES = 1024 * 1024;
-const MAX_TIMELINE_ENTRY_BYTES = 512 * 1024;
-const MAX_TIMELINE_STRING_LENGTH = 64 * 1024;
 const REVERSE_READ_BLOCK_BYTES = 64 * 1024;
 
 export type SessionTimelineLogEntry = ConversationLogEntry & {
@@ -73,7 +78,7 @@ const removeLegacyConversationLog = (sessionPath: string): void => {
     if (fs.existsSync(legacyPath)) {
       fs.rmSync(legacyPath, { force: true });
     }
-  } catch {
+  } catch (error) {
     // Ignore cleanup failures for legacy files.
   }
 };
@@ -93,7 +98,7 @@ const loadSessionTimelineManifest = (sessionPath: string): SessionTimelineManife
   try {
     const raw = fs.readFileSync(manifestPath, 'utf-8');
     return normalizeManifest(JSON.parse(raw));
-  } catch {
+  } catch (error) {
     return {
       version: SESSION_TIMELINE_VERSION,
       chunkSize: DEFAULT_CHUNK_SIZE,
@@ -133,7 +138,7 @@ const ensureActiveChunk = (
     let activeChunkBytes = 0;
     try {
       activeChunkBytes = fs.statSync(activeChunkPath).size;
-    } catch {
+    } catch (error) {
       // A missing active chunk is recreated below and remains eligible for writes.
     }
     if (activeChunkBytes < MAX_CHUNK_BYTES) {
@@ -163,91 +168,11 @@ const ensureActiveChunk = (
   return { manifest: nextManifest, chunk };
 };
 
-const compactTimelineValue = (value: unknown, depth = 0): unknown => {
-  if (typeof value === 'string') {
-    return value.length <= MAX_TIMELINE_STRING_LENGTH
-      ? value
-      : `${value.slice(0, MAX_TIMELINE_STRING_LENGTH)}\n[Timeline value truncated; full tool data remains in the session artifact.]`;
-  }
-  if (value === null || typeof value !== 'object') return value;
-  if (depth >= 12) return '[Timeline value omitted at maximum depth]';
-  if (Array.isArray(value)) {
-    return value.slice(0, 100).map(item => compactTimelineValue(item, depth + 1));
-  }
-  const compacted: Record<string, unknown> = {};
-  for (const [key, child] of Object.entries(value as Record<string, unknown>).slice(0, 100)) {
-    compacted[key] = compactTimelineValue(child, depth + 1);
-  }
-  return compacted;
-};
-
-const serializeTimelineEntry = (entry: SessionTimelineLogEntry): string => {
-  const original = JSON.stringify(entry);
-  const originalBytes = Buffer.byteLength(original);
-  if (originalBytes <= MAX_TIMELINE_ENTRY_BYTES) return original;
-
-  const compacted = compactTimelineValue(entry) as SessionTimelineLogEntry;
-  const metadata =
-    compacted.metadata && typeof compacted.metadata === 'object'
-      ? (compacted.metadata as Record<string, unknown>)
-      : {};
-  compacted.metadata = {
-    ...metadata,
-    timelineCompacted: true,
-    originalTimelineBytes: originalBytes,
-  } as SessionTimelineLogEntry['metadata'];
-  const compactedJson = JSON.stringify(compacted);
-  if (Buffer.byteLength(compactedJson) <= MAX_TIMELINE_ENTRY_BYTES) return compactedJson;
-
-  return JSON.stringify({
-    role: compacted.role,
-    timestamp: compacted.timestamp,
-    sequence: compacted.sequence,
-    ...(typeof compacted.tool_name === 'string' ? { tool_name: compacted.tool_name } : {}),
-    ...(typeof compacted.toolName === 'string' ? { toolName: compacted.toolName } : {}),
-    ...(typeof compacted.tool_use_id === 'string' ? { tool_use_id: compacted.tool_use_id } : {}),
-    ...(typeof compacted.is_error === 'boolean' ? { is_error: compacted.is_error } : {}),
-    content:
-      typeof compacted.content === 'string'
-        ? compacted.content.slice(0, MAX_TIMELINE_STRING_LENGTH)
-        : '[Oversized timeline entry compacted; full tool data remains in the session artifact.]',
-    metadata: {
-      timelineCompacted: true,
-      originalTimelineBytes: originalBytes,
-      ...(typeof metadata.toolUseFileName === 'string'
-        ? { toolUseFileName: metadata.toolUseFileName }
-        : {}),
-      ...(typeof metadata.toolUseFilePath === 'string'
-        ? { toolUseFilePath: metadata.toolUseFilePath }
-        : {}),
-    },
-  });
-};
-
-const parseTimelineLine = (line: string): SessionTimelineLogEntry | null => {
-  try {
-    const entry = JSON.parse(line) as SessionTimelineLogEntry;
-    if (
-      !entry ||
-      typeof entry !== 'object' ||
-      typeof entry.sequence !== 'number' ||
-      !Number.isFinite(entry.sequence) ||
-      typeof entry.role !== 'string' ||
-      typeof entry.timestamp !== 'string'
-    ) {
-      return null;
-    }
-    return entry;
-  } catch {
-    return null;
-  }
-};
-
-const parseChunkEntries = (raw: string): SessionTimelineLogEntry[] =>
+const parseChunkEntries = (raw: string, chunkPath: string): SessionTimelineLogEntry[] =>
   raw
     .split(/\r?\n/)
     .filter(Boolean)
-    .map(parseTimelineLine)
+    .map(line => parseTimelineLine(line, chunkPath))
     .filter((entry): entry is SessionTimelineLogEntry => entry !== null);
 
 const readRecentChunkMatches = (
@@ -266,7 +191,7 @@ const readRecentChunkMatches = (
 
     const finishLine = () => {
       if (!dropCurrentLine && carry.length > 0) {
-        const entry = parseTimelineLine(carry.toString('utf8').replace(/\r$/, ''));
+        const entry = parseTimelineLine(carry.toString('utf8').replace(/\r$/, ''), chunkPath);
         if (entry && (!predicate || predicate(entry))) matches.push(entry);
       }
       carry = Buffer.alloc(0);
@@ -306,7 +231,8 @@ const readRecentChunkMatches = (
       }
     }
     if (position === 0 && matches.length < needed) finishLine();
-  } catch {
+  } catch (error) {
+    if (error instanceof TimelineUserMessageIntegrityError) throw error;
     return [];
   } finally {
     if (fd !== null) fs.closeSync(fd);
@@ -362,7 +288,7 @@ export const appendSessionTimelineEntry = (
   } as SessionTimelineLogEntry;
 
   const chunkPath = getSessionTimelineChunkPath(sessionPath, ensured.chunk.chunkId);
-  fs.appendFileSync(chunkPath, `${serializeTimelineEntry(normalizedEntry)}\n`, 'utf-8');
+  fs.appendFileSync(chunkPath, `${serializeTimelineEntry(normalizedEntry, chunkPath)}\n`, 'utf-8');
 
   const nextCounts = { ...ensured.chunk.counts };
   if (normalizedEntry.role === 'user') nextCounts.user += 1;
@@ -409,8 +335,9 @@ export const readAllSessionTimelineEntries = (sessionPath: string): SessionTimel
       continue;
     }
     try {
-      entries.push(...parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8')));
-    } catch {
+      entries.push(...parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8'), chunkPath));
+    } catch (error) {
+      if (error instanceof TimelineUserMessageIntegrityError) throw error;
       // Ignore chunk read failures while reconstructing history.
     }
   }
@@ -431,8 +358,11 @@ export const readFirstSessionTimelineEntries = (
     if (!fs.existsSync(chunkPath)) continue;
     try {
       const remaining = target - entries.length;
-      entries.push(...parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8')).slice(0, remaining));
-    } catch {
+      entries.push(
+        ...parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8'), chunkPath).slice(0, remaining)
+      );
+    } catch (error) {
+      if (error instanceof TimelineUserMessageIntegrityError) throw error;
       // Ignore malformed or unreadable chunks while scanning the bounded prefix.
     }
     if (entries.length >= target) break;
@@ -472,8 +402,9 @@ export const readFirstSessionTimelineMatches = (
     }
     let parsedEntries: SessionTimelineLogEntry[] = [];
     try {
-      parsedEntries = parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8'));
-    } catch {
+      parsedEntries = parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8'), chunkPath);
+    } catch (error) {
+      if (error instanceof TimelineUserMessageIntegrityError) throw error;
       continue;
     }
     for (const entry of parsedEntries) {
@@ -543,8 +474,9 @@ export const readRecentSessionTimelineEntries = (
       ? readRecentChunkMatches(chunkPath, neededFromChunk, predicate)
       : (() => {
           try {
-            return parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8')).reverse();
-          } catch {
+            return parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8'), chunkPath).reverse();
+          } catch (error) {
+            if (error instanceof TimelineUserMessageIntegrityError) throw error;
             return [];
           }
         })();
@@ -594,7 +526,8 @@ export const getSessionTimelineLastModified = (sessionPath: string): number => {
     if (fs.existsSync(timelineDir)) {
       lastModified = Math.max(lastModified, fs.statSync(timelineDir).mtimeMs);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof TimelineUserMessageIntegrityError) throw error;
     // Ignore stat failures.
   }
 
@@ -602,7 +535,8 @@ export const getSessionTimelineLastModified = (sessionPath: string): number => {
     if (fs.existsSync(manifestPath)) {
       lastModified = Math.max(lastModified, fs.statSync(manifestPath).mtimeMs);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof TimelineUserMessageIntegrityError) throw error;
     // Ignore stat failures.
   }
 
@@ -617,7 +551,8 @@ export const getSessionTimelineLastModified = (sessionPath: string): number => {
     if (fs.existsSync(chunkPath)) {
       lastModified = Math.max(lastModified, fs.statSync(chunkPath).mtimeMs);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof TimelineUserMessageIntegrityError) throw error;
     // Ignore stat failures.
   }
 
@@ -689,7 +624,8 @@ const loadSessionTimelineManifestAsync = async (
   try {
     const raw = await fs.promises.readFile(manifestPath, 'utf-8');
     return normalizeManifest(JSON.parse(raw));
-  } catch {
+  } catch (error) {
+    if (error instanceof TimelineUserMessageIntegrityError) throw error;
     return {
       version: SESSION_TIMELINE_VERSION,
       chunkSize: DEFAULT_CHUNK_SIZE,
@@ -716,7 +652,7 @@ const readRecentChunkMatchesAsync = async (
 
     const finishLine = () => {
       if (!dropCurrentLine && carry.length > 0) {
-        const entry = parseTimelineLine(carry.toString('utf8').replace(/\r$/, ''));
+        const entry = parseTimelineLine(carry.toString('utf8').replace(/\r$/, ''), chunkPath);
         if (entry && (!predicate || predicate(entry))) matches.push(entry);
       }
       carry = Buffer.alloc(0);
@@ -762,7 +698,8 @@ const readRecentChunkMatchesAsync = async (
       }
     }
     if (position === 0 && matches.length < needed) finishLine();
-  } catch {
+  } catch (error) {
+    if (error instanceof TimelineUserMessageIntegrityError) throw error;
     return [];
   } finally {
     if (fd !== null) await fd.close();
@@ -778,8 +715,9 @@ export const readAllSessionTimelineEntriesAsync = async (
   for (const chunk of manifest.chunks) {
     const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
     try {
-      entries.push(...parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8')));
-    } catch {
+      entries.push(...parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8'), chunkPath));
+    } catch (error) {
+      if (error instanceof TimelineUserMessageIntegrityError) throw error;
       // Ignore chunk read failures while reconstructing history.
     }
   }
@@ -800,9 +738,13 @@ export const readFirstSessionTimelineEntriesAsync = async (
     try {
       const remaining = target - entries.length;
       entries.push(
-        ...parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8')).slice(0, remaining)
+        ...parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8'), chunkPath).slice(
+          0,
+          remaining
+        )
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof TimelineUserMessageIntegrityError) throw error;
       // Ignore malformed or unreadable chunks while scanning the bounded prefix.
     }
     if (entries.length >= target) break;
@@ -839,8 +781,9 @@ export const readFirstSessionTimelineMatchesAsync = async (
     const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
     let parsedEntries: SessionTimelineLogEntry[] = [];
     try {
-      parsedEntries = parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8'));
-    } catch {
+      parsedEntries = parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8'), chunkPath);
+    } catch (error) {
+      if (error instanceof TimelineUserMessageIntegrityError) throw error;
       continue;
     }
     for (const entry of parsedEntries) {
@@ -907,8 +850,12 @@ export const readRecentSessionTimelineEntriesAsync = async (
       ? await readRecentChunkMatchesAsync(chunkPath, neededFromChunk, predicate)
       : await (async () => {
           try {
-            return parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8')).reverse();
-          } catch {
+            return parseChunkEntries(
+              await fs.promises.readFile(chunkPath, 'utf-8'),
+              chunkPath
+            ).reverse();
+          } catch (error) {
+            if (error instanceof TimelineUserMessageIntegrityError) throw error;
             return [];
           }
         })();

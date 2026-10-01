@@ -12,6 +12,7 @@ export interface SanitizedArgs {
    * Providers can optionally use this for attachments or custom stdin payloads.
    */
   promptText?: string;
+  nativeResumeSessionId?: string | null;
   imageAttachment?: {
     path: string;
     mimeType: string;
@@ -35,6 +36,12 @@ export interface SanitizeArgsOptions {
 export interface CommandSpec {
   commandExecutable: string;
   commandArgs: string[];
+  /** Native conversation input is sent over the provider protocol, never argv or tool output. */
+  codexNativeInput?: {
+    prompt: string;
+    resumeSessionId?: string | null;
+    imagePath?: string;
+  };
 }
 
 export interface ConfigParams {
@@ -69,7 +76,12 @@ export interface StreamEventContext {
   safeWrite: (payload: Record<string, unknown>) => void;
   logAssistantMessage: (
     text: string,
-    options?: { metadata?: Record<string, unknown>; skipConversationLog?: boolean }
+    options?: {
+      metadata?: Record<string, unknown>;
+      skipConversationLog?: boolean;
+      /** The same creation timestamp used by the published message. */
+      timestamp?: string;
+    }
   ) => void;
   appendAssistantOutput: (chunk: string) => void;
 }
@@ -84,7 +96,12 @@ export interface AdapterInvocationContext {
   safeWrite: (payload: Record<string, unknown>) => void;
   logAssistantMessage: (
     content: string,
-    options?: { metadata?: Record<string, unknown>; skipConversationLog?: boolean }
+    options?: {
+      metadata?: Record<string, unknown>;
+      skipConversationLog?: boolean;
+      /** The same creation timestamp used by the published message. */
+      timestamp?: string;
+    }
   ) => void;
   appendAssistantOutput: (chunk: string) => void;
   getAssistantOutput: () => string;

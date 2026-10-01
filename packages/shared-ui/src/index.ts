@@ -39,6 +39,7 @@ export {
   UnmanagedEmployeeSetup,
   type UnmanagedEmployeeSetupDraft,
   type UnmanagedEmployeeSetupProps,
+  type UnmanagedProviderAccount,
 } from './components/UnmanagedEmployeeSetup';
 
 export type {

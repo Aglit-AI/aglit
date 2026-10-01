@@ -24,3 +24,7 @@ Validate the built capture entry with the real-browser `approval-notification-pr
 A saved file or accepted push is not evidence that the conversation rendered it. Check the exact saved agent/session URI, destination bytes, authenticated conversation, and decoded image dimensions. Keep physical notification acceptance separate.
 
 Shared secure media caches successful reads and coalesces in-flight requests, but must not cache authorization or missing-file failures across viewer reopen/auth recovery. A failed proof must show an error, the expanded viewer must allow a fresh authenticated retry, and a changed source must never display the previous file as fallback. Run `node --test packages/desktop-app/scripts/secure-media-fetch-recovery.test.js` from the repository root for these recovery regressions.
+
+### Todo completion evidence
+
+Every completed todo requires explicit source evidence and a usable notification image before it is persisted as completed. Use an inspected finished image/video, or a successful source `proof.toolExecutionId` from the same session; the latter renders its actual audited result through the shared preview component. A summary alone is not completion evidence. `p1_todo` executions, `respond_to_user`, task completion/status receipts, errors, and sensitive executions are rejected as proof. Nonvisual work still needs its source action or inspected artifact; it must not produce a fabricated screenshot of a completion message. Cancellation continues to require its concrete reason, without completion evidence.

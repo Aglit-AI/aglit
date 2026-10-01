@@ -1,6 +1,6 @@
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   P1DesktopInput,
@@ -25,11 +25,11 @@ import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
 import { closeMiniChat, expandMiniChat } from './components/chat/multi-chat/miniChatNavigation';
+import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
-import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
 import { getApiBaseUrl } from './config/api';
 import {
   isBrowserHostedAppContext,
@@ -86,6 +86,7 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import {
   type MiniChatDescriptor,
+  buildWebChatDockAccountScopeKey,
   filterUniversalDockChats,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
@@ -312,12 +313,21 @@ function HostedLoginHandoff() {
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
   const remote = useRemoteAppBootstrap();
+  const dockAccountScopeKey = remote.remoteAuthenticated
+    ? buildWebChatDockAccountScopeKey(remote.remoteAccountLabel)
+    : null;
+  useLayoutEffect(() => {
+    useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
+  }, [dockAccountScopeKey, remote.remoteAuthenticated]);
   const retainedChatDock =
     remote.remoteAuthenticated &&
     (remote.status === 'authenticated' ||
       remote.status === 'booting' ||
       (remote.status === 'error' && isSelectedDeviceUnavailableError(remote.error))) ? (
-      <UniversalChatDock authorizedScopes={remote.authorizedDockScopes} />
+      <UniversalChatDock
+        authorizedScopes={remote.authorizedDockScopes}
+        accountScopeKey={dockAccountScopeKey}
+      />
     ) : null;
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
@@ -425,8 +435,15 @@ function RemoteScopedApp() {
   );
 }
 
-function UniversalChatDock({ authorizedScopes }: { authorizedScopes?: AuthorizedRemoteScope[] }) {
+function UniversalChatDock({
+  authorizedScopes,
+  accountScopeKey,
+}: {
+  authorizedScopes?: AuthorizedRemoteScope[];
+  accountScopeKey: string | null;
+}) {
   const dockChats = useWebChatDockStore(state => state.chats);
+  const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const visibleDockChats = useMemo(
     () =>
@@ -443,8 +460,11 @@ function UniversalChatDock({ authorizedScopes }: { authorizedScopes?: Authorized
     expandMiniChat(chat);
   }, []);
 
+  if (activeAccountScopeKey !== accountScopeKey) return null;
+
   return (
     <WebChatDock
+      key={accountScopeKey ?? 'unscoped'}
       chats={visibleDockChats}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}
@@ -728,14 +748,6 @@ function AppShell({
   const proactivePendingActionRef = useRef<'click' | 'type' | 'scroll' | null>(null);
   const proactiveLastCaptureRef = useRef(0);
   const proactiveTypingTimeoutRef = useRef<number | null>(null);
-  const platformRaw = (window as any)?.electronAPI?.platform;
-  const platformHint =
-    platformRaw ?? window.navigator?.platform ?? window.navigator?.userAgent ?? '';
-  const platformLower = String(platformHint).toLowerCase();
-  const isWindows =
-    typeof platformRaw === 'string'
-      ? platformRaw === 'win32'
-      : platformLower.startsWith('win') || platformLower.includes('windows');
 
   // Authentication state
   const {
@@ -745,6 +757,15 @@ function AppShell({
   } = useAuth();
   const isAuthenticated = remoteScoped ? storeRemoteRuntimeAuthReady : storeIsAuthenticated;
   const isAuthResolved = remoteScoped ? storeRemoteAuthResolved : storeIsAuthResolved;
+  const dockAccountScopeKey =
+    !remoteScoped && storeIsAuthenticated && storeIsAuthResolved
+      ? buildWebChatDockAccountScopeKey(user?.email, user?.userId || user?.id)
+      : null;
+  useLayoutEffect(() => {
+    if (!remoteScoped) {
+      useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
+    }
+  }, [dockAccountScopeKey, remoteScoped, storeIsAuthenticated]);
   useUserNotificationAttention(
     remoteScoped && isAuthenticated && isAuthResolved && !isElectronDesktopContext()
   );
@@ -2822,6 +2843,22 @@ function AppShell({
 
   useEffect(() => {
     if (
+      effectiveView === 'local-employee-setup' &&
+      (remoteScoped || (storeIsAuthResolved && (!storeIsAuthenticated || !user?.email)))
+    ) {
+      setCurrentView('new-chat');
+    }
+  }, [
+    effectiveView,
+    remoteScoped,
+    setCurrentView,
+    storeIsAuthResolved,
+    storeIsAuthenticated,
+    user?.email,
+  ]);
+
+  useEffect(() => {
+    if (
       !canAccessView(effectiveView, {
         developerModeEnabled,
         canAccessWorkspacePage,
@@ -3148,6 +3185,15 @@ function AppShell({
                       <DevicesPage />
                     </div>
                   )}
+                  {effectiveView === 'local-employee-setup' &&
+                    !remoteScoped &&
+                    storeIsAuthResolved &&
+                    storeIsAuthenticated &&
+                    user?.email && (
+                      <div className="absolute inset-0 overflow-y-auto animate-page-transition">
+                        <LocalEmployeeSetupPage ownerEmail={user.email} />
+                      </div>
+                    )}
                   {effectiveView === 'devices-tv' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <DevicesTvPage />
@@ -3188,7 +3234,7 @@ function AppShell({
         </main>
       </div>
 
-      {!remoteScoped ? <UniversalChatDock /> : null}
+      {!remoteScoped ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />
@@ -3288,15 +3334,6 @@ function AppShell({
         confirmText={t('dialogs.unsavedChanges.leavePage')}
         cancelText={t('dialogs.unsavedChanges.stayHere')}
       />
-
-      {!remoteScoped ? (
-        <UnifiedSetupWizard
-          initialSetupChecked={initialSetupChecked}
-          dependencyInstallChecked={dependencyInstallChecked}
-          skipSetupFlag={skipSetupFlag || isTasksSurface}
-          isWindows={isWindows}
-        />
-      ) : null}
 
       {!remoteScoped ? (
         <Dialog

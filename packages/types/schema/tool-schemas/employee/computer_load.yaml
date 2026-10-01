@@ -2,12 +2,16 @@ $defs:
   P1EmployeeComputerLoadInput:
     type: object
     additionalProperties: false
-    required: [action, employee_id]
+    required:
+      - action
+      - employee_id
     properties:
       action:
         type: string
         const: computer_load
-        description: Read one direct report's fresh CPU, memory, disk, provider-slot, and task-load snapshot before allocating work. This is read-only and does not reserve capacity.
+        description:
+          Read one direct report's fresh CPU, memory, disk, provider-slot, and task-load snapshot before allocating
+          work. This is read-only and does not reserve capacity.
       employee_id:
         type: string
         minLength: 1
@@ -15,7 +19,11 @@ $defs:
   P1EmployeeComputerLoadOutput:
     type: object
     additionalProperties: false
-    required: [success, action, employee, capacity]
+    required:
+      - success
+      - action
+      - employee
+      - capacity
     properties:
       success:
         type: boolean
@@ -26,13 +34,283 @@ $defs:
       employee:
         type: object
         additionalProperties: false
-        required: [employee_id, name, agent_id, device_id]
+        required:
+          - employee_id
+          - name
+          - agent_id
+          - device_id
         properties:
-          employee_id: { type: string }
-          name: { type: string }
-          agent_id: { type: string }
-          device_id: { type: string }
+          employee_id:
+            type: string
+          name:
+            type: string
+          agent_id:
+            type: string
+          device_id:
+            type: string
       capacity:
+        $ref: '#/$defs/P1EmployeeCapacitySnapshot'
+        description: Fresh signed allocation snapshot. Available means the read succeeded; it does not prove idle or healthy.
+  P1EmployeeResourcePressure:
+    type: object
+    additionalProperties: false
+    required:
+      - mode
+      - pressured
+      - shouldAlert
+      - shouldBlock
+      - message
+      - capturedAt
+      - systemCpuPercent
+      - cpuCoreCount
+      - saturatedCpuCoreCount
+      - memoryPercent
+      - thresholds
+    properties:
+      mode:
+        type: string
+        enum:
+          - off
+          - warn
+          - block
+      pressured:
+        type: boolean
+      shouldAlert:
+        type: boolean
+      shouldBlock:
+        type: boolean
+      message:
+        type:
+          - string
+          - 'null'
+      capturedAt:
+        type: string
+      systemCpuPercent:
+        type:
+          - number
+          - 'null'
+      cpuCoreCount:
+        type:
+          - number
+          - 'null'
+      saturatedCpuCoreCount:
+        type:
+          - number
+          - 'null'
+      memoryPercent:
+        type:
+          - number
+          - 'null'
+      thresholds:
         type: object
-        additionalProperties: true
-        description: Fresh signed snapshot from the employee laptop, including device metrics, provider slots, and bounded current task details. An unavailable status means unknown, never idle.
+        additionalProperties: false
+        required:
+          - systemCpuPercent
+          - cpuCorePercent
+          - cpuCoreRatio
+          - memoryPercent
+        properties:
+          systemCpuPercent:
+            type: number
+          cpuCorePercent:
+            type: number
+          cpuCoreRatio:
+            type: number
+          memoryPercent:
+            type: number
+  P1EmployeeCapacityAvailable:
+    type: object
+    additionalProperties: false
+    required:
+      - status
+      - observed_at
+      - incomplete
+      - active_count
+      - queued_count
+      - paused_count
+      - device
+      - tasks
+      - advisory
+    properties:
+      status:
+        type: string
+        const: available
+      observed_at:
+        type: string
+      incomplete:
+        type: boolean
+        description: Aggregate task counts may be incomplete when the bounded run query reaches its limit.
+      active_count:
+        type: integer
+        minimum: 0
+      queued_count:
+        type: integer
+        minimum: 0
+      paused_count:
+        type: integer
+        minimum: 0
+      device:
+        type: object
+        additionalProperties: false
+        required:
+          - metrics_captured_at
+          - cpu_percent
+          - cpu_core_count
+          - saturated_cpu_core_count
+          - load_status
+          - resource_pressure
+          - sockets_open
+          - sockets_max
+          - proxy_sockets_open
+          - proxy_sockets_max
+          - memory_percent
+          - disk_percent
+          - disk_free_bytes
+          - active_provider_count
+          - max_concurrent_providers
+          - available_provider_slots
+        properties:
+          metrics_captured_at:
+            type: string
+          cpu_percent:
+            type:
+              - number
+              - 'null'
+          cpu_core_count:
+            type:
+              - number
+              - 'null'
+          saturated_cpu_core_count:
+            type:
+              - number
+              - 'null'
+          load_status:
+            type: string
+            enum:
+              - nominal
+              - pressured
+              - unknown
+            description: Measured pressure classification, not a health guarantee. Missing measurements remain unknown.
+          resource_pressure:
+            $ref: '#/$defs/P1EmployeeResourcePressure'
+          sockets_open:
+            type:
+              - number
+              - 'null'
+          sockets_max:
+            type:
+              - number
+              - 'null'
+          proxy_sockets_open:
+            type:
+              - number
+              - 'null'
+          proxy_sockets_max:
+            type:
+              - number
+              - 'null'
+          memory_percent:
+            type:
+              - number
+              - 'null'
+          disk_percent:
+            type:
+              - number
+              - 'null'
+          disk_free_bytes:
+            type:
+              - number
+              - 'null'
+          active_provider_count:
+            type: integer
+            minimum: 0
+          max_concurrent_providers:
+            type:
+              - number
+              - 'null'
+          available_provider_slots:
+            type:
+              - number
+              - 'null'
+            description: Null means no configured provider ceiling, not idle. Zero means no free configured slots.
+      tasks:
+        type: array
+        description: Bounded current task/run inventory; use exact IDs to inspect and pause conflicts.
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - task_id
+            - name
+            - runs
+          properties:
+            task_id:
+              type: string
+            name:
+              type: string
+            priority:
+              type: string
+              enum:
+                - p0
+                - p1
+                - p2
+            runs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - run_id
+                  - session_id
+                  - state
+                  - updated_at
+                  - resource_key
+                  - queued_at
+                properties:
+                  run_id:
+                    type: string
+                  session_id:
+                    type:
+                      - string
+                      - 'null'
+                  state:
+                    type: string
+                    enum:
+                      - waiting
+                      - starting
+                      - running
+                      - paused
+                      - succeeded
+                      - failed
+                      - cancelled
+                  updated_at:
+                    type: string
+                  resource_key:
+                    type:
+                      - string
+                      - 'null'
+                  queued_at:
+                    type: string
+                  wait_reason:
+                    type: string
+      advisory:
+        type: string
+  P1EmployeeCapacityUnavailable:
+    type: object
+    additionalProperties: false
+    required:
+      - status
+      - observed_at
+      - advisory
+    properties:
+      status:
+        type: string
+        const: unavailable
+      observed_at:
+        type: string
+      advisory:
+        type: string
+  P1EmployeeCapacitySnapshot:
+    oneOf:
+      - $ref: '#/$defs/P1EmployeeCapacityAvailable'
+      - $ref: '#/$defs/P1EmployeeCapacityUnavailable'

@@ -9,6 +9,11 @@ import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
   readRecentSessionTimelineEntries,
+  readRecentSessionTimelineEntriesAsync,
+  readAllSessionTimelineEntries,
+  readAllSessionTimelineEntriesAsync,
+  readFirstSessionTimelineMatches,
+  readFirstSessionTimelineMatchesAsync,
 } from './session-timeline-log';
 
 describe('session-timeline-log bounded storage and reads', () => {
@@ -38,6 +43,49 @@ describe('session-timeline-log bounded storage and reads', () => {
     expect(entry.tool_use_id).toBe('tool-large');
     expect((entry.metadata as any)?.timelineCompacted).toBe(true);
   });
+
+  it('stores and hydrates a large user message verbatim in every timeline read path', async () => {
+    const content = '  Start\n' + '全文🙂\u0000'.repeat(150_000) + '\nFINAL WORDS  ';
+    const original = appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content,
+      timestamp: new Date().toISOString(),
+      metadata: { clientMessageId: 'large-user-message', attachments: [{ name: 'proof.png' }] },
+    } as any);
+    const chunkPath = path.join(sessionPath, 'timeline', 'chunk-000000.jsonl');
+    expect(fs.statSync(chunkPath).size).toBeLessThan(512 * 1024);
+    const options = { limit: 1, roles: ['user'] as Array<'user'> };
+    const reads = [
+      readRecentSessionTimelineEntries(sessionPath, options),
+      await readRecentSessionTimelineEntriesAsync(sessionPath, options),
+      readAllSessionTimelineEntries(sessionPath),
+      await readAllSessionTimelineEntriesAsync(sessionPath),
+      readFirstSessionTimelineMatches(sessionPath, options),
+      await readFirstSessionTimelineMatchesAsync(sessionPath, options),
+    ];
+    for (const entries of reads) expect(entries).toEqual([original]);
+  });
+
+  it.each(['missing', 'corrupted'])(
+    'reports a %s complete user message instead of replaying a shortened preview',
+    async failure => {
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: 'x'.repeat(2 * 1024 * 1024),
+        timestamp: new Date().toISOString(),
+      } as any);
+      const payloadDir = path.join(sessionPath, 'timeline', 'user-entries');
+      const payload = path.join(payloadDir, fs.readdirSync(payloadDir)[0]);
+      if (failure === 'missing') fs.unlinkSync(payload);
+      else fs.writeFileSync(payload, '{"role":"user","content":"shortened"}');
+      expect(() => readRecentSessionTimelineEntries(sessionPath, { limit: 1 })).toThrow(
+        'Cannot load the complete user message'
+      );
+      await expect(
+        readRecentSessionTimelineEntriesAsync(sessionPath, { limit: 1 })
+      ).rejects.toThrow('Cannot load the complete user message');
+    }
+  );
 
   it('skips a legacy oversized line without loading the whole chunk', () => {
     appendSessionTimelineEntry(sessionPath, {

@@ -21,7 +21,13 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolveToolInput } from './shared/args';
-import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import {
+  runTool,
+  sleep,
+  unwrapToolResult,
+  readToolResultPath,
+  readToolResultString,
+} from './shared/runtime';
 import { runViewAction } from './actions/view';
 import { runOpenAction } from './actions/open';
 import { runAskMeridianAction } from './actions/ask-meridian';
@@ -1056,10 +1062,10 @@ const captureMeridianDesktopViewWithOcr = async (
       parseString(viewResult.screenshotUri) ||
       parseString(viewResult.screenshotSessionAssetUri),
     ocrText:
-      parseString(firstWindow?.vision?.ocr?.text) ||
-      parseString(firstWindow?.ocr?.text) ||
-      parseString(viewResult?.vision?.ocr?.text) ||
-      parseString(viewResult?.ocr?.text),
+      parseString(readToolResultPath(firstWindow, 'vision', 'ocr', 'text')) ||
+      parseString(readToolResultPath(firstWindow, 'ocr', 'text')) ||
+      parseString(readToolResultPath(viewResult, 'vision', 'ocr', 'text')) ||
+      parseString(readToolResultPath(viewResult, 'ocr', 'text')),
   };
 };
 
@@ -1334,7 +1340,9 @@ const sendMessageViaDesktopFallbackSafely = async (
     return await sendMessageViaDesktopFallback(input, fallbackReason);
   } catch (fallbackError) {
     const fallbackMessage =
-      fallbackError instanceof Error ? fallbackError.message : String(fallbackError ?? 'Unknown error');
+      fallbackError instanceof Error
+        ? fallbackError.message
+        : String(fallbackError ?? 'Unknown error');
     return {
       sent: false,
       message: input.message,
@@ -3089,7 +3097,10 @@ const extractChatHistory = async (input: MeridianAppInput): Promise<ChatMessage[
   const firstWindow =
     Array.isArray(ocrResult.windows) && ocrResult.windows.length > 0 ? ocrResult.windows[0] : null;
 
-  const ocrText = firstWindow?.vision?.ocr?.text || firstWindow?.ocr?.text || '';
+  const ocrText =
+    readToolResultString(readToolResultPath(firstWindow, 'vision', 'ocr', 'text')) ||
+    readToolResultString(readToolResultPath(firstWindow, 'ocr', 'text')) ||
+    '';
 
   // Parse chat messages from OCR text
   // This is a heuristic approach - adjust patterns based on actual Meridian UI

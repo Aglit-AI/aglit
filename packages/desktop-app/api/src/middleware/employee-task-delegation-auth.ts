@@ -324,6 +324,7 @@ export async function authenticateEmployeeTaskDelegation(
       delete (binding as Partial<EmployeeTaskDelegation>).creationRequestId;
       delete binding.canonicalTicketId;
       delete binding.canonicalTicketNumber;
+      delete (binding as Record<string, unknown>).projectParentTaskId;
       // The task owner keeps the legacy control session so existing delegated tasks remain
       // resumable. Authorized teammates have a different signed source device and delegation
       // origin, so they must not be forced into that immutable owner session. Give each peer

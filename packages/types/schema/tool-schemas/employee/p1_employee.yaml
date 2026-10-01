@@ -1,6 +1,6 @@
 p1_employee:
   displayName: Employee
-  description: Roster and cross-device employee task operations. Use action="list" to discover your manager, teammates, and direct reports, and computer_load for one direct report's fresh CPU, memory, disk, provider-slot, and task-load snapshot. Delegate new work with create plus employee_id; create also starts or queues the task and returns its persistent employee chat. Use run only to recover a legacy created task that has no run. Follow up on existing employee or teammate chats with continue. Teammates may continue existing tasks only; they cannot create, run, pause, or accept work for each other. Local tasks on this laptop stay on p1_task. Cross-device calls authenticate with this laptop's managed device private key, not a user session cookie.
+  description: Roster and cross-device employee task operations. Use action="list" to discover your manager, teammates, and direct reports, and computer_load for one direct report's fresh CPU, memory, disk, provider-slot, and task-load snapshot. Delegate new work with create plus employee_id; create also starts or queues the task and returns its persistent employee chat. Use run only to recover a legacy created task that has no run. Follow up on existing employee or teammate chats with continue. Teammates may create, continue or read team tasks; run, pause, cancel and acceptance remain manager operations. Managers may reprioritize or pause existing tasks with update, wait on declared dependencies with pause_until, resume the same task, or cancel its current run with a reason. Cancellation is a request; verify termination with get_run and preserve unfinished results. Local tasks on this laptop stay on p1_task. Cross-device calls authenticate with this laptop's managed device private key, not a user session cookie.
   x_aglit_ai_autoexecute:
     - list
     - computer_load
@@ -18,6 +18,7 @@ p1_employee:
       - $ref: ./get_run.yaml#/$defs/P1EmployeeGetRunInput
       - $ref: ./list_runs.yaml#/$defs/P1EmployeeListRunsInput
       - $ref: ./update.yaml#/$defs/P1EmployeeUpdateInput
+      - $ref: ./cancel.yaml#/$defs/P1EmployeeCancelInput
       - $ref: ./resume.yaml#/$defs/P1EmployeeResumeInput
       - $ref: ./pause_until.yaml#/$defs/P1EmployeePauseUntilInput
     discriminator:
@@ -32,6 +33,7 @@ p1_employee:
         get_run: ./get_run.yaml#/$defs/P1EmployeeGetRunInput
         list_runs: ./list_runs.yaml#/$defs/P1EmployeeListRunsInput
         update: ./update.yaml#/$defs/P1EmployeeUpdateInput
+        cancel: ./cancel.yaml#/$defs/P1EmployeeCancelInput
         resume: ./resume.yaml#/$defs/P1EmployeeResumeInput
         pause_until: ./pause_until.yaml#/$defs/P1EmployeePauseUntilInput
   outputSchema:
@@ -45,6 +47,7 @@ p1_employee:
       - $ref: ./get_run.yaml#/$defs/P1EmployeeGetRunOutput
       - $ref: ./list_runs.yaml#/$defs/P1EmployeeListRunsOutput
       - $ref: ./update.yaml#/$defs/P1EmployeeUpdateOutput
+      - $ref: ./cancel.yaml#/$defs/P1EmployeeCancelOutput
       - $ref: ./resume.yaml#/$defs/P1EmployeeResumeOutput
       - $ref: ./pause_until.yaml#/$defs/P1EmployeePauseUntilOutput
       - $ref: ./error.yaml#/$defs/P1EmployeeErrorOutput

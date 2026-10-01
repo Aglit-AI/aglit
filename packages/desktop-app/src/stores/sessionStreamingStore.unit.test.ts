@@ -65,6 +65,90 @@ describe('sessionStreamingStore', () => {
     });
   });
 
+  const summary = (id: string, executionStatus: string, at: number) =>
+    ({
+      id,
+      executionStatus,
+      agentId: 'agent-1',
+      lastActivity: new Date(at).toISOString(),
+    }) as import('@aglit-ai/types').P1ChatConversationSummary;
+
+  it('hydrates durable status without a Recent Chats view or fabricated text streaming', () => {
+    useSessionStreamingStore
+      .getState()
+      .reconcileHistorySummaries([
+        summary('task-1', 'running', 1000),
+        summary('task-2', 'completed', 1000),
+      ]);
+    expect(useSessionStreamingStore.getState().isActive('task-1')).toBe(true);
+    expect(useSessionStreamingStore.getState().activeSessions['task-1'].isStreaming).toBe(false);
+    expect(useSessionStreamingStore.getState().isActive('task-2')).toBe(false);
+    expect(useSessionStreamingStore.getState().endedSessions['task-2']).toBe(true);
+  });
+
+  it('does not let older completed history terminate a newer turn', () => {
+    useSessionStreamingStore.getState().markSessionActive('new-turn', {
+      lastActivity: 2000,
+      isStreaming: true,
+    });
+    useSessionStreamingStore
+      .getState()
+      .reconcileHistorySummaries([summary('new-turn', 'completed', 1000)]);
+    expect(useSessionStreamingStore.getState().isActive('new-turn')).toBe(true);
+    expect(useSessionStreamingStore.getState().activeSessions['new-turn'].isStreaming).toBe(true);
+  });
+
+  it('does not resurrect a stopped session from older running history', () => {
+    useSessionStreamingStore.getState().markSessionStoppedLocally('stopped');
+    useSessionStreamingStore
+      .getState()
+      .reconcileHistorySummaries([summary('stopped', 'running', 1000)]);
+    expect(useSessionStreamingStore.getState().isActive('stopped')).toBe(false);
+    expect(useSessionStreamingStore.getState().activeSessions.stopped.status).toBe('stopped');
+  });
+
+  it('preserves authoritative live provider state over completed history', () => {
+    useSessionStreamingStore.getState().applySseSnapshot({
+      live: {
+        startedAt: 1000,
+        lastActivity: 1000,
+        status: 'active',
+        providerProcessAlive: true,
+        isStreaming: false,
+      },
+    });
+    useSessionStreamingStore
+      .getState()
+      .reconcileHistorySummaries([summary('live', 'completed', 2000)]);
+    expect(useSessionStreamingStore.getState().isActive('live')).toBe(true);
+    expect(useSessionStreamingStore.getState().activeSessions.live.providerProcessAlive).toBe(true);
+  });
+
+  it('accepts fresh completion once the provider is gone', () => {
+    useSessionStreamingStore.getState().applySseSnapshot({
+      finished: {
+        startedAt: 1000,
+        lastActivity: 1000,
+        status: 'active',
+        providerProcessAlive: false,
+        executionStatus: 'running',
+        isStreaming: false,
+      },
+    });
+    useSessionStreamingStore
+      .getState()
+      .reconcileHistorySummaries([summary('finished', 'completed', 2000)]);
+    expect(useSessionStreamingStore.getState().isActive('finished')).toBe(false);
+  });
+
+  it('does not treat cached display status or malformed timestamps as execution evidence', () => {
+    useSessionStreamingStore.getState().reconcileHistorySummaries([
+      { ...summary('display-only', '', 1000), executionStatus: undefined, status: 'completed' },
+      { ...summary('invalid-time', 'running', 1000), lastActivity: 'bad-date' },
+    ]);
+    expect(useSessionStreamingStore.getState().activeSessions).toEqual({});
+  });
+
   it('clears streaming and pending approval state when a session is stopped locally', () => {
     const sessionId = 'session-stop-local';
 

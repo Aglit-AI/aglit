@@ -353,3 +353,17 @@ test('local OAuth callbacks bridge to the canonical public app host', () => {
     /resolveLocalAppHostUpstream\(requestPathname, req\.headers, req\.url, req\.method\)/
   );
 });
+
+const vm = require('node:vm');
+
+test('canonical local app host survives inherited legacy routing settings', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../packages/public-api/infra/scripts/dev-local.js'), 'utf8');
+  const start = source.indexOf('function isLocalAppProxyHostname(hostname)');
+  const end = source.indexOf('const LOCAL_DEVICE_API_CORS_ALLOW_HEADERS', start);
+  const context = { DEFAULT_LOCAL_APP_HOST: 'app.aglit.dev', configuredLocalDomainRoot: () => 'aglit.dev' };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  assert.equal(context.isLocalAppProxyHostname('console.aglit.app'), true);
+  assert.equal(context.isLocalAppProxyHostname('app.aglit.dev'), true);
+  assert.equal(context.isLocalAppProxyHostname('unrelated.example'), false);
+});

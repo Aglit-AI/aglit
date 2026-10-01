@@ -11,6 +11,7 @@ test('multiplexes the canonical local HTTPS app origin while preserving WebSocke
   assert.match(source, /require\('http2'\)/);
   assert.match(source, /http2\.createSecureServer\(/);
   assert.match(source, /allowHTTP1: true/);
+  assert.match(source, /DEFAULT_LOCAL_APP_HOST\.endsWith\('\.aglit\.dev'\)/);
   assert.match(source, /!name\.startsWith\(':'\)/);
   assert.match(source, /req\.headers\[':authority'\]/);
   assert.match(source, /sanitizeLocalProxyResponseHeaders\(upstreamResponse\.headers\)/);

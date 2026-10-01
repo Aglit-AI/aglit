@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { ToolPreviewNavigation } from '@aglit-ai/types';
 
 import { navigateToRemoteScopedChatSession } from '../../../utils/remoteScopedNavigation';
+import { resolveTaskChatHref } from '../../tasks/TaskChatLink';
 
 const readString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;
@@ -29,7 +30,11 @@ export function resolveToolPreviewNavigation(value: unknown): ToolPreviewNavigat
   ) {
     return null;
   }
-  return { kind: 'chat', path, sessionId, agentId, deviceId, workspaceId };
+  const canonicalPath = path.startsWith('/devices/')
+    ? resolveTaskChatHref({ chatTarget: { deviceId, sessionId, workspaceId } })
+    : path;
+  if (!canonicalPath) return null;
+  return { kind: 'chat', path: canonicalPath, sessionId, agentId, deviceId, workspaceId };
 }
 
 export function ToolPreviewDestination({
@@ -57,7 +62,8 @@ export function ToolPreviewDestination({
           event.ctrlKey ||
           event.shiftKey ||
           event.altKey
-        ) return;
+        )
+          return;
         event.preventDefault();
         navigateToRemoteScopedChatSession(target.sessionId, {
           agentId: target.agentId,

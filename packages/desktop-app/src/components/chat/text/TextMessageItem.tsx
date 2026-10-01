@@ -1,7 +1,7 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
-import React, {
+import {
   memo,
   useCallback,
   useEffect,
@@ -37,10 +37,7 @@ import MarkdownRenderer, {
 } from '../../MarkdownRenderer';
 import { ExpandableSecureImage, ExpandableSecureVideo } from '../../shared/ExpandableSecureMedia';
 import { SecureAudio, SecureImage } from '../../shared/SecureMedia';
-import {
-  FormattedToolRequestAndResponse,
-  hasFormattedView,
-} from '../FormattedToolRequestAndResponse';
+import { hasFormattedView } from '../FormattedToolRequestAndResponse';
 import { stripPastedTags } from '../PastedContentInput';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
@@ -51,13 +48,11 @@ import {
   isSystemExecuteToolsTool,
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
-import {
-  TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS,
-  TimelineToolPreviewProvider,
-} from '../tool-previews/TimelineToolPreviewContext';
+import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS } from '../tool-previews/TimelineToolPreviewContext';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
+import { TimelineToolTransition } from './TimelineToolTransition';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
 import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
@@ -66,6 +61,7 @@ import {
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
 import { getMessageAuthor, resolveMessageSenderLabel } from './messageAuthor';
+import { getToolPillMouseWheelDelta } from './toolPillWheel';
 import {
   decodeCodexMarkersForPlainText,
   hasMarkdown,
@@ -848,7 +844,8 @@ export const MessageItem = memo(function MessageItem({
           return (
             typeof candidate === 'string' &&
             (completionProofAssetIdentities.has(getSessionMediaIdentity(candidate)) ||
-              inlineMessageMediaIdentities.has(getSessionMediaIdentity(candidate)))
+              ((candidate === attachment.url || candidate === attachment.sessionAssetUri) &&
+                inlineMessageMediaIdentities.has(getSessionMediaIdentity(candidate))))
           );
         });
       }),
@@ -859,7 +856,7 @@ export const MessageItem = memo(function MessageItem({
     isThought && isLatestAssistant && isSessionActive && !wasSessionManuallyStopped
   );
   const showAssistantThinkingStyle = Boolean(isThought && !isActiveThinkingAssistant);
-  const thoughtClampClass = isThought ? 'line-clamp-3' : '';
+  const thoughtClampClass = '';
   const assistantMessageTextClass = compactSpacing ? 'text-sm leading-relaxed' : 'text-sm';
   const userMessageTextClass = compactSpacing
     ? 'chat-message-user-text text-sm leading-relaxed'
@@ -939,28 +936,6 @@ export const MessageItem = memo(function MessageItem({
   const previousToolCountRef = useRef<number>(0);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
-  const handleToolPillWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-    if (event.shiftKey) {
-      return;
-    }
-    const container = toolScrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-    const canScroll = container.scrollWidth > container.clientWidth + 4;
-    if (!canScroll) {
-      return;
-    }
-    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-    if (delta === 0) {
-      return;
-    }
-    event.preventDefault();
-    container.scrollLeft += delta;
-    const maxScrollLeft = container.scrollWidth - container.clientWidth;
-    wasToolScrollAtEndRef.current = maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
-    lastToolScrollLeftRef.current = container.scrollLeft;
-  }, []);
   const toolPillEntries = useMemo(
     () =>
       buildToolPillExecutions(toolDisplayList, item.timestamp, {
@@ -1071,14 +1046,11 @@ export const MessageItem = memo(function MessageItem({
       return;
     }
     const wheelHandler = (event: WheelEvent) => {
-      if (event.shiftKey) {
-        return;
-      }
       const canScroll = container.scrollWidth > container.clientWidth + 4;
       if (!canScroll) {
         return;
       }
-      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      const delta = getToolPillMouseWheelDelta(event, container.clientWidth);
       if (delta === 0) {
         return;
       }
@@ -1121,7 +1093,7 @@ export const MessageItem = memo(function MessageItem({
       return;
     }
     const hasNewTool = toolPillEntries.length > previousToolCountRef.current;
-    if (hasNewTool && wasToolScrollAtEndRef.current) {
+    if (hasNewTool) {
       requestAnimationFrame(() => {
         container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
       });
@@ -1138,8 +1110,8 @@ export const MessageItem = memo(function MessageItem({
       return;
     }
     if (wasToolScrollAtEndRef.current) {
-      container.scrollLeft = container.scrollWidth;
-      lastToolScrollLeftRef.current = container.scrollLeft;
+      container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
+      lastToolScrollLeftRef.current = container.scrollWidth;
       return;
     }
     if (lastToolScrollLeftRef.current > 0 && container.scrollLeft === 0) {
@@ -1457,8 +1429,6 @@ export const MessageItem = memo(function MessageItem({
                         maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
                       lastToolScrollLeftRef.current = container.scrollLeft;
                     }}
-                    onWheel={handleToolPillWheel}
-                    onWheelCapture={handleToolPillWheel}
                   >
                     {renderedPillEntries.map((entry, pillIdx) => {
                       const isApproving = isToolPillApproving(entry.pillTool, entry.sourceTool);
@@ -1491,16 +1461,12 @@ export const MessageItem = memo(function MessageItem({
                   <div
                     data-prevent-assistant-dialog
                     data-timeline-tool-preview-card
-                    className={`relative mt-3 w-full max-w-[56rem] overflow-hidden text-neutral-900 ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
+                    className={`relative mt-3 w-full max-w-[56rem] overflow-x-hidden overflow-y-auto text-neutral-900 ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
                   >
-                    <TimelineToolPreviewProvider>
-                      <FormattedToolRequestAndResponse
-                        execution={formattedPreviewTool}
-                        showRequest={true}
-                        showResponse={true}
-                        sessionId={session.id}
-                      />
-                    </TimelineToolPreviewProvider>
+                    <TimelineToolTransition
+                      execution={formattedPreviewTool}
+                      sessionId={session.id}
+                    />
                   </div>
                 ) : null}
               </>

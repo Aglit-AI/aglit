@@ -18,20 +18,23 @@ $defs:
         type: number
       x:
         type: number
-        description: Viewport x coordinate for the wheel event, used to target nested scroll containers.
+        description: Viewport x coordinate for the wheel event, used to target nested
+          scroll containers.
       y:
         type: number
-        description: Viewport y coordinate for the wheel event, used to target nested scroll containers.
+        description: Viewport y coordinate for the wheel event, used to target nested
+          scroll containers.
       tabId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
-            pattern: '^\\d+$'
+            pattern: ^[0-9]+$
         description: Exact browser tab identifier returned by open_tab or list_tabs.
     required:
       - action
       - tabId
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserScrollOutput:
     type: object
     properties:

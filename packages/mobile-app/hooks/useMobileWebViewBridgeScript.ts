@@ -680,11 +680,11 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         var mobileLayoutStyle = document.createElement('style');
         mobileLayoutStyle.id = 'aglit-mobile-chat-layout-style';
         mobileLayoutStyle.textContent = [
-          'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]),html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) body{width:100%!important;min-height:100dvh!important;overflow:hidden!important;background:#020617!important;}',
+          'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]),html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) body{width:100%!important;min-height:100dvh!important;overflow:hidden!important;background:#f3f4f7!important;}',
           'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) #root,html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .remote-chat-page,html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .safe-area-container{width:100%!important;min-height:0!important;height:100dvh!important;overflow:hidden!important;}',
           'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .aglit-new-chat-surface,html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .aglit-new-chat-main-shell{min-height:0!important;height:100%!important;overflow:hidden!important;}',
           'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .aglit-new-chat-main-shell>main{min-height:0!important;overflow:hidden!important;}',
-          'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop){display:flex!important;height:100%!important;min-height:0!important;flex-direction:column!important;gap:12px!important;overflow:hidden!important;}',
+          'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop){display:flex!important;height:100%!important;min-height:0!important;flex-direction:column!important;gap:0!important;overflow:hidden!important;}',
           'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop) .aglit-new-chat-stream-stage,html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop) .aglit-new-chat-stream-stage.is-chat-open{position:relative!important;inset:auto!important;right:auto!important;flex:1 1 0!important;width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:hidden!important;}',
           'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop) .aglit-new-chat-composer-dock{position:relative!important;inset:auto!important;bottom:auto!important;flex:0 0 auto!important;padding-left:0!important;padding-right:0!important;}',
           'html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen="true"]) .chat-input-mobile-field{min-width:0!important;}',
@@ -1010,6 +1010,24 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         setTimeout(postDocumentState, 1000),
         setTimeout(postDocumentState, 3000),
       ];
+      // Cold WebViews can hydrate after the initial three document reports.
+      if (window.__aglitMobileChatReadinessInterval) {
+        clearInterval(window.__aglitMobileChatReadinessInterval);
+      }
+      if (${JSON.stringify(surfaceMode === 'chat')}) {
+        var chatReadinessAttempts = 0;
+        var chatReadinessInterval = setInterval(function() {
+          chatReadinessAttempts += 1;
+          postDocumentState();
+          if (window.__AGLIT_MAIN_DEBUG__ || chatReadinessAttempts >= 60) {
+            clearInterval(chatReadinessInterval);
+            if (window.__aglitMobileChatReadinessInterval === chatReadinessInterval) {
+              window.__aglitMobileChatReadinessInterval = null;
+            }
+          }
+        }, 1000);
+        window.__aglitMobileChatReadinessInterval = chatReadinessInterval;
+      }
       if (${JSON.stringify(surfaceMode === 'remote-surface' || surfaceMode === 'remote-control')}) {
         if (window.__aglitMobileRemoteSurfaceDebugPostInterval) {
           try {

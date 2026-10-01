@@ -21,10 +21,18 @@ function run(): void {
     ['models'],
     'Aglit workspace runtime may configure models but must not orchestrate streams.'
   );
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.defaults?.model, 'gpt-6-sol');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.defaults?.model, 'gpt-6.1-sol');
   assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.ic?.reasoningEffort, 'medium');
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.model, 'gpt-6-sol');
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.reasoningEffort, 'high');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.model, 'gpt-6.1-sol');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.reasoningEffort, 'medium');
+  for (const employee of resources.agents) {
+    assert.equal(employee.providerSettings?.chatModel, 'gpt-6.1-sol', `${employee.id} model`);
+    assert.equal(
+      employee.providerSettings?.reasoningEffort,
+      'medium',
+      `${employee.id} reasoning`
+    );
+  }
   const employees = resources.agents.filter(
     candidate => !['aglit-mike-agent', 'aglit-milly-agent'].includes(candidate.id)
   );
@@ -81,6 +89,20 @@ function run(): void {
     'aglit-miki-agent',
   ];
   const demoAgentIds = ['aglit-milly-agent', 'aglit-brian-agent', 'aglit-iris-agent'];
+  const workspaceMemories = resources.workspaceMemories ?? [];
+  assert.equal(
+    new Set(workspaceMemories.map(memory => memory.id)).size,
+    workspaceMemories.length,
+    'Workspace memory IDs must be unique.'
+  );
+  for (const memory of workspaceMemories) {
+    assert.ok(memory.id.trim() && memory.id.length <= 128, 'Workspace memory needs a valid ID.');
+    assert.ok(
+      memory.content.trim() && memory.content.length <= 2_048,
+      'Workspace memory needs bounded content.'
+    );
+  }
+
   for (const agentId of squadAgentIds) {
     const squadAgent = resources.agents.find(candidate => candidate.id === agentId);
     const prompt = squadAgent?.extendedSystemPrompt ?? '';
@@ -159,7 +181,10 @@ function run(): void {
   assert.ok(portalMessage.includes('8-digit CAN or 12-digit Location ID'));
   assert.ok(portalMessage.includes('authorization gateway'));
   assert.ok(portalMessage.includes('explicit user confirmation'));
-  assert.equal(resources.customTools.length, 0);
+  assert.deepEqual(
+    resources.customTools.map(tool => tool.id),
+    ['custom_demo_request']
+  );
   assert.equal(resources.widgets?.length, 0);
   assert.equal(resources.browserProfiles.length, 0);
   assert.equal(resources.containerProfiles.length, 0);

@@ -44,15 +44,13 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
   const [error, setError] = useState('');
   const mutationScopeReady = (!workspaceId && !deviceId) || Boolean(workspaceId && deviceId);
   const tasksQuery = useTasks({ workspaceId, deviceId, agentId, enabled: Boolean(taskId) });
-  // The canonical hook independently pages kind:project without task date/status filters.
-  // This cast bridges the older local generated client until the shared hook lands here.
   const projectsQuery = useTasks({
     kind: 'project',
     workspaceId,
     deviceId,
     agentId,
     enabled: Boolean(taskId),
-  } as Parameters<typeof useTasks>[0]);
+  });
   const updateTask = useUpdateTask(
     workspaceId && deviceId ? { workspaceId, deviceId, agentId } : undefined
   );
@@ -98,14 +96,12 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
 
   const currentProject = projects.find(project => project.id === task.parentTaskId);
   const projectListReady = !projectsQuery.isLoading && !projectsQuery.error;
-  const ordinaryParent = projectListReady
-    ? (tasksQuery.data ?? [])
-        .map(record)
-        .find(
-          candidate =>
-            string(candidate.id) === task.parentTaskId && string(candidate.kind) !== 'project'
-        )
-    : undefined;
+  const ordinaryParent = (projectListReady ? (tasksQuery.data ?? []) : [])
+    .map(record)
+    .find(
+      candidate =>
+        string(candidate.id) === task.parentTaskId && string(candidate.kind) !== 'project'
+    );
   const unresolvedParent = Boolean(task.parentTaskId && !currentProject);
   const canEdit =
     mutationScopeReady &&
@@ -119,9 +115,7 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
     setError('');
     setSaving(true);
     try {
-      if (!nextId)
-        throw new Error('Clearing a Project is unavailable until the task client is updated');
-      await updateTask.mutateAsync({ taskId, updates: { parentTaskId: nextId } });
+      await updateTask.mutateAsync({ taskId, updates: { parentTaskId: nextId || null } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to update task Project');
     } finally {
@@ -167,9 +161,7 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
             onChange={event => void handleChange(event.target.value)}
             className="chat-dialog-action-theme ml-auto min-w-0 max-w-[65%] rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black disabled:opacity-60"
           >
-            <option value="" disabled={Boolean(task.parentTaskId)}>
-              No Project
-            </option>
+            <option value="">No Project</option>
             {projects.map(project => (
               <option key={project.id} value={project.id}>
                 {project.name}

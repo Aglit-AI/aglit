@@ -23,7 +23,7 @@ import {
   Loader2,
   MoreHorizontal,
   Play,
-  Plus,
+  Repeat,
   Search,
   Settings2,
   ShieldCheck,
@@ -42,7 +42,14 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
+import {
+  type ParentTaskLabel,
+  TaskAssigneeAvatar,
+  TaskCompactMetadata,
+  getTaskAssigneeName,
+} from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
+import { partitionRecurringTaskSummaries } from './taskRecurrence';
 import {
   type TaskPriority,
   getTaskPriority,
@@ -72,6 +79,12 @@ type TaskBoardPanelProps = {
   dependencySummaries?: P1ChatConversationSummary[];
   issueKeyBySummaryId?: Map<string, string>;
   visibleColumnIds?: TaskStatusBucket[];
+  includeRecurringColumn?: boolean;
+  compactCards?: boolean;
+  projectLabel?: { name: string; color: string };
+  parentTaskLabels?: Map<string, ParentTaskLabel>;
+  assigneeNames?: Map<string, string>;
+  onOpenParentTask?: (parentId: string) => void;
   loading?: boolean;
   syncing?: boolean;
   searchQuery?: string;
@@ -79,21 +92,21 @@ type TaskBoardPanelProps = {
   boardHref?: string;
   listHref?: string;
   onViewChange?: (view: 'board' | 'list') => void;
-  onNewTask?: (columnId?: TaskStatusBucket) => void;
   onTasksChanged?: () => void | Promise<void>;
   onRunTask?: (summary: P1ChatConversationSummary) => void;
   runningTaskId?: string | null;
 };
 
+type TaskBoardColumnId = TaskStatusBucket | 'recurring';
+
 type TaskBoardColumn = {
-  id: TaskStatusBucket;
+  id: TaskBoardColumnId;
   title: string;
   icon: React.ReactNode;
   items: P1ChatConversationSummary[];
 };
 
 const TASK_BOARD_RICH_CONVERSATION_LIMIT = 12;
-const ADD_TASK_COLUMN_IDS = new Set<TaskStatusBucket>(['draft']);
 
 type TaskColumnSortMode = 'updated-desc' | 'updated-asc' | 'title-asc';
 
@@ -235,16 +248,11 @@ const getRequesterEmail = (summary: P1ChatConversationSummary): string | null =>
     context?.task && typeof context.task === 'object'
       ? (context.task as Record<string, unknown>)
       : null;
-  const remoteAuth =
-    context?.remoteAuth && typeof context.remoteAuth === 'object'
-      ? (context.remoteAuth as Record<string, unknown>)
-      : null;
   for (const value of [
     context?.requestedByEmail,
     context?.requestedBy,
     task?.requestedByEmail,
     task?.requestedBy,
-    remoteAuth?.userEmail,
   ]) {
     if (typeof value === 'string' && value.trim()) {
       return value.trim().toLowerCase();
@@ -675,28 +683,27 @@ const buildColumns = (
   summaries: P1ChatConversationSummary[],
   issueKeyBySummaryId: Map<string, string>,
   dependencySummaries: P1ChatConversationSummary[] = summaries,
-  sortModes: Partial<Record<TaskStatusBucket, TaskColumnSortMode>> = {},
-  conversations: Record<string, SessionConversation> = {}
+  sortModes: Partial<Record<TaskBoardColumnId, TaskColumnSortMode>> = {},
+  conversations: Record<string, SessionConversation> = {},
+  includeRecurringColumn = false
 ): TaskBoardColumn[] => {
   const sorted = [...summaries].sort((a, b) => getLastActivityMs(b) - getLastActivityMs(a));
   const notStarted: P1ChatConversationSummary[] = [];
   const inProgress: P1ChatConversationSummary[] = [];
   const blocked: P1ChatConversationSummary[] = [];
   const done: P1ChatConversationSummary[] = [];
+  const { recurring, statusTasks } = includeRecurringColumn
+    ? partitionRecurringTaskSummaries(sorted)
+    : { recurring: [], statusTasks: sorted };
 
-  for (const summary of sorted) {
+  for (const summary of statusTasks) {
     const conversation = conversations[getChatSessionId(summary)] ?? conversations[summary.id];
     const statusBucket = getTaskStatusBucket(summary, {
       summaries: dependencySummaries,
       issueKeyBySummaryId,
       conversationContext: asRecord(conversation?.sessionContext),
     });
-    const todoProgress = getTaskTodoProgress(summary, conversation);
-    const resolvedBucket =
-      statusBucket !== 'paused' && todoProgress && todoProgress.completed < todoProgress.total
-        ? 'active'
-        : statusBucket;
-    switch (resolvedBucket) {
+    switch (statusBucket) {
       case 'draft':
         notStarted.push(summary);
         break;
@@ -715,7 +722,7 @@ const buildColumns = (
 
   const sortItems = (
     items: P1ChatConversationSummary[],
-    columnId: TaskStatusBucket
+    columnId: TaskBoardColumnId
   ): P1ChatConversationSummary[] => {
     const mode = sortModes[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
     return [...items].sort((a, b) => {
@@ -731,10 +738,10 @@ const buildColumns = (
     });
   };
 
-  return [
+  const columns: TaskBoardColumn[] = [
     {
       id: 'draft',
-      title: 'Backlog',
+      title: 'Not Started',
       icon: <Clock3 className="h-4 w-4" />,
       items: sortItems(notStarted, 'draft'),
     },
@@ -757,6 +764,15 @@ const buildColumns = (
       items: sortItems(done, 'completed'),
     },
   ];
+  if (includeRecurringColumn) {
+    columns.push({
+      id: 'recurring',
+      title: 'Recurring',
+      icon: <Repeat className="h-4 w-4" />,
+      items: sortItems(recurring, 'recurring'),
+    });
+  }
+  return columns;
 };
 
 export function TaskBoardPanel({
@@ -764,17 +780,21 @@ export function TaskBoardPanel({
   agentName = 'Aglit AI',
   focusedTaskId,
   onTaskClick,
-  onTaskSettings,
   summaries: summariesOverride,
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   visibleColumnIds,
+  includeRecurringColumn = false,
+  compactCards = false,
+  projectLabel,
+  parentTaskLabels,
+  assigneeNames,
+  onOpenParentTask,
   searchQuery = '',
   showHeader = true,
   boardHref,
   listHref,
   onViewChange,
-  onNewTask,
   onTasksChanged,
   onRunTask,
   runningTaskId,
@@ -787,12 +807,12 @@ export function TaskBoardPanel({
   const clearPausedAction = useSessionStreamingStore(state => state.clearPausedAction);
   const { success: showSuccess, error: showError } = useToast();
   const [approvingId, setApprovingId] = React.useState<string | null>(null);
-  const [openColumnMenuId, setOpenColumnMenuId] = React.useState<TaskStatusBucket | null>(null);
+  const [openColumnMenuId, setOpenColumnMenuId] = React.useState<TaskBoardColumnId | null>(null);
   const [columnSortModes, setColumnSortModes] = React.useState<
-    Partial<Record<TaskStatusBucket, TaskColumnSortMode>>
+    Partial<Record<TaskBoardColumnId, TaskColumnSortMode>>
   >({});
   const [columnActionState, setColumnActionState] = React.useState<{
-    columnId: TaskStatusBucket;
+    columnId: TaskBoardColumnId;
     action: 'approve' | 'stop' | 'delete';
   } | null>(null);
   const summaries = React.useMemo(() => {
@@ -833,7 +853,8 @@ export function TaskBoardPanel({
     issueKeyBySummaryId,
     dependencySummaries,
     columnSortModes,
-    conversations
+    conversations,
+    includeRecurringColumn
   );
   const showRefreshStatus = loading;
   const refreshStatusLabel = 'Loading tasks';
@@ -842,11 +863,11 @@ export function TaskBoardPanel({
     [visibleColumnIds]
   );
   const visibleColumns = React.useMemo(
-    () => columns.filter(column => !visibleColumnIdSet || visibleColumnIdSet.has(column.id)),
+    () => columns.filter(column => column.id === 'recurring' || !visibleColumnIdSet || visibleColumnIdSet.has(column.id)),
     [columns, visibleColumnIdSet]
   );
   const [activeMobileColumnId, setActiveMobileColumnId] =
-    React.useState<TaskStatusBucket>('active');
+    React.useState<TaskBoardColumnId>('active');
   React.useEffect(() => {
     if (visibleColumns.some(column => column.id === activeMobileColumnId)) {
       return;
@@ -861,7 +882,7 @@ export function TaskBoardPanel({
     void loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, { force: true });
   }, [loadRecentConversations]);
 
-  const cycleColumnSortMode = React.useCallback((columnId: TaskStatusBucket) => {
+  const cycleColumnSortMode = React.useCallback((columnId: TaskBoardColumnId) => {
     setColumnSortModes(current => {
       const currentMode = current[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
       const currentIndex = SORT_MODE_SEQUENCE.indexOf(currentMode);
@@ -1087,7 +1108,9 @@ export function TaskBoardPanel({
   );
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden bg-transparent text-neutral-950">
+    <div
+      className={`flex min-w-0 max-w-full flex-col bg-transparent text-neutral-950 ${compactCards ? 'overflow-visible' : 'h-full min-h-0 overflow-hidden'}`}
+    >
       {showHeader ? (
         <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
           <div>
@@ -1223,7 +1246,7 @@ export function TaskBoardPanel({
         })}
       </div>
       <div
-        className="grid min-h-0 min-w-0 max-w-full flex-1 grid-cols-1 gap-5 overflow-y-auto overflow-x-hidden pb-2 md:[grid-template-columns:repeat(var(--task-column-count),minmax(0,1fr))] md:overflow-x-auto md:overflow-y-auto"
+        className={`grid min-w-0 max-w-full grid-cols-1 gap-5 pb-2 md:[grid-template-columns:repeat(var(--task-column-count),minmax(0,1fr))] ${compactCards ? 'overflow-visible' : 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden md:overflow-x-auto md:overflow-y-auto'}`}
         style={{ '--task-column-count': Math.max(visibleColumns.length, 1) } as React.CSSProperties}
       >
         {visibleColumns.length === 0 ? (
@@ -1234,7 +1257,7 @@ export function TaskBoardPanel({
         {visibleColumns.map(column => (
           <section
             key={column.id}
-            className={`min-h-[220px] min-w-0 flex-col rounded-lg border border-neutral-200 bg-white/82 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)] md:flex ${
+            className={`${compactCards ? 'min-h-0' : 'min-h-[220px]'} min-w-0 flex-col rounded-lg border border-neutral-200 bg-white/82 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)] md:flex ${
               column.id === activeMobileColumnId ? 'flex' : 'hidden'
             }`}
           >
@@ -1326,7 +1349,9 @@ export function TaskBoardPanel({
               ) : null}
             </div>
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 space-y-3 p-3 md:overflow-auto">
+              <div
+                className={`space-y-3 p-3 ${compactCards ? '' : 'min-h-0 flex-1 md:overflow-auto'}`}
+              >
                 {column.items.length === 0 ? (
                   <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
                     {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -1382,7 +1407,7 @@ export function TaskBoardPanel({
                           }
                         }}
                         data-focused-task={isFocusedTask ? 'true' : undefined}
-                        className={`block w-full rounded-lg border bg-white p-4 text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                        className={`block w-full rounded-lg border bg-white ${compactCards ? 'p-3' : 'p-4'} text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
                           isFocusedTask
                             ? 'border-cyan-400 ring-2 ring-cyan-200'
                             : 'border-neutral-200'
@@ -1400,10 +1425,19 @@ export function TaskBoardPanel({
                               </span>
                             ) : null}
                           </span>
-                          <span>{formatRelativeActivity(summary)}</span>
+                          {compactCards ? (
+                            <TaskAssigneeAvatar
+                              name={getTaskAssigneeName(summary, assigneeNames)}
+                            />
+                          ) : (
+                            <span>{formatRelativeActivity(summary)}</span>
+                          )}
                         </div>
                         <div className="flex min-w-0 items-center gap-2">
-                          <div className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-950">
+                          <div
+                            className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-3' : 'truncate'}`}
+                            title={displayTitle}
+                          >
                             {displayTitle}
                           </div>
                           {canRunTask ? (
@@ -1425,21 +1459,8 @@ export function TaskBoardPanel({
                               )}
                             </button>
                           ) : null}
-                          <button
-                            type="button"
-                            onClick={event => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              onTaskSettings?.(summary);
-                            }}
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-500 transition hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-800"
-                            aria-label={`Task settings for ${displayTitle}`}
-                            title="Task settings"
-                          >
-                            <Settings2 className="h-3.5 w-3.5" />
-                          </button>
                         </div>
-                        {isRunningTask || triggerTags.length > 0 ? (
+                        {!compactCards && (isRunningTask || triggerTags.length > 0) ? (
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {isRunningTask ? (
                               <span className="inline-flex h-5 items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-cyan-700">
@@ -1457,12 +1478,22 @@ export function TaskBoardPanel({
                             ))}
                           </div>
                         ) : null}
-                        {description ? (
+                        {!compactCards && description ? (
                           <div className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
                             {description}
                           </div>
                         ) : null}
-                        {blockedReason ? (
+                        {compactCards ? (
+                          <TaskCompactMetadata
+                            summary={summary}
+                            project={projectLabel?.name === 'No Project' ? undefined : projectLabel}
+                            requesterEmail={requesterEmail ?? undefined}
+                            showStatus={column.id === 'recurring'}
+                            onOpenParentTask={onOpenParentTask}
+                            parentTaskLabels={parentTaskLabels}
+                          />
+                        ) : null}
+                        {!compactCards && blockedReason ? (
                           <div
                             className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${
                               column.id === 'active'
@@ -1490,14 +1521,14 @@ export function TaskBoardPanel({
                             ) : null}
                           </div>
                         ) : null}
-                        {blockedByTaskIds.length > 0 ? (
+                        {!compactCards && blockedByTaskIds.length > 0 ? (
                           <div className="mt-2 text-[11px] font-medium text-neutral-500">
                             Waiting on {blockedByTaskIds.join(', ')}
                           </div>
                         ) : null}
-                        {previewFrameSrc || agentUpdate || fallbackPreview ? (
+                        {!compactCards && (previewFrameSrc || agentUpdate || fallbackPreview) ? (
                           <div className="mt-2 rounded-md border border-neutral-200 bg-neutral-50 p-1.5">
-                            {previewFrameSrc ? (
+                            {!compactCards && previewFrameSrc ? (
                               <div className="aspect-[16/9] w-full overflow-hidden rounded border border-neutral-200 bg-neutral-100">
                                 <SecureImage
                                   src={previewFrameSrc}
@@ -1508,7 +1539,9 @@ export function TaskBoardPanel({
                                 />
                               </div>
                             ) : null}
-                            <div className={`${previewFrameSrc ? 'mt-1.5' : ''} min-w-0`}>
+                            <div
+                              className={`${!compactCards && previewFrameSrc ? 'mt-1.5' : ''} min-w-0`}
+                            >
                               <div className="flex items-start gap-1.5">
                                 <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
                                 <div
@@ -1527,58 +1560,47 @@ export function TaskBoardPanel({
                             </div>
                           </div>
                         ) : null}
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-medium text-neutral-400">
-                          <span className="flex min-w-0 items-center gap-2">
-                            {todoProgress ? (
-                              <span
-                                className="flex min-w-[132px] max-w-[170px] items-center gap-1.5"
-                                title={`${todoProgress.completed} of ${todoProgress.total} todos completed`}
-                              >
-                                <ListChecks className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                                <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-200">
-                                  <span
-                                    className="block h-full rounded-full bg-neutral-900 transition-[width]"
-                                    style={{ width: `${todoProgress.percent}%` }}
-                                  />
+                        {!compactCards ? (
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-medium text-neutral-400">
+                            <span className="flex min-w-0 items-center gap-2">
+                              {todoProgress ? (
+                                <span
+                                  className="flex min-w-[132px] max-w-[170px] items-center gap-1.5"
+                                  title={`${todoProgress.completed} of ${todoProgress.total} todos completed`}
+                                >
+                                  <ListChecks className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                                  <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-200">
+                                    <span
+                                      className="block h-full rounded-full bg-neutral-900 transition-[width]"
+                                      style={{ width: `${todoProgress.percent}%` }}
+                                    />
+                                  </span>
+                                  <span className="shrink-0 tabular-nums text-neutral-500">
+                                    {todoProgress.completed}/{todoProgress.total}
+                                  </span>
                                 </span>
-                                <span className="shrink-0 tabular-nums text-neutral-500">
-                                  {todoProgress.completed}/{todoProgress.total}
-                                </span>
-                              </span>
-                            ) : null}
-                            {requesterEmail ? (
-                              <span className="truncate">Requested by {requesterEmail}</span>
-                            ) : null}
-                          </span>
-                          <span className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-1 text-right leading-4">
-                            {lastAgentUpdateLabel === 'No agent update' ? (
-                              lastAgentUpdateLabel
-                            ) : (
-                              <>
-                                <span>Updated</span>
-                                <span>{lastAgentUpdateLabel}</span>
-                              </>
-                            )}
-                          </span>
-                        </div>
+                              ) : null}
+                              {requesterEmail ? (
+                                <span className="truncate">Requested by {requesterEmail}</span>
+                              ) : null}
+                            </span>
+                            <span className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-1 text-right leading-4">
+                              {lastAgentUpdateLabel === 'No agent update' ? (
+                                lastAgentUpdateLabel
+                              ) : (
+                                <>
+                                  <span>Updated</span>
+                                  <span>{lastAgentUpdateLabel}</span>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })
                 )}
               </div>
-              {onNewTask && ADD_TASK_COLUMN_IDS.has(column.id) ? (
-                <div className="border-t border-neutral-200 bg-neutral-50/80 p-3">
-                  <button
-                    type="button"
-                    onClick={() => onNewTask(column.id)}
-                    className="flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-neutral-950 bg-neutral-950 text-xs font-semibold text-white shadow-sm transition hover:border-neutral-800 hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-                    aria-label={`Add task to ${column.title}`}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Add task</span>
-                  </button>
-                </div>
-              ) : null}
             </div>
           </section>
         ))}

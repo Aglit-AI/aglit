@@ -1,0 +1,36 @@
+$defs:
+  P1TaskAddParticipantInput:
+    type: object
+    additionalProperties: false
+    required: [action, task_id, email]
+    properties:
+      action:
+        type: string
+        const: add_participant
+      task_id:
+        type: string
+        minLength: 1
+        description: Canonical ID of a task owned by the local agent. Requires an existing local task chat; never creates or routes another task.
+      email:
+        type: string
+        minLength: 1
+        description: Email to add to the existing task chat participants. Requires explicit authorization to share the chat.
+  P1TaskAddParticipantOutput:
+    type: object
+    additionalProperties: false
+    required: [action, success, task_id, email, participant_emails]
+    properties:
+      action:
+        type: string
+        const: add_participant
+      success:
+        type: boolean
+        const: true
+      task_id:
+        type: string
+      email:
+        type: string
+      participant_emails:
+        type: array
+        items:
+          type: string

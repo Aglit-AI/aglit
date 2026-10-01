@@ -1,3 +1,4 @@
+import type { P1SystemViewToolResultInput } from '@aglit-ai/types';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as net from 'net';
@@ -5,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { resolveToolInput } from './generated/args.js';
+import { boundedPreviewPayload } from './compact-preview';
 
 // Minimal Local SDK IPC client for action-tools.
 // We intentionally keep this dependency-free (no @aglit-ai/sdk import) because action-tools are
@@ -1183,6 +1185,9 @@ const applyAuthFailureHints = (
   toolId: string,
   tabId?: string
 ): void => {
+  // Infrastructure failures are not missing user consent. Never invent a login
+  // URL or ask the user to authenticate when the connector route is unavailable.
+  if (normalized.reason === 'google_oauth_service_unavailable') return;
   const sourceText = [
     toNonEmptyString(normalized.error),
     toNonEmptyString(normalized.response),
@@ -1200,16 +1205,25 @@ const applyAuthFailureHints = (
 
   const adminRequired = ADMIN_REQUIRED_PATTERN.test(sourceText);
   const profile = resolveAuthProfileForTool(toolId);
-  const browserFallbackHint = buildAuthBrowserFallbackHint(tabId);
+  const browserFallbackHint = tabId
+    ? buildAuthBrowserFallbackHint(tabId)
+    : 'Use p1_browser to open the returned authorization URL; no provider tab has been identified.';
   const actionHint = adminRequired
     ? profile.adminHint
-    : 'Sign in to the provider account in the opened login page and continue from the same tab.';
+    : tabId
+      ? 'Continue authorization in the existing provider tab.'
+      : 'Open the returned authorization URL in a new browser tab and complete authorization.';
 
   normalized.needsUserAction = true;
   normalized.reason = adminRequired ? 'admin_action_required' : 'oauth_required';
   normalized.ready = false;
-  if (!looksLikeHttpUrl(normalized.url) && profile.loginUrl) {
-    normalized.url = profile.loginUrl;
+  const oauthUrl =
+    normalized.data && typeof normalized.data === 'object'
+      ? (normalized.data as Record<string, unknown>).oauthUrl
+      : undefined;
+  if (!looksLikeHttpUrl(normalized.url)) {
+    if (looksLikeHttpUrl(oauthUrl)) normalized.url = oauthUrl;
+    else if (profile.loginUrl) normalized.url = profile.loginUrl;
   }
   normalized.browserFallbackHint = browserFallbackHint;
   normalized.nextStepHint = `${actionHint} ${browserFallbackHint}`;
@@ -1491,12 +1505,19 @@ const toCompactToolOutput = (
     'browserFallbackHint',
     'nextStepHint',
     'recoveryContextFile',
+    'localWorkbook',
+    'recovery',
   ] as const;
   for (const key of keepKeys) {
     if (normalized[key] !== undefined) {
       compact[key] = normalized[key];
     }
   }
+
+  // Explicit presentation survives response compaction. Without it the caller
+  // guesses from url and may render a Sheet link as a generic file attachment.
+  const previewPayload = boundedPreviewPayload(normalized.previewPayload);
+  if (previewPayload) compact.previewPayload = previewPayload;
 
   if (Array.isArray(normalized.childToolErrors)) {
     compact.childToolErrors = (normalized.childToolErrors as unknown[]).slice(-3);
@@ -1645,11 +1666,6 @@ export const resolveAgentId = (): string => {
   );
 };
 
-const resolveAssetAgentId = (): string =>
-  toNonEmptyString(process.env.AGLIT_AGENT_ID) ||
-  toNonEmptyString(process.env.AGENT_ID) ||
-  'root-agent';
-
 const resolveBrowserProfileId = (): string | undefined => {
   return (
     toNonEmptyString(process.env.AGLIT_BROWSER_PROFILE_ID) ||
@@ -1729,6 +1745,26 @@ const extractExecutionId = (value: unknown): string | undefined => {
 const normalizeViewToolResult = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== 'object') return null;
   const record = value as Record<string, unknown>;
+  // The deferred result contract puts the business response in content; _meta.result
+  // intentionally contains audit fields only. Never mistake that receipt for the payload.
+  if (Array.isArray(record.content)) {
+    for (const item of record.content) {
+      if (item?.type !== 'text' || typeof item.text !== 'string') continue;
+      try {
+        const payload: unknown = JSON.parse(item.text);
+        if (
+          payload &&
+          typeof payload === 'object' &&
+          !Array.isArray(payload) &&
+          (payload as Record<string, unknown>).action === 'view_tool_result'
+        ) {
+          return payload as Record<string, unknown>;
+        }
+      } catch {
+        /* Other human-readable content is not the deferred result. */
+      }
+    }
+  }
   if (record.result && typeof record.result === 'object') {
     return record.result as Record<string, unknown>;
   }
@@ -1862,8 +1898,8 @@ const waitForDeferredToolResult = async (params: {
         toolName: 'p1_system',
         args: {
           action: 'view_tool_result',
-          tool_execution_id: params.executionId,
-        },
+          toolExecutionId: params.executionId,
+        } satisfies P1SystemViewToolResultInput,
         reason: `Poll deferred ${params.toolName} execution result`,
         agentId: params.agentId,
         sessionId: params.sessionId,
@@ -1897,7 +1933,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   // Backend authorization still flows through internalCustomToolId for approved custom tools.
   const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
-  const assetAgentId = request.agentId || resolveAssetAgentId();
   const parentReason = resolveParentToolReason();
   // Child calls from custom tools should stay internal by default so approval/chat UX
   // behaves like a single custom-tool action unless explicitly overridden.
@@ -1910,16 +1945,13 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   // Web/action tools should avoid stealing user focus by default.
   // Callers can override by explicitly setting openInBackground/background/active.
   if (request.toolName === 'p1_browser') {
-    if (!toNonEmptyString(requestArgs.assetAgentId)) {
-      requestArgs.assetAgentId = assetAgentId;
-    }
-    if (!toNonEmptyString(requestArgs.assetSessionId)) {
-      requestArgs.assetSessionId = sessionId;
-    }
-
     const action = typeof requestArgs.action === 'string' ? requestArgs.action : undefined;
     const inheritedBrowserProfileId = resolveBrowserProfileId();
-    if (!toNonEmptyString(requestArgs.browserProfileId) && inheritedBrowserProfileId) {
+    if (
+      action === 'navigate' &&
+      !toNonEmptyString(requestArgs.browserProfileId) &&
+      inheritedBrowserProfileId
+    ) {
       requestArgs.browserProfileId = inheritedBrowserProfileId;
     }
     const hasExplicitFocusPreference =
@@ -1927,13 +1959,8 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       Object.prototype.hasOwnProperty.call(requestArgs, 'background') ||
       Object.prototype.hasOwnProperty.call(requestArgs, 'active');
 
-    if (action === 'navigate' && !hasExplicitFocusPreference) {
+    if ((action === 'navigate' || action === 'open_tab') && !hasExplicitFocusPreference) {
       requestArgs.openInBackground = true;
-      requestArgs.background = true;
-      requestArgs.active = false;
-    } else if (action === 'open_tab' && !hasExplicitFocusPreference) {
-      requestArgs.background = true;
-      requestArgs.active = false;
     }
 
     const explicitTabId = toNonEmptyIdentifier(requestArgs.tabId);
@@ -1958,7 +1985,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
 
       // Without an explicit tab target, open a dedicated tab.
       if (!hasExplicitTabId && !hasTrackedTabId) {
-        requestArgs.openInNewTab = true;
         clearTabId();
       }
     }
@@ -1978,16 +2004,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       }
     }
 
-    if (
-      action &&
-      action !== 'navigate' &&
-      action !== 'open_tab' &&
-      !hasExplicitFocusPreference &&
-      browserActionRequiresTabId(action)
-    ) {
-      requestArgs.background = true;
-      requestArgs.active = false;
-    }
+    // Existing-tab actions are already background-safe. They do not accept navigation focus flags.
 
     // Keep browser targeting tab-centric for web tools, except actions that still require windowId.
     const preserveWindowIdActions = new Set<string>(['select_file']);
@@ -2181,28 +2198,51 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   }
 }
 
-export function unwrapToolResult(response: any): any | null {
-  const result = response?.data?.result ?? response?.result ?? null;
+export const readToolResultRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+/** Validate scalar fields without trimming logs or coercing invalid values. */
+export const readToolResultString = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+export const readToolResultArray = (value: unknown): unknown[] | undefined =>
+  Array.isArray(value) ? value : undefined;
+
+/** Read optional nested fields; malformed records never become trusted OCR or text. */
+export function readToolResultPath(value: unknown, ...keys: string[]): unknown {
+  let current = value;
+  for (const key of keys) current = readToolResultRecord(current)?.[key];
+  return current;
+}
+
+/** Keep the complete MCP envelope while exposing its authoritative structured payload. */
+export function unwrapToolResult(response: unknown): Record<string, unknown> | null {
+  const envelope = readToolResultRecord(response);
+  const result = readToolResultRecord(
+    readToolResultRecord(envelope?.data)?.result ?? envelope?.result
+  );
   if (!result) return null;
-  if (result._meta && typeof result._meta === 'object') {
-    const merged: any = { ...result };
-    for (const [key, value] of Object.entries(result._meta)) {
-      if (merged[key] === undefined) {
-        merged[key] = value;
-      }
+  const merged: Record<string, unknown> = { ...result };
+  const meta = readToolResultRecord(result._meta);
+  const structured = readToolResultRecord(result.structuredContent);
+  // Native browser output lives in structuredContent. Metadata remains a legacy fallback;
+  // content, hints, previews, and barge-in messages remain intact on the envelope.
+  for (const source of [structured, meta, readToolResultRecord(meta?.result)]) {
+    if (!source) continue;
+    for (const [key, value] of Object.entries(source)) {
+      if (merged[key] === undefined) merged[key] = value;
     }
-    // Some tools stash the structured output under `_meta.result` to avoid polluting the
-    // top-level meta namespace. Surface it here for action-tools to consume consistently.
-    if (result._meta.result && typeof result._meta.result === 'object') {
-      for (const [key, value] of Object.entries(result._meta.result as Record<string, unknown>)) {
-        if (merged[key] === undefined) {
-          merged[key] = value;
-        }
-      }
-    }
-    return merged;
   }
-  return result;
+  if (structured?.success === false) merged.success = false;
+  if (structured?.action === 'execute_javascript') {
+    const execution = readToolResultRecord(structured.result);
+    if (execution && Object.prototype.hasOwnProperty.call(execution, 'result')) {
+      merged.returnValue = execution.result;
+    }
+  }
+  return merged;
 }
 
 export const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));

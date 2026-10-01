@@ -1,3 +1,4 @@
+import { createCodexNativeGuard, codexNativeGuardManifest } from '../codex-native-hooks';
 import type { AgentConfig } from '@aglit-ai/types';
 import { CODEX_MCP_ONLY_GUARD } from './codex-mcp-only-guard';
 import { GLM_CODEX_TOOL_INSTRUCTIONS, isGlmModel } from './glm-codex-policy';
@@ -480,8 +481,7 @@ export class CodexAdapter implements ProviderAdapter {
     options?: SanitizeArgsOptions
   ): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
-    const normalizedPrompt =
-      typeof prompt === 'string' && prompt.includes('\u0000') ? stripNullBytes(prompt) : prompt;
+    const normalizedPrompt = prompt;
     let disableAllTools = false;
     let enableNativeEditTools = false;
     let enableNativeSearchTools = false;
@@ -805,6 +805,7 @@ export class CodexAdapter implements ProviderAdapter {
       interactivePreferred: true,
       sandboxBehavior,
       promptText: normalizedPrompt,
+      nativeResumeSessionId: codexResumeSessionId,
     };
   }
 
@@ -816,6 +817,38 @@ export class CodexAdapter implements ProviderAdapter {
     console.log(`   Codex CLI path: ${cliPath}`);
     // console.log(`   CLI args: ${sanitized.cliArgs.join(' ')}`);
 
+    if (!sanitized.isInteractive) {
+      const configArgs: string[] = [];
+      for (let index = 0; index < sanitized.cliArgs.length; index += 1) {
+        const arg = sanitized.cliArgs[index];
+        if (arg === '-c' || arg === '--config') {
+          configArgs.push('-c', sanitized.cliArgs[++index]);
+        } else if (arg === '--model' || arg === '-m') {
+          configArgs.push('-c', 'model=' + JSON.stringify(sanitized.cliArgs[++index]));
+        } else if (arg.startsWith('--model=')) {
+          configArgs.push('-c', 'model=' + JSON.stringify(arg.slice('--model='.length)));
+        }
+      }
+      if (sanitized.cliArgs.includes('--dangerously-bypass-approvals-and-sandbox')) {
+        configArgs.push('-c', 'approval_policy="never"', '-c', 'sandbox_mode="danger-full-access"');
+      }
+      return {
+        commandExecutable: shouldRunWithNode ? nodeExecutable : cliPath,
+        commandArgs: [
+          ...(shouldRunWithNode ? [cliPath] : []),
+          'app-server',
+          '--stdio',
+          ...configArgs,
+        ],
+        codexNativeInput: {
+          prompt: sanitized.imageAttachment?.prompt ?? sanitized.promptText ?? '',
+          ...(sanitized.nativeResumeSessionId
+            ? { resumeSessionId: sanitized.nativeResumeSessionId }
+            : {}),
+          ...(sanitized.imageAttachment ? { imagePath: sanitized.imageAttachment.path } : {}),
+        },
+      };
+    }
     if (!shouldRunWithNode) {
       return {
         commandExecutable: cliPath,
@@ -926,33 +959,6 @@ http_headers = { ${attributionHeaderConfig} }
       throw new Error('Native Codex search requested without its deny-by-default guard hook.');
     }
     const nativeSearchEnabled = nativeSearchRequested && Boolean(nativeSearchHookPath);
-    const nativeSearchHookCommand = nativeSearchHookPath
-      ? `"${PathManager.getShortPath(nodeExecutable)}" "${PathManager.getShortPath(nativeSearchHookPath)}"`
-      : '';
-    const mcpOnlyGuardPath = path.join(
-      env.CODEX_HOME || codexHomeDir || params.projectPath || '.',
-      'mcp-only-guard.cjs'
-    );
-    const mcpOnlyGuardCommand = `"${PathManager.getShortPath(nodeExecutable)}" "${PathManager.getShortPath(mcpOnlyGuardPath)}"`;
-    const nativeSearchHookConfig = nativeSearchEnabled
-      ? `
-[[hooks.PreToolUse]]
-matcher = "^Bash$"
-
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = "${escapeTomlString(nativeSearchHookCommand)}"
-timeout = 5
-statusMessage = "Validating read-only repository search"
-`
-      : `
-[[hooks.PreToolUse]]
-matcher = ".*"
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = "${escapeTomlString(mcpOnlyGuardCommand)}"
-timeout = 5
-`;
     const projectTrustLevel = nativeSearchEnabled ? 'untrusted' : 'trusted';
     const bundledMarketplaceSource = codexHomeDir
       ? path.join(codexHomeDir, '.tmp', 'bundled-marketplaces', 'openai-bundled')
@@ -1081,7 +1087,6 @@ enabled = ${nativeSearchEnabled ? 'true' : 'false'}
 [shell_environment_policy]
 inherit = "none"
 
-${nativeSearchHookConfig}
 ${computerUsePluginConfig}
 [projects."${escapedProject}"]
 trust_level = "${projectTrustLevel}"
@@ -1143,7 +1148,6 @@ enabled = ${nativeSearchEnabled ? 'true' : 'false'}
 [shell_environment_policy]
 inherit = "none"
 
-${nativeSearchHookConfig}
 ${computerUsePluginConfig}
 [projects."${escapedProject}"]
 trust_level = "${projectTrustLevel}"
@@ -1175,6 +1179,13 @@ ${aglitModelProviderConfig}`;
       path.join(params.env?.CODEX_HOME || codexConfigDir, 'mcp-only-guard.cjs'),
       CODEX_MCP_ONLY_GUARD
     );
+    const guard = createCodexNativeGuard(
+      { ...params.env, CODEX_HOME: params.env?.CODEX_HOME || codexConfigDir },
+      fs.realpathSync(PathManager.getNodeExecutablePath())
+    );
+    const manifest = codexNativeGuardManifest(guard);
+    ensureFileWithContent(guard.manifestPath, manifest);
+    ensureFileWithContent(path.join(codexConfigDir, 'hooks.json'), manifest);
     console.log(`✅ [CodexAdapter] Updated host Codex config for session ${params.sessionId}`);
   }
 
@@ -1585,6 +1596,7 @@ class CodexInvocationRuntime {
   private appendedOutputLength = 0;
   private reasoningSegments: Array<{ start: number; end: number }> = [];
   private invocationStartedAtMs = Date.now();
+  private messageIdentityScope = crypto.randomUUID();
 
   constructor(private readonly context: AdapterInvocationContext) {}
 
@@ -1593,6 +1605,7 @@ class CodexInvocationRuntime {
     const combinedPrompt = payload.prompt ?? '';
 
     this.invocationStartedAtMs = Date.now();
+    this.messageIdentityScope = crypto.randomUUID();
     this.hasEmittedAssistantMessage = false;
     this.terminalTurnFailure = null;
     this.lastAssistantMessageText = null;
@@ -2028,6 +2041,7 @@ class CodexInvocationRuntime {
     }
 
     if (event.type === 'turn.started') {
+      this.messageIdentityScope = crypto.randomUUID();
       this.terminalResponseDelivered = false;
     }
 
@@ -2200,13 +2214,21 @@ class CodexInvocationRuntime {
         if (this.terminalTurnFailure) {
           return { handled: true };
         }
+        // Persist and publish one identity. Separate clock reads and an ID-less live
+        // event make history hydration look like a second assistant message.
+        const timestamp = new Date().toISOString();
+        const messageId = `${this.context.sessionId}:${this.context.agentId}:codex:${this.messageIdentityScope}:${
+          typeof item.id === 'string' && item.id.trim() ? item.id.trim() : crypto.randomUUID()
+        }`;
         if (!isFinalAnswer) {
           if (itemPhase.length === 0) {
             this.lastCodexThoughtText = item.text.trim() || this.lastCodexThoughtText;
             this.hasEmittedAssistantMessage = true;
             this.lastAssistantMessageText = item.text;
             logAssistantMessage(item.text, {
+              timestamp,
               metadata: {
+                messageId,
                 messageType: 'message',
                 providerItemType: normalizedItemType || rawItemType || 'agent_message',
               },
@@ -2215,8 +2237,9 @@ class CodexInvocationRuntime {
               type: 'message_added',
               message: {
                 role: 'assistant',
+                id: messageId,
                 content: item.text,
-                timestamp: new Date(),
+                timestamp,
                 messageType: 'message',
                 metadata: {
                   providerItemType: normalizedItemType || rawItemType || 'agent_message',
@@ -2245,7 +2268,7 @@ class CodexInvocationRuntime {
         );
         this.lastAssistantMessageText = finalText;
         this.finalAssistantMessageText = finalText;
-        logAssistantMessage(finalText);
+        logAssistantMessage(finalText, { timestamp, metadata: { messageId } });
         safeWrite({
           type: 'session_finalized',
           finalMessage: finalText,
@@ -2257,8 +2280,9 @@ class CodexInvocationRuntime {
           type: 'message_added',
           message: {
             role: 'assistant',
+            id: messageId,
             content: finalText,
-            timestamp: new Date(),
+            timestamp,
           },
         });
         return { handled: true };

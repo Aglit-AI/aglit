@@ -66,7 +66,6 @@ describe('new-chat voice capture', () => {
           onDraftChange={jest.fn()}
           onSubmit={jest.fn()}
           onStartVoice={launch}
-          onOpenSketch={jest.fn()}
           launchingText={false}
           launchingVoice={false}
           initializingSession={false}

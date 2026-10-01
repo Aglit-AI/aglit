@@ -31,6 +31,7 @@ interface AnchoredMenuProps {
   description?: ReactNode;
   children: ReactNode;
   zIndex?: number;
+  mobilePresentation?: 'page' | 'popover';
 }
 
 interface MenuPosition {
@@ -58,6 +59,7 @@ export function AnchoredMenu({
   description,
   children,
   zIndex = 100120,
+  mobilePresentation = 'page',
 }: AnchoredMenuProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<MenuPosition | null>(null);
@@ -75,7 +77,10 @@ export function AnchoredMenu({
           .ReactNativeWebView ||
         (window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__
       );
-      setIsMobileSheet((viewport?.width ?? window.innerWidth) < 640 || nativeEmbed);
+      setIsMobileSheet(
+        mobilePresentation === 'page' &&
+          ((viewport?.width ?? window.innerWidth) < 640 || nativeEmbed)
+      );
     };
     updateLayout();
     window.addEventListener('resize', updateLayout);
@@ -84,7 +89,7 @@ export function AnchoredMenu({
       window.removeEventListener('resize', updateLayout);
       window.visualViewport?.removeEventListener('resize', updateLayout);
     };
-  }, [isOpen]);
+  }, [isOpen, mobilePresentation]);
 
   useLayoutEffect(() => {
     if (!isOpen || typeof window === 'undefined' || isMobileSheet) {
@@ -100,20 +105,30 @@ export function AnchoredMenu({
       }
 
       const rect = anchor.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const viewportLeft = viewport?.offsetLeft ?? 0;
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const viewportWidth = viewport?.width ?? window.innerWidth;
+      const viewportHeight = viewport?.height ?? window.innerHeight;
       const panelWidth = panel.offsetWidth || 220;
       const panelHeight = panel.offsetHeight || 240;
 
       const leftBase = align === 'start' ? rect.left : rect.right - panelWidth;
-      const maxLeft = Math.max(viewportPadding, window.innerWidth - panelWidth - viewportPadding);
-      const left = clamp(leftBase, viewportPadding, maxLeft);
+      const minLeft = viewportLeft + viewportPadding;
+      const maxLeft = Math.max(
+        minLeft,
+        viewportLeft + viewportWidth - panelWidth - viewportPadding
+      );
+      const left = clamp(leftBase, minLeft, maxLeft);
 
       const preferredTop = side === 'top' ? rect.top - panelHeight - offset : rect.bottom + offset;
       const fallbackTop = side === 'top' ? rect.bottom + offset : rect.top - panelHeight - offset;
-      const maxTop = Math.max(viewportPadding, window.innerHeight - panelHeight - viewportPadding);
+      const minTop = viewportTop + viewportPadding;
+      const maxTop = Math.max(minTop, viewportTop + viewportHeight - panelHeight - viewportPadding);
       const fitsPreferred =
-        preferredTop >= viewportPadding &&
-        preferredTop + panelHeight <= window.innerHeight - viewportPadding;
-      const top = clamp(fitsPreferred ? preferredTop : fallbackTop, viewportPadding, maxTop);
+        preferredTop >= minTop &&
+        preferredTop + panelHeight <= viewportTop + viewportHeight - viewportPadding;
+      const top = clamp(fitsPreferred ? preferredTop : fallbackTop, minTop, maxTop);
 
       setPosition({ left, top });
     };
@@ -121,9 +136,13 @@ export function AnchoredMenu({
     updatePosition();
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
+    window.visualViewport?.addEventListener('resize', updatePosition);
+    window.visualViewport?.addEventListener('scroll', updatePosition);
     return () => {
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
+      window.visualViewport?.removeEventListener('resize', updatePosition);
+      window.visualViewport?.removeEventListener('scroll', updatePosition);
     };
   }, [align, anchorRef, isMobileSheet, isOpen, offset, side, viewportPadding]);
 
@@ -134,6 +153,7 @@ export function AnchoredMenu({
   const panel = (
     <ResponsiveOverlaySurface
       mobileSheet={isMobileSheet}
+      style={isMobileSheet ? undefined : { maxHeight: 'inherit' }}
       className={`flex max-h-full min-h-0 flex-col ${
         isMobileSheet
           ? 'h-full max-w-none !rounded-none !border-0 !shadow-none !ring-0 bg-white'
@@ -211,12 +231,24 @@ export function AnchoredMenu({
             : {
                 left: position?.left ?? -9999,
                 top: position?.top ?? -9999,
-                maxHeight: `calc(100dvh - ${viewportPadding * 2}px)`,
+                maxHeight: `${Math.max(0, (window.visualViewport?.height ?? window.innerHeight) - viewportPadding * 2)}px`,
                 visibility: position ? 'visible' : 'hidden',
               }
         }
       >
-        <div className={isMobileSheet ? 'h-full w-full' : widthClassName}>{panel}</div>
+        <div
+          className={isMobileSheet ? 'h-full w-full' : widthClassName}
+          style={
+            isMobileSheet
+              ? undefined
+              : {
+                  maxWidth: `calc(100vw - ${viewportPadding * 2}px)`,
+                  maxHeight: 'inherit',
+                }
+          }
+        >
+          {panel}
+        </div>
       </div>
     </div>,
     document.body

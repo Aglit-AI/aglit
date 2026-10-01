@@ -66,6 +66,8 @@ export function normalizeCreateTaskPayload(
 
   return {
     name: payload.name ?? 'Untitled Task',
+    ...(payload.kind !== undefined ? { kind: payload.kind } : {}),
+    ...(payload.projectColor !== undefined ? { projectColor: payload.projectColor } : {}),
     ...(payload.description !== undefined ? { description: payload.description } : {}),
     ...(payload.categories !== undefined ? { categories: payload.categories } : {}),
     ...(payload.status !== undefined ? { status: payload.status } : {}),

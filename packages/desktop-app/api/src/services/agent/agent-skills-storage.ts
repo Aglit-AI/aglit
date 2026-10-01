@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { backupSkills, restoreSkills } from '../skills/skills-backup';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as path from 'path';
@@ -35,11 +37,16 @@ export async function readAgentSkillsWithMetadata(
 ): Promise<AgentSkillsData | null> {
   try {
     const filePath = getSkillsFilePath(agentId);
-    if (!fs.existsSync(filePath)) {
-      return null;
+    let data: { text?: unknown; updatedAt?: unknown };
+    try {
+      data = JSON.parse(await fsPromises.readFile(filePath, 'utf-8'));
+    } catch {
+      const recovered = await restoreSkills<{ text?: unknown; updatedAt?: unknown }>(
+        `agent:${agentId}`
+      );
+      if (!recovered) return null;
+      data = recovered;
     }
-    const raw = await fsPromises.readFile(filePath, 'utf-8');
-    const data = JSON.parse(raw);
     const text = typeof data?.text === 'string' ? data.text : null;
     const updatedAt = typeof data?.updatedAt === 'string' ? data.updatedAt : null;
     return {
@@ -65,12 +72,22 @@ export async function writeAgentSkills(agentId: string, text: string): Promise<v
   };
 
   const filePath = getSkillsFilePath(agentId);
-  await fsPromises.writeFile(filePath, JSON.stringify(payload, null, 2), 'utf-8');
+  const temporary = `${filePath}.${randomUUID()}.tmp`;
+  await fsPromises.writeFile(temporary, JSON.stringify(payload, null, 2), {
+    mode: 0o600,
+    flag: 'wx',
+  });
+  await fsPromises.rename(temporary, filePath);
+  await backupSkills(`agent:${agentId}`, payload).catch(error =>
+    console.warn('[AgentSkillsStorage] Backup failed:', error.message)
+  );
 }
 
 export async function clearAgentSkills(agentId: string): Promise<void> {
   try {
     const filePath = getSkillsFilePath(agentId);
+    // A tombstone prevents recovery from resurrecting explicitly cleared recipes.
+    await backupSkills(`agent:${agentId}`, { text: null, updatedAt: new Date().toISOString() });
     if (fs.existsSync(filePath)) {
       await fsPromises.rm(filePath, { force: true });
     }

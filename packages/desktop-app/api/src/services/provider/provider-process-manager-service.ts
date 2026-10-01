@@ -1,4 +1,11 @@
+import { createCodexNativeGuard } from './codex-native-hooks';
+import { PathManager } from '../../utils/path-manager';
 import { spawn } from 'child_process';
+import {
+  spawnCodexNativeInvocation,
+  type CodexNativeInput,
+  type NativeUserMailbox,
+} from './codex-native-invocation';
 import { EventEmitter } from 'events';
 import { singleton } from 'tsyringe';
 import fs from 'fs';
@@ -22,6 +29,7 @@ interface SpawnInvocationOptions {
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   stdinContent?: string | null;
+  codexNative?: { sessionId: string; input: CodexNativeInput; mailbox: NativeUserMailbox };
   /**
    * When true, stdin should be closed immediately after optional payload writes.
    * This is used for non-interactive invocations even if the CLI doesn't have a --print flag.
@@ -33,6 +41,20 @@ interface SpawnInvocationOptions {
 export class ProviderProcessManagerService {
   spawnInvocation(options: SpawnInvocationOptions): ProviderInvocationHandle {
     const { provider, command, args, env, cwd, displayCommand, cleanupFn, terminateFn } = options;
+
+    if (options.codexNative) {
+      return spawnCodexNativeInvocation({
+        command,
+        args,
+        cwd,
+        displayCommand,
+        cleanupFn,
+        terminateFn,
+        env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
+        ...options.codexNative,
+        guard: createCodexNativeGuard(env, fs.realpathSync(PathManager.getNodeExecutablePath())),
+      });
+    }
 
     const MCP_CLIENT_TIMEOUT_REGEX = /MCP client .* failed to start/i;
 

@@ -32,9 +32,18 @@ const buildFocusContext = ({
   userHidden: true,
 });
 
-const assertToolSucceeded = (result: { success?: boolean; error?: string } | void): void => {
-  if (result && result.success === false) {
-    throw new Error(result.error || 'Focus tool failed');
+const assertToolSucceeded = (
+  result: { success?: boolean; error?: string; data?: unknown } | void
+): void => {
+  const data =
+    result?.data && typeof result.data === 'object'
+      ? (result.data as { success?: boolean; error?: string })
+      : undefined;
+  // Older runtimes can wrap a rejected browser activation in a successful tool envelope.
+  if (result?.success === false || data?.success === false) {
+    throw new Error(
+      result?.error || data?.error || 'The requested tab or window could not be focused.'
+    );
   }
 };
 
@@ -58,7 +67,7 @@ export const focusToolPreviewTarget = async ({
       {
         action: 'switch_tab',
         tabId: target.tabId,
-        ...(target.windowId != null ? { windowId: String(target.windowId) } : {}),
+        focus_window: true,
       },
       'UI: Focus exact browser tab from tool preview',
       context
@@ -120,20 +129,25 @@ export const focusLiveStreamPreviewTarget = async ({
   workspaceId?: string | null;
   deviceId?: string | null;
 }): Promise<boolean> => {
-  const streamType = getVisualStreamType(stream.appId ?? '', stream.type);
-  const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } =
-    resolveBrowserStreamTarget({
-      appId: stream.appId,
-      streamId: stream.streamId,
-      windowId: stream.windowId,
-      tabId: stream.tabId,
-      streamType,
-    });
+  // Legacy Chrome tab streams were labeled as apps. An explicit tab ID identifies
+  // the extension target; its window ID belongs to Chrome, not the native desktop.
+  const hasBrowserTab =
+    extractNumericId(stream.tabId) != null && getVisualStreamType(stream.appId ?? '') === 'browser';
+  const streamType = hasBrowserTab
+    ? 'browser'
+    : getVisualStreamType(stream.appId ?? '', stream.type);
+  const { isExtensionBrowserStream, browserTabId } = resolveBrowserStreamTarget({
+    appId: stream.appId,
+    streamId: stream.streamId,
+    windowId: stream.windowId,
+    tabId: stream.tabId,
+    streamType,
+  });
   const context = buildFocusContext({
     agentId: stream.agentId ?? agentId,
     sessionId: stream.sessionId ?? sessionId,
     workspaceId,
-  deviceId,
+    deviceId,
   });
 
   if (isExtensionBrowserStream) {
@@ -145,7 +159,6 @@ export const focusLiveStreamPreviewTarget = async ({
         action: 'switch_tab',
         tabId: browserTabId,
         focus_window: true,
-        ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
       },
       'UI: Focus exact browser tab from live stream thumbnail',
       context
@@ -162,7 +175,6 @@ export const focusLiveStreamPreviewTarget = async ({
             action: 'focus',
             windowId: nativeWindowId,
             ...(stream.appId ? { appId: stream.appId } : {}),
-            ...(stream.windowName ? { windowTitle: stream.windowName } : {}),
           },
           'UI: Bring browser window to the front from live stream thumbnail',
           context
@@ -183,7 +195,6 @@ export const focusLiveStreamPreviewTarget = async ({
       action: 'focus',
       windowId: numericWindowId,
       ...(stream.appId ? { appId: stream.appId } : {}),
-      ...(stream.windowName ? { windowTitle: stream.windowName } : {}),
     },
     'UI: Focus exact app or window from live stream thumbnail',
     context

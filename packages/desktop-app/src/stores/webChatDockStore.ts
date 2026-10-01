@@ -14,8 +14,8 @@ import {
   isAuthorizedRemoteScope,
 } from '../utils/remoteBootstrapFailurePolicy';
 
-const STORAGE_KEY = 'aglit:web-chat-dock:v1';
-const ATTENTION_STATE_STORAGE_KEY = 'aglit:web-chat-dock-attention:v1';
+const STORAGE_KEY_PREFIX = 'aglit:web-chat-dock:v2:';
+const ATTENTION_STATE_STORAGE_KEY_PREFIX = 'aglit:web-chat-dock-attention:v2:';
 const MAX_ATTENTION_RECEIPTS = 128;
 
 export type MiniChatParticipant = {
@@ -101,6 +101,8 @@ const requireViewedUpdateScope = (chat: MiniChatDescriptor) => {
 };
 
 type WebChatDockState = {
+  accountScopeKey: string | null;
+  setAccountScope: (accountScopeKey: string | null) => void;
   chats: MiniChatDescriptor[];
   // Presentation cache only. Device receipt persistence is authoritative.
   viewedUpdates: Record<string, RuntimeApi.ChatViewedUpdateState>;
@@ -128,6 +130,16 @@ export const buildMiniChatDockScopeKey = (options: {
   deviceId?: string | null;
   workspaceId?: string | null;
 }): string | null => buildRemoteEmployeeSelectionScopeKey(options);
+
+export const buildWebChatDockAccountScopeKey = (
+  email: string | null | undefined,
+  userId?: string | null
+): string | null => {
+  const normalizedEmail = email?.trim().toLowerCase();
+  if (normalizedEmail?.includes('@')) return `email:${normalizedEmail}`;
+  const normalizedUserId = userId?.trim();
+  return normalizedUserId ? `user:${normalizedUserId}` : null;
+};
 
 export const filterDockChatsForEmployee = (
   chats: MiniChatDescriptor[],
@@ -242,12 +254,14 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   };
 };
 
-export const readPersistedChats = (): MiniChatDescriptor[] => {
-  if (typeof window === 'undefined') {
+export const readPersistedChats = (accountScopeKey: string | null): MiniChatDescriptor[] => {
+  if (typeof window === 'undefined' || !accountScopeKey) {
     return [];
   }
   try {
-    const value = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '[]');
+    const value = JSON.parse(
+      window.localStorage.getItem(STORAGE_KEY_PREFIX + accountScopeKey) || '[]'
+    );
     if (!Array.isArray(value)) {
       return [];
     }
@@ -257,12 +271,12 @@ export const readPersistedChats = (): MiniChatDescriptor[] => {
   }
 };
 
-const persistChats = (chats: MiniChatDescriptor[]): void => {
-  if (typeof window === 'undefined') {
+const persistChats = (chats: MiniChatDescriptor[], accountScopeKey: string | null): void => {
+  if (typeof window === 'undefined' || !accountScopeKey) {
     return;
   }
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(chats));
+    window.localStorage.setItem(STORAGE_KEY_PREFIX + accountScopeKey, JSON.stringify(chats));
   } catch {
     // Local persistence is best effort; in-memory chat state remains usable.
   }
@@ -273,12 +287,14 @@ const emptyAttentionState = (): PersistedAttentionState => ({
   handledAtByEventKey: {},
 });
 
-const readAttentionState = (): PersistedAttentionState => {
-  if (typeof window === 'undefined') {
+const readAttentionState = (accountScopeKey: string | null): PersistedAttentionState => {
+  if (typeof window === 'undefined' || !accountScopeKey) {
     return emptyAttentionState();
   }
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(ATTENTION_STATE_STORAGE_KEY) || '{}') as {
+    const parsed = JSON.parse(
+      window.localStorage.getItem(ATTENTION_STATE_STORAGE_KEY_PREFIX + accountScopeKey) || '{}'
+    ) as {
       dismissedAtBySessionId?: unknown;
       handledAtByEventKey?: unknown;
     };
@@ -300,10 +316,16 @@ const readAttentionState = (): PersistedAttentionState => {
   }
 };
 
-const persistAttentionState = (state: PersistedAttentionState): void => {
-  if (typeof window === 'undefined') return;
+const persistAttentionState = (
+  state: PersistedAttentionState,
+  accountScopeKey: string | null
+): void => {
+  if (typeof window === 'undefined' || !accountScopeKey) return;
   try {
-    window.localStorage.setItem(ATTENTION_STATE_STORAGE_KEY, JSON.stringify(state));
+    window.localStorage.setItem(
+      ATTENTION_STATE_STORAGE_KEY_PREFIX + accountScopeKey,
+      JSON.stringify(state)
+    );
   } catch {
     // Attention replay protection is best effort when storage is unavailable.
   }
@@ -317,7 +339,19 @@ const pruneTimestampRecord = (value: Record<string, number>): Record<string, num
   );
 
 export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
-  chats: readPersistedChats(),
+  accountScopeKey: null,
+  setAccountScope: accountScopeKey =>
+    set(state =>
+      state.accountScopeKey === accountScopeKey && (accountScopeKey || state.chats.length === 0)
+        ? state
+        : {
+            accountScopeKey,
+            chats: readPersistedChats(accountScopeKey),
+            viewedUpdates: {},
+            viewedUpdateEpoch: state.viewedUpdateEpoch + 1,
+          }
+    ),
+  chats: [],
   viewedUpdates: {},
   viewedUpdateEpoch: 0,
   invalidateViewedUpdates: () =>
@@ -389,7 +423,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         minimized: false,
       };
       const chats = mergeOpenedDockChat(state.chats, next, options?.authenticatedOwner === true);
-      persistChats(chats);
+      persistChats(chats, state.accountScopeKey);
       return { chats };
     });
   },
@@ -405,7 +439,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         (opened, chat) => mergeOpenedDockChat(opened, { ...chat, minimized: false }),
         state.chats
       );
-      persistChats(chats);
+      persistChats(chats, state.accountScopeKey);
       return { chats };
     }),
   openAttentionChat: (chat, attention) => {
@@ -416,18 +450,21 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       if (!normalized || !eventKey || !Number.isFinite(attention.occurredAt)) {
         return state;
       }
-      const attentionState = readAttentionState();
+      const attentionState = readAttentionState(state.accountScopeKey);
       if (attentionState.handledAtByEventKey[eventKey]) {
         outcome = 'duplicate';
         return state;
       }
-      persistAttentionState({
-        dismissedAtBySessionId: attentionState.dismissedAtBySessionId,
-        handledAtByEventKey: pruneTimestampRecord({
-          ...attentionState.handledAtByEventKey,
-          [eventKey]: Date.now(),
-        }),
-      });
+      persistAttentionState(
+        {
+          dismissedAtBySessionId: attentionState.dismissedAtBySessionId,
+          handledAtByEventKey: pruneTimestampRecord({
+            ...attentionState.handledAtByEventKey,
+            [eventKey]: Date.now(),
+          }),
+        },
+        state.accountScopeKey
+      );
       const dismissedAt = attentionState.dismissedAtBySessionId[normalized.sessionId] ?? 0;
       if (dismissedAt >= attention.occurredAt) {
         outcome = 'dismissed';
@@ -448,10 +485,12 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         taskId: normalized.taskId || existing?.taskId || null,
         deviceId: normalized.deviceId || existing?.deviceId || null,
         workspaceId: normalized.workspaceId || existing?.workspaceId || null,
-        minimized: normalized.minimized === true,
+        // Notifications may suggest a minimized state for a newly opened chat,
+        // but never change the user's presentation choice for an existing one.
+        minimized: existing?.minimized ?? normalized.minimized === true,
       };
       const chats = mergeOpenedDockChat(state.chats, next);
-      persistChats(chats);
+      persistChats(chats, state.accountScopeKey);
       outcome = 'opened';
       return { chats };
     });
@@ -472,7 +511,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
           }) ?? chat
         );
       });
-      persistChats(chats);
+      persistChats(chats, state.accountScopeKey);
       return { chats };
     }),
   closeChat: async (sessionId, descriptor) => {
@@ -485,15 +524,18 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     // Restore the original local dismissal immediately and retain the conversation history.
     set(current => {
       const chats = current.chats.filter(candidate => viewedUpdateScopeKey(candidate) !== key);
-      persistChats(chats);
-      const attentionState = readAttentionState();
-      persistAttentionState({
-        dismissedAtBySessionId: pruneTimestampRecord({
-          ...attentionState.dismissedAtBySessionId,
-          [sessionId]: Date.now(),
-        }),
-        handledAtByEventKey: attentionState.handledAtByEventKey,
-      });
+      persistChats(chats, current.accountScopeKey);
+      const attentionState = readAttentionState(current.accountScopeKey);
+      persistAttentionState(
+        {
+          dismissedAtBySessionId: pruneTimestampRecord({
+            ...attentionState.dismissedAtBySessionId,
+            [sessionId]: Date.now(),
+          }),
+          handledAtByEventKey: attentionState.handledAtByEventKey,
+        },
+        current.accountScopeKey
+      );
       return { chats };
     });
     // Acknowledge only the revision captured at click time, for this participant.

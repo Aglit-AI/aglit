@@ -95,11 +95,14 @@ export async function ensureCanonicalManagerTask(
   input: Record<string, unknown> = {}
 ): Promise<Task> {
   const scope = reference.delegation;
+  const parentTaskId = reference.projectTaskId === undefined
+    ? reference.parentTaskId
+    : reference.projectTaskId ?? undefined;
   const key = JSON.stringify([
     scope.sourceDeviceId,
     scope.workspaceId,
     scope.employeeTaskId,
-    reference.parentTaskId,
+    parentTaskId,
     managerAgentId,
     scope.managerEmployeeId,
     scope.employeeId,
@@ -119,8 +122,8 @@ export async function ensureCanonicalManagerTask(
     return task;
   }
   const operation = (async () => {
-    if (reference.parentTaskId) {
-      const parent = await tasks.getTaskForExecution(reference.parentTaskId);
+    if (parentTaskId) {
+      const parent = await tasks.getTaskForExecution(parentTaskId);
       if (
         !parent ||
         parent.workspaceId !== scope.workspaceId ||
@@ -137,7 +140,7 @@ export async function ensureCanonicalManagerTask(
     if (task) {
       if (
         task.workspaceId !== scope.workspaceId ||
-        (task.parentTaskId ?? undefined) !== reference.parentTaskId ||
+        (task.parentTaskId ?? undefined) !== parentTaskId ||
         !task.delegatedExecution ||
         Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
           ([field, value]) =>
@@ -164,7 +167,7 @@ export async function ensureCanonicalManagerTask(
         ),
         description: String(input.description ?? snapshot?.description ?? ''),
         workspaceId: scope.workspaceId,
-        ...(reference.parentTaskId ? { parentTaskId: reference.parentTaskId } : {}),
+        ...(parentTaskId ? { parentTaskId } : {}),
         requestedByEmail: scope.requestedByEmail,
         categories: Array.isArray(input.categories)
           ? input.categories.map(String)

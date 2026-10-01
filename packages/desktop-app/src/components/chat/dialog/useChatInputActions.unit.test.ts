@@ -23,6 +23,28 @@ const baseParams = {
 };
 
 describe('deriveChatInputRuntimeState', () => {
+  it.each([
+    undefined,
+    { status: 'ended' as const, executionStatus: 'completed' },
+    { status: 'active' as const, awaitingUserMessage: true },
+  ])('shows Stop during dispatch despite the previous session snapshot (%j)', entry => {
+    const pending = deriveChatInputRuntimeState({
+      ...baseParams,
+      localSendPending: true,
+      awaitingUserMessage: true,
+      activeSessionEntry: entry,
+    });
+    expect(pending.stopAvailable).toBe(true);
+    expect(pending.sessionIsActive).toBe(true);
+    expect(pending.showQueuePendingButton).toBe(false);
+    const settled = deriveChatInputRuntimeState({
+      ...baseParams,
+      localSendPending: false,
+      activeSessionEntry: entry,
+    });
+    expect(settled.stopAvailable).toBe(false);
+  });
+
   it('keeps the concrete chat session authoritative when the stream alias changes', () => {
     expect(
       resolveChatInputRuntimeSessionIds({

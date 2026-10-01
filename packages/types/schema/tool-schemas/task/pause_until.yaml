@@ -1,4 +1,43 @@
 $defs:
+  P1TaskPauseCondition:
+    description: A verifiable task/action dependency or contention on the run's declared exclusive resource. For unavailable credentials, broken tools, physical approval, or other conditions without an automatic verifier, use update with status paused and resume explicitly after recovery.
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [type, resource_key]
+        properties:
+          type:
+            type: string
+            const: resource_available
+          resource_key:
+            type: string
+            minLength: 1
+            description: Must exactly match the existing run's declared exclusive resource key. Lease availability means only that no other run holds that resource; it does not prove hardware, credentials, tools, or services are ready.
+      - type: object
+        additionalProperties: false
+        required: [type, task_id]
+        properties:
+          type:
+            type: string
+            const: task_completed
+          task_id:
+            type: string
+            minLength: 1
+      - type: object
+        additionalProperties: false
+        required: [type, task_id, action_id]
+        properties:
+          type:
+            type: string
+            const: action_completed
+          task_id:
+            type: string
+            minLength: 1
+          run_id:
+            type: string
+          action_id:
+            type: string
+            minLength: 1
   P1TaskPauseUntilInput:
     type: object
     additionalProperties: false
@@ -33,48 +72,23 @@ $defs:
             type: string
             minLength: 1
       condition:
-        description: A verifiable task/action dependency or contention on the run's declared exclusive resource. For unavailable credentials, broken tools, physical approval, or other conditions without an automatic verifier, use update with status paused and resume explicitly after recovery.
-        oneOf:
-          - type: object
-            additionalProperties: false
-            required: [type, resource_key]
-            properties:
-              type:
-                type: string
-                const: resource_available
-              resource_key:
-                type: string
-                minLength: 1
-                description: Must exactly match the existing run's declared exclusive resource key. Lease availability means only that no other run holds that resource; it does not prove hardware, credentials, tools, or services are ready.
-          - type: object
-            additionalProperties: false
-            required: [type, task_id]
-            properties:
-              type:
-                type: string
-                const: task_completed
-              task_id:
-                type: string
-                minLength: 1
-          - type: object
-            additionalProperties: false
-            required: [type, task_id, action_id]
-            properties:
-              type:
-                type: string
-                const: action_completed
-              task_id:
-                type: string
-                minLength: 1
-              run_id:
-                type: string
-              action_id:
-                type: string
-                minLength: 1
+        $ref: '#/$defs/P1TaskPauseCondition'
   P1TaskPauseUntilOutput:
     type: object
     additionalProperties: false
-    required: [success, action, task_id, run_id, session_id, status, task_name, condition_label, reason, condition]
+    required:
+      [
+        success,
+        action,
+        task_id,
+        run_id,
+        session_id,
+        status,
+        task_name,
+        condition_label,
+        reason,
+        condition,
+      ]
     properties:
       success: { type: boolean, const: true }
       action: { type: string, const: pause_until }
@@ -83,7 +97,13 @@ $defs:
       session_id: { type: string }
       status: { type: string, const: waiting }
       task_name: { type: string, description: Human-readable name of the paused task. }
-      ticket_id: { type: string, description: Optional public task ticket shown once in the compact title. }
-      condition_label: { type: string, description: Backend-resolved human-readable condition for resuming, without internal identifiers. }
+      ticket_id:
+        { type: string, description: Optional public task ticket shown once in the compact title. }
+      condition_label:
+        {
+          type: string,
+          description: Backend-resolved human-readable condition for resuming,
+          without internal identifiers.,
+        }
       reason: { type: string }
       condition: { type: object, additionalProperties: true }

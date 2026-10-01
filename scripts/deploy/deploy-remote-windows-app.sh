@@ -312,6 +312,7 @@ try {
   const supervisorHealth =
     parsed?.status === "ok" &&
     parsed?.server === "deploy-supervisor" &&
+    generationHealth?.mainOk === true &&
     generationHealth?.remoteOk === true;
   const directHealth =
     parsed?.server !== "deploy-supervisor" &&
@@ -583,7 +584,9 @@ else
   PASSWORD="$GUEST_PASSWORD"
   PASSWORD_SOURCE="guest-password-fallback"
 fi
+# Runtime archives contain compressible JavaScript; reduce relay traffic without changing bytes.
 SSH_BASE_ARGS=(
+  -o Compression=yes
   -o StrictHostKeyChecking=no
   -o ConnectTimeout=8
   -o NumberOfPasswordPrompts=1

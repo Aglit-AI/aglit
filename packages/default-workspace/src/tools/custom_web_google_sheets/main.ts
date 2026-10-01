@@ -1,6 +1,11 @@
 #!/usr/bin/env -S npx ts-node
 import { type GoogleBrowserNavigateRequest } from '../shared/google-browser-navigation';
 import * as fs from 'node:fs';
+import { buildEvidenceWorkbook, parseEvidenceWorkbookInput } from './evidence-workbook';
+import { auditEvidenceDelivery } from './evidence-delivery';
+import { auditConvertedEvidence } from './evidence-conversion';
+import * as os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
   finalizeWebToolOutput,
@@ -20,6 +25,7 @@ import {
   toTabId,
 } from './actions/generated/runtime';
 import {
+  buildGoogleTokenFailureResult,
   buildOauthRequiredResult,
   buildScopeMissingResult,
   resolveGoogleAccessToken,
@@ -56,6 +62,8 @@ const ACTION_ALIASES: Record<string, string> = {
   insert_image: CUSTOM_INSERT_IMAGE_ACTION,
   insert_image_in_cell: CUSTOM_INSERT_IMAGE_ACTION,
   share_sheet: CUSTOM_SHARE_SHEET_ACTION,
+  build_evidence_workbook: 'custom_web_google_sheets.build_evidence_workbook',
+  create_evidence_sheet: 'custom_web_google_sheets.create_evidence_sheet',
   import_workbook: CUSTOM_IMPORT_WORKBOOK_ACTION,
   convert_workbook_to_sheet: CUSTOM_IMPORT_WORKBOOK_ACTION,
   share_spreadsheet: CUSTOM_SHARE_SHEET_ACTION,
@@ -243,6 +251,7 @@ const createSpreadsheetPermission = async (params: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8_000),
     }
   );
 
@@ -805,7 +814,13 @@ const handleInsertImageAction = async (
       requiredScopes: DRIVE_UPLOAD_SCOPES,
     });
     if (!token.ok) {
-      throw new Error(token.message);
+      return buildGoogleTokenFailureResult({
+        action: CUSTOM_INSERT_IMAGE_ACTION,
+        appId: APP_ID,
+        token,
+        requiredScopes: DRIVE_UPLOAD_SCOPES,
+        preferredEmail: pickString(rawInput.userEmail),
+      });
     }
 
     const upload = await uploadImageToDrive({
@@ -1074,7 +1089,13 @@ const handleShareSheetAction = async (
     requiredScopes: DRIVE_PERMISSION_SCOPES,
   });
   if (!token.ok) {
-    throw new Error(token.message);
+    return buildGoogleTokenFailureResult({
+      action: CUSTOM_SHARE_SHEET_ACTION,
+      appId: APP_ID,
+      token,
+      requiredScopes: DRIVE_PERMISSION_SCOPES,
+      preferredEmail: pickString(rawInput.userEmail),
+    });
   }
 
   const permission = await createSpreadsheetPermission({
@@ -1192,7 +1213,9 @@ const shareNewSheetWithRequester = async (
   return { ...result, data: { ...data, requesterSharing } };
 };
 
-const importWorkbook = async (rawInput: Record<string, unknown>): Promise<Record<string, unknown>> => {
+const importWorkbook = async (
+  rawInput: Record<string, unknown>
+): Promise<Record<string, unknown>> => {
   const body = resolveNestedBody(rawInput);
   const filePath = pickString(rawInput.filePath, body.filePath);
   if (!filePath || !path.isAbsolute(filePath) || path.extname(filePath).toLowerCase() !== '.xlsx') {
@@ -1262,12 +1285,19 @@ const importWorkbook = async (rawInput: Record<string, unknown>): Promise<Record
         'Content-Type': `multipart/related; boundary=${boundary}`,
       },
       body: payload,
+      signal: AbortSignal.timeout(20_000),
     }
-  );
+  ).catch(error => {
+    throw new Error(
+      `Workbook upload outcome is unknown (${error instanceof Error ? error.name : 'network error'}). Check Google Drive for the requested title before retrying; the local workbook is preserved.`
+    );
+  });
   const result = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   const spreadsheetId = pickString(result.id);
   if (!response.ok || !spreadsheetId || result.mimeType !== metadata.mimeType) {
-    throw new Error(`Google Sheets import failed (${response.status}): ${JSON.stringify(result).slice(0, 300)}`);
+    throw new Error(
+      `Google Sheets import failed (${response.status}): ${JSON.stringify(result).slice(0, 300)}`
+    );
   }
   const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit`;
   return shareNewSheetWithRequester(
@@ -1303,6 +1333,114 @@ const main = async () => {
     const rawInput = resolveToolInput({ requireAction: true });
     action = parseAction(rawInput);
     canonicalAction = ACTION_ALIASES[action] ?? action;
+    if (
+      canonicalAction === 'custom_web_google_sheets.build_evidence_workbook' ||
+      canonicalAction === 'custom_web_google_sheets.create_evidence_sheet'
+    ) {
+      const evidence = parseEvidenceWorkbookInput(resolveNestedBody(rawInput));
+      const workbook = buildEvidenceWorkbook(evidence);
+      if (canonicalAction.endsWith('.build_evidence_workbook')) {
+        emitAndExit({ success: true, action, canonicalAction, data: workbook });
+        return;
+      }
+      try {
+        const importInput = {
+          ...rawInput,
+          body: { ...resolveNestedBody(rawInput), filePath: workbook.filePath },
+        };
+        const initialResult = (await importWorkbook(importInput)) as GoogleWorkspaceActionResult;
+        // Authorization recovery is a separate visible browser step, not a hidden multi-minute
+        // login flow nested inside an upload with a shorter outer execution deadline.
+        const imported = initialResult;
+        let deliveryAudit: Record<string, unknown> | undefined;
+        if (imported.success) {
+          const importedData = isObjectRecord(imported.data) ? imported.data : {};
+          const spreadsheetId = pickString(importedData.spreadsheetId);
+          const sharing = isObjectRecord(importedData.requesterSharing) ? importedData.requesterSharing : {};
+          try {
+            const readResult = await GENERATED_ACTION_HANDLERS['sheets.spreadsheets.values.get']({
+              toolId: TOOL_ID,
+              action: 'sheets.spreadsheets.values.get',
+              input: {
+                ...rawInput,
+                action: 'sheets.spreadsheets.values.get',
+                pathParams: { spreadsheetId, range: 'Evidence!A5:O105' },
+                query: { valueRenderOption: 'FORMATTED_VALUE' },
+              },
+            });
+            const readRecord = readResult as Record<string, unknown>;
+            if (readRecord.success !== true) throw new Error('Uploaded Sheet could not be read back.');
+            const readData = isObjectRecord(readRecord.data) ? readRecord.data : {};
+            const api = isObjectRecord(readData.api) ? readData.api : {};
+            const response = isObjectRecord(api.response) ? api.response : {};
+            deliveryAudit = { ...auditEvidenceDelivery(evidence, readData.values ?? response.values, sharing.status, workbook.imageCount) };
+            try {
+              const token = await resolveGoogleAccessToken({ input: rawInput, requiredScopes: DRIVE_UPLOAD_SCOPES });
+              if (!token.ok) throw new Error('Converted proof audit needs Google export access');
+              const exported = await fetch(
+                `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(spreadsheetId)}/export?mimeType=${encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}`,
+                { headers: { Authorization: `Bearer ${token.accessToken}` }, signal: AbortSignal.timeout(15_000) }
+              );
+              if (!exported.ok || !exported.body) throw new Error(`Converted workbook export failed (${exported.status})`);
+              const chunks: Uint8Array[] = [];
+              let size = 0;
+              const reader = exported.body.getReader();
+              try {
+                for (;;) {
+                  const chunk = await reader.read();
+                  if (chunk.done) break;
+                  size += chunk.value.byteLength;
+                  if (size > 10 * 1024 * 1024) throw new Error('Converted workbook exceeds 10 MiB');
+                  chunks.push(chunk.value);
+                }
+              } finally { await reader.cancel().catch(() => undefined); }
+              const convertedBytes = Buffer.concat(chunks);
+              const conversion = auditConvertedEvidence(evidence, convertedBytes);
+              const convertedWorkbookPath = path.join(os.tmpdir(), `aglit-converted-evidence-${randomUUID()}.xlsx`);
+              fs.writeFileSync(convertedWorkbookPath, convertedBytes, { mode: 0o600, flag: 'wx' });
+              deliveryAudit = { ...deliveryAudit, ...conversion, convertedWorkbookPath,
+                readyForRenderReview: deliveryAudit.readyForRenderReview === true && conversion.convertedProofsVerified };
+            } catch (error) {
+              deliveryAudit = { ...deliveryAudit, convertedProofsVerified: false,
+                conversionError: error instanceof Error ? error.message : String(error) };
+            }
+          } catch (error) {
+            deliveryAudit = { readyForRenderReview: false, error: error instanceof Error ? error.message : String(error) };
+          }
+        }
+        emitAndExit({
+          ...imported,
+          action,
+          canonicalAction,
+          localWorkbook: workbook,
+          ...(deliveryAudit ? {
+            response: { deliveryAudit },
+            continuationHint: deliveryAudit.readyForRenderReview === true
+              ? deliveryAudit.convertedProofsVerified === true
+                ? 'Uploaded ledger and requester access are verified. Google export retained every original screenshot byte-for-byte at its matching proof row. Review portal observations and original proof once as they arrive, then open this Sheet once at the proof column to confirm readable layout and image rendering. Do not walk every row/image in the browser or repeat API/sharing audits. Deliver this URL after that visual check.'
+                : 'Uploaded rows and access are verified. Converted image retention was not verified; review representative rendered proof per portal and exceptional outcomes once on this existing Sheet, then deliver. Do not repeat ledger/sharing checks or upload another copy.'
+              : 'The Sheet was created. Resolve only deliveryAudit discrepancies on this existing Sheet; do not redo portal lookups or upload another copy.',
+          } : {}),
+          ...(imported.success
+            ? {}
+            : {
+                recovery:
+                  'Complete Google authorization using the returned OAuth URL, then import_workbook with localWorkbook.filePath. Do not redo portal lookups.',
+              }),
+        });
+      } catch (error) {
+        emitAndExit({
+          success: false,
+          action,
+          canonicalAction,
+          localWorkbook: workbook,
+          error: error instanceof Error ? error.message : String(error),
+          recovery:
+            'Local evidence workbook is complete. Recover Google authentication, then import_workbook using this filePath; do not redo portal lookups.',
+        });
+      }
+      return;
+    }
     if (canonicalAction === CUSTOM_INSERT_IMAGE_ACTION) {
       const output = await handleInsertImageAction(rawInput);
       emitAndExit({
@@ -1346,6 +1484,15 @@ const main = async () => {
                 oauthTabId: recovery.oauthTabId,
                 agentRecoverableOauth: true,
               },
+            }
+          : {}),
+        ...(!output.success
+          ? {
+              localWorkbook: {
+                filePath: pickString(rawInput.filePath, resolveNestedBody(rawInput).filePath),
+              },
+              recovery:
+                'Complete authorization in the returned OAuth tab, then import this saved workbook. Do not redo portal lookups.',
             }
           : {}),
       });

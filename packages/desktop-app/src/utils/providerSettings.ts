@@ -102,6 +102,10 @@ export function modelSupportsVision(provider: Provider | null | undefined, model
 let lastProvider: Provider | null = null;
 let lastVisionProvider: Provider | null = null;
 
+const isBootstrappedDemoComputer = (): boolean =>
+  typeof window !== 'undefined' &&
+  (window as Window & { __AGLIT_DEMO_COMPUTER__?: boolean }).__AGLIT_DEMO_COMPUTER__ === true;
+
 const buildDefaultProviderSettings = (): ProviderSettings => ({
   chatProvider: DEFAULT_PROVIDER,
   chatModel: DEFAULT_MODEL_SELECTION,
@@ -109,7 +113,7 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
   visionModel: DEFAULT_MODEL_SELECTION,
   aglitRouteTargets: getAglitRouteTargets(null),
   developerModeEnabled: false,
-  isDemoComputer: false,
+  isDemoComputer: isBootstrappedDemoComputer(),
   demoModeEnabled: false,
   toolApprovalMode: 'intelligent',
   proactiveAgentModeEnabled: false,
@@ -218,7 +222,8 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
           ? response.settings.toolApprovalMode
           : 'intelligent';
       const developerModeEnabled = (response.settings as any).developerModeEnabled === true;
-      const isDemoComputer = (response.settings as any).isDemoComputer === true;
+      const isDemoComputer =
+        (response.settings as any).isDemoComputer === true || isBootstrappedDemoComputer();
       const demoModeEnabled = (response.settings as any).demoModeEnabled === true;
       const proactiveAgentModeEnabled = response.settings.proactiveAgentModeEnabled === true;
       const wakeWordSummonEnabled = response.settings.wakeWordSummonEnabled === true;

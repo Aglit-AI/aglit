@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type TasksSurfaceView = 'list' | 'board';
+export type TasksSurfaceView = 'list' | 'board' | 'timeline';
 
 type TaskEmployeeSelection = { scopeKey: string; employeeId: string | null };
 const EMPLOYEE_SELECTION_STORAGE_KEY = 'aglit:tasks:employee-selection:v1';
@@ -59,7 +59,8 @@ const readViewFromLocation = (): TasksSurfaceView => {
   if (typeof window === 'undefined') {
     return 'board';
   }
-  return new URLSearchParams(window.location.search).get('view') === 'list' ? 'list' : 'board';
+  const view = new URLSearchParams(window.location.search).get('view');
+  return view === 'list' || view === 'timeline' ? view : 'board';
 };
 
 const readFocusedTaskIdFromLocation = (): string | null => {

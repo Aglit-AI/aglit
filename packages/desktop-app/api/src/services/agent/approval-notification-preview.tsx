@@ -13,12 +13,20 @@ export type ToolPreviewCaptureInput = {
   approvalRequest?: string;
   sourceImage?: string;
 };
+const approvalAttentionFlag = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="56" viewBox="0 0 40 56">' +
+    '<path d="M8 5v47" fill="none" stroke="#92400e" stroke-linecap="round" stroke-width="4"/>' +
+    '<path d="M10 7h27l-8 13 8 13H10z" fill="#f59e0b" stroke="#92400e" stroke-linejoin="round" stroke-width="2"/>' +
+    '</svg>'
+);
+
 let captureBrowser: Promise<import('playwright').Browser> | null = null;
 let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Cold Chromium startup, page load, and screenshot capture on a managed VM can
-// exceed eight seconds. Give the real tool preview time to finish before sending.
-export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 25_000;
+// exceed the Chrome launch and page-load budgets while other tools are busy.
+// Wait for the real preview instead of sending a text-only approval.
+export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 60_000;
 
 export async function captureApprovalNotificationWithDeadline<T>(
   capture: () => Promise<T | null>,
@@ -55,11 +63,22 @@ const acquireCaptureBrowser = async (attempt = 0): Promise<import('playwright').
   captureIdleTimer = null;
   if (!captureBrowser) {
     captureBrowser = import('playwright')
-      .then(async ({ chromium }) =>
-        chromium
-          .launch({ headless: true, timeout: 4_000 })
-          .catch(() => chromium.launch({ channel: 'chrome', headless: true, timeout: 5_000 }))
-      )
+      .then(async ({ chromium }) => {
+        // Managed VMs can omit Playwright's browser cache while retaining system Chrome.
+        // Skip the guaranteed failing bundled launch instead of spending the capture budget on it.
+        const bundledChromium = chromium.executablePath();
+        if (fs.existsSync(bundledChromium)) {
+          try {
+            return await chromium.launch({ headless: true, timeout: 20_000 });
+          } catch (error) {
+            console.warn(
+              '[tool-preview-capture] Bundled Chromium launch failed; trying Chrome:',
+              error instanceof Error ? error.message : error
+            );
+          }
+        }
+        return chromium.launch({ channel: 'chrome', headless: true, timeout: 20_000 });
+      })
       .catch(error => {
         captureBrowser = null;
         throw error;
@@ -133,12 +152,12 @@ export async function createToolPreviewCapturePage(
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('https://preview.aglit.invalid/preview-capture.html', {
       waitUntil: 'load',
-      timeout: 5000,
+      timeout: 10_000,
     });
     await page.waitForFunction(
       () => typeof (window as any).__aglitRenderToolPreview === 'function',
       undefined,
-      { timeout: 3000 }
+      { timeout: 6000 }
     );
     await page.evaluate(value => (window as any).__aglitRenderToolPreview(value), input);
     await page.evaluate(async () => {
@@ -190,17 +209,17 @@ export async function captureToolPreviewImage(
     await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
     await page
       .locator('#tool-preview-capture')
-      .screenshot({ path: outputPath, animations: 'disabled', timeout: 5000 });
+      .screenshot({ path: outputPath, animations: 'disabled', timeout: 8000 });
     if (notificationImagePath) {
       try {
-        // The full preview remains available in the session. iOS displays its
-        // attachment at roughly icon size, so use the visual proof area of that
-        // same rendered preview for the push attachment. Text-only previews
-        // need a saturated square so the thumbnail stays visible on the lock screen.
+        let flagTop = 14;
+        // Keep the same rendered preview and colors in the notification. iOS
+        // presents a square thumbnail, so pad the component screenshot without
+        // inverting its colors or inventing another tool preview design.
         if (input.sourceImage) {
           const visualProof = await page
             .locator('#tool-preview-capture > img')
-            .screenshot({ animations: 'disabled', timeout: 5000 });
+            .screenshot({ animations: 'disabled', timeout: 8000 });
           await sharp(visualProof)
             .trim({ background: '#ffffff', threshold: 12 })
             .resize(780, 780, { fit: 'cover', position: 'attention' })
@@ -208,15 +227,14 @@ export async function captureToolPreviewImage(
             .toFile(notificationImagePath);
         } else {
           const textPreview = await sharp(outputPath)
-            .flatten({ background: '#ffffff' })
-            .trim({ background: '#ffffff', threshold: 12 })
-            .negate()
-            .resize(740, 740, { fit: 'inside' })
+            .flatten({ background: '#fbfbfc' })
+            .resize(740, 740, { fit: 'inside', withoutEnlargement: true })
             .png()
             .toBuffer();
           const { width = 740, height = 740 } = await sharp(textPreview).metadata();
+          flagTop = Math.max(14, Math.floor((780 - height) / 2) + 8);
           await sharp({
-            create: { width: 780, height: 780, channels: 3, background: '#3477b8' },
+            create: { width: 780, height: 780, channels: 3, background: '#fbfbfc' },
           })
             .composite([
               {
@@ -227,6 +245,15 @@ export async function captureToolPreviewImage(
             ])
             .png()
             .toFile(notificationImagePath);
+        }
+        // A flag on the left draws attention to approvals without repeating the
+        // request or modifying the tool preview captured for the session.
+        if (input.approvalRequest != null) {
+          const flagged = await sharp(notificationImagePath)
+            .composite([{ input: approvalAttentionFlag, left: 0, top: flagTop }])
+            .png()
+            .toBuffer();
+          await fs.promises.writeFile(notificationImagePath, flagged);
         }
       } catch (error) {
         console.warn(
@@ -282,6 +309,25 @@ export async function captureFileTextProofImage(input: {
   );
 }
 
+const loadOptionalSourceImage = async (sourcePath: string | null): Promise<string | undefined> => {
+  if (!sourcePath) return undefined;
+  try {
+    const image = await sharp(sourcePath)
+      .resize(780, 512, { fit: 'inside', withoutEnlargement: true })
+      .png()
+      .toBuffer();
+    return `data:image/png;base64,${image.toString('base64')}`;
+  } catch (error) {
+    // A frame can be observed before its writer has finished. The tool preview itself
+    // remains useful and must still become the notification image.
+    console.warn(
+      '[tool-preview-capture] Optional source frame unavailable; rendering tool preview:',
+      error instanceof Error ? error.message : error
+    );
+    return undefined;
+  }
+};
+
 const resolveScopedAssetPath = (input: {
   imageAssetUri?: string | null;
   agentId: string;
@@ -331,9 +377,7 @@ export async function createApprovalNotificationPreview(input: {
           sessionId: input.sessionId,
           sessionPath: input.sessionPath,
         });
-    const sourceImage = sourcePath
-      ? `data:image/png;base64,${(await sharp(sourcePath).resize(780, 512, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()).toString('base64')}`
-      : undefined;
+    const sourceImage = await loadOptionalSourceImage(sourcePath);
     // Redact the complete execution before it crosses into a browser, including nested metadata.
     const execution = input.sensitiveText
       ? ({
@@ -364,7 +408,12 @@ export async function createApprovalNotificationPreview(input: {
       notificationName
     );
     const ok = await captureToolPreviewImage(
-      { execution, phase: 'request', approvalRequest: input.approvalRequest, sourceImage },
+      {
+        execution,
+        phase: 'request',
+        approvalRequest: input.sensitiveText ? 'Approval required' : input.approvalRequest,
+        sourceImage,
+      },
       path.join(input.sessionPath, 'approval-notifications', name),
       notificationPath
     );
@@ -380,7 +429,7 @@ export async function createApprovalNotificationPreview(input: {
   }
 }
 
-export async function createTodoNotificationPreview(input: {
+export type TodoNotificationPreviewInput = {
   agentId: string;
   sessionId: string;
   sessionPath: string;
@@ -388,7 +437,11 @@ export async function createTodoNotificationPreview(input: {
   todoContent: string;
   completionSummary: string;
   sourceImageAssetUri?: string | null;
-}): Promise<string | null> {
+};
+
+export async function createTodoNotificationPreview(
+  input: TodoNotificationPreviewInput
+): Promise<string | null> {
   try {
     const sourcePath = resolveScopedAssetPath({
       imageAssetUri: input.sourceImageAssetUri,
@@ -396,9 +449,7 @@ export async function createTodoNotificationPreview(input: {
       sessionId: input.sessionId,
       sessionPath: input.sessionPath,
     });
-    const sourceImage = sourcePath
-      ? `data:image/png;base64,${(await sharp(sourcePath).resize(780, 512, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()).toString('base64')}`
-      : undefined;
+    const sourceImage = await loadOptionalSourceImage(sourcePath);
     const name = `todo-${input.todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
     const outputPath = path.join(input.sessionPath, 'todo-notifications', name);
     const notificationName = name.replace(/\.png$/, '-notification.png');
@@ -437,4 +488,37 @@ export async function createTodoNotificationPreview(input: {
     );
     return null;
   }
+}
+
+/** A capture can finish writing its PNG while Chromium teardown is still pending. */
+export async function captureTodoNotificationPreviewWithDeadline(
+  input: TodoNotificationPreviewInput,
+  timeoutMs = APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS,
+  capture: (
+    value: TodoNotificationPreviewInput
+  ) => Promise<string | null> = createTodoNotificationPreview
+): Promise<string | null> {
+  const startedAt = Date.now();
+  const result = await captureApprovalNotificationWithDeadline(() => capture(input), timeoutMs);
+  if (result) return result;
+
+  const name = `todo-${input.todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}-notification.png`;
+  const outputPath = path.join(input.sessionPath, 'todo-notifications', name);
+  const deadline = Date.now() + 5_000;
+  do {
+    try {
+      const stat = await fs.promises.stat(outputPath);
+      if (stat.mtimeMs >= startedAt - 1_000 && stat.size > 0) {
+        // A concurrent screenshot write may have created the path without
+        // finishing the PNG. Decode it completely before returning its URL.
+        await sharp(outputPath).raw().toBuffer();
+        console.info('[tool-preview-capture] Recovered completed todo preview after deadline');
+        return `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(name)}`;
+      }
+    } catch {
+      // The capture may still be finishing; poll for a bounded interval.
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  } while (Date.now() < deadline);
+  return null;
 }

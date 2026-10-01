@@ -29,7 +29,6 @@ interface NewChatComposerProps {
   onDraftChange: (value: string) => void;
   onSubmit: (draftOverride?: string) => void;
   onStartVoice: (transcript: string) => void;
-  onOpenSketch: () => void;
   launchingText: boolean;
   launchingVoice: boolean;
   initializingSession: boolean;
@@ -47,7 +46,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   onDraftChange,
   onSubmit,
   onStartVoice,
-  onOpenSketch,
   launchingText,
   launchingVoice,
   initializingSession,
@@ -649,7 +647,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             isStreaming={false}
             iconButtonSizeClass="h-10 w-10"
             showAttachmentSummary={false}
-            onSelectSketchClick={onOpenSketch}
           />
         </div>
 

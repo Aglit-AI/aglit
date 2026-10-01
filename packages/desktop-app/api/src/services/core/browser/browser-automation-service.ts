@@ -1479,7 +1479,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       );
     }
 
-    const extensionSession = this.getExtensionSessionByTargetId(windowId);
+    // A Chrome window can contain tabs owned by different conversations. Resolve
+    // explicit tab ownership before the window hint, or a read can reassign another
+    // conversation's session to this tab and corrupt the ownership index.
+    const tabOwner =
+      typeof tabId === 'number' ? this.extensionSessionsByTabId.get(String(tabId)) : undefined;
+    const extensionSession =
+      typeof tabId === 'number'
+        ? tabOwner
+          ? this.getExtensionSession(tabOwner)
+          : null
+        : this.getExtensionSessionByTargetId(windowId);
     const hasPinnedExtensionTarget =
       typeof tabId === 'number' || typeof extensionSession?.tabId === 'number' || Boolean(windowId);
     const targetTabId =
@@ -4603,8 +4613,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           tabId,
         };
       }
+      const clickMetadataStarted = Date.now();
       const controllerMetadata =
         await this.buildExtensionControllerMetadataForSession(extensionSession);
+      const clickInputStarted = Date.now();
       const button = clickType === 'right' ? 'right' : 'left';
       const clickCount = clickType === 'double' ? 2 : 1;
       const cdpResult = await this.chromeExtensionService.dispatchMouseClick({
@@ -4616,6 +4628,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         clickCount,
         skipAvailabilityCheck: true,
       });
+      console.log(
+        '[BrowserInputTiming]',
+        JSON.stringify({
+          action: 'click',
+          metadataMs: clickInputStarted - clickMetadataStarted,
+          nativeMs: Date.now() - clickInputStarted,
+          success: cdpResult.success,
+        })
+      );
       if (cdpResult.success) {
         const resolvedTabId = typeof tabId === 'number' ? tabId : cdpResult.tabId;
         if (extensionSession && typeof resolvedTabId === 'number') {
@@ -4872,29 +4893,60 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         const keyDelayMs =
           Number.isFinite(resolvedTypingDelayMs) && resolvedTypingDelayMs >= 0
             ? resolvedTypingDelayMs
-            : 2;
+            : 70;
         const resolvedTypingJitterMs = Number(process.env.AGLIT_BROWSER_TYPING_JITTER_MS);
         const keyDelayJitterMs =
           Number.isFinite(resolvedTypingJitterMs) && resolvedTypingJitterMs >= 0
             ? resolvedTypingJitterMs
-            : 2;
+            : 50;
 
         try {
+          const capabilities =
+            text.length <= 100
+              ? ((await this.chromeExtensionService.getExtensionStatus()).capabilities ?? [])
+              : [];
+          const pacedEvents: Array<Record<string, unknown>> = [];
+          const usePacedBatch = capabilities.includes('pacedKeyEvents');
           await CdpBrowserAutomationService.runCdpTypingSequence({
             text,
             clearBeforeType: shouldClear,
             pressEnter,
             specialKeys,
             throwIfCancelled: throwIfAbortRequested,
-            dispatchKeyEvent,
+            dispatchKeyEvent: usePacedBatch
+              ? async params => {
+                  const { type, ...event } = params;
+                  pacedEvents.push({ ...event, keyEventType: type });
+                }
+              : dispatchKeyEvent,
             keyDelayMs,
             keyDelayJitterMs,
+            ...(usePacedBatch
+              ? {
+                  sleep: async (delay: number) => {
+                    const last = pacedEvents[pacedEvents.length - 1];
+                    if (last) last.delayAfterMs = Number(last.delayAfterMs ?? 0) + delay;
+                  },
+                }
+              : {}),
           });
+          if (usePacedBatch && pacedEvents.length) {
+            throwIfAbortRequested();
+            const result = await this.chromeExtensionService.dispatchKeyEvent({
+              ...controllerMetadata,
+              tabId: resolvedTabId,
+              skipAvailabilityCheck: true,
+              events: pacedEvents,
+            });
+            updateResolvedTabId(result.tabId);
+            if (!result.success)
+              throw new Error(result.error || 'Paced typing failed; input was not replayed');
+          }
 
           return {
             success: true,
             typedText: text,
-            typingMethod: 'cdp-dispatch',
+            typingMethod: usePacedBatch ? 'cdp-paced-batch' : 'cdp-dispatch',
             tabId: resolvedTabId,
           };
         } catch (error) {

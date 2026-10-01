@@ -64,8 +64,6 @@ const isInvalidCsrfPayload = (payload: unknown): boolean => {
 };
 
 let publicAuthRepairPromise: Promise<Response | null> | null = null;
-let publicAuthVerifiedAt = 0;
-const PUBLIC_AUTH_FRESHNESS_MS = 30_000;
 const PUBLIC_AUTH_REPAIR_TIMEOUT_MS = 5_000;
 
 const repairPublicAuth = (requestUrl: string): Promise<Response | null> => {
@@ -86,20 +84,6 @@ const repairPublicAuth = (requestUrl: string): Promise<Response | null> => {
       });
   }
   return publicAuthRepairPromise;
-};
-
-const verifyCurrentPublicAuth = async (requestUrl: string): Promise<void> => {
-  // A present readable token can be stale after a WebView/browser restore. Verify it against the
-  // HttpOnly session before creating a provider-side viewer so a rejected first mutation cannot
-  // leave behind an orphan Realtime session. Bearer-only clients safely validate through the same
-  // consolidated endpoint without creating a second authentication path.
-  if (Date.now() - publicAuthVerifiedAt < PUBLIC_AUTH_FRESHNESS_MS) {
-    return;
-  }
-  const response = await repairPublicAuth(requestUrl);
-  if (response?.ok) {
-    publicAuthVerifiedAt = Date.now();
-  }
 };
 
 const invokeWithPublicAuthRecovery = async <T>(operation: () => Promise<T>): Promise<T> => {
@@ -251,10 +235,7 @@ const normalizeDataChannels = (
   );
 
 export const createCloudflareRealtimeViewerInvoker =
-  (
-    client: PublicApiClient,
-    options: { verifyPublicAuthBeforeCreate?: boolean } = {}
-  ): CloudflareRealtimeOrchestrationInvoker =>
+  (client: PublicApiClient): CloudflareRealtimeOrchestrationInvoker =>
   async request => {
     const scopedSession = {
       employeeId: request.deviceId,
@@ -262,9 +243,9 @@ export const createCloudflareRealtimeViewerInvoker =
     };
     switch (request.action) {
       case 'create-session': {
-        if (options.verifyPublicAuthBeforeCreate && typeof window !== 'undefined') {
-          await verifyCurrentPublicAuth(window.location.href);
-        }
+        // This mutation validates public auth, CSRF and device access before creating an SFU
+        // session. Repair stale credentials only after its explicit rejection; an extra /me
+        // preflight can sit behind chat requests and delay warming the device publisher.
         const input = {
           ...scopedSession,
           agentId: request.agentId,
@@ -376,12 +357,11 @@ export const createCloudflareRealtimeViewerBindings = (
   client: PublicApiClient,
   scope: CloudflareRealtimeScope,
   iceServers?: RTCIceServer[],
-  apiBaseUrl?: string,
-  options: { verifyPublicAuthBeforeCreate?: boolean } = {}
+  apiBaseUrl?: string
 ): CloudflareRealtimeClientBindings => ({
   api: createCloudflareRealtimeSessionApi({
     iceServers,
-    invoke: createCloudflareRealtimeViewerInvoker(client, options),
+    invoke: createCloudflareRealtimeViewerInvoker(client),
     role: 'viewer',
     scope,
   }),
@@ -414,7 +394,6 @@ export const createDefaultCloudflareRealtimeViewerBindings = (
     }),
     scope,
     iceServers,
-    apiBaseUrl,
-    { verifyPublicAuthBeforeCreate: true }
+    apiBaseUrl
   );
 };

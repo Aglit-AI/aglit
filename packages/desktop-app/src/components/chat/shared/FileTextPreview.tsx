@@ -14,7 +14,8 @@ export const FileTextContent = React.memo(function FileTextContent({
     <CodePreview
       value={content}
       language="plaintext"
-      textSize="xs"
+      textSize="xxs"
+      compact
       className={`${heightClassName} rounded border border-border/60`}
     />
   );

@@ -4,8 +4,10 @@ import {
   ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   NativeModules,
   Platform,
+  Pressable,
   Text,
   View,
 } from 'react-native';
@@ -36,6 +38,10 @@ type MobileAuthenticatedWebViewPageProps = {
   bridgeScript: string;
   reloadKey: number;
   loadingLabel: string;
+  loadingError?: string | null;
+  noEmployees?: boolean;
+  onRetry: () => void;
+  onReturnToSignIn: () => void;
   debugLabel?: string | null;
   safeAreaInsets?: { top: number; right: number; bottom: number; left: number };
   onMessage: (event: WebViewMessageEvent) => void;
@@ -53,6 +59,10 @@ export function MobileAuthenticatedWebViewPage({
   bridgeScript,
   reloadKey,
   loadingLabel,
+  loadingError,
+  noEmployees = false,
+  onRetry,
+  onReturnToSignIn,
   debugLabel,
   safeAreaInsets,
   onMessage,
@@ -61,6 +71,87 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const [webViewFailed, setWebViewFailed] = useState(false);
+  useEffect(() => {
+    setLoadTimedOut(false);
+    setWebViewFailed(false);
+    if (ready || noEmployees) return;
+    const timer = setTimeout(() => setLoadTimedOut(true), 60_000);
+    return () => clearTimeout(timer);
+  }, [ready, reloadKey, source, noEmployees]);
+  const failureMessage =
+    (noEmployees ? null : loadingError) ||
+    (webViewFailed || loadTimedOut
+      ? 'Unable to open Aglit. Please retry, or return to sign in.'
+      : null);
+  const loadingContent = noEmployees ? (
+    <View
+      style={{
+        width: '100%',
+        maxWidth: 420,
+        paddingHorizontal: 24,
+        alignItems: 'center',
+        gap: 16,
+      }}
+    >
+      <Text
+        accessibilityRole="header"
+        style={[
+          styles.mobileWebShellLoadingText,
+          { color: '#111827', fontSize: 22, textAlign: 'center' },
+        ]}
+      >
+        No employees yet
+      </Text>
+      <Text
+        style={[
+          styles.mobileWebShellLoadingText,
+          { fontSize: 15, lineHeight: 22, textAlign: 'center' },
+        ]}
+      >
+        You don't have any employees registered to your account. Visit aglit.ai to set one up.
+      </Text>
+      <Pressable
+        accessibilityRole="link"
+        onPress={() => void Linking.openURL('https://aglit.ai')}
+        style={{
+          alignItems: 'center',
+          backgroundColor: '#111827',
+          borderRadius: 10,
+          marginTop: 8,
+          paddingHorizontal: 24,
+          paddingVertical: 14,
+          width: '100%',
+        }}
+      >
+        <Text style={{ color: '#ffffff', fontWeight: '600' }}>Open aglit.ai</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 12 }}>
+        <Text style={{ color: '#0369a1' }}>Check again</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 12 }}>
+        <Text style={{ color: '#0369a1' }}>Use another account</Text>
+      </Pressable>
+    </View>
+  ) : failureMessage ? (
+    <>
+      <Text accessibilityRole="alert" style={styles.mobileWebShellLoadingText}>
+        {failureMessage}
+      </Text>
+      <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 16 }}>
+        <Text style={{ color: '#0369a1', fontWeight: '600' }}>Try again</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 16 }}>
+        <Text style={{ color: '#0369a1' }}>Return to sign in</Text>
+      </Pressable>
+    </>
+  ) : (
+    <>
+      <ActivityIndicator color="#111827" />
+      <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
+    </>
+  );
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
   const handleMessage = (event: WebViewMessageEvent) => {
     if (Platform.OS === 'android' || Platform.OS === 'ios') {
@@ -180,12 +271,7 @@ export function MobileAuthenticatedWebViewPage({
   }, [safeAreaScript, webViewRef]);
 
   if (!source) {
-    return (
-      <View style={styles.mobileWebShellLoading}>
-        <ActivityIndicator color="#0ea5e9" />
-        <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
-      </View>
-    );
+    return <View style={styles.mobileWebShellLoading}>{loadingContent}</View>;
   }
 
   return (
@@ -210,11 +296,10 @@ export function MobileAuthenticatedWebViewPage({
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"
-        // On iOS, disabling this also selects an ephemeral WKWebView data store. Keep
-        // cookies and hashed assets across launches; the shell URL has a launch nonce
-        // so its HTML is refreshed. Android keeps its existing no-cache behavior.
-        cacheEnabled={Platform.OS === 'ios'}
-        cacheMode="LOAD_NO_CACHE"
+        // Keep cookies and hashed assets across launches. The shell URL has a
+        // launch nonce so its HTML is refreshed while static assets remain cached.
+        cacheEnabled
+        cacheMode="LOAD_DEFAULT"
         bounces={false}
         // The web app scrolls its own panels. Prevent iOS from panning the entire
         // page behind the keyboard while the composer moves above it.
@@ -240,20 +325,30 @@ export function MobileAuthenticatedWebViewPage({
         onMessage={handleMessage}
         onLoadStart={onLoadStart}
         onLoadEnd={event => {
-          // Android skips before-content injection after some authenticated redirects.
+          // Authenticated redirects can skip before-content injection on either platform.
           // Reapply the guarded bridge to the final document so it can report readiness.
-          if (Platform.OS === 'android') {
+          if (Platform.OS === 'android' || Platform.OS === 'ios') {
             webViewRef.current?.injectJavaScript(`${bridgeScript}\n${safeAreaScript}`);
           }
           onLoadEnd?.(event);
         }}
-        onError={onError}
-        onHttpError={onHttpError}
+        onError={event => {
+          setWebViewFailed(true);
+          onError?.(event);
+        }}
+        onHttpError={event => {
+          if (event.nativeEvent.url === (source && 'uri' in source ? source.uri : undefined)) {
+            setWebViewFailed(true);
+          }
+          onHttpError?.(event);
+        }}
       />
       {!ready ? (
-        <View pointerEvents="none" style={styles.mobileWebShellLoadingOverlay}>
-          <ActivityIndicator color="#111827" />
-          <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
+        <View
+          pointerEvents={failureMessage ? 'auto' : 'none'}
+          style={styles.mobileWebShellLoadingOverlay}
+        >
+          {loadingContent}
         </View>
       ) : null}
       {debugLabel ? (

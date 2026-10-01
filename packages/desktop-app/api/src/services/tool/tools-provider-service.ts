@@ -34,6 +34,7 @@ import {
 import { SessionTodoService } from '../chat/session-todo-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch';
+import { isTaskPauseAction } from './first-party-providers/system/tools/task-action-authorization';
 import { assertEmployeeChatDispatch } from './employee-chat-target';
 import { SemanticMatchingService } from './semantic-matching-service';
 import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
@@ -580,6 +581,32 @@ export class ToolsProviderService {
       };
     }
 
+    // Human input belongs to the native conversation. Keep it in the outbox until
+    // the provider confirms the complete user item, and prevent stale tool side effects.
+    if (
+      enrichedContext?.sessionId &&
+      this.pendingUserMessageService &&
+      enrichedContext.approvedExecution !== true &&
+      shouldInjectPendingUserMessages(toolId, args, enrichedContext) &&
+      this.pendingUserMessageService.usesNativeUserInput(enrichedContext.sessionId) &&
+      this.pendingUserMessageService.peekNativeUserEntries(enrichedContext.sessionId).length
+    ) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: 'Tool skipped: new user input is being delivered to the native conversation.',
+          },
+        ],
+        _meta: {
+          ...(enrichedContext.id ? { executionId: enrichedContext.id } : {}),
+          x_aglit_native_user_input_pending: true,
+          x_aglit_tool_skipped_for_user_message: true,
+        },
+      };
+    }
+
     const coordinationMessages: string[] = [];
     const consumeHumanMessages = (sessionId: string): string | null => {
       const entries = this.pendingUserMessageService!.consumeAllEntries(sessionId);
@@ -680,8 +707,8 @@ export class ToolsProviderService {
       }
     }
 
-    // Agent coordination is not authority to terminate another task (or itself).
-    // Keep destructive lifecycle changes on the authenticated user/runtime control path.
+    // Coordination does not grant lifecycle authority. Reversible local pauses continue
+    // to TaskTool’s persisted ownership check; destructive controls remain user/manager scoped.
     const providerToolCall =
       enrichedContext?.source === 'mcp_stdio' || enrichedContext?.source === 'mcp-stdio';
     if (
@@ -728,7 +755,8 @@ export class ToolsProviderService {
     if (
       providerToolCall &&
       !managerTaskControl &&
-      (destructiveTaskControl || (toolId === 'p1_system' && args?.action === 'stop_session'))
+      ((destructiveTaskControl && !isTaskPauseAction(args)) ||
+        (toolId === 'p1_system' && args?.action === 'stop_session'))
     ) {
       return {
         isError: true,
@@ -736,7 +764,7 @@ export class ToolsProviderService {
           {
             type: 'text',
             text:
-              'Agent tool calls cannot stop, cancel, delete, or pause task sessions. ' +
+              'Agent tool calls cannot stop, cancel, or delete unrelated task sessions. ' +
               'Use the authenticated user task controls; leave unrelated work and its provider running.',
           },
         ],

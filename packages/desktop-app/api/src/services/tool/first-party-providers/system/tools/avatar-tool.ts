@@ -22,7 +22,7 @@ import { formatFrontmostWindowSummary } from '../../../../core/window/window-rec
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
 import { readSessionConfig } from '../../../../chat/chat-history-service';
-import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver';
+import { resolveSessionPath } from '../../../../chat/session-path-resolver';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { resolveUserGivenName } from '../../../../agent/user-display-name';
 import { resolveAvatarSpeakProofForSession } from './avatar-speak-proof';
@@ -374,8 +374,10 @@ function estimateSpeechDurationSeconds(text: string): number {
 
 const avatarSessionStorageManager = new FileStorageManager();
 
-function resolveCanonicalAvatarSessionPath(sessionId: string): string {
-  return getCanonicalSessionPath(avatarSessionStorageManager, sessionId, {
+function resolveAvatarSessionPath(sessionId: string, agentId?: string): string {
+  return resolveSessionPath(avatarSessionStorageManager, {
+    agentId,
+    sessionId,
     ensureDirectory: true,
   });
 }
@@ -1112,7 +1114,7 @@ export class AvatarTool extends BaseTool {
           const sessionRecipient =
             !currentRecipient && context?.sessionId
               ? readSessionConfig(
-                  resolveCanonicalAvatarSessionPath(context.sessionId)
+                  resolveAvatarSessionPath(context.sessionId, context.agentId)
                 )?.remoteAuth?.userEmail?.trim()
               : undefined;
           const processedText = sanitizeDirectorSpeakText(
@@ -1606,7 +1608,7 @@ export class AvatarTool extends BaseTool {
           }
           // Persist dialog content for session reopen (same pattern as scene state)
           if (context?.agentId && context?.sessionId && displayText) {
-            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
+            const sessionPath = resolveAvatarSessionPath(context.sessionId, context.agentId);
             void updateSessionDialogContent(sessionPath, displayText, {
               audioPath: streamed || audioSkipped || ttsDegradedReason ? null : audioPath,
               kind: 'spoken',
@@ -1677,7 +1679,7 @@ export class AvatarTool extends BaseTool {
           resultData.background = background;
           // Persist background to session config
           if (context?.agentId && context?.sessionId && background) {
-            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
+            const sessionPath = resolveAvatarSessionPath(context.sessionId, context.agentId);
             void updateSessionBackground(sessionPath, background);
           }
           break;
@@ -1690,7 +1692,7 @@ export class AvatarTool extends BaseTool {
           resultData.lighting = lighting;
           // Persist lighting to session config
           if (context?.agentId && context?.sessionId && lighting) {
-            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
+            const sessionPath = resolveAvatarSessionPath(context.sessionId, context.agentId);
             void updateSessionLighting(sessionPath, lighting);
           }
           break;
@@ -1701,7 +1703,7 @@ export class AvatarTool extends BaseTool {
           resultData.object = spawnObject;
           // Persist spawned object to session config
           if (context?.agentId && context?.sessionId && spawnObject && objectId) {
-            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
+            const sessionPath = resolveAvatarSessionPath(context.sessionId, context.agentId);
             void addSpawnedObjectToSession(sessionPath, {
               id: objectId,
               type: spawnObject.type as 'box' | 'sphere' | 'cylinder' | 'plane' | 'model',
@@ -1731,7 +1733,7 @@ export class AvatarTool extends BaseTool {
           resultData.objectId = object?.id;
           // Remove spawned object from session config
           if (context?.agentId && context?.sessionId && object?.id) {
-            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
+            const sessionPath = resolveAvatarSessionPath(context.sessionId, context.agentId);
             void removeSpawnedObjectFromSession(sessionPath, object.id);
           }
           break;

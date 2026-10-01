@@ -107,6 +107,14 @@ export function extractTypedOutput<T>(
       ? (value as Record<string, unknown>)
       : null;
 
+  // MCP's structuredContent is the canonical business result. Transport or
+  // presentation metadata must not hide it in completed tool previews.
+  const envelope = unwrapRecord(result);
+  const structuredContent = unwrapRecord(envelope?.structuredContent);
+  if (structuredContent) {
+    return structuredContent as T;
+  }
+
   // Priority 1: Check execution metadata. First-party, MCP, and persisted
   // executions respectively store business output under `result`, `data`, or
   // directly on `_meta`.

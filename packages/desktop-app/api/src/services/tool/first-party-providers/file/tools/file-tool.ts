@@ -45,6 +45,7 @@ const ACTION_ARGUMENTS: Record<CanonicalFileAction, ReadonlySet<string>> = {
     'target_session_id',
     'source_path',
     'asset_name',
+    'files',
   ]),
   view: new Set([
     'action',
@@ -270,8 +271,9 @@ export class FileTool implements FileToolInterface {
       case 'transfer':
         return {
           action: 'transfer',
-          sourcePath: args.source_path,
-          assetName: args.asset_name,
+          ...(Array.isArray(args.files)
+            ? { fileCount: args.files.length, files: args.files.map((file: Record<string, unknown>) => ({ sourcePath: file.source_path, assetName: file.asset_name })) }
+            : { sourcePath: args.source_path, assetName: args.asset_name }),
           employeeId: args.employee_id,
           taskId: args.task_id,
         };

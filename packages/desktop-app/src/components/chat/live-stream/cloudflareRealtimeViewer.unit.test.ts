@@ -22,7 +22,7 @@ const makePeer = (options?: { inputReadyState?: RTCDataChannelState }) => {
   const channels: Array<{ label: string; channel: TestDataChannel }> = [];
   return {
     channels,
-    connectionState: 'new' as RTCPeerConnectionState,
+    connectionState: 'connected' as RTCPeerConnectionState,
     iceGatheringState: 'complete' as RTCIceGatheringState,
     localDescription: null as RTCSessionDescription | null,
     addEventListener: jest.fn(),
@@ -52,6 +52,9 @@ const getPeerListener = (peer: ReturnType<typeof makePeer>, type: string) =>
 
 const getInputChannel = (peer: ReturnType<typeof makePeer>) =>
   peer.channels.find(item => item.label === 'aglit-remote-desktop-input-v1')?.channel;
+const settleInputSetup = async () => {
+  for (let i = 0; i < 30; i += 1) await Promise.resolve();
+};
 const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
 
 describe('CloudflareRealtimeViewer control plane', () => {
@@ -88,6 +91,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
         }),
       });
       await viewer.connect();
+      await settleInputSetup();
       const channel = getInputChannel(firstPeer)!;
       channel.close();
       channel.emit('close');
@@ -116,6 +120,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
         getSource: async () => ({ publisherSessionId, videoTrackName: 'desktop-video' }),
       });
       await viewer.connect();
+      await settleInputSetup();
       getInputChannel(firstPeer)!.emit('message', {
         data: JSON.stringify({ type: 'inputControlReady', protocolVersion: 2 }),
       });
@@ -155,6 +160,47 @@ describe('CloudflareRealtimeViewer control plane', () => {
       await viewer.close();
       await jest.advanceTimersByTimeAsync(150);
     } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('recovers a retryable public API track-source miss without abandoning startup', async () => {
+    jest.useFakeTimers();
+    const api = createViewerSessionApi();
+    const success = {
+      requiresImmediateRenegotiation: true,
+      sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
+      tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+    };
+    api.addTracks
+      .mockRejectedValueOnce(
+        Object.assign(
+          new Error('Remote track source is not visible yet. Discover the source again.'),
+          {
+            status: 409,
+            payload: { error: 'source_track_not_ready', retryable: true },
+          }
+        )
+      )
+      .mockResolvedValue(success);
+    const getSource = jest.fn(async () => ({
+      publisherSessionId: 'publisher-media',
+      videoTrackName: 'desktop-video',
+    }));
+    const viewer = new CloudflareRealtimeViewer({
+      api,
+      correlationId: 'viewer:retryable-public-source',
+      createPeer: () => makePeer() as unknown as RTCPeerConnection,
+      getSource,
+    });
+    try {
+      const connection = viewer.connect();
+      await jest.advanceTimersByTimeAsync(1_500);
+      await expect(connection).resolves.toBeUndefined();
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(getSource).toHaveBeenCalledTimes(2);
+    } finally {
+      await viewer.close();
       jest.useRealTimers();
     }
   });
@@ -209,6 +255,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       expect(getInputChannel(firstPeer)).toBeDefined();
 
       await jest.advanceTimersByTimeAsync(4_999);
@@ -292,6 +339,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       await jest.advanceTimersByTimeAsync(5_000);
       // Let the zero-delay reconnect start and its bounded old-session cleanup settle.
       await jest.advanceTimersByTimeAsync(1_500);
@@ -331,6 +379,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     });
     try {
       await viewer.connect();
+      await settleInputSetup();
       expect(onStateChange).toHaveBeenCalledWith('connected');
       expect(api.addTracks).toHaveBeenCalledTimes(1);
       expect(api.addDataChannels).toHaveBeenCalledTimes(1);
@@ -406,6 +455,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       (firstPeer as any).connectionState = 'failed';
       getPeerListener(firstPeer, 'connectionstatechange')?.({});
       await jest.advanceTimersByTimeAsync(0);
@@ -535,6 +585,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       (mediaPeer as any).connectionState = 'disconnected';
       getPeerListener(mediaPeer, 'connectionstatechange')?.({});
       await jest.advanceTimersByTimeAsync(7_999);
@@ -604,6 +655,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       for (
         let attempt = 0;
         attempt < 30 && !getInputChannel(firstMediaPeer)?.send.mock.calls.length;
@@ -816,6 +868,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       (firstPeer as { connectionState: RTCPeerConnectionState }).connectionState = 'failed';
       getPeerListener(firstPeer, 'connectionstatechange')?.({});
       await jest.advanceTimersByTimeAsync(0);
@@ -887,6 +940,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       for (
         let attempt = 0;
         attempt < 30 && !getInputChannel(firstPeer)?.send.mock.calls.length;
@@ -957,14 +1011,8 @@ describe('CloudflareRealtimeViewer control plane', () => {
       );
 
       await jest.advanceTimersByTimeAsync(1_000);
-      expect(deliveryFailures).toEqual([
-        {
-          type: 'click',
-          inputDebugId: 'missing-ack-click',
-          seq: 1,
-          target: { streamId: 'display-1' },
-        },
-      ]);
+      // The live DataChannel may still deliver this click. HTTP fallback would duplicate it.
+      expect(deliveryFailures).toEqual([]);
       answerLatestHeartbeat();
       await jest.advanceTimersByTimeAsync(1_000);
       answerLatestHeartbeat();
@@ -1019,6 +1067,75 @@ describe('CloudflareRealtimeViewer control plane', () => {
       ],
     })),
     closeSession: jest.fn(async () => undefined),
+  });
+
+  it.each(['establishDataChannelTransport', 'addDataChannels'] as const)(
+    'recovers failed %s after video connects without replacing the publisher',
+    async method => {
+      jest.useFakeTimers();
+      const firstPeer = makePeer();
+      const secondPeer = makePeer();
+      const api = createViewerSessionApi();
+      api[method].mockRejectedValueOnce(new Error('temporary input setup failure'));
+      const getSource = jest.fn(async () => ({
+        publisherSessionId: 'publisher-media',
+        videoTrackName: 'desktop-video',
+      }));
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:input-setup-recovery',
+        createPeer: jest.fn().mockReturnValueOnce(firstPeer).mockReturnValueOnce(secondPeer),
+        getSource,
+      });
+      try {
+        await viewer.connect();
+        await settleInputSetup();
+        expect(api.addTracks).toHaveBeenCalledTimes(1);
+        expect(firstPeer.close).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(3_001);
+        await settleInputSetup();
+        expect(api.createSession).toHaveBeenCalledTimes(2);
+        expect(firstPeer.close).toHaveBeenCalledTimes(1);
+        expect(getInputChannel(secondPeer)?.readyState).toBe('open');
+        expect(
+          api.addTracks.mock.calls.every(
+            ([input]) => input.tracks[0].sessionId === 'publisher-media'
+          )
+        ).toBe(true);
+      } finally {
+        await viewer.close();
+        jest.useRealTimers();
+      }
+    }
+  );
+
+  it('negotiates viewer data transport while publisher discovery is pending', async () => {
+    const peer = makePeer();
+    const api = createViewerSessionApi();
+    let releaseSource!: (value: { publisherSessionId: string; videoTrackName: string }) => void;
+    const source = new Promise<{ publisherSessionId: string; videoTrackName: string }>(resolve => {
+      releaseSource = resolve;
+    });
+    const viewer = new CloudflareRealtimeViewer({
+      api,
+      correlationId: 'viewer:overlap-source-and-transport',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      getSource: () => source,
+    });
+    const connecting = viewer.connect();
+    await settleInputSetup();
+    expect(api.establishDataChannelTransport).toHaveBeenCalledTimes(1);
+    expect(api.renegotiate).toHaveBeenCalledTimes(1);
+    expect(api.addTracks).not.toHaveBeenCalled();
+    releaseSource({ publisherSessionId: 'publisher-media', videoTrackName: 'desktop-video' });
+    try {
+      await connecting;
+      await settleInputSetup();
+      expect(api.addTracks).toHaveBeenCalledTimes(1);
+      expect(getInputChannel(peer)?.readyState).toBe('open');
+    } finally {
+      await viewer.close();
+    }
   });
 
   const waitForReplacementSession = async (api: ReturnType<typeof createViewerSessionApi>) => {
@@ -1176,6 +1293,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       const channel = getInputChannel(peer)!;
       const takeControlCount = () =>
         channel.send.mock.calls.filter(([value]) => {
@@ -1229,6 +1347,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       const channel = getInputChannel(peer)!;
       const restartControlPlane = jest
         .spyOn(viewer as any, 'restartControlPlane')
@@ -1276,6 +1395,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       getInputChannel(firstPeer)?.emit('message', {
         data: JSON.stringify({
           type: 'inputControlReady',
@@ -1318,6 +1438,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       const channel = getInputChannel(peer)!;
       channel.emit('message', {
         data: JSON.stringify({
@@ -1387,6 +1508,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       const channel = getInputChannel(firstPeer);
       if (channel) {
         channel.bufferedAmount = 12_000;
@@ -1441,6 +1563,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       (firstPeer as { connectionState: RTCPeerConnectionState }).connectionState = 'failed';
       getPeerListener(firstPeer, 'connectionstatechange')?.({});
       await jest.advanceTimersByTimeAsync(0);
@@ -1478,6 +1601,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       const channel = getInputChannel(peer)!;
       channel.emit('message', {
         data: JSON.stringify({
@@ -1534,6 +1658,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      await settleInputSetup();
       getInputChannel(firstPeer)?.emit('message', {
         data: JSON.stringify({
           type: 'inputControlReady',

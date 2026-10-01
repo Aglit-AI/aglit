@@ -7,7 +7,7 @@ $defs:
         const: list_history
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserListHistoryOutput:
     type: object
     properties:

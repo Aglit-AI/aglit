@@ -1,6 +1,10 @@
 import type { Task } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 
+/** Reversible local scheduling controls; ownership is checked by TaskTool before mutation. */
+export const isTaskPauseAction = (args: { action?: unknown; status?: unknown }): boolean =>
+  args.action === 'pause_until' || (args.action === 'update' && args.status === 'paused');
+
 const READ_ACTIONS = new Set(['get', 'get_run', 'list', 'list_runs', 'get_active_count']);
 export const taskActionNeedsManagedEmployeeCheck = (action: string): boolean =>
   !READ_ACTIONS.has(action);
@@ -13,6 +17,7 @@ export const MANAGER_ROUTED_TASK_ACTIONS = new Set([
   'get_run',
   'list_runs',
   'update',
+  'cancel',
 ]);
 const DELEGATED_ACTIONS = new Set(['create', ...MANAGER_ROUTED_TASK_ACTIONS]);
 
@@ -20,7 +25,9 @@ export const taskActionIdentifier = (
   action: string,
   args: { task_id?: unknown; taskId?: unknown }
 ): string | undefined => {
-  const value = ['resume', 'pause_until', 'continue'].includes(action) ? args.task_id : args.taskId;
+  const value = ['resume', 'pause_until', 'continue', 'add_participant'].includes(action)
+    ? args.task_id
+    : args.taskId;
   return typeof value === 'string' && value ? value : undefined;
 };
 
@@ -32,6 +39,7 @@ type TaskActionAuthorizationInput = {
   callerSessionId?: string;
   employeeIdProvided: boolean;
   managedEmployeeHasManager: boolean;
+  requireLocalOwnership?: boolean;
   delegation?: EmployeeTaskDelegation;
 };
 
@@ -54,6 +62,7 @@ export const authorizeTaskAction = ({
   callerSessionId,
   employeeIdProvided,
   managedEmployeeHasManager,
+  requireLocalOwnership = false,
   delegation,
 }: TaskActionAuthorizationInput): TaskActionAuthorization => {
   if (employeeIdProvided && !MANAGER_ROUTED_TASK_ACTIONS.has(action)) {
@@ -77,7 +86,10 @@ export const authorizeTaskAction = ({
     return { allowed: true };
   }
 
-  if (!managedEmployeeHasManager || !taskActionNeedsManagedEmployeeCheck(action)) {
+  if (
+    !requireLocalOwnership &&
+    (!managedEmployeeHasManager || !taskActionNeedsManagedEmployeeCheck(action))
+  ) {
     return { allowed: true };
   }
 
@@ -90,7 +102,7 @@ export const authorizeTaskAction = ({
     Boolean(callerAgentId) &&
     (localTaskOwner === callerAgentId ||
       task?.delegatedExecution?.employeeAgentId === callerAgentId);
-  const createsOrConfiguresLocalTask = !taskId;
+  const createsOrConfiguresLocalTask = !taskId && !requireLocalOwnership;
 
   return ownsLocalTask || createsOrConfiguresLocalTask
     ? { allowed: true }

@@ -47,7 +47,7 @@ describe('model-facing MCP business output', () => {
     });
   });
 
-  it('appends only the human follow-up to native content, not instruction wrappers', () => {
+  it('keeps the human follow-up and acknowledgment hint visible to text-only clients', () => {
     const result = normalizeMcpBusinessOutput({
       content: [
         { type: 'text', text: 'Tool skipped\nA new message arrived before this tool started.' },
@@ -60,12 +60,12 @@ describe('model-facing MCP business output', () => {
       },
     });
     expect(result.structuredContent).toBeUndefined();
-    expect(result.content).toEqual([
+    expect(result.content.slice(0, 2)).toEqual([
       { type: 'text', text: 'Tool skipped\nA new message arrived before this tool started.' },
       { type: 'text', text: 'Continue on Grok and show the original chat working.' },
     ]);
-    expect(JSON.stringify(result.content)).not.toContain('[INSTRUCTIONS]');
-    expect(JSON.stringify(result.content)).not.toContain('p1_system');
+    expect(JSON.stringify(result.content)).toContain('[INSTRUCTIONS]');
+    expect(JSON.stringify(result.content)).toContain('p1_system');
   });
 
   it('keeps agent coordination attributed and model-visible in native content', () => {
@@ -81,7 +81,7 @@ describe('model-facing MCP business output', () => {
       },
     });
     expect(result.structuredContent).toBeUndefined();
-    expect(result.content).toEqual([
+    expect(result.content.slice(0, 2)).toEqual([
       { type: 'text', text: 'Tool skipped\nA new message arrived before this tool started.' },
       {
         type: 'text',
@@ -92,4 +92,14 @@ describe('model-facing MCP business output', () => {
       'Owner deploy-20260916-072325 PID 78506',
     ]);
   });
+});
+
+it('retains structured-only business output when exposing runtime guidance to text clients', () => {
+  const result = normalizeMcpBusinessOutput({
+    content: [],
+    structuredContent: { output: 'actual result' },
+    _meta: { x_aglit_ai_hint: 'next step' },
+  });
+  expect(JSON.stringify(result.content)).toContain('actual result');
+  expect(JSON.stringify(result.content)).toContain('next step');
 });

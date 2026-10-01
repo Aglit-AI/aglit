@@ -19,15 +19,7 @@ import type {
 } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import {
-  AlertCircle,
-  ChevronLeft,
-  ChevronRight,
-  ListChecks,
-  Loader2,
-  MessageCircle,
-  X,
-} from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -52,6 +44,7 @@ import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
+import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolIcon } from '../shared/ToolIcon';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
@@ -73,6 +66,7 @@ import {
   resolveUserGivenName,
   stripAllTTSFormatting,
 } from '../utils/ttsTextUtils';
+import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageItem } from './TextMessageItem';
 import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
 import {
@@ -87,6 +81,7 @@ import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { isTimelineAtBottom } from './timelineScrollPosition';
 import { fingerprintToolRecord } from './toolTimelineFingerprint';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
+import { useTimelineEntryMotion } from './useTimelineEntryMotion';
 
 const resolveSystemAction = (
   args?: Record<string, unknown> | null,
@@ -510,6 +505,13 @@ export function buildTimelineItems(
     return argsAction || metaAction || '';
   };
   const resolveSpeakText = (tool: ToolExecutionRecord): string | null => {
+    if (
+      tool.isError === true ||
+      tool.status === 'error' ||
+      tool.toolExecutionContext?.status === 'error' ||
+      tool.metadata?.status === 'error'
+    )
+      return null;
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
     const action = resolveToolAction(tool).toLowerCase();
     const isSpeakTool = normalizedToolId === 'p1_system' && action === 'speak';
@@ -2049,14 +2051,17 @@ const isSameAssistantMessage = (
 
 export const collapseAssistantTimelineItems = (
   timelineItems: TextChatTimelineItem[],
-  _toolExecutions?: ToolExecutionRecord[],
+  toolExecutions?: ToolExecutionRecord[],
   defaultAuthorId?: string
 ): TextChatTimelineItem[] => {
-  if (!timelineItems || timelineItems.length === 0) {
+  if (!timelineItems || (timelineItems.length === 0 && !toolExecutions?.length)) {
     return timelineItems;
   }
 
-  return groupChatCards(timelineItems, defaultAuthorId);
+  return groupChatCards(
+    addTaskAssignmentEntries(timelineItems, toolExecutions ?? []),
+    defaultAuthorId
+  );
 };
 
 /** Compatibility export for callers: output cards never suppress reasoning cards. */
@@ -2642,17 +2647,63 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     preserveReceiptPosition: boolean;
     pending: boolean;
   } | null>(null);
+  const isFinalizationApproval = useMemo(() => {
+    if (!pendingToolApproval?.tool) {
+      return false;
+    }
+    const toolId =
+      (typeof pendingToolApproval.tool.presentation?.resolvedToolId === 'string' &&
+      pendingToolApproval.tool.presentation.resolvedToolId.trim().length > 0
+        ? pendingToolApproval.tool.presentation.resolvedToolId
+        : pendingToolApproval.tool.name) ?? '';
+    const args =
+      pendingToolApproval.tool.arguments && typeof pendingToolApproval.tool.arguments === 'object'
+        ? (pendingToolApproval.tool.arguments as Record<string, unknown>)
+        : null;
+    return isFinalizationSystemTool(toolId, args, null);
+  }, [pendingToolApproval]);
+  const shouldShowPendingApprovalBanner =
+    Boolean(pendingToolApproval) &&
+    pendingToolApproval?.status === 'pending' &&
+    !isFinalizationApproval;
+  const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
+  const hasUserMessage = hasVisibleUserMessage;
+  const hasLocalPendingRequest = effectiveRequestInFlight;
+  const hasInProgressToolExecution = useMemo(
+    () => (session.toolExecutions ?? []).some(isToolExecutionInProgress),
+    [session.toolExecutions]
+  );
+  const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
+  const isAssistantTurnActive =
+    !wasSessionManuallyStopped &&
+    (sessionActivityActive ||
+      hasLocalPendingRequest ||
+      hasInProgressToolExecution ||
+      shouldShowPendingApprovalBanner ||
+      Boolean(effectiveStreamingText.trim().length));
   const displayItems = useMemo(() => {
     const collapsed = getMemoizedCollapsedTimelineItems(
       items,
       stableToolExecutions,
       session?.agentId
     );
-    const visible =
-      conversationOnly && !effectiveShowHiddenMessages
-        ? collapsed.filter(item => getChatCardKind(item.data) !== 'thought')
-        : collapsed;
-    return addTaskAssignmentEntries(visible, stableToolExecutions);
+    if (!conversationOnly || effectiveShowHiddenMessages) return collapsed;
+    // Mini-chats use the same current thinking card as full chat. Only older
+    // reasoning is hidden; activity never gets a separate status/footer card.
+    let activeThoughtIndex = -1;
+    if (isAssistantTurnActive && !effectiveIsAwaitingUserMessage) {
+      for (let index = collapsed.length - 1; index >= 0; index--) {
+        const item = collapsed[index];
+        if (item.type === 'message' && item.data.role === 'user') break;
+        if (item.type === 'message' && getChatCardKind(item.data) === 'thought') {
+          activeThoughtIndex = index;
+          break;
+        }
+      }
+    }
+    return collapsed.filter(
+      (item, index) => getChatCardKind(item.data) !== 'thought' || index === activeThoughtIndex
+    );
   }, [
     items,
     stableToolExecutions,
@@ -2660,6 +2711,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     conversationOnly,
     effectiveShowHiddenMessages,
     hidePrewarmGreeting,
+    isAssistantTurnActive,
+    effectiveIsAwaitingUserMessage,
   ]);
   const latestAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i--) {
@@ -2698,26 +2751,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     sessionId,
   ]);
   const shouldVirtualizeTimeline = displayItems.length >= TIMELINE_VIRTUALIZATION_MIN_ITEMS;
-  const isFinalizationApproval = useMemo(() => {
-    if (!pendingToolApproval?.tool) {
-      return false;
-    }
-    const toolId =
-      (typeof pendingToolApproval.tool.presentation?.resolvedToolId === 'string' &&
-      pendingToolApproval.tool.presentation.resolvedToolId.trim().length > 0
-        ? pendingToolApproval.tool.presentation.resolvedToolId
-        : pendingToolApproval.tool.name) ?? '';
-    const args =
-      pendingToolApproval.tool.arguments && typeof pendingToolApproval.tool.arguments === 'object'
-        ? (pendingToolApproval.tool.arguments as Record<string, unknown>)
-        : null;
-    return isFinalizationSystemTool(toolId, args, null);
-  }, [pendingToolApproval]);
-  const shouldShowPendingApprovalBanner =
-    Boolean(pendingToolApproval) &&
-    pendingToolApproval?.status === 'pending' &&
-    !isFinalizationApproval;
-  const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
   useEffect(() => {
     const hasApprovalDebugState =
       Boolean(effectivePendingToolApprovalOverride) ||
@@ -2759,6 +2792,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const isAtBottomRef = useRef(true);
   const scrollUpdateFrameRef = useRef<number | null>(null);
   const contentResizeFrameRef = useRef<number | null>(null);
+  const smoothScrollFrameRef = useRef<number | null>(null);
   const olderHistoryLoadPendingRef = useRef(false);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [subtasksParentMessage, setSubtasksParentMessage] = useState<AssistantChainMessage | null>(
@@ -2835,20 +2869,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     typeof session.sessionContext?.prewarmGreeting === 'string'
       ? session.sessionContext.prewarmGreeting.trim()
       : '';
-  const hasUserMessage = hasVisibleUserMessage;
-  const hasLocalPendingRequest = effectiveRequestInFlight;
-  const hasInProgressToolExecution = useMemo(
-    () => (session.toolExecutions ?? []).some(isToolExecutionInProgress),
-    [session.toolExecutions]
-  );
-  const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
-  const isAssistantTurnActive =
-    !wasSessionManuallyStopped &&
-    (sessionActivityActive ||
-      hasLocalPendingRequest ||
-      hasInProgressToolExecution ||
-      shouldShowPendingApprovalBanner ||
-      Boolean(effectiveStreamingText.trim().length));
   const latestActiveThought = useMemo(() => {
     if (!isAssistantTurnActive) return null;
     for (let index = displayItems.length - 1; index >= 0; index--) {
@@ -3427,42 +3447,94 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     toolDetailOpenRef.current = isOpen;
   }, [selectedTool, trackTimelineEvent]);
 
+  const cancelSmoothTimelineScroll = useCallback(() => {
+    if (smoothScrollFrameRef.current !== null) {
+      cancelAnimationFrame(smoothScrollFrameRef.current);
+      smoothScrollFrameRef.current = null;
+    }
+  }, []);
   const scrollToTimelineEnd = useCallback(
     (behavior: 'smooth' | 'auto' = 'smooth') => {
       const container = scrollContainerRef.current;
-      if (!container) {
+      if (!container) return;
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (behavior === 'auto' || reducedMotion) {
+        cancelSmoothTimelineScroll();
+        container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
         return;
       }
-
-      const targetTop = container.scrollHeight - container.clientHeight;
-      if (behavior === 'smooth' && typeof container.scrollTo === 'function') {
-        container.scrollTo({ top: Math.max(targetTop, 0), behavior: 'smooth' });
-      } else {
-        container.scrollTop = Math.max(targetTop, 0);
-      }
+      // Retarget the same animation as previews resize instead of restarting it or
+      // snapping to the end midway through the transition.
+      if (smoothScrollFrameRef.current !== null) return;
+      const startTop = container.scrollTop;
+      const start = performance.now();
+      const step = (now: number) => {
+        const progress = Math.min(1, Math.max(0, (now - start) / 320));
+        const eased = 1 - Math.pow(1 - progress, 3);
+        const targetTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        container.scrollTop = startTop + (targetTop - startTop) * eased;
+        if (progress < 1) {
+          smoothScrollFrameRef.current = requestAnimationFrame(step);
+        } else {
+          smoothScrollFrameRef.current = null;
+          isAtBottomRef.current = true;
+          setIsAtBottom(true);
+        }
+      };
+      smoothScrollFrameRef.current = requestAnimationFrame(step);
     },
-    [displayItems.length]
+    [cancelSmoothTimelineScroll]
   );
 
+  const liveActivity = useMemo(
+    () => [
+      ...(session.messages ?? []).map((message, index) => ({
+        key: `message:${message.id ?? message.clientMessageId ?? `${message.role}:${toTimestampValue(message.timestamp) ?? index}`}`,
+        timestamp: toTimestampValue(message.timestamp) ?? 0,
+      })),
+      ...stableToolExecutions
+        .filter(tool => !isToolHiddenFromConversation(tool))
+        .map((tool, index) => ({
+          key: `tool:${resolveToolExecutionKey(tool, `activity-${index}`)}`,
+          timestamp: resolveToolTimelineTimestamp(tool),
+        })),
+    ],
+    [session.messages, stableToolExecutions]
+  );
+  const previousLiveActivityRef = useRef<{
+    sessionId: string;
+    keys: Set<string>;
+    latest: number;
+  } | null>(null);
   useEffect(() => {
-    if (!displayItems.length || !scrollContainerRef.current) {
+    const previous = previousLiveActivityRef.current;
+    const latest = liveActivity.reduce((value, entry) => Math.max(value, entry.timestamp), 0);
+    previousLiveActivityRef.current = {
+      sessionId: session.id,
+      keys: new Set(liveActivity.map(entry => entry.key)),
+      latest,
+    };
+    if (
+      !previous ||
+      previous.sessionId !== session.id ||
+      !previous.keys.size ||
+      effectiveLoadingOlderHistory ||
+      olderHistoryRestoreRef.current?.pending
+    )
       return;
-    }
-
-    const latestDisplayEntry = displayItems[displayItems.length - 1];
-    const latestMessageRole =
-      latestDisplayEntry.type === 'message' ? latestDisplayEntry.data?.role : null;
-
-    if (latestMessageRole !== 'user' || !isAtBottom) {
+    // Paginated history and initial hydration never steal the viewport. A newly
+    // arriving message or tool follows even when the user was reading above it.
+    if (
+      !liveActivity.some(
+        entry => !previous.keys.has(entry.key) && entry.timestamp >= previous.latest
+      )
+    )
       return;
-    }
+    const frame = requestAnimationFrame(() => scrollToTimelineEnd('smooth'));
+    return () => cancelAnimationFrame(frame);
+  }, [liveActivity, session.id, effectiveLoadingOlderHistory, scrollToTimelineEnd]);
 
-    const raf = requestAnimationFrame(() => {
-      scrollToTimelineEnd('smooth');
-    });
-
-    return () => cancelAnimationFrame(raf);
-  }, [displayItems, isAtBottom, scrollToTimelineEnd]);
+  useEffect(() => cancelSmoothTimelineScroll, [cancelSmoothTimelineScroll, session.id]);
 
   const didInitialScrollRef = useRef(false);
 
@@ -3564,25 +3636,32 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return () => cancelAnimationFrame(raf);
   }, [isDialogOpen, displayItems.length, scrollToTimelineEnd]);
 
-  // Scroll to bottom when user sends a message (triggered by counter increment)
+  // An explicit send takes the user to the new message even after they scrolled up.
   useEffect(() => {
-    if (userMessageSentCounter === undefined || userMessageSentCounter === 0 || !isAtBottom) {
+    if (userMessageSentCounter === undefined || userMessageSentCounter === 0) {
       return;
     }
 
-    if (!scrollContainerRef.current || effectiveLoadingOlderHistory) {
+    if (!scrollContainerRef.current) {
       return;
     }
 
-    // Use multiple RAF frames to ensure DOM has updated with the new message
+    olderHistoryRestoreRef.current = null;
+    // Let the optimistic message render before measuring the new bottom.
+    let secondFrame: number | null = null;
     const raf = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => {
         scrollToTimelineEnd('smooth');
       });
     });
 
-    return () => cancelAnimationFrame(raf);
-  }, [isAtBottom, effectiveLoadingOlderHistory, userMessageSentCounter, scrollToTimelineEnd]);
+    const fallback = setTimeout(() => scrollToTimelineEnd('smooth'), 120);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (secondFrame !== null) cancelAnimationFrame(secondFrame);
+      clearTimeout(fallback);
+    };
+  }, [userMessageSentCounter, scrollToTimelineEnd]);
 
   const renderTimelineItem = (
     item: TextChatTimelineItem,
@@ -3750,6 +3829,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         }
 
         if (
+          smoothScrollFrameRef.current === null &&
           shouldRequestOlderTimelineHistory({
             allowRequest: allowOlderHistoryRequest,
             scrollTop: currentScrollTop,
@@ -3812,6 +3892,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     };
   }, []);
 
+  useTimelineEntryMotion(
+    timelineContentRef,
+    session.id,
+    displayItems.map((item, index) => buildTimelineItemKey(session.id, item, index))
+  );
+
   const renderedItems = useMemo(() => {
     if (shouldVirtualizeTimeline) {
       return [];
@@ -3820,7 +3906,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       const key = buildTimelineItemKey(session.id, item, index);
 
       return (
-        <div key={key} className="pb-2 last:pb-0">
+        <div key={key} data-timeline-entry-key={key} className="pb-2 last:pb-0">
           {renderTimelineItem(item, index)}
         </div>
       );
@@ -3896,7 +3982,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
 
     const raf = requestAnimationFrame(() => {
-      scrollToTimelineEnd(streamingPreviewVisible || isStreaming ? 'auto' : 'smooth');
+      scrollToTimelineEnd('smooth');
     });
 
     return () => cancelAnimationFrame(raf);
@@ -3918,7 +4004,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const observer = new ResizeObserver(() => {
       if (
-        !isAtBottomRef.current ||
+        (!isAtBottomRef.current && smoothScrollFrameRef.current === null) ||
         effectiveLoadingOlderHistory ||
         olderHistoryRestoreRef.current?.pending
       ) {
@@ -3931,13 +4017,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         contentResizeFrameRef.current = null;
         if (
           !scrollContainerRef.current ||
-          !isAtBottomRef.current ||
+          (!isAtBottomRef.current && smoothScrollFrameRef.current === null) ||
           effectiveLoadingOlderHistory ||
           olderHistoryRestoreRef.current?.pending
         ) {
           return;
         }
-        scrollToTimelineEnd(streamingPreviewVisible || isStreaming ? 'auto' : 'smooth');
+        scrollToTimelineEnd('smooth');
       });
     });
 
@@ -4166,36 +4252,37 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     );
   }
   // Streaming text element - styled to match regular assistant messages
-  // Shows at most 3 lines of streaming text, no animated dots
-  const streamingTextElement =
-    streamingPreviewVisible && (!conversationOnly || effectiveShowHiddenMessages) ? (
-      <div className="pb-2 last:pb-0">
-        <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-all duration-150">
-            <div className="relative z-10">
-              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
-                <MessageCircle size={16} className="text-neutral-500" />
-                <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
-                <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
-              </div>
-              <div className="relative break-words">
-                <div
-                  className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100 line-clamp-3`}
-                >
-                  {cleanStreamingText}
-                </div>
+  // Keep the latest streamed message readable as its content grows.
+  const streamingTextElement = streamingPreviewVisible ? (
+    <div className="pb-2 last:pb-0">
+      <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
+        <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
+          <div className="relative z-10">
+            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+              <ChatParticipantAvatar name={derivedAgentName} compact />
+              <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
+              <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
+            </div>
+            <div className="relative break-words">
+              <div
+                className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100`}
+              >
+                {cleanStreamingText}
               </div>
             </div>
           </div>
-        </div>
+        </ChatCard>
       </div>
-    ) : null;
+    </div>
+  ) : null;
 
   return (
     <Fragment>
       <div
         ref={attachScrollContainer}
         onPointerDownCapture={releaseComposerFocusForTimelineSelection}
+        onWheelCapture={cancelSmoothTimelineScroll}
+        onTouchStartCapture={cancelSmoothTimelineScroll}
         className="session-timeline-virtuoso flex-1 min-h-0 w-full select-text overflow-y-auto"
         style={
           {
@@ -4245,6 +4332,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                     <div
                       ref={rowVirtualizer.measureElement}
                       data-index={virtualItem.index}
+                      data-timeline-entry-key={key}
                       className={virtualItem.index === displayItems.length - 1 ? '' : 'pb-2'}
                     >
                       {renderTimelineItem(item, virtualItem.index)}

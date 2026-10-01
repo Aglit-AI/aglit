@@ -151,6 +151,67 @@ describe('createPushNotificationManagementWorker', () => {
     expect(sendAPNsNotification).not.toHaveBeenCalled();
   });
 
+  it('persists encrypted media before delivering its notification', async () => {
+    const assetId = '00000000-0000-4000-8000-000000000001';
+    const token = 'random-capability-token-with-sufficient-length';
+    const blob = {
+      _aglitEncryptedBlob: true,
+      senderPublicKey: 'sender-key',
+      envelope: {
+        _aglitEncrypted: true,
+        algorithm: 'AES-256-GCM',
+        nonce: 'nonce',
+        ciphertext: 'encrypted-image',
+      },
+      mimeType: 'image/png',
+      fileName: 'todo-preview.png',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    let storedAtDelivery: unknown;
+    const app = createTestApp(async () => {
+      storedAtDelivery = await env.PUSH_DEVICES.get(`push-encrypted-asset:${assetId}`, 'json');
+      return { success: true, statusCode: 200 };
+    });
+    await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['device-1']));
+    await env.PUSH_DEVICES.put(
+      'push-device:user-1:device-1',
+      JSON.stringify({
+        deviceId: 'device-1',
+        userEmail: 'user@example.com',
+        pushToken: 'token-1',
+        platform: 'ios',
+        service: 'apns',
+        deviceLabel: 'iPhone',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'active',
+      })
+    );
+    const imageUrl = `https://console.aglit.ai/remote-access/api/notification-assets/${assetId}?token=${token}`;
+    const response = await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          perDevicePayloads: [
+            {
+              deviceId: 'device-1',
+              payload: { type: 'todo_completed', title: 'Done', body: 'Verified', imageUrl },
+            },
+          ],
+          encryptedAssets: [{ assetId, token, blob }],
+        }),
+      },
+      env
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ success: true, sent: 1 });
+    expect(storedAtDelivery).toEqual(
+      expect.objectContaining({ tokenHash: expect.any(String), blob })
+    );
+  });
+
   it('records latest notification proof after successful APNs delivery', async () => {
     const app = createTestApp();
     await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['device-1']));

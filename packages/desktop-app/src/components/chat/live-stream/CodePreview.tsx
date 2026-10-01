@@ -2,7 +2,8 @@ import { memo, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import hljs from 'highlight.js/lib/common';
-import 'highlight.js/styles/github-dark.css';
+
+import './CodePreview.css';
 
 type CodePreviewTextSize = 'xxs' | 'xs' | 'sm' | 'base';
 
@@ -257,12 +258,16 @@ export const CodePreview = memo(function CodePreview({
     return codeLines.map((_, index) => (
       <span
         key={`ln-${index}`}
-        className="block px-3 py-[2px] text-right text-xs text-slate-500 leading-relaxed"
+        className={
+          compact
+            ? 'block px-1.5 py-0 text-right text-[10px] leading-[14px] text-slate-500'
+            : 'block px-3 py-[2px] text-right text-xs text-slate-500 leading-relaxed'
+        }
       >
         {index + 1}
       </span>
     ));
-  }, [showLineNumbers, codeLines]);
+  }, [showLineNumbers, codeLines, compact]);
 
   const textSizeClass = (() => {
     switch (textSize) {
@@ -283,7 +288,7 @@ export const CodePreview = memo(function CodePreview({
       return [
         <span
           key="code-line-1"
-          className="block px-3 py-[2px]"
+          className={compact ? 'block px-1.5 py-0' : 'block px-3 py-[2px]'}
           dangerouslySetInnerHTML={{ __html: '&nbsp;' }}
         />,
       ];
@@ -318,7 +323,7 @@ export const CodePreview = memo(function CodePreview({
       return (
         <span
           key={`code-line-${lineNumber}`}
-          className={`block px-3 py-[2px] ${hasHighlight ? 'relative' : ''}`}
+          className={`block ${compact ? 'px-1.5 py-0' : 'px-3 py-[2px]'} ${hasHighlight ? 'relative' : ''}`}
         >
           {hasHighlight ? overlayElements : null}
           <span
@@ -330,29 +335,30 @@ export const CodePreview = memo(function CodePreview({
         </span>
       );
     });
-  }, [highlightedLines, lineHighlightMap, codeLines]);
+  }, [highlightedLines, lineHighlightMap, codeLines, compact]);
 
   const codeClassName = resolvedLanguage ? `language-${resolvedLanguage} block` : 'block';
 
   const paddingClass = compact ? 'p-1' : 'p-3';
 
   return (
-    <div data-code-preview className={`flex h-full min-h-0 w-full flex-col overflow-hidden ${className ?? ''}`}>
-      {header ? <div className="shrink-0 border-b border-slate-800/60">{header}</div> : null}
-      <div className="flex min-h-0 flex-1 bg-slate-950/70">
+    <div
+      data-code-preview
+      className={`code-preview-light flex h-full min-h-0 w-full flex-col overflow-hidden ${className ?? ''}`}
+    >
+      {header ? <div className="shrink-0 border-b border-neutral-200">{header}</div> : null}
+      <div className="flex min-h-0 flex-1 bg-white">
         {lineNumbers ? (
-          <div className="select-none border-r border-slate-800/60 bg-slate-950/90">
-            {lineNumbers}
-          </div>
+          <div className="select-none border-r border-neutral-200 bg-neutral-50">{lineNumbers}</div>
         ) : null}
         <div
           ref={scrollContainerRef}
           className={`flex-1 min-h-0 ${scrollable ? 'overflow-auto' : ''}`}
         >
           <pre
-            className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words leading-relaxed font-mono !text-slate-100 text-left ${textSizeClass} w-full h-full flex-1`}
+            className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words ${compact ? 'leading-[14px]' : 'leading-relaxed'} font-mono !text-neutral-900 text-left ${textSizeClass} w-full h-full flex-1`}
             style={
-              forceReadableText ? { color: '#f1f5f9', WebkitTextFillColor: '#f1f5f9' } : undefined
+              forceReadableText ? { color: '#171717', WebkitTextFillColor: '#171717' } : undefined
             }
           >
             <code className={codeClassName}>{renderedCodeLines}</code>

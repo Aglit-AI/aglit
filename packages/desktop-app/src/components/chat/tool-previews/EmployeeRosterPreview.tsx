@@ -1,3 +1,5 @@
+import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -6,31 +8,10 @@ const text = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;
 const count = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
-const observed = (value: unknown): string | null => {
-  const timestamp = text(value);
-  return timestamp && Number.isFinite(Date.parse(timestamp))
-    ? new Date(timestamp).toLocaleString()
-    : null;
-};
 const records = (value: unknown) =>
   Array.isArray(value)
     ? value.map(record).filter((entry): entry is Record<string, unknown> => entry !== null)
     : [];
-const stateLabels: Record<string, string> = {
-  running: 'In progress',
-  starting: 'Starting',
-  waiting: 'Waiting',
-  queued: 'Queued',
-  pending: 'Pending',
-  paused: 'Paused',
-  completed: 'Completed',
-  succeeded: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-  active: 'Open task',
-  draft: 'Draft',
-};
-
 export type EmployeeWorkloadSummary = {
   active: number | null;
   queued: number | null;
@@ -116,108 +97,45 @@ function EmployeeCard({
   const available = capacity?.status === 'available' && capacity.incomplete !== true;
   const workload = readEmployeeWorkloadSummary(employee);
   const device = record(capacity?.device);
-  const slots = available ? count(device?.available_provider_slots) : null;
-  const maximum = available ? count(device?.max_concurrent_providers) : null;
-  const timestamp = observed(capacity?.observed_at);
-  const snapshotTasks = available && Array.isArray(capacity?.tasks) ? capacity.tasks : null;
-  const tasks = records(snapshotTasks ?? employee.delegated_tasks);
-  const devices = records(employee.registered_devices);
+  const name = text(employee.name) ?? 'Employee name unavailable';
+  const devices = [
+    ...new Set(
+      records(employee.registered_devices).map(assigned =>
+        assigned.platform === 'ios'
+          ? 'iPhone'
+          : assigned.platform === 'android'
+            ? 'Android'
+            : assigned.kind === 'laptop'
+              ? 'laptop'
+              : (text(assigned.displayName) ?? 'unnamed device')
+      )
+    ),
+  ];
+  const deviceList =
+    devices.length > 1
+      ? `${devices.slice(0, -1).join(', ')} and ${devices[devices.length - 1]}`
+      : devices[0];
+  const percent = (value: unknown) =>
+    available && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+      ? `${Math.round(value)}%`
+      : 'unknown';
+  const summary = [
+    relationship === 'Direct report' ? 'IC' : relationship,
+    workload.active !== null
+      ? `${workload.active} running ${workload.active === 1 ? 'task' : 'tasks'}`
+      : 'workload unknown',
+    ...(workload.queued ? [`${workload.queued} queued`] : []),
+    deviceList ? `has ${deviceList}` : 'devices unknown',
+    `CPU ${percent(device?.cpu_percent)}`,
+    `memory ${percent(device?.memory_percent)}`,
+  ].join(', ');
   return (
-    <article className="min-w-0 rounded-xl border border-border bg-muted/20 p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="min-w-0 break-words text-sm font-semibold text-foreground">
-          {text(employee.name) ?? 'Employee name unavailable'}
-        </h4>
-        <span className="text-xs text-muted-foreground">{relationship}</span>
+    <article className="min-w-0 py-1.5 text-[10px] leading-[14px]">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <ChatParticipantAvatar name={name} compact />
+        <h4 className="min-w-0 break-words text-[11px] font-semibold text-foreground">{name}</h4>
       </div>
-      <p className="mt-1 line-clamp-3 break-words text-xs text-foreground">
-        {text(employee.description) ?? 'Role not provided'}
-      </p>
-      <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Workload summary">
-        {workload.total !== null ? (
-          <>
-            <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-foreground">
-              {workload.total} {workload.total === 1 ? 'task' : 'tasks'}
-            </span>
-            <span className="rounded-md bg-emerald-500/10 px-2 py-1 text-xs text-emerald-700 dark:text-emerald-300">
-              {workload.active} active
-            </span>
-            <span className="rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-300">
-              {workload.queued} queued
-            </span>
-            <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
-              {workload.paused} paused
-            </span>
-          </>
-        ) : (
-          <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
-            Workload unknown
-          </span>
-        )}
-      </div>
-      <div className="mt-3 space-y-1 text-xs text-foreground">
-        {devices.length ? (
-          devices.map((assigned, index) => (
-            <p key={index} className="break-words">
-              {text(assigned.displayName) ?? 'Device name unavailable'}
-              <span className="text-muted-foreground">
-                {' '}
-                ·{' '}
-                {assigned.availability === 'online'
-                  ? 'Last observed online'
-                  : assigned.availability === 'offline'
-                    ? 'Last observed offline'
-                    : 'Availability unknown'}
-              </span>
-            </p>
-          ))
-        ) : (
-          <p className="text-muted-foreground">Device details unavailable</p>
-        )}
-        <p>
-          {slots !== null && timestamp
-            ? `Capacity snapshot: ${slots}${maximum !== null ? ` of ${maximum}` : ''} slots available`
-            : available && timestamp
-              ? 'No task slot limit'
-              : 'Capacity unknown'}
-        </p>
-        <p className="text-muted-foreground">
-          {timestamp ? `Observed ${timestamp} · not live` : 'Freshness unknown'}
-        </p>
-      </div>
-      <div className="mt-3 border-t border-border pt-2">
-        <p className="text-xs font-medium text-muted-foreground">Task summaries</p>
-        {tasks.length ? (
-          <ul className="mt-1 space-y-2">
-            {tasks.slice(0, 3).map((task, index) => {
-              const status = text(records(task.runs)[0]?.state) ?? text(task.status);
-              const updated = observed(task.status_updated_at);
-              return (
-                <li key={index} className="break-words text-xs text-foreground">
-                  <span className="line-clamp-2">{text(task.name) ?? 'Task name unavailable'}</span>
-                  <span className="text-muted-foreground">
-                    {status ? (stateLabels[status] ?? 'Status unknown') : 'Status unknown'}
-                    {updated
-                      ? ` · observed ${updated}`
-                      : snapshotTasks
-                        ? ''
-                        : ' · freshness unknown'}
-                  </span>
-                </li>
-              );
-            })}
-            {tasks.length > 3 && (
-              <li className="text-xs text-muted-foreground">
-                {tasks.length - 3} more task summaries
-              </li>
-            )}
-          </ul>
-        ) : (
-          <p className="mt-1 text-xs text-muted-foreground">
-            No work reported · current workload unknown
-          </p>
-        )}
-      </div>
+      <p className="mt-1 break-words text-muted-foreground">{summary}.</p>
     </article>
   );
 }
@@ -233,30 +151,33 @@ export function EmployeeRosterPreview({
   isError?: boolean;
   response: boolean;
 }) {
-  if (!response) return <p className="text-sm text-foreground">View manager and direct reports</p>;
+  if (!response)
+    return <p className="text-[10px] text-foreground">View manager and direct reports</p>;
   if (isError)
     return (
-      <p role="alert" className="text-sm text-destructive">
+      <p role="alert" className="text-[10px] text-destructive">
         Employee roster unavailable.
       </p>
     );
   const roster = readEmployeeRoster(result) ?? readEmployeeRoster(metadata);
   if (!roster)
-    return <p className="text-sm text-muted-foreground">Employee roster details unavailable.</p>;
+    return (
+      <p className="text-[10px] text-muted-foreground">Employee roster details unavailable.</p>
+    );
   const entries = readEmployeeRosterEntries(roster);
   return (
-    <section aria-label="Employee roster" className="w-full min-w-0 space-y-3">
-      <h3 className="text-sm font-semibold text-foreground">Employee roster</h3>
+    <section aria-label="Employee roster" className="w-full min-w-0 space-y-1">
+      <h3 className="text-[11px] font-semibold text-foreground">Employee roster</h3>
       {entries.length ? (
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="min-w-0 space-y-1">
           {entries.map(({ employee, relationship }, index) => (
             <EmployeeCard key={index} employee={employee} relationship={relationship} />
           ))}
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">No employee assignments reported.</p>
+        <p className="text-[10px] text-muted-foreground">No employee assignments reported.</p>
       )}
-      <p className="text-xs text-muted-foreground">
+      <p className="text-[10px] text-muted-foreground">
         Reported snapshots do not guarantee current availability or reserve capacity.
       </p>
     </section>

@@ -38,6 +38,10 @@ $defs:
       parentTaskId:
         type: string
         description: Optional parent task or ticket id so delegated work stays grouped.
+      project_id:
+        type: string
+        minLength: 1
+        description: Manager-owned Project task or ticket id in the assigned workspace. Validated before creating the delegated task; distinct from legacy parentTaskId.
       priority:
         type: string
         enum: [p0, p1, p2]

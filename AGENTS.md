@@ -1,13 +1,25 @@
 # Aglit agent guidance
 
-Read the relevant guide below when its topic arises. Apply these rules on every task:
+Use the relevant repo skill below when its topic arises. Apply these rules on every task:
 
 - Auth is deny by default; IDs and claimed roles never grant access. Preserve explicit, metadata-free public exceptions.
 - Treat backend metadata and generated OpenAPI contracts as authoritative. Change schemas first and reject unknown tool inputs before side effects.
 - Build shared web/mobile behavior first; desktop bridges local apps and devices.
-- Work on shared `master`; preserve others' edits. No new branch/worktree, stash, force-push, or rebase of shared history. Coordinate overlap.
-- Use bounded diagnosis and the smallest serial, focused validation on the VM. Do not scan user data, caches, generated output, or the whole repo, and do not leave dev/test processes running.
+- Use one isolated task branch/worktree per coding owner. Keep master as the integration/release checkout; preserve existing dirty and staged work. Give overlapping files one owner, integrate reviewed commits, and isolate generated/build outputs. Never stash others' edits, force-push, or rebase shared/published history.
+- Use bounded diagnosis and the smallest serial behavioral/component tests and modular checks on the VM. E2E is not a default coding or completion gate; use targeted product/device checks when the changed boundary requires them. Do not scan user data, caches, generated output, or the whole repo, and do not leave dev/test processes running.
 - Do not deploy, publish, promote, roll back, or change production/canary traffic without an explicit request in this conversation. For authorized releases, state target and focused validation first.
 - Keep custom-tool actions auditable and prove visible outcomes on the actual product surface.
 
 Guides: [architecture, auth, API](docs/agent-guidance/product-and-tool-architecture.md) · [workspace and Git](docs/agent-guidance/workspace-and-task-conventions.md) · [deploy and devices](docs/agent-guidance/managed-deploy-and-device-identity.md) · [custom tools](docs/agent-guidance/custom-tool-invariants.md) · [development and validation](docs/agent-guidance/development-and-validation.md) · [remote web/mobile](docs/agent-guidance/remote-web-and-mobile.md) · [operations](docs/agent-guidance/operational-reference.md). Read only the needed `codex-skills/` runbook linked there.
+
+## Discoverable skills
+
+Canonical skills live in codex-skills/. The tracked .agents/skills/ links expose them to Codex, including Aglit Codex sessions working in this repository. Run node scripts/codex/sync-repo-skills.mjs after adding a skill; pass --target <skills-directory> to link the same catalog into a personal skills directory. Preserve existing unrelated skills.
+
+- [aglit-custom-tools](codex-skills/aglit-custom-tools/SKILL.md): Implement or debug Aglit custom tools, including API execution, browser proof, recovery, and tool-specific invariants.
+- [aglit-development-validation](codex-skills/aglit-development-validation/SKILL.md): Build and validate changes in aglit-ai using focused checks, lean VM workflows, and existing authenticated product surfaces.
+- [aglit-remote-development](codex-skills/aglit-remote-development/SKILL.md): Debug or change Aglit remote web and mobile routing, auth restoration, chat dispatch, and stream integration.
+- [aglit-deploy-device-identity](codex-skills/aglit-deploy-device-identity/SKILL.md): Deploy authorized Aglit releases or repair managed-device identity, aliases, tunnels, and platform rollout boundaries.
+- [aglit-product-architecture](codex-skills/aglit-product-architecture/SKILL.md): Change Aglit product architecture, authorization, API contracts, tool presentation metadata, or custom-tool execution and proof.
+- [aglit-runtime-operations](codex-skills/aglit-runtime-operations/SKILL.md): Locate Aglit runtime state, adjust voice STT defaults, inspect learning proposals, or select a managed operations runbook.
+- [aglit-tool-preview-design](codex-skills/aglit-tool-preview-design/SKILL.md): consistent file, diff, terminal, and custom-tool preview design.

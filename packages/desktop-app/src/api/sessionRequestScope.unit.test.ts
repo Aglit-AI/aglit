@@ -50,3 +50,10 @@ it('preserves explicit participant scope and leaves new-chat creation unbound', 
   );
   expect(bindSessionRequestDevice('/chats', null)).toBe('/chats');
 });
+
+it('honors an explicit owner when an old dock descriptor has no device and history was evicted', () => {
+  mockChats.push({ sessionId: 'chat', agentId: 'mike' });
+  expect(bindSessionRequestDevice('/tools/execute?deviceId=mike-device', 'chat')).toBe(
+    '/tools/execute?deviceId=mike-device'
+  );
+});

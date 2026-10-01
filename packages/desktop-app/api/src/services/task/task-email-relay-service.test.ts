@@ -1057,7 +1057,7 @@ describe('TaskEmailRelayService', () => {
     );
   });
 
-  it('does not route the original inbound email back into the session as a follow-up', () => {
+  it('does not route the original inbound email back into the session as a follow-up', async () => {
     const service = new TaskEmailRelayService({} as any);
     const inbound = {
       eventType: 'gmail.message_received',
@@ -1082,9 +1082,9 @@ describe('TaskEmailRelayService', () => {
         internetMessageId: '<message-origin-1@example.com>',
       })
     );
-    expect(service.resolveSessionForInbound(inbound)).toBeNull();
+    expect(await service.resolveSessionForInbound(inbound)).toBeNull();
     expect(
-      service.resolveSessionForInbound({
+      await service.resolveSessionForInbound({
         ...inbound,
         messageId: 'msg-follow-up-1',
         subject: 'Re: Start task',
@@ -1235,7 +1235,7 @@ describe('TaskEmailRelayService', () => {
     expect(markdown).not.toContain('Risk score');
   });
 
-  it('resolves inbound follow-up emails back to the same session after a restart', () => {
+  it('resolves inbound follow-up emails back to the same session after a restart', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
     fs.mkdirSync(path.join(tempRoot, 'agents', 'root-agent', 'sessions', 'session-followup-1'), {
       recursive: true,
@@ -1260,9 +1260,69 @@ describe('TaskEmailRelayService', () => {
     );
 
     const secondService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
-    const resolved = secondService.resolveSessionForInbound({ threadId: 'thread-followup-1' });
+    const resolved = await secondService.resolveSessionForInbound({
+      threadId: 'thread-followup-1',
+    });
 
     expect(resolved).toBe('session-followup-1');
+  });
+
+  it('routes matching pending replies without synchronously scanning unrelated tool histories', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-routing-'));
+    const sessionsDir = path.join(tempRoot, 'agents', 'root-agent', 'sessions');
+    const matchingDir = path.join(sessionsDir, 'matching-session');
+    const unrelatedDir = path.join(sessionsDir, 'unrelated-session');
+    for (const directory of [matchingDir, unrelatedDir]) {
+      fs.mkdirSync(path.join(directory, 'tool-use'), { recursive: true });
+    }
+    fs.writeFileSync(
+      path.join(matchingDir, 'email-relay-target.json'),
+      JSON.stringify({
+        threadId: 'old-thread',
+        toEmail: 'alex@example.com',
+        subject: 'Review report',
+        internetMessageId: '<report@example.com>',
+      })
+    );
+    fs.writeFileSync(
+      path.join(unrelatedDir, 'email-relay-target.json'),
+      JSON.stringify({
+        threadId: 'other-thread',
+        toEmail: 'alex@example.com',
+        subject: 'Other task',
+      })
+    );
+    // An old pending record must still be found; limiting to recent files would lose it.
+    fs.writeFileSync(
+      path.join(matchingDir, 'tool-use', '000-old-pending.json'),
+      JSON.stringify({ metadata: { approvalStatus: 'pending' } })
+    );
+    fs.writeFileSync(
+      path.join(matchingDir, 'tool-use', '999-recent-complete.json'),
+      JSON.stringify({ metadata: { approvalStatus: 'approved' } })
+    );
+    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const syncRead = jest.spyOn(require('fs'), 'readFileSync');
+    const asyncRead = jest.spyOn(fs.promises, 'readFile');
+    try {
+      const resolved = await service.resolveSessionForInbound({
+        threadId: 'new-thread',
+        subject: 'Re: Review report',
+        references: ['<report@example.com>'],
+      });
+      expect(resolved).toBe('matching-session');
+      expect(syncRead.mock.calls.some(([file]) => String(file).includes('/tool-use/'))).toBe(false);
+      expect(
+        asyncRead.mock.calls.some(([file]) => String(file).includes('/unrelated-session/tool-use/'))
+      ).toBe(false);
+      expect(
+        asyncRead.mock.calls.some(([file]) => String(file).endsWith('/000-old-pending.json'))
+      ).toBe(true);
+    } finally {
+      syncRead.mockRestore();
+      asyncRead.mockRestore();
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 
   it('does not treat email-like timeline text as proof of an inbound email', async () => {
@@ -2739,22 +2799,30 @@ describe('TaskEmailRelayService', () => {
     now = Date.parse('2026-04-24T12:11:01.000Z');
     const thirdInbound = await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(2);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 121 * 60_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(
+      now + 121 * 60_000
+    );
 
     now += 121 * 60_000 + 1_000;
     await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(3);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 241 * 60_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(
+      now + 241 * 60_000
+    );
 
     now += 241 * 60_000 + 1_000;
     await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(4);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 481 * 60_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(
+      now + 481 * 60_000
+    );
 
     now += 481 * 60_000 + 1_000;
     await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(5);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 481 * 60_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(
+      now + 481 * 60_000
+    );
 
     expect(firstInbound).toHaveLength(1);
     expect(secondInbound).toHaveLength(1);
@@ -2768,32 +2836,39 @@ describe('TaskEmailRelayService', () => {
     jest.spyOn(Date, 'now').mockImplementation(() => now);
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokensForScopes').mockResolvedValue({
       ok: true,
-      tokens: [{
-        accessToken: 'ya29.test',
-        scopes: ['https://www.googleapis.com/auth/gmail.modify',
-          'https://www.googleapis.com/auth/gmail.send'],
-        email: 'allen@aglit.ai',
-        sessionId: 'google-persisted-backoff-test',
-      }],
+      tokens: [
+        {
+          accessToken: 'ya29.test',
+          scopes: [
+            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.send',
+          ],
+          email: 'allen@aglit.ai',
+          sessionId: 'google-persisted-backoff-test',
+        },
+      ],
     });
-    const fetchMock = jest.fn()
+    const fetchMock = jest
+      .fn()
       .mockResolvedValueOnce({
         ok: false,
         status: 429,
         text: async () => 'Too Many Requests. Retry after 2026-04-24T12:15:00.000Z',
       })
-      .mockResolvedValue({ok: true, json: async () => ({messages: []})});
+      .mockResolvedValue({ ok: true, json: async () => ({ messages: [] }) });
     global.fetch = fetchMock as unknown as typeof fetch;
     const trigger = {
-      type: 'email', provider: 'gmail', mailbox: 'allen@aglit.ai',
+      type: 'email',
+      provider: 'gmail',
+      mailbox: 'allen@aglit.ai',
     } as any;
 
     try {
-      const firstService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
+      const firstService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
       await firstService.listInboundMessages(trigger, []);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
-      const restartedService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
+      const restartedService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
       now = Date.parse('2026-04-24T12:10:00.000Z');
       await restartedService.listInboundMessages(trigger, []);
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -2805,11 +2880,11 @@ describe('TaskEmailRelayService', () => {
       now = Date.parse('2026-04-24T13:01:01.000Z');
       await restartedService.listInboundMessages(trigger, []);
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      const anotherService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
+      const anotherService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
       await anotherService.listInboundMessages(trigger, []);
       expect(fetchMock).toHaveBeenCalledTimes(3);
     } finally {
-      fs.rmSync(tempRoot, {recursive: true, force: true});
+      fs.rmSync(tempRoot, { recursive: true, force: true });
     }
   });
 

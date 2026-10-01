@@ -28,6 +28,13 @@ jest.mock('./remoteBootstrapStore', () => ({
   },
 }));
 
+const reconcileHistorySummariesMock = jest.fn();
+jest.mock('./sessionStreamingStore', () => ({
+  useSessionStreamingStore: {
+    getState: () => ({ reconcileHistorySummaries: reconcileHistorySummariesMock }),
+  },
+}));
+
 const fetchJsonMock = jest.fn<(method: string, path: string) => Promise<unknown>>();
 
 let mockedWorkspaceId: string | null = 'workspace-1';
@@ -106,6 +113,7 @@ describe('sessionHistoryStore remote recents', () => {
   beforeEach(() => {
     jest.resetModules();
     fetchJsonMock.mockReset();
+    reconcileHistorySummariesMock.mockReset();
     requestRuntimeApiMock.mockReset();
     mockedAccountDevices = [];
     mockedAccountAuthenticated = false;
@@ -116,6 +124,18 @@ describe('sessionHistoryStore remote recents', () => {
     mockedRemoteAccessAuthReady = true;
     mockedRemoteScopeAuthReady = false;
     window.history.replaceState(null, '', '/remote-access/devices/device-old');
+  });
+
+  it('reconciles fresh history when no Recent Chats dialog is mounted', async () => {
+    fetchJsonMock.mockResolvedValue(makeChatResponse('fresh-chat'));
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    await useSessionHistoryStore.getState().loadRecentConversations(10);
+    expect(reconcileHistorySummariesMock).toHaveBeenCalledTimes(1);
+    expect(reconcileHistorySummariesMock.mock.calls[0][0]).toEqual(
+      useSessionHistoryStore.getState().summaries
+    );
+    await useSessionHistoryStore.getState().loadRecentConversations(10);
+    expect(reconcileHistorySummariesMock).toHaveBeenCalledTimes(1);
   });
 
   it('loads accessible devices independently and preserves each chat routing scope', async () => {
@@ -294,6 +314,8 @@ describe('sessionHistoryStore remote recents', () => {
 
     oldDeviceResponse.resolve(makeChatResponse('old-device-chat'));
     await oldLoad;
+    expect(reconcileHistorySummariesMock).toHaveBeenCalledTimes(1);
+    expect((reconcileHistorySummariesMock.mock.calls[0][0] as any[])[0].id).toBe('new-device-chat');
 
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'new-device-chat',

@@ -1589,6 +1589,17 @@ class SessionEventsManager {
     };
 
     const message = (data.message ?? data.data) as Record<string, unknown> | undefined;
+    if (type === 'message_added') {
+      const id = typeof message?.id === 'string' ? message.id.trim() : '';
+      const clientId =
+        typeof message?.clientMessageId === 'string' ? message.clientMessageId.trim() : '';
+      // One message may arrive through both global and per-session streams.
+      // Identity survives transport timestamps and distinguishes equal-text messages.
+      if (id || clientId) {
+        return JSON.stringify([type, id ? 'id' : 'client', id || clientId]);
+      }
+    }
+
     const rawTimestamp =
       type === 'message_added' && message?.timestamp != null
         ? message.timestamp

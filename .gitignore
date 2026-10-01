@@ -340,3 +340,7 @@ deploy-*/
 
 # Local deployment source copies
 .aglit-deploy-work/
+
+# Chrome Web Store release OAuth secrets
+/.chrome-webstore-credentials
+/scripts/.chrome-webstore-credentials

@@ -20,6 +20,23 @@ describe('PendingUserMessageService', () => {
     new PendingUserMessageService().clearAll();
   });
 
+  it('wakes native tool waits without delivering user text through their results', async () => {
+    const service = new PendingUserMessageService();
+    service.setNativeUserInput('native-wait', true);
+    const onEntry = jest.fn();
+    const waiting = service.waitForMessage('native-wait', 1_000, { onEntry });
+    const original = '  Full human message\\nFINAL WORDS  ';
+    service.queue('native-wait', original, { idempotencyKey: 'native-1' });
+    await expect(waiting).resolves.toBe('A user message is awaiting native conversation delivery.');
+    expect(onEntry.mock.calls[0][0].source).toBe('native_user_input_pending');
+    expect(service.consumeAllEntries('native-wait')).toEqual([]);
+    expect(service.peekNativeUserEntries('native-wait')[0].message).toBe(original);
+    service.cancelWaiters('native-wait');
+    expect(service.peekNativeUserEntries('native-wait')[0].message).toBe(original);
+    service.acknowledgeNativeUserEntry('native-wait', 'native-1', original);
+    expect(service.hasPending('native-wait')).toBe(false);
+  });
+
   it('ensureWaiter registers and clears after timeout', async () => {
     const service = new PendingUserMessageService();
     const sessionId = 'pending-waiter-test';
@@ -115,6 +132,35 @@ describe('PendingUserMessageService', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.each(['invalid-json', 'shortened-text'])(
+    'does not silently discard %s in the durable native outbox',
+    failure => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-message-integrity-'));
+      try {
+        const store = new DurablePendingUserMessageStore(dir);
+        store.setNativeUserInput('mike', true);
+        store.queue('mike', { message: 'Full original user message', idempotencyKey: 'allen-1' });
+        const sessionDir = path.join(dir, fs.readdirSync(dir)[0]);
+        const queueDir = path.join(sessionDir, 'queue');
+        const file = path.join(queueDir, fs.readdirSync(queueDir)[0]);
+        const entry = JSON.parse(fs.readFileSync(file, 'utf8'));
+        fs.writeFileSync(
+          file,
+          failure === 'invalid-json'
+            ? '{'
+            : JSON.stringify({
+                ...entry,
+                message: 'Full original',
+              })
+        );
+        expect(() => store.peekNativeUserEntries('mike')).toThrow();
+        expect(fs.existsSync(file)).toBe(true);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('delivers a follow-up written by another process mailbox', async () => {
     const previousDir = process.env.AGLIT_PENDING_USER_MESSAGE_DIR;

@@ -18,6 +18,39 @@ const TERMINAL_TASK_STATUSES = new Set([
   'canceled',
 ]);
 
+// Only use activity that the backend bound to this exact task-run session.
+export const resolveTaskAdmissionRunActivity = ({
+  activity,
+  runSessionId,
+  sessionId,
+}: {
+  activity: Record<string, unknown>;
+  runSessionId?: unknown;
+  sessionId?: string | null;
+}): { providerOwnerPresent: boolean; hasStartedRun: boolean } => {
+  const matchesSession =
+    typeof runSessionId === 'string' &&
+    runSessionId.length > 0 &&
+    activity.status === 'available' &&
+    activity.session_id === runSessionId &&
+    (!sessionId || sessionId === runSessionId);
+  if (!matchesSession) return { providerOwnerPresent: false, hasStartedRun: false };
+  const providerOwnerPresent = activity.provider_owner_present === true;
+  const hasAssistantActivity =
+    Array.isArray(activity.messages) &&
+    activity.messages.some(
+      message =>
+        message &&
+        typeof message === 'object' &&
+        (message as { role?: unknown }).role === 'assistant'
+    );
+  const hasToolActivity = Array.isArray(activity.tools) && activity.tools.length > 0;
+  return {
+    providerOwnerPresent,
+    hasStartedRun: providerOwnerPresent || hasAssistantActivity || hasToolActivity,
+  };
+};
+
 export const resolveTaskAdmissionBannerState = ({
   executionStatus,
   taskStatus,
@@ -29,6 +62,8 @@ export const resolveTaskAdmissionBannerState = ({
   blockedForResource,
   retryingAfterFailure,
   hasPreviousRun,
+  hasStartedRun,
+  providerOwnerPresent,
   pauseReason,
   pausedBy,
 }: {
@@ -42,6 +77,8 @@ export const resolveTaskAdmissionBannerState = ({
   blockedForResource: boolean;
   retryingAfterFailure?: boolean;
   hasPreviousRun?: boolean;
+  hasStartedRun?: boolean;
+  providerOwnerPresent?: boolean;
   pauseReason?: string | null;
   pausedBy?: string | null;
 }): TaskAdmissionBannerState => {
@@ -72,6 +109,8 @@ export const resolveTaskAdmissionBannerState = ({
   ) {
     return { visible: false, title: '' };
   }
+  // Durable admission can remain waiting while a continuing provider already owns the session.
+  if (providerOwnerPresent) return { visible: false, title: '' };
   if (normalizedStatus === 'interrupted') {
     return {
       visible: true,
@@ -97,7 +136,7 @@ export const resolveTaskAdmissionBannerState = ({
       kind: 'retrying',
     };
   }
-  if (hasPreviousRun) {
+  if (hasPreviousRun || hasStartedRun) {
     return {
       visible: true,
       title: 'Task waiting to continue',
@@ -108,11 +147,11 @@ export const resolveTaskAdmissionBannerState = ({
   return {
     visible: true,
     title: blockedForCapacity
-      ? 'Waiting for an employee task slot'
+      ? 'Waiting for employee availability'
       : blockedForResource
-        ? 'Waiting for a required device resource'
-        : 'Queued for employee runtime admission',
-    description: 'This task has not started yet.',
+        ? 'Waiting for the device'
+        : 'Waiting to start',
+    description: 'The employee will start this task when ready.',
     kind: 'queued',
   };
 };

@@ -101,6 +101,12 @@ export class SwitchTabTool extends BaseBrowserTool {
         focusWindow,
       });
 
+      if (!result.success) {
+        throw new Error(
+          'The browser could not activate the requested tab. It may have been closed or its window is unavailable.'
+        );
+      }
+
       // Get updated tab list to show current state
       const tabs = await this.browserService.getAllPages(sessionId);
       const websitePresentation = resolveWebsitePresentation(result.url);

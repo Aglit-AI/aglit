@@ -18,6 +18,7 @@ import * as path from 'path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import { employeeReportContext } from '../../../../chat/employee-report-context';
+import { withTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
 
 (globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
 (globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
@@ -367,6 +368,7 @@ import type { AgentConfig, Provider, CallToolResult } from '@aglit-ai/types';
 // Type definitions for mocked dependencies
 type MockAgentManagementService = {
   getAgent: jest.Mock;
+  sendAgentMessagePushNotification: jest.Mock;
 };
 
 type MockSessionManager = {
@@ -443,6 +445,7 @@ describe('ChatTool', () => {
     // Mock AgentManagementService
     mockAgentService = {
       getAgent: jest.fn().mockResolvedValue(mockAgentConfig),
+      sendAgentMessagePushNotification: jest.fn().mockResolvedValue(undefined),
       resolvePendingApprovalFromUserMessage: jest.fn().mockResolvedValue({
         handled: false,
         success: false,
@@ -508,8 +511,15 @@ describe('ChatTool', () => {
   it('persists a manager continuation as an authored message while retaining employee run ownership', async () => {
     const { withTaskContinuationAuthor } =
       await import('../../../../chat/task-continuation-author');
-    jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
-    const author = { kind: 'agent' as const, id: 'aglit-mike-agent', displayName: 'Mike', role: 'manager' };
+    jest
+      .spyOn(chatTool, 'resolveExistingSession')
+      .mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
+    const author = {
+      kind: 'agent' as const,
+      id: 'aglit-mike-agent',
+      displayName: 'Mike',
+      role: 'manager',
+    };
     const context = withTaskContinuationAuthor(
       {
         agentId: 'test-agent',
@@ -581,6 +591,27 @@ describe('ChatTool', () => {
     ).resolves.toEqual({});
   });
 
+  it('notifies for an agent message to another chat but not a user message', async () => {
+    chatTool.notifyAgentToAgentMessage(
+      'brian-agent',
+      'Brian',
+      'brian-chat',
+      'Please review the screenshot.',
+      { author: { kind: 'agent', id: 'milly-agent', displayName: 'Milly' } }
+    );
+    chatTool.notifyAgentToAgentMessage('brian-agent', 'Brian', 'brian-chat', 'Thanks', {
+      author: { kind: 'user', id: 'owner@aglit.ai', displayName: 'Owner' },
+    });
+    expect(mockAgentService.sendAgentMessagePushNotification).toHaveBeenCalledTimes(1);
+    expect(mockAgentService.sendAgentMessagePushNotification).toHaveBeenCalledWith(
+      'brian-agent',
+      'Brian',
+      'brian-chat',
+      'Milly',
+      'Please review the screenshot.'
+    );
+  });
+
   it('persists the authenticated human author for a user-initiated follow-up', async () => {
     await expect(
       chatTool.getMessageAuthorMetadata('test-agent', {
@@ -598,38 +629,73 @@ describe('ChatTool', () => {
   it.each(['queue_message', 'send_message'])(
     '%s attributes an authenticated local SDK operator separately from the device agent',
     async action => {
-      jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
+      jest
+        .spyOn(chatTool, 'resolveExistingSession')
+        .mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
       jest.spyOn(chatTool, 'assertSessionExists').mockReturnValue(TEST_SESSION_PATH);
       jest.spyOn(chatTool, 'sessionExists').mockReturnValue(true);
       mockHasSessionTimelineEntries.mockReturnValue(true);
-      mockAgentService.getAgent.mockImplementation(async (id: string) => ({ id, name: id === 'other-agent' ? 'Maya' : 'Recipient' }));
-      const result = await chatTool.execute({
-        action, agent_id: 'test-agent', session_id: 'test-session-123',
-        message: 'Review the result', resume_inactive_session: false,
-        ...(action === 'send_message' ? { completion_mode: 'queued' } : {}),
-      }, { agentId: 'other-agent', sessionId: 'sender-session', metadata: { userInitiated: true, localSdkOperator: true } });
+      mockAgentService.getAgent.mockImplementation(async (id: string) => ({
+        id,
+        name: id === 'other-agent' ? 'Maya' : 'Recipient',
+      }));
+      const result = await chatTool.execute(
+        {
+          action,
+          agent_id: 'test-agent',
+          session_id: 'test-session-123',
+          message: 'Review the result',
+          resume_inactive_session: false,
+          ...(action === 'send_message' ? { completion_mode: 'queued' } : {}),
+        },
+        {
+          agentId: 'other-agent',
+          sessionId: 'sender-session',
+          metadata: { userInitiated: true, localSdkOperator: true },
+        }
+      );
       expect(result.isError).toBe(false);
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'test-session-123',
-        expect.stringContaining('"sender":{"kind":"agent","name":"Local SDK operator","role":"operator"}'),
+        expect.stringContaining(
+          '"sender":{"kind":"agent","name":"Local SDK operator","role":"operator"}'
+        ),
         expect.anything()
       );
     }
   );
 
   it('does not infer a human sender from an unverified delivery flag or supplied author', async () => {
-    await expect(chatTool.getMessageAuthorMetadata('test-agent', {
-      metadata: { userInitiated: true, author: { kind: 'user', id: 'allen@aglit.ai', displayName: 'Allen' } },
-    })).resolves.toEqual({});
+    await expect(
+      chatTool.getMessageAuthorMetadata('test-agent', {
+        metadata: {
+          userInitiated: true,
+          author: { kind: 'user', id: 'allen@aglit.ai', displayName: 'Allen' },
+        },
+      })
+    ).resolves.toEqual({});
   });
 
   it('gives only a verified manager scoped decision authority', async () => {
-    const { withTaskContinuationAuthor } = await import('../../../../chat/task-continuation-author');
+    const { withTaskContinuationAuthor } =
+      await import('../../../../chat/task-continuation-author');
     for (const role of ['manager', 'teammate']) {
-      const context = withTaskContinuationAuthor({ id: 'continuation', agentId: 'test-agent' }, {
-        kind: 'agent', id: 'sender-agent', displayName: role === 'manager' ? 'Mike' : 'Miki', role,
-      });
-      const message = await chatTool.prepareAttributedMessage('Check', 'test-agent', 'test-session', null, context);
+      const context = withTaskContinuationAuthor(
+        { id: 'continuation', agentId: 'test-agent' },
+        {
+          kind: 'agent',
+          id: 'sender-agent',
+          displayName: role === 'manager' ? 'Mike' : 'Miki',
+          role,
+        }
+      );
+      const message = await chatTool.prepareAttributedMessage(
+        'Check',
+        'test-agent',
+        'test-session',
+        null,
+        context
+      );
       expect(message.includes('authenticated assigned manager')).toBe(role === 'manager');
       expect(message).toContain(role === 'manager' ? 'Mike' : 'Miki');
     }
@@ -1088,8 +1154,15 @@ describe('ChatTool', () => {
     it('persists the manager author on the initial employee task message', async () => {
       const { withTaskContinuationAuthor } =
         await import('../../../../chat/task-continuation-author');
-      jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
-    const author = { kind: 'agent' as const, id: 'aglit-mike-agent', displayName: 'Mike', role: 'manager' };
+      jest
+        .spyOn(chatTool, 'resolveExistingSession')
+        .mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
+      const author = {
+        kind: 'agent' as const,
+        id: 'aglit-mike-agent',
+        displayName: 'Mike',
+        role: 'manager',
+      };
       const schedule = jest
         .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
         .mockImplementation(() => undefined);
@@ -3475,7 +3548,11 @@ describe('ChatTool', () => {
           message: 'Use the WIP base.',
           resume_inactive_session: true,
         } as any,
-        { agentId: 'test-agent', sessionId: 'test-session-123' }
+        {
+          agentId: 'test-agent',
+          sessionId: 'test-session-123',
+          metadata: { userInitiated: true },
+        }
       );
 
       expect(result.isError).toBe(false);
@@ -3576,7 +3653,7 @@ describe('ChatTool', () => {
           session_id: 'test-session-123',
           message: 'Continue the existing recovery. Restore the authorized credential session.',
         } as any,
-        { agentId: 'test-agent', sessionId: 'test-session-123' }
+        { agentId: 'test-agent', sessionId: 'test-session-123', metadata: { userInitiated: true } }
       );
 
       expect(result.isError).toBe(false);
@@ -3590,12 +3667,70 @@ describe('ChatTool', () => {
         'test-session-123',
         'Continue the existing recovery. Restore the authorized credential session.',
         {
-          displayMessage: 'Continue the existing recovery. Restore the authorized credential session.',
+          displayMessage:
+            'Continue the existing recovery. Restore the authorized credential session.',
           hiddenFromConversation: false,
           source: 'queued_user_message',
         }
       );
     });
+
+    it.each(['scheduled', 'manager'])(
+      'preserves a pending approval when queueing a %s follow-up',
+      async source => {
+        jest.spyOn(chatTool as any, 'resolveExistingSession').mockReturnValue({
+          agentId: 'test-agent',
+          sessionPath: TEST_SESSION_PATH,
+        });
+        const context = {
+          id: 'internal-follow-up',
+          agentId: 'test-agent',
+          sessionId: 'test-session-123',
+        };
+        const authoredContext =
+          source === 'manager'
+            ? withTaskContinuationAuthor(
+                { ...context, metadata: { userInitiated: true } },
+                { kind: 'agent', id: 'manager-agent', displayName: 'Mike', role: 'manager' }
+              )
+            : context;
+        const message = 'Keep the current approval pending.\nThis is an internal progress update.';
+        const result = await chatTool.execute(
+          {
+            action: 'queue_message',
+            agent_id: 'test-agent',
+            session_id: 'test-session-123',
+            message,
+            resume_inactive_session: false,
+          } as any,
+          authoredContext
+        );
+        expect(result.isError).toBe(false);
+        expect(mockAgentService.resolvePendingApprovalFromUserMessage).not.toHaveBeenCalled();
+        expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+          'test-session-123',
+          expect.stringContaining(message),
+          expect.objectContaining({ displayMessage: message })
+        );
+        if (source === 'manager') {
+          expect(mockLogUserMessage).toHaveBeenCalledWith(
+            'test-session-123',
+            'test-agent',
+            expect.objectContaining({
+              content: message,
+              metadata: expect.objectContaining({
+                author: {
+                  kind: 'agent',
+                  id: 'manager-agent',
+                  displayName: 'Mike',
+                  role: 'manager',
+                },
+              }),
+            })
+          );
+        }
+      }
+    );
 
     it('should require session_id for queue_message', async () => {
       const result: CallToolResult = await chatTool.execute(

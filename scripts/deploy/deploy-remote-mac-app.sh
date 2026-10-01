@@ -633,10 +633,10 @@ run_host_shell() {
 ensure_remote_host_disk_headroom() {
   local budget_script="$ROOT_DIR/scripts/deploy/managed-host-disk-budget.sh"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
-    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT"
+    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT" "$DELTA_UNPACKED_RUNTIME_ONLY"
   else
     ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" \
-      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT")" \
+      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT") $(printf '%q' "$DELTA_UNPACKED_RUNTIME_ONLY")" \
       < "$budget_script"
   fi
 }
@@ -2591,6 +2591,7 @@ app_support_name = sys.argv[1]
 device_id = sys.argv[2]
 device_name = sys.argv[3]
 require_two_factor = (sys.argv[4] if len(sys.argv) > 4 else '0').strip().lower() in {'1', 'true', 'yes'}
+is_demo_computer = (sys.argv[5] if len(sys.argv) > 5 else '0').strip().lower() in {'1', 'true', 'yes'}
 
 settings_dir = os.path.expanduser(os.path.join('~/Library/Application Support', app_support_name))
 settings_path = os.path.join(settings_dir, 'system-settings.json')
@@ -2619,6 +2620,8 @@ settings.pop('vmExecutionConfig', None)
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['requireAnywhereAccessTwoFactor'] = require_two_factor
+if is_demo_computer:
+    settings['isDemoComputer'] = True
 settings['managedStartHidden'] = True
 settings['toolApprovalMode'] = 'intelligent'
 provider_settings = settings.get('providerSettings')
@@ -4699,6 +4702,9 @@ def sanitized_deploy_failure(exc):
         ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
         ('Permission denied', 'transport authentication denied'),
         ('Connection refused', 'transport connection refused'),
+        ('Connection reset', 'transport connection reset'),
+        ('Broken pipe', 'transport broken pipe'),
+        ('guest SSH command failed', 'guest SSH command failed'),
         ('invalid_generation_lifecycle_request', 'invalid generation lifecycle request'),
         ('timed out', 'operation timed out'),
     ):
@@ -5116,6 +5122,11 @@ def restart_supervisor(vm_name, remote_port):
     # while keeping the old controller. Recreate the LaunchAgent from its selected
     # immutable generation and verify that the listener has a new owner.
     before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+    pins = before.get('sessionPins') or {}
+    if pins:
+        raise RuntimeError(
+            f'managed controller update deferred: {len(pins)} pinned session(s) are active'
+        )
     before_pid = (before.get('process') or {}).get('pid')
     script = r'''
 import os
@@ -5767,11 +5778,11 @@ echo "Refreshed canonical managed app from promoted generation because superviso
         timeout=120,
     )
 
-def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor):
+def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor, is_demo_computer):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
         vm_name,
-        [app_support_name, device_id, device_name, '1' if require_two_factor else '0'],
+        [app_support_name, device_id, device_name, '1' if require_two_factor else '0', '1' if is_demo_computer else '0'],
         system_settings_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
@@ -6635,7 +6646,7 @@ try:
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
             verify_guest_model_gateway(vm_name)
-            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
+            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor, bool(guest.get('isDemoComputer')))
             if guest_target_app_exists(vm_name, target_app):
                 verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
@@ -6908,12 +6919,6 @@ done''',
                     not supervisor_bootstrap_verified
                     and supervisor_fingerprint_changed and publisher_fingerprint_changed
                 ):
-                    running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
-                    if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
-                        raise RuntimeError(
-                            'running controller lacks preserving service adoption; '
-                            'refusing canonical replacement and legacy listener shutdown'
-                        )
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '
@@ -6934,9 +6939,9 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        # The preflight requires retaining the existing listener owner.
-                        # The endpoint verifies replacement bytes and adopts compatible
-                        # service methods before acknowledging; launchd is not reloaded.
+                        # Reloading the controller rehydrates the durable active generation.
+                        # Normal cutover defers while sessions are pinned; explicit maintenance
+                        # may use the disruptive path below.
                         if allow_active_webrtc_promotion:
                             # Explicit maintenance may reconnect viewers and recover a stopped
                             # generation. Normal rollouts continue to preserve the listener.
@@ -7108,8 +7113,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 guest_lock_acquired = False
             prune_guest_demo_source_bundles(vm_name, guest)
             try:
-                if guest.get('sourceAccess') != 'demo-only':
-                    schedule_guest_deploy_cache_prune(vm_name)
+                schedule_guest_deploy_cache_prune(vm_name)
             except Exception as exc:
                 print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
@@ -7136,6 +7140,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 except Exception:
                     pass
             if supervised_promote_attempted:
+                recovery_started_at = time.time()
                 # A supervisor handoff can close the client transport after promotion has already
                 # committed. Never infer success from stale stdout or from any healthy generation:
                 # verify the exact requested generation, controller fingerprint, runtime health,
@@ -7188,15 +7193,15 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(
                         'supervised promotion transport failed after commit; recovered exact '
-                        f'generation {requested_generation_id} in {elapsed_ms / 1000:.1f}s'
+                        f'generation {requested_generation_id}; guestElapsed={elapsed_ms / 1000:.1f}s '
+                        f'recoveryElapsed={time.time() - recovery_started_at:.1f}s'
                     )
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
                     prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        if guest.get('sourceAccess') != 'demo-only':
-                            schedule_guest_deploy_cache_prune(vm_name)
+                        schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -7226,8 +7231,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         guest_lock_acquired = False
                     prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        if guest.get('sourceAccess') != 'demo-only':
-                            schedule_guest_deploy_cache_prune(vm_name)
+                        schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -7669,6 +7673,7 @@ app_support_name = sys.argv[1]
 device_id = sys.argv[2]
 device_name = sys.argv[3]
 require_two_factor = (sys.argv[4] if len(sys.argv) > 4 else '0').strip().lower() in {'1', 'true', 'yes'}
+is_demo_computer = (sys.argv[5] if len(sys.argv) > 5 else '0').strip().lower() in {'1', 'true', 'yes'}
 
 settings_dir = os.path.expanduser(os.path.join('~/Library/Application Support', app_support_name))
 settings_path = os.path.join(settings_dir, 'system-settings.json')
@@ -7697,6 +7702,8 @@ settings.pop('vmExecutionConfig', None)
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['requireAnywhereAccessTwoFactor'] = require_two_factor
+if is_demo_computer:
+    settings['isDemoComputer'] = True
 settings['managedStartHidden'] = True
 settings['toolApprovalMode'] = 'intelligent'
 provider_settings = settings.get('providerSettings')
@@ -9757,6 +9764,9 @@ def sanitized_deploy_failure(exc):
         ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
         ('Permission denied', 'transport authentication denied'),
         ('Connection refused', 'transport connection refused'),
+        ('Connection reset', 'transport connection reset'),
+        ('Broken pipe', 'transport broken pipe'),
+        ('guest SSH command failed', 'guest SSH command failed'),
         ('invalid_generation_lifecycle_request', 'invalid generation lifecycle request'),
         ('timed out', 'operation timed out'),
     ):
@@ -10169,52 +10179,18 @@ with urllib.request.urlopen(req, timeout=5) as response:
     supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
-    before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
-    capabilities = before.get('capabilities') or {}
-    if int(capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
+    # A loaded storage worker or Electron owner cannot be hot-adopted into a new
+    # bundle. Reload the launchd controller only when no session is pinned; the
+    # caller then verifies the same active generation and candidate fingerprint.
+    status = supervisor_status(vm_name, remote_port)
+    if not status or not status.get('supervisor'):
+        raise RuntimeError('managed controller status unavailable before restart')
+    pins = (status['supervisor'].get('sessionPins') or {})
+    if pins:
         raise RuntimeError(
-            'running controller cannot preserve its stable listener during service adoption; '
-            'refusing the legacy close/exit/reload transition'
+            f'managed controller update deferred: {len(pins)} pinned session(s) are active'
         )
-    before_pid = (before.get('process') or {}).get('pid')
-    script = r'''
-import json
-import sys
-import time
-import urllib.request
-
-remote_port = int(sys.argv[1])
-req = urllib.request.Request(
-    f"http://127.0.0.1:{remote_port}/__aglit/deploy/restart-supervisor",
-    data=b"{}",
-    headers={"Content-Type": "application/json", "Accept": "application/json"},
-    method="POST",
-)
-from urllib.parse import urlsplit
-control_url = urlsplit(req.full_url)
-if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
-    import os
-    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
-    with open(config_path, "r", encoding="utf-8") as sdk_config:
-        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
-    if not control_token:
-        raise RuntimeError("SDK credential unavailable; refusing control request")
-    req.add_header("x-aglit-sdk-authorization", control_token)
-with urllib.request.urlopen(req, timeout=10) as response:
-    text = response.read().decode()
-    if response.status != 200:
-        raise RuntimeError(f"status={response.status} body={text[:400]!r}")
-    print(text)
-# The endpoint persists generation state before acknowledging the restart.
-time.sleep(0.5)
-'''.encode('utf-8')
-    result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
-    parsed = json.loads(result.stdout.decode('utf-8'))
-    after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
-    after_pid = (after.get('process') or {}).get('pid')
-    if not before_pid or after_pid != before_pid:
-        raise RuntimeError('controller service adoption did not preserve the stable listener owner')
-    return parsed
+    return reload_managed_supervisor_launch_agent(vm_name, remote_port)
 
 def set_managed_supervisor_app_path(vm_name, app_path):
     script = r'''
@@ -10892,11 +10868,11 @@ echo "Refreshed canonical managed app from promoted generation because superviso
         timeout=120,
     )
 
-def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor):
+def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor, is_demo_computer):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
         vm_name,
-        [app_support_name, device_id, device_name, '1' if require_two_factor else '0'],
+        [app_support_name, device_id, device_name, '1' if require_two_factor else '0', '1' if is_demo_computer else '0'],
         system_settings_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
@@ -11756,7 +11732,7 @@ try:
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
             verify_guest_model_gateway(vm_name)
-            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
+            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor, bool(guest.get('isDemoComputer')))
             if guest_target_app_exists(vm_name, target_app):
                 verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
@@ -12026,12 +12002,6 @@ done''',
                     not supervisor_bootstrap_verified
                     and supervisor_fingerprint_changed and publisher_fingerprint_changed
                 ):
-                    running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
-                    if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
-                        raise RuntimeError(
-                            'running controller lacks preserving service adoption; '
-                            'refusing canonical replacement and legacy listener shutdown'
-                        )
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '
@@ -12052,9 +12022,9 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        # The preflight requires retaining the existing listener owner.
-                        # The endpoint verifies replacement bytes and adopts compatible
-                        # service methods before acknowledging; launchd is not reloaded.
+                        # Reloading the controller rehydrates the durable active generation.
+                        # Normal cutover defers while sessions are pinned; explicit maintenance
+                        # may use the disruptive path below.
                         if allow_active_webrtc_promotion:
                             # Explicit maintenance may reconnect viewers and recover a stopped
                             # generation. Normal rollouts continue to preserve the listener.
@@ -12229,8 +12199,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 guest_lock_acquired = False
             prune_guest_demo_source_bundles(vm_name, guest)
             try:
-                if guest.get('sourceAccess') != 'demo-only':
-                    schedule_guest_deploy_cache_prune(vm_name)
+                schedule_guest_deploy_cache_prune(vm_name)
             except Exception as exc:
                 print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
@@ -12257,6 +12226,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 except Exception:
                     pass
             if supervised_promote_attempted:
+                recovery_started_at = time.time()
                 # A supervisor handoff can close the client transport after promotion has already
                 # committed. Never infer success from stale stdout or from any healthy generation:
                 # verify the exact requested generation, controller fingerprint, runtime health,
@@ -12309,15 +12279,15 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(
                         'supervised promotion transport failed after commit; recovered exact '
-                        f'generation {requested_generation_id} in {elapsed_ms / 1000:.1f}s'
+                        f'generation {requested_generation_id}; guestElapsed={elapsed_ms / 1000:.1f}s '
+                        f'recoveryElapsed={time.time() - recovery_started_at:.1f}s'
                     )
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
                     prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        if guest.get('sourceAccess') != 'demo-only':
-                            schedule_guest_deploy_cache_prune(vm_name)
+                        schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -12347,8 +12317,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         guest_lock_acquired = False
                     prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        if guest.get('sourceAccess') != 'demo-only':
-                            schedule_guest_deploy_cache_prune(vm_name)
+                        schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({

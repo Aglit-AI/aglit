@@ -8,13 +8,14 @@ $defs:
       tabId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
-            pattern: '^\\d+$'
+            pattern: ^[0-9]+$
         description: Exact tab identifier used to start this session's recording.
     required:
       - action
       - tabId
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserStopVideoRecordingOutput:
     type: object
     properties:

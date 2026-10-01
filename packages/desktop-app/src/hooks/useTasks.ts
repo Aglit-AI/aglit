@@ -1,4 +1,5 @@
 import { useMemo, useRef } from 'react';
+import { taskKeys, toTimestamp } from './taskQueryHelpers';
 import {
   useMutation,
   useQueries,
@@ -8,41 +9,21 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
+import type { P1TaskInput } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteDeviceId } from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { executeTool } from './useToolsAPI';
 import { useDocumentVisibility } from './useDocumentVisibility';
+import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 import { normalizeCreateTaskPayload, type CreateTaskMutationPayload } from './taskMutationPayload';
 import {
   getTaskRunAgentIdFromRunResponse,
   getTaskRunSessionIdFromRunResponse,
 } from '../utils/taskRunSession';
+import { normalizeTaskChatTarget } from '../utils/taskChatTarget';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
-
-const taskKeys = {
-  all: ['tasks'] as const,
-  listPrefix: () => [...taskKeys.all, 'list'] as const,
-  list: (workspaceId?: string | null, agentId?: string | null, deviceId?: string | null) =>
-    workspaceId && workspaceId.trim().length > 0
-      ? ([
-          ...taskKeys.all,
-          'list',
-          workspaceId.trim(),
-          agentId?.trim() || 'any-agent',
-          deviceId?.trim() || 'any-device',
-        ] as const)
-      : ([
-          ...taskKeys.all,
-          'list',
-          agentId?.trim() || 'any-agent',
-          deviceId?.trim() || 'any-device',
-        ] as const),
-  detail: (taskId: string) => [...taskKeys.all, 'detail', taskId] as const,
-  runs: (taskId: string) => [...taskKeys.all, 'runs', taskId] as const,
-  runDetail: (taskId: string, runId: string) => [...taskKeys.runs(taskId), runId] as const,
-};
 
 type ApiTask = components['schemas']['Task'];
 type ApiTaskRun = components['schemas']['TaskRun'];
@@ -59,7 +40,11 @@ export type TaskEmployeeScope = {
   agentId?: string | null;
   agentName?: string | null;
 };
-export type TaskActionScope = { deviceId: string; workspaceId: string; agentId?: string };
+export type TaskActionScope = {
+  deviceId: string;
+  workspaceId: string;
+  agentId?: string;
+};
 
 function useTaskMutationScope(scope: TaskActionScope | undefined, ready: boolean) {
   const current = useRef({ scope, ready });
@@ -85,8 +70,16 @@ export type TaskRunDetail = ApiTaskRunDetail;
 export type TaskStatus = ApiTask['status'];
 export type TaskTrigger = ApiTaskTrigger;
 export type TaskSequenceGraph = ApiTaskSequenceGraph;
-export type TaskRunListResponse = { success: boolean; taskId: string; runs: TaskRun[] };
-export type CancelTaskResponse = { success: boolean; taskId: string; cancelled: boolean };
+export type TaskRunListResponse = {
+  success: boolean;
+  taskId: string;
+  runs: TaskRun[];
+};
+export type CancelTaskResponse = {
+  success: boolean;
+  taskId: string;
+  cancelled: boolean;
+};
 export type RunTaskResponse = {
   success: boolean;
   taskId: string;
@@ -99,14 +92,6 @@ export type CreateTaskRequest = ApiCreateTaskRequest;
 export type UpdateTaskRequest = ApiUpdateTaskRequest;
 export { normalizeCreateTaskPayload };
 export type { CreateTaskMutationPayload };
-
-const toTimestamp = (value: unknown): number => {
-  if (typeof value !== 'string') {
-    return 0;
-  }
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-};
 
 const getTaskStableKey = (task: Task): string => {
   const record = task as Record<string, unknown>;
@@ -134,7 +119,7 @@ const shouldPreferTask = (candidate: Task, current: Task): boolean => {
   return candidate.id.localeCompare(current.id) > 0;
 };
 
-const dedupeTasks = (tasks: Task[]): Task[] => {
+export const dedupeTasks = (tasks: Task[]): Task[] => {
   const deduped = new Map<string, Task>();
 
   for (const task of tasks) {
@@ -145,7 +130,51 @@ const dedupeTasks = (tasks: Task[]): Task[] => {
     }
   }
 
-  return Array.from(deduped.values());
+  const scopedTasks = Array.from(deduped.values());
+  const managers = new Map<string, Task>();
+  for (const task of scopedTasks) {
+    const execution = task.delegatedExecution;
+    const deviceId = (task as { __remoteDeviceId?: string }).__remoteDeviceId;
+    const agentId = (task as { __remoteAgentId?: string }).__remoteAgentId;
+    if (
+      execution?.role === 'manager' &&
+      execution.taskId === task.id &&
+      Boolean(task.workspaceId && deviceId) &&
+      deviceId === execution.managerDeviceId &&
+      task.workspaceId === (task as { __remoteWorkspaceId?: string }).__remoteWorkspaceId &&
+      (!agentId || agentId === execution.managerAgentId)
+    ) {
+      managers.set(`${task.workspaceId}:${task.id}`, task);
+    }
+  }
+  const identityFields = [
+    'managerEmployeeId',
+    'managerDeviceId',
+    'managerAgentId',
+    'employeeId',
+    'employeeDeviceId',
+    'employeeAgentId',
+    'taskId',
+    'originSessionId',
+  ] as const;
+  return scopedTasks.filter(task => {
+    const execution = task.delegatedExecution;
+    if (execution?.role !== 'employee' || execution.taskId !== task.id) return true;
+    const manager = managers.get(`${task.workspaceId}:${task.id}`);
+    const managerExecution = manager?.delegatedExecution;
+    if (!manager || managerExecution?.role !== 'manager') return true;
+    const deviceId = (task as { __remoteDeviceId?: string }).__remoteDeviceId;
+    const agentId = (task as { __remoteAgentId?: string }).__remoteAgentId;
+    return !(
+      Boolean(task.workspaceId && deviceId) &&
+      deviceId === execution.employeeDeviceId &&
+      task.workspaceId === (task as { __remoteWorkspaceId?: string }).__remoteWorkspaceId &&
+      (!agentId || agentId === execution.employeeAgentId) &&
+      identityFields.every(
+        field => Boolean(execution[field]) && execution[field] === managerExecution[field]
+      )
+    );
+  });
 };
 
 const getTaskActivityTime = (task: Task): number => {
@@ -175,10 +204,13 @@ const syncTaskListCaches = (queryClient: QueryClient, task?: Task): void => {
   }
   // A mutation result belongs to its authorized scope. Never insert it into every
   // employee cache; let each scoped query refresh its authoritative list.
-  queryClient.setQueryData(taskKeys.detail(task.id), task);
+  queryClient.invalidateQueries({ queryKey: taskKeys.detail(task.id) });
 };
 
-const normalizeTask = (task: ApiTask): Task => task;
+const normalizeTask = (
+  task: ApiTask,
+  scope?: { deviceId?: string; agentId?: string | null }
+): Task => normalizeTaskChatTarget(task, scope);
 
 const isPublicWorkspaceLaunchContext = (): boolean => {
   if (typeof window === 'undefined') {
@@ -304,6 +336,17 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
       results.some(result => result.isLoading),
     isFetching: results.some(result => result.isFetching),
     error: results.find(result => result.error)?.error ?? null,
+    errors: results.flatMap((result, scopeIndex) =>
+      result.error
+        ? [
+            {
+              scopeIndex,
+              error: result.error,
+              retry: () => result.refetch({ cancelRefetch: false }),
+            },
+          ]
+        : []
+    ),
     refetch: () => Promise.all(results.map(result => result.refetch({ cancelRefetch: false }))),
   };
 }
@@ -318,7 +361,9 @@ export function useTasks(options?: {
   rangeStart?: string;
   rangeEnd?: string;
   dateField?: 'activity' | 'created' | 'updated';
+  kind?: 'task' | 'project';
 }) {
+  const identity = useTaskQueryIdentity();
   const queryClient = useQueryClient();
   const live = options?.live === true;
   const workspaceId =
@@ -355,34 +400,49 @@ export function useTasks(options?: {
   const remoteRuntime = getRemoteRuntime();
   const remoteWorkspaceContext = hasRemoteWorkspaceContext(remoteRuntime);
   const remoteWorkspaceAuthReady =
-    !remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady;
+    identity.ready && (!remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady);
   const isVisible = useDocumentVisibility();
 
   // Seed last-known remote tasks from the device/workspace-scoped localStorage key immediately.
   // The strict workspace query still refreshes in the background, but scoped pages should not
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
-    if (employeeScopes.length > 0 || options?.rangeStart || options?.rangeEnd) return null;
+    if (!remoteWorkspaceAuthReady || !identity.principal || !agentId) return null;
+    if (employeeScopes.length > 0 || options?.rangeStart || options?.rangeEnd || options?.kind)
+      return null;
     if (!remoteWorkspaceContext && !deviceId && !workspaceId) return null;
-    return loadPersistedRemoteTasks(deviceId, workspaceId);
+    return loadPersistedRemoteTasks(deviceId, workspaceId, agentId, identity.principal);
   }, [
     deviceId,
+    agentId,
+    identity.principal,
+    remoteWorkspaceAuthReady,
     employeeScopes.length,
     remoteWorkspaceContext,
     workspaceId,
     options?.rangeStart,
     options?.rangeEnd,
+    options?.kind,
   ]);
 
   const scopesToLoad: TaskEmployeeScope[] =
     employeeScopes.length > 0
       ? employeeScopes
-      : [{ deviceId: deviceId || '', workspaceId: workspaceId || '', agentId, agentName: null }];
+      : [
+          {
+            deviceId: deviceId || '',
+            workspaceId: workspaceId || '',
+            agentId,
+            agentName: null,
+          },
+        ];
   const scopeQueryKey = (scope: TaskEmployeeScope) => [
     ...taskKeys.list(scope.workspaceId, scope.agentId, scope.deviceId),
+    identity.key,
     options?.rangeStart ?? null,
     options?.rangeEnd ?? null,
     options?.dateField ?? 'activity',
+    options?.kind ?? null,
   ];
   const result = useQueries({
     queries: scopesToLoad.map(scope => ({
@@ -418,6 +478,7 @@ export function useTasks(options?: {
                 ...(options?.rangeStart ? { range_start: options.rangeStart } : {}),
                 ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
                 date_field: options?.dateField ?? 'activity',
+                ...(options?.kind ? { kind: options.kind } : {}),
                 limit: 100,
                 ...(cursor ? { cursor } : {}),
                 ...(scope.workspaceId ? { strict_workspace_scope: true } : {}),
@@ -451,10 +512,10 @@ export function useTasks(options?: {
               hasMore?: boolean;
               nextCursor?: string;
             };
-            signal.throwIfAborted();
+            if (signal.aborted) throw new DOMException('Task scope changed', 'AbortError');
             loadedTasks.push(
               ...(page.tasks ?? []).map(task => ({
-                ...normalizeTask(task),
+                ...normalizeTask(task, scope),
                 ...(scope.deviceId ? { __remoteDeviceId: scope.deviceId } : {}),
                 ...(scope.workspaceId ? { __remoteWorkspaceId: scope.workspaceId } : {}),
                 ...(scope.agentId ? { __remoteAgentId: scope.agentId } : {}),
@@ -505,11 +566,14 @@ export function useTasks(options?: {
           if (
             !options?.rangeStart &&
             !options?.rangeEnd &&
+            !options?.kind &&
             employeeScopes.length === 0 &&
             (remoteWorkspaceContext || devId || wsId)
           ) {
             if (devId || wsId) {
-              persistRemoteTasks(devId, wsId, tasks);
+              if (identity.principal && scope.agentId) {
+                persistRemoteTasks(devId, wsId, tasks, scope.agentId, identity.principal);
+              }
             }
           }
 
@@ -520,7 +584,7 @@ export function useTasks(options?: {
       },
       enabled: isVisible && remoteWorkspaceAuthReady && (options?.enabled ?? true),
       retry: remoteWorkspaceContext ? false : undefined,
-      staleTime: live ? 0 : 60 * 1000,
+      staleTime: live || remoteTasksPersisted ? 0 : 60 * 1000,
       refetchInterval: live && isVisible ? LIVE_TASKS_POLL_INTERVAL_MS : false,
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
       // right away on mount/refresh instead of starting empty/loading. Query will still
@@ -534,7 +598,16 @@ export function useTasks(options?: {
     })),
     combine: combineTaskQueries,
   });
-  return remoteWorkspaceAuthReady ? result : { ...result, data: [] };
+  const scopedResult = {
+    ...result,
+    errors: result.errors.map(error => ({
+      ...error,
+      scope: scopesToLoad[error.scopeIndex],
+    })),
+  };
+  return remoteWorkspaceAuthReady
+    ? scopedResult
+    : { ...scopedResult, data: [], errors: [], error: null };
 }
 
 export function useCreateTask(scope?: TaskActionScope, ready = true) {
@@ -551,9 +624,14 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
         }
       }
       const normalizedPayload = normalizeCreateTaskPayload(payload);
+      const { projectColor, ...toolPayload } = normalizedPayload;
       const result = await executeTool({
         toolName: 'p1_task',
-        args: { action: 'create', ...normalizedPayload },
+        args: {
+          action: 'create',
+          ...toolPayload,
+          ...(projectColor ? { project_color: projectColor } : {}),
+        },
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Create task',
         x_aglit_ai_risk_score: 35,
@@ -563,11 +641,33 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
         throw new Error(result.error || 'Failed to create task');
       }
       // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types
-      return normalizeTask(result.data.task as ApiTask);
+      return normalizeTask(result.data.task as ApiTask, scope);
     },
     onSuccess: task => {
       syncTaskListCaches(queryClient, task);
     },
+  });
+}
+
+export function useOpenProjectChat(scope?: TaskActionScope, ready = true) {
+  const queryClient = useQueryClient();
+  const requireMutationScope = useTaskMutationScope(scope, ready);
+  return useMutation({
+    mutationFn: async (taskId: string): Promise<Task> => {
+      const result = await executeTool({
+        toolName: 'p1_task',
+        args: { action: 'open_project_chat', task_id: taskId },
+        ...requireMutationScope(),
+        x_aglit_ai_tool_reason: 'UI: Open Project chat',
+        x_aglit_ai_risk_score: 40,
+      });
+      const task = (result.data as { task?: Task } | undefined)?.task;
+      if (!result.success || !task?.chatSessionId || task.id !== taskId) {
+        throw new Error(result.error || 'Project chat could not be opened');
+      }
+      return task;
+    },
+    onSuccess: task => syncTaskListCaches(queryClient, task),
   });
 }
 
@@ -601,20 +701,24 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
         typeof updateScope.workspaceId === 'string' && updateScope.workspaceId.trim().length > 0
           ? updateScope.workspaceId.trim()
           : undefined;
-      const { nextRunAt, priority, resolution, resolutionNote, ...toolUpdates } = updates;
+      const { nextRunAt, priority, resolution, resolutionNote, projectColor, ...toolUpdates } =
+        updates;
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
           action: 'update' as const,
           taskId,
           ...toolUpdates,
+          ...(projectColor !== undefined ? { project_color: projectColor } : {}),
           ...(priority !== undefined && priority !== null ? { priority } : {}),
           ...(resolution !== undefined && resolution !== null ? { resolution } : {}),
           ...(resolutionNote !== undefined && resolutionNote !== null ? { resolutionNote } : {}),
           ...(nextRunAt !== undefined
-            ? { nextRunAt: nextRunAt === null ? (null as unknown as string) : nextRunAt }
+            ? {
+                nextRunAt: nextRunAt === null ? (null as unknown as string) : nextRunAt,
+              }
             : {}),
-        },
+        } as P1TaskInput,
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Update task',
         x_aglit_ai_risk_score: 40,
@@ -627,7 +731,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
         throw new Error(result.error || 'Failed to update task');
       }
       // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types
-      return normalizeTask(updateData.task);
+      return normalizeTask(updateData.task, scope);
     },
     onSuccess: task => {
       syncTaskListCaches(queryClient, task);
@@ -663,11 +767,16 @@ export function useCancelTask(scope?: TaskActionScope, ready = true) {
   const requireMutationScope = useTaskMutationScope(scope, ready);
 
   return useMutation({
-    mutationFn: async (taskId: string): Promise<CancelTaskResponse> => {
+    mutationFn: async (
+      target: string | { taskId: string; deviceId?: string; agentId?: string }
+    ): Promise<CancelTaskResponse> => {
+      const taskId = typeof target === 'string' ? target : target.taskId;
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'cancel', taskId },
         ...requireMutationScope(),
+        ...(typeof target !== 'string' && target.deviceId ? { deviceId: target.deviceId } : {}),
+        ...(typeof target !== 'string' && target.agentId ? { agentId: target.agentId } : {}),
         x_aglit_ai_tool_reason: 'UI: Cancel task',
         x_aglit_ai_risk_score: 45,
       });
@@ -681,7 +790,8 @@ export function useCancelTask(scope?: TaskActionScope, ready = true) {
         cancelled: data.cancelled === true,
       };
     },
-    onSuccess: (_response, taskId) => {
+    onSuccess: (_response, target) => {
+      const taskId = typeof target === 'string' ? target : target.taskId;
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
       syncTaskListCaches(queryClient);
     },
@@ -766,16 +876,28 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
       };
     },
     onSuccess: (_response, variables) => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.runs(variables.taskId) });
-      queryClient.invalidateQueries({ queryKey: taskKeys.detail(variables.taskId) });
+      queryClient.invalidateQueries({
+        queryKey: taskKeys.runs(variables.taskId),
+      });
+      queryClient.invalidateQueries({
+        queryKey: taskKeys.detail(variables.taskId),
+      });
       syncTaskListCaches(queryClient);
     },
   });
 }
 
 export function useTaskRuns(taskId: string | null) {
+  const identity = useTaskQueryIdentity();
+  const context = useRemoteScopeStore(state => state.activeContext);
   return useQuery({
-    queryKey: taskId ? taskKeys.runs(taskId) : ['tasks', 'runs', 'disabled'],
+    queryKey: [
+      ...(taskId ? taskKeys.runs(taskId) : ['tasks', 'runs', 'disabled']),
+      identity.key,
+      context?.deviceId,
+      context?.workspaceId,
+      context?.resolvedAgentId,
+    ],
     queryFn: async (): Promise<TaskRunListResponse> => {
       if (!taskId) {
         return { success: true, taskId: '', runs: [] };
@@ -796,7 +918,7 @@ export function useTaskRuns(taskId: string | null) {
         runs: (result.data.runs ?? []).map(normalizeTaskRun),
       };
     },
-    enabled: !!taskId,
+    enabled: !!taskId && identity.ready,
     staleTime: 30 * 1000,
   });
 }
@@ -807,27 +929,30 @@ export function useTaskRuns(taskId: string | null) {
 // while the query still runs to fetch fresh data per its lifecycle (staleTime etc).
 // Survives full page reloads; 24h expiry. Only for remote workspace contexts.
 
-const REMOTE_TASKS_STORAGE_KEY_PREFIX = 'aglit-remote-tasks-';
+const REMOTE_TASKS_STORAGE_KEY_PREFIX = 'aglit-remote-tasks-v3-';
 
-function getRemoteTasksStorageKey(deviceId: string | null, workspaceId: string | null): string {
+function getRemoteTasksStorageKey(
+  deviceId: string | null,
+  workspaceId: string | null,
+  agentId: string,
+  principal: string
+): string {
   const d = deviceId ? deviceId.trim() : '';
   const w = workspaceId ? workspaceId.trim() : '';
-  return `${REMOTE_TASKS_STORAGE_KEY_PREFIX}${d}:${w}`;
+  return `${REMOTE_TASKS_STORAGE_KEY_PREFIX}${JSON.stringify([principal, d, w, agentId])}`;
 }
 
-function persistRemoteTasks(deviceId: string | null, workspaceId: string | null, tasks: Task[]) {
+function persistRemoteTasks(
+  deviceId: string | null,
+  workspaceId: string | null,
+  tasks: Task[],
+  agentId: string,
+  principal: string
+) {
   if (!deviceId && !workspaceId) return;
-  const key = getRemoteTasksStorageKey(deviceId, workspaceId);
+  const key = getRemoteTasksStorageKey(deviceId, workspaceId, agentId, principal);
   try {
     if (tasks.length === 0) {
-      const existing = localStorage.getItem(key);
-      if (!existing) return;
-      const parsed = JSON.parse(existing) as { tasks?: unknown } | null;
-      if (Array.isArray(parsed?.tasks) && parsed.tasks.length > 0) {
-        // A remote empty response can be a transient proxy/runtime failure. Keep the last known
-        // non-empty board; a later successful non-empty response will replace it normally.
-        return;
-      }
       localStorage.removeItem(key);
       return;
     }
@@ -845,10 +970,12 @@ function persistRemoteTasks(deviceId: string | null, workspaceId: string | null,
 
 function loadPersistedRemoteTasks(
   deviceId: string | null,
-  workspaceId: string | null
+  workspaceId: string | null,
+  agentId: string,
+  principal: string
 ): { tasks: Task[]; savedAt: number } | null {
   if (!deviceId && !workspaceId) return null;
-  const key = getRemoteTasksStorageKey(deviceId, workspaceId);
+  const key = getRemoteTasksStorageKey(deviceId, workspaceId, agentId, principal);
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
@@ -860,7 +987,10 @@ function loadPersistedRemoteTasks(
     }
     if (parsed.savedAt && Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null; // 1 day expiry
     // tasks are already normalized Task shape from prior successful query
-    return { tasks: parsed.tasks as Task[], savedAt: Number(parsed.savedAt) || Date.now() };
+    return {
+      tasks: parsed.tasks as Task[],
+      savedAt: Number(parsed.savedAt) || Date.now(),
+    };
   } catch {
     return null;
   }

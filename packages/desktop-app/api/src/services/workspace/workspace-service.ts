@@ -82,6 +82,7 @@ interface PackageResourceManifest {
     tasks: Array<Record<string, unknown>>;
     customTools: Array<Record<string, unknown>>;
     skills: Array<Record<string, unknown>>;
+    workspaceMemories?: Array<{ id: string; content: string }>;
     widgets: AglitWidgetDefinition[];
   };
 }
@@ -396,7 +397,11 @@ export interface ManagedResourcesSnapshot {
   references: PackageReferenceRecord[];
   agents: ManagedAgentResource[];
   tasks: ManagedTaskResource[];
-  retiredTasks?: Array<{ id: string; source: ManagedSourceDescriptor; reason: 'wrong_owner' | 'retired' }>;
+  retiredTasks?: Array<{
+    id: string;
+    source: ManagedSourceDescriptor;
+    reason: 'wrong_owner' | 'retired';
+  }>;
   customTools: ManagedCustomToolResource[];
   skills: ManagedSkillResource[];
   widgets: ManagedWidgetResource[];
@@ -1143,6 +1148,19 @@ function normalizeSkills(rawSkills: unknown): Array<Record<string, unknown>> {
     .filter((entry): entry is Record<string, unknown> => entry !== null);
 }
 
+function normalizeWorkspaceMemories(rawMemories: unknown): Array<{ id: string; content: string }> {
+  if (!Array.isArray(rawMemories)) return [];
+  const seen = new Set<string>();
+  return rawMemories.flatMap(entry => {
+    const record = toRecord(entry);
+    const id = typeof record?.id === 'string' ? record.id.trim() : '';
+    const content = typeof record?.content === 'string' ? record.content.trim() : '';
+    if (!id || !content || id.length > 128 || content.length > 2_048 || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, content }];
+  });
+}
+
 function normalizeWidgets(rawWidgets: unknown): AglitWidgetDefinition[] {
   if (!Array.isArray(rawWidgets)) {
     return [];
@@ -1254,6 +1272,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
   >;
   const skills = normalizeSkills(await readJson('skills/skills.json', []));
   const widgets = normalizeWidgets(await readJson('widgets/widgets.json', []));
+  const workspaceMemories = normalizeWorkspaceMemories(metadata.workspaceMemories);
 
   const manifest = {
     ...(workspaceId ? { workspaceId } : {}),
@@ -1293,6 +1312,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
       skills,
+      workspaceMemories,
       widgets,
     },
   };
@@ -1678,6 +1698,9 @@ async function loadPackageManifestUncached(
             skills: Array.isArray(resources.skills)
               ? normalizeSkills(resources.skills)
               : defaultsManifest.resources.skills,
+            workspaceMemories: normalizeWorkspaceMemories(
+              resources.workspaceMemories ?? defaultsManifest.resources.workspaceMemories
+            ),
             widgets: Array.isArray(resources.widgets)
               ? normalizeWidgets(resources.widgets)
               : defaultsManifest.resources.widgets,
@@ -2079,7 +2102,8 @@ function canonicalizeTaskAgentReferences(
 function toManagedSkillResource(
   rawSkill: Record<string, unknown>,
   source: ManagedSourceDescriptor,
-  fallbackIndex: number
+  fallbackIndex: number,
+  workspaceAgentIds: ReadonlySet<string>
 ): ManagedSkillResource {
   const originalId = normalizeResourceId(
     typeof rawSkill.id === 'string' ? rawSkill.id : undefined,
@@ -2095,7 +2119,12 @@ function toManagedSkillResource(
   const sourceUrl = buildManagedSourceUrl(source, 'skill', scopedId);
 
   const tags = uniqueStrings([...toStringArray(skillRecord.tags), 'managed', 'aglit', 'skill']);
-  const agentIds = uniqueStrings(toStringArray(skillRecord.agentIds));
+  // Skills without an explicit assignment belong to every agent in this workspace.
+  const agentIds = uniqueStrings(
+    Array.isArray(skillRecord.agentIds)
+      ? toStringArray(skillRecord.agentIds)
+      : [...workspaceAgentIds]
+  );
   if (!agentIds.includes('root-agent')) {
     agentIds.unshift('root-agent');
   }
@@ -2168,14 +2197,17 @@ function toManagedAgentResource(
   source: ManagedSourceDescriptor,
   managedCustomToolIds: Set<string>,
   fallbackIndex: number,
-  deviceAssignments: readonly EmployeeDeviceAssignment[] = []
+  deviceAssignments: readonly EmployeeDeviceAssignment[] = [],
+  workspaceMemories: readonly { id: string; content: string }[] = []
 ): ManagedAgentResource {
   const originalId = normalizeResourceId(
     typeof rawAgent.id === 'string' ? rawAgent.id : undefined,
     `agent-${fallbackIndex + 1}`
   );
   const clonedAgent = deepClone(rawAgent);
-  const assignedDeviceId = deviceAssignments.find(entry => entry.agentId === originalId)?.primaryLaptopDeviceId;
+  const assignedDeviceId = deviceAssignments.find(
+    entry => entry.agentId === originalId
+  )?.primaryLaptopDeviceId;
   const employeeName = resolveManagedDeviceDisplayName(assignedDeviceId);
   if (employeeName) clonedAgent.name = employeeName;
   clonedAgent.extendedSystemPrompt = withManagerRolePrompt(
@@ -2183,6 +2215,16 @@ function toManagedAgentResource(
     originalId,
     deviceAssignments
   );
+  if (workspaceMemories.length > 0) {
+    const shared = workspaceMemories.map(memory => `- ${memory.content}`).join('\n');
+    const promptField =
+      typeof clonedAgent.systemPrompt === 'string' ? 'systemPrompt' : 'extendedSystemPrompt';
+    const current = typeof clonedAgent[promptField] === 'string' ? clonedAgent[promptField] : '';
+    clonedAgent[promptField] = [current, `Workspace memories (shared, code-owned):\n${shared}`]
+      .filter(Boolean)
+      .join('\n\n');
+    clonedAgent.workspaceMemories = deepClone(workspaceMemories);
+  }
 
   const toolIds = toStringArray(clonedAgent.toolIds);
 
@@ -2334,7 +2376,8 @@ export async function getManagedWorkspaceAgent(
       source,
       managedCustomToolIds,
       index,
-      context.manifest.resources.deviceAssignments
+      context.manifest.resources.deviceAssignments,
+      context.manifest.resources.workspaceMemories
     );
     if (selectedAgents && !selectedAgents.has(managedAgent.id)) {
       continue;
@@ -2613,7 +2656,8 @@ async function computeManagedResourcesSnapshot(
         source,
         managedCustomToolOriginalIds,
         index,
-        context.manifest.resources.deviceAssignments
+        context.manifest.resources.deviceAssignments,
+        context.manifest.resources.workspaceMemories
       );
       if (selectedAgents && !selectedAgents.has(managedAgent.id)) {
         return;
@@ -2656,13 +2700,15 @@ async function computeManagedResourcesSnapshot(
       retiredTasks.push({ id, source, reason: 'retired' });
     }
     context.manifest.resources.tasks.forEach((rawTask, index) => {
-      if (!shouldInstallManagerTask({
-        task: rawTask,
-        localDeviceId: process.env.AGLIT_MANAGED_DEVICE_ID,
-        teams: context.manifest.resources.employeeTeams ?? [],
-        assignments: context.manifest.resources.deviceAssignments ?? [],
-        selectedAgents,
-      })) {
+      if (
+        !shouldInstallManagerTask({
+          task: rawTask,
+          localDeviceId: process.env.AGLIT_MANAGED_DEVICE_ID,
+          teams: context.manifest.resources.employeeTeams ?? [],
+          assignments: context.manifest.resources.deviceAssignments ?? [],
+          selectedAgents,
+        })
+      ) {
         const id = typeof rawTask.id === 'string' ? rawTask.id.trim() : '';
         if (id) retiredTasks.push({ id, source, reason: 'wrong_owner' });
         return;
@@ -2747,7 +2793,7 @@ async function computeManagedResourcesSnapshot(
     });
 
     context.manifest.resources.skills.forEach((rawSkill, index) => {
-      const managedSkill = toManagedSkillResource(rawSkill, source, index);
+      const managedSkill = toManagedSkillResource(rawSkill, source, index, managedLocalAgentIds);
       if (selectedSkills && !selectedSkills.has(managedSkill.id)) {
         return;
       }
@@ -3003,6 +3049,11 @@ export async function getManagedWorkspaceToolHints(
   );
   // Ambiguous membership cannot select a team policy. Workspace-wide rules still apply.
   const teamId = teams.length === 1 ? teams[0].id : undefined;
+  const audience = resources.deviceAssignments?.some(
+    entry => entry.managerEmployeeId === assignment.employeeId
+  )
+    ? 'manager'
+    : 'employee';
   const seen = new Set<string>();
   return (resources.toolHints ?? [])
     .filter(hint => {
@@ -3017,7 +3068,8 @@ export async function getManagedWorkspaceToolHints(
         typeof hint.text !== 'string' ||
         !hint.text.trim() ||
         hint.text.length > 1200 ||
-        (hint.teamId !== undefined && hint.teamId !== teamId)
+        (hint.teamId !== undefined && hint.teamId !== teamId) ||
+        (hint.audience !== undefined && hint.audience !== audience)
       )
         return false;
       seen.add(hint.id);

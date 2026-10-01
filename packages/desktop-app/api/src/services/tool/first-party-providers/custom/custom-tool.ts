@@ -887,8 +887,7 @@ export class CustomTool {
           )
         : [];
 
-      const toolAction =
-        typeof args.tool_action === 'string' ? args.tool_action.trim() : '';
+      const toolAction = typeof args.tool_action === 'string' ? args.tool_action.trim() : '';
       if (toolAction) {
         const toolDirectory = this.localToolsProviderService.getActionToolDirectory(toolName);
         const contractPath = toolDirectory
@@ -898,9 +897,14 @@ export class CustomTool {
           return this.errorResult(`No action contract found for ${toolName}`);
         }
         const contracts = JSON.parse(fs.readFileSync(contractPath, 'utf8')) as Record<string, any>;
-        const aliases = (tool.tool.inputSchema as Record<string, any> | undefined)?.properties
-          ?.action?.x_aglit_ai_action_aliases as Record<string, string> | undefined;
-        const canonicalAction = aliases?.[toolAction] || toolAction;
+        // Resolve from the same generated contract as the exact nested schema. Runtime
+        // registration may compact vendor extensions from its generic input schema.
+        const contractAliases =
+          contracts.inputSchema?.properties?.action?.x_aglit_ai_action_aliases;
+        const registeredAliases = (tool.tool.inputSchema as Record<string, any> | undefined)
+          ?.properties?.action?.x_aglit_ai_action_aliases;
+        const alias = contractAliases?.[toolAction] ?? registeredAliases?.[toolAction];
+        const canonicalAction = typeof alias === 'string' && alias.trim() ? alias : toolAction;
         const exactSchema = contracts.inputSchemasByAction?.[canonicalAction];
         if (!exactSchema || typeof exactSchema !== 'object') {
           return this.errorResult(`No schema for ${toolName}/${toolAction}`);

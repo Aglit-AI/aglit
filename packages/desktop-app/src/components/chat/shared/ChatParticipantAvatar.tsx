@@ -10,17 +10,10 @@ export function ChatParticipantAvatar({
   compact?: boolean;
   inverted?: boolean;
 }) {
-  const initials =
-    name
-      .trim()
-      .split(/\s+/)
-      .map(part => part[0])
-      .slice(0, 2)
-      .join('')
-      .toUpperCase() || '?';
+  const initials = name.trim().charAt(0).toUpperCase() || '?';
   return (
     <span
-      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-900 font-semibold uppercase text-white ${
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-100 font-semibold uppercase text-neutral-950 ${
         compact ? 'h-6 w-6 text-[9px]' : 'h-8 w-8 text-[11px]'
       } ${inverted ? 'border-neutral-700' : 'border-white'}`}
       title={name}

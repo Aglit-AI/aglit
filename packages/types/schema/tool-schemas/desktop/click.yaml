@@ -7,11 +7,14 @@ $defs:
         const: click
       appId:
         type: string
-        description: Use desktop for global screen clicks, including macOS system dialogs. Otherwise inferred from windowId when omitted.
+        description: Use desktop for global screen clicks, including macOS system
+          dialogs. Otherwise inferred from windowId when omitted.
       windowId:
         oneOf:
           - type: string
-          - type: number
+            pattern: ^[0-9]+$
+          - type: integer
+            minimum: 0
         description: Target window id. When provided, appId can be omitted.
       x:
         type: number
@@ -19,10 +22,12 @@ $defs:
         type: number
       dragToX:
         type: number
-        description: Optional screen or window-relative drag endpoint X. Must be paired with dragToY.
+        description: Optional screen or window-relative drag endpoint X. Must be paired
+          with dragToY.
       dragToY:
         type: number
-        description: Optional screen or window-relative drag endpoint Y. Must be paired with dragToX.
+        description: Optional screen or window-relative drag endpoint Y. Must be paired
+          with dragToX.
       coordinateSystem:
         type: string
         enum:
@@ -32,19 +37,37 @@ $defs:
       release:
         type: boolean
         description: Release the pointer button after a drag.
+      clickType:
+        type: string
+        enum:
+          - left
+          - right
+          - double
+          - middle
+          - touchpad_expand
+      holdMs:
+        type: integer
+        minimum: 0
+        maximum: 10000
+      screenshotWidth:
+        type: integer
+        minimum: 1
+      screenshotHeight:
+        type: integer
+        minimum: 1
     required:
       - action
       - x
       - y
     anyOf:
-      - required: [windowId]
-      - required: [appId, coordinateSystem]
+      - required: [ windowId ]
+      - required: [ appId, coordinateSystem ]
         properties:
           appId:
             const: desktop
           coordinateSystem:
             const: screen
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopClickOutput:
     type: object
     properties:

@@ -22,50 +22,49 @@ import 'reflect-metadata';
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 
 describe('todo completion notification ownership', () => {
-  it.each([{}, { taskTicketId: 'AGLI-100', taskName: 'Delivery' }])(
-    'delivers a completed todo with optional task context %j',
-    async taskContext => {
-      const { agentManagementService } = await createDesktopAppTestHarness();
-      const service = agentManagementService as any;
-      service.getCurrentUserAccessToken = jest.fn().mockResolvedValue('authenticated-token');
-      service.resolveNotificationTaskContext = jest.fn().mockResolvedValue(taskContext);
-      service.resolveNotificationSessionOwner = jest
-        .fn()
-        .mockReturnValue({ agentId: 'aglit-mike-agent' });
-      service.resolveNotificationRecipientEmails = jest
-        .fn()
-        .mockResolvedValue(['owner@example.com']);
-      service.resolveNotificationAgentName = jest.fn().mockResolvedValue('Mike');
-      service.resolveNotificationSessionScope = jest
-        .fn()
-        .mockReturnValue({ deviceId: 'mike-device', workspaceId: 'team' });
-      const send = jest.fn().mockResolvedValue([{ success: true }]);
-      service.pushNotificationService = { sendTodoCompletedNotification: send };
-      await service.sendTodoCompletedPushNotification(
-        'aglit-mike-agent',
-        'Mike',
-        'existing-chat',
-        'todo-1',
-        'Verify delivery',
-        'Validated the deployed behavior',
-        '/session-assets/aglit-mike-agent/existing-chat/proof.png'
-      );
-      expect(send).toHaveBeenCalledWith(
-        'authenticated-token',
-        'aglit-mike-agent',
-        'existing-chat',
-        expect.objectContaining({
-          todoId: 'todo-1',
-          todoContent: 'Verify delivery',
-          imageUrl: '/session-assets/aglit-mike-agent/existing-chat/proof.png',
-          allowedNotificationRecipientEmails: ['owner@example.com'],
-          deviceId: 'mike-device',
-          workspaceId: 'team',
-          taskTicketId: taskContext.taskTicketId,
-        })
-      );
-    }
-  );
+  it.each([
+    {},
+    { taskTicketId: 'AGLI-100', taskName: 'Delivery' },
+    { taskTicketId: 'AGLI-100', taskName: 'Delivery', assignedAgentId: 'parent-manager' },
+  ])('delivers a completed todo with optional task context %j', async taskContext => {
+    const { agentManagementService } = await createDesktopAppTestHarness();
+    const service = agentManagementService as any;
+    service.getCurrentUserAccessToken = jest.fn().mockResolvedValue('authenticated-token');
+    service.resolveNotificationTaskContext = jest.fn().mockResolvedValue(taskContext);
+    service.resolveNotificationSessionOwner = jest
+      .fn()
+      .mockReturnValue({ agentId: 'aglit-mike-agent' });
+    service.resolveNotificationRecipientEmails = jest.fn().mockResolvedValue(['owner@example.com']);
+    service.resolveNotificationAgentName = jest.fn().mockResolvedValue('Mike');
+    service.resolveNotificationSessionScope = jest
+      .fn()
+      .mockReturnValue({ deviceId: 'mike-device', workspaceId: 'team' });
+    const send = jest.fn().mockResolvedValue([{ success: true }]);
+    service.pushNotificationService = { sendTodoCompletedNotification: send };
+    await service.sendTodoCompletedPushNotification(
+      'aglit-mike-agent',
+      'Mike',
+      'existing-chat',
+      'todo-1',
+      'Verify delivery',
+      'Validated the deployed behavior',
+      '/session-assets/aglit-mike-agent/existing-chat/proof.png'
+    );
+    expect(send).toHaveBeenCalledWith(
+      'authenticated-token',
+      'aglit-mike-agent',
+      'existing-chat',
+      expect.objectContaining({
+        todoId: 'todo-1',
+        todoContent: 'Verify delivery',
+        imageUrl: '/session-assets/aglit-mike-agent/existing-chat/proof.png',
+        allowedNotificationRecipientEmails: ['owner@example.com'],
+        deviceId: 'mike-device',
+        workspaceId: 'team',
+        taskTicketId: taskContext.taskTicketId,
+      })
+    );
+  });
 
   it('sends text only when a completion has no evidence thumbnail', async () => {
     const { agentManagementService } = await createDesktopAppTestHarness();

@@ -260,6 +260,23 @@ describe('resolveProofMedia', () => {
     }
   });
 
+  it('rejects source code as completion proof even with an image MIME hint', async () => {
+    const sourcePath = path.join(sessionPath, 'files', 'app-startup-paths.ts');
+    await fs.promises.mkdir(path.dirname(sourcePath), { recursive: true });
+    await fs.promises.writeFile(sourcePath, 'export const route = "/chat";');
+
+    const result = await resolveProofMedia({
+      agentId,
+      sessionId,
+      agentSessionPath: sessionPath,
+      assetUri: `/session-assets/${agentId}/${sessionId}/files/app-startup-paths.ts`,
+      mimeType: 'image/png',
+    });
+
+    expect(result.proof).toBeUndefined();
+    expect(result.error).toContain('source code file does not demonstrate the outcome');
+  });
+
   it('rejects assets outside the active session', async () => {
     const result = await resolveProofMedia({
       agentId,

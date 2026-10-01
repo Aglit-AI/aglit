@@ -37,6 +37,15 @@ test('local console uses the local homepage with the same return path', () => {
   );
 });
 
+test('loopback desktop Vite uses the configured HTTPS local homepage for login', () => {
+  const currentUrl = 'http://127.0.0.1:5174/setup/local-employee';
+  const result = new URL(buildRemoteWorkspaceHomepageLoginUrl(currentUrl));
+
+  expect(result.origin).toBe('https://aglit.app');
+  expect(result.searchParams.get('login')).toBe('1');
+  expect(result.searchParams.get('redirectTo')).toBe(currentUrl);
+});
+
 test('vanity legacy links normalize through the homepage rather than console login', () => {
   for (const suffix of ['ai', 'app']) {
     const result = new URL(

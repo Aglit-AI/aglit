@@ -3,6 +3,7 @@ import { retainChatOnEmployeeSwitch } from '../utils/retainChatOnEmployeeSwitch'
 
 import {
   type MiniChatDescriptor,
+  buildWebChatDockAccountScopeKey,
   filterDockChatsForEmployee,
   filterUniversalDockChats,
   readPersistedChats,
@@ -20,7 +21,9 @@ jest.mock('../api/runtime-api', () => ({
   getRuntimeAPI: () => ({ updateChatViewedUpdate: mockUpdateChatViewedUpdate }),
 }));
 
-const DOCK_STORAGE_KEY = 'aglit:web-chat-dock:v1';
+const ACCOUNT_A = 'email:allen@aglit.ai';
+const ACCOUNT_B = 'email:brian@aglit.ai';
+const DOCK_STORAGE_KEY = `aglit:web-chat-dock:v2:${ACCOUNT_A}`;
 const CHAT_COUNT_ABOVE_FORMER_LIMIT = 7;
 
 const chat = (
@@ -191,10 +194,77 @@ describe('web chat dock persistence', () => {
         } as Storage,
       };
     } else {
-      window.localStorage.removeItem(DOCK_STORAGE_KEY);
+      window.localStorage.clear();
     }
-    useWebChatDockStore.setState({ chats: [], viewedUpdates: {}, viewedUpdateEpoch: 0 });
+    useWebChatDockStore.setState({
+      accountScopeKey: null,
+      chats: [],
+      viewedUpdates: {},
+      viewedUpdateEpoch: 0,
+    });
+    useWebChatDockStore.getState().setAccountScope(ACCOUNT_A);
     mockUpdateChatViewedUpdate.mockReset();
+  });
+
+  it('keeps opened and minimized chats separate when the signed-in account changes', () => {
+    const store = useWebChatDockStore.getState();
+    store.openChat(chat('allen-chat', 'device-agle', 'workspace-1'));
+    store.updateChat('allen-chat', { minimized: true });
+
+    store.setAccountScope(ACCOUNT_B);
+    expect(useWebChatDockStore.getState().chats).toEqual([]);
+    store.openChat(chat('brian-chat', 'device-agle', 'workspace-1'));
+    expect(readPersistedChats(ACCOUNT_A)).toEqual([
+      expect.objectContaining({ sessionId: 'allen-chat', minimized: true }),
+    ]);
+    expect(readPersistedChats(ACCOUNT_B)).toEqual([
+      expect.objectContaining({ sessionId: 'brian-chat', minimized: false }),
+    ]);
+
+    store.setAccountScope(ACCOUNT_A);
+    expect(useWebChatDockStore.getState().chats).toEqual([
+      expect.objectContaining({ sessionId: 'allen-chat', minimized: true }),
+    ]);
+    store.setAccountScope(null);
+    expect(useWebChatDockStore.getState().chats).toEqual([]);
+  });
+
+  it('ignores the old browser-wide dock and does not persist without an account', () => {
+    window.localStorage.setItem(
+      'aglit:web-chat-dock:v1',
+      JSON.stringify([chat('old-chat', 'device-a', 'workspace-1')])
+    );
+    useWebChatDockStore.getState().setAccountScope(ACCOUNT_B);
+    expect(useWebChatDockStore.getState().chats).toEqual([]);
+    useWebChatDockStore.getState().setAccountScope(null);
+    useWebChatDockStore.getState().openChat(chat('anonymous-chat', 'device-a', 'workspace-1'));
+    expect(readPersistedChats(ACCOUNT_A)).toEqual([]);
+    expect(readPersistedChats(ACCOUNT_B)).toEqual([]);
+  });
+
+  it('normalizes the account identity before choosing a dock key', () => {
+    expect(buildWebChatDockAccountScopeKey(' Allen@Aglit.AI ')).toBe(ACCOUNT_A);
+    expect(buildWebChatDockAccountScopeKey(null, 'user-1')).toBe('user:user-1');
+    expect(buildWebChatDockAccountScopeKey('Email verified session')).toBeNull();
+  });
+
+  it('does not carry attention dismissals into another account', async () => {
+    const descriptor = chat('shared-session-id', 'device-a', 'workspace-1');
+    const store = useWebChatDockStore.getState();
+    store.openChat(descriptor);
+    await store.closeChat(descriptor.sessionId);
+    const occurredAt = Date.now() - 1000;
+    expect(store.openAttentionChat(descriptor, { eventKey: 'shared-event', occurredAt })).toBe(
+      'dismissed'
+    );
+
+    store.setAccountScope(ACCOUNT_B);
+    expect(store.openAttentionChat(descriptor, { eventKey: 'shared-event', occurredAt })).toBe(
+      'opened'
+    );
+    expect(useWebChatDockStore.getState().chats.map(item => item.sessionId)).toEqual([
+      'shared-session-id',
+    ]);
   });
 
   it('closes locally even when receipt hydration is unavailable', async () => {
@@ -331,7 +401,19 @@ describe('web chat dock persistence', () => {
     );
     expect(
       useWebChatDockStore.getState().chats.find(item => item.sessionId === 'delegated')?.minimized
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  it('preserves a manually minimized chat when a same-employee notification asks to expand it', () => {
+    const descriptor = chat('manual-minimized', 'device-a', 'workspace-a');
+    const store = useWebChatDockStore.getState();
+    store.openChat(descriptor);
+    store.updateChat(descriptor.sessionId, { minimized: true });
+    store.openAttentionChat(
+      { ...descriptor, minimized: false },
+      { eventKey: 'same-scope-update', occurredAt: Date.now() }
+    );
+    expect(useWebChatDockStore.getState().chats[0].minimized).toBe(true);
   });
 
   it('restores saved open or minimized state after refresh', () => {
@@ -340,7 +422,7 @@ describe('web chat dock persistence', () => {
     useWebChatDockStore.getState().openChats([open, minimized]);
     useWebChatDockStore.getState().updateChat(minimized.sessionId, { minimized: true });
 
-    expect(readPersistedChats()).toEqual([
+    expect(readPersistedChats(ACCOUNT_A)).toEqual([
       expect.objectContaining({ sessionId: open.sessionId, minimized: false }),
       expect.objectContaining({ sessionId: minimized.sessionId, minimized: true }),
     ]);

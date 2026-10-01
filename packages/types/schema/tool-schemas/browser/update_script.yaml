@@ -34,7 +34,7 @@ $defs:
     required:
       - action
       - scriptId
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserUpdateScriptOutput:
     type: object
     properties:

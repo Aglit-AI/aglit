@@ -14,6 +14,7 @@
  */
 
 const fs = require('fs');
+const { booleanSchemaType } = require('./boolean-schema-type');
 const path = require('path');
 const yaml = require('yaml');
 const { writeFileIfChanged } = require('./write-file-if-changed');
@@ -27,17 +28,15 @@ const apiSchemaPath = path.join(schemaDir, 'api.openapi.yaml');
 const baseSchemaPath = path.join(schemaDir, 'runtime-api.openapi.yaml');
 const remoteSchemaPath = path.join(schemaDir, 'remote-api.openapi.yaml');
 
-const optional = (property, schema) => !((schema.required || []).includes(property));
+const optional = (property, schema) => !(schema.required || []).includes(property);
 
 /**
  * Decodes JSON Pointer escape sequences
  * ~1 -> / and ~0 -> ~
  * Also handles URL encoding like %7B -> {
  */
-const decodeJsonPointer = (pointer) => {
-  return decodeURIComponent(pointer)
-    .replace(/~1/g, '/')
-    .replace(/~0/g, '~');
+const decodeJsonPointer = pointer => {
+  return decodeURIComponent(pointer).replace(/~1/g, '/').replace(/~0/g, '~');
 };
 
 /**
@@ -88,6 +87,8 @@ const resolveRefNode = (node, schemas, allSpecs, seenRefs = new Set()) => {
 };
 
 const buildType = (schema, schemas, allSpecs = {}) => {
+  const booleanType = booleanSchemaType(schema);
+  if (booleanType) return booleanType;
   if (!schema) return 'unknown';
 
   if (schema.$ref) {
@@ -135,11 +136,13 @@ const buildType = (schema, schemas, allSpecs = {}) => {
 
   if (schema.type === 'object') {
     if (schema.properties) {
-      const lines = Object.entries(schema.properties).map(([key, value]) => {
-        const desc = value.description ? `  /** ${value.description.split('\n')[0]} */\n` : '';
-        const suffix = optional(key, schema) ? '?' : '';
-        return `${desc}  ${key}${suffix}: ${buildType(value, schemas, allSpecs)};`;
-      }).join('\n');
+      const lines = Object.entries(schema.properties)
+        .map(([key, value]) => {
+          const desc = value.description ? `  /** ${value.description.split('\n')[0]} */\n` : '';
+          const suffix = optional(key, schema) ? '?' : '';
+          return `${desc}  ${key}${suffix}: ${buildType(value, schemas, allSpecs)};`;
+        })
+        .join('\n');
 
       const recordType = schema.additionalProperties
         ? schema.additionalProperties === true
@@ -198,7 +201,9 @@ const buildInterface = (name, schema, schemas, allSpecs = {}) => {
     if (value.description) {
       lines.push(`  /** ${value.description.split('\n')[0]} */`);
     }
-    lines.push(`  ${key}${optional(key, schema) ? '?' : ''}: ${buildType(value, schemas, allSpecs)};`);
+    lines.push(
+      `  ${key}${optional(key, schema) ? '?' : ''}: ${buildType(value, schemas, allSpecs)};`
+    );
   });
   lines.push('}');
   return lines.join('\n');
@@ -341,7 +346,9 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
         const refName = schema.$ref.split('/').pop();
         lines.push(`export type ${capitalize(op.operationId)}Output = ${refName};`);
       } else {
-        lines.push(`export type ${capitalize(op.operationId)}Output = ${buildType(schema, schemas, allSpecs)};`);
+        lines.push(
+          `export type ${capitalize(op.operationId)}Output = ${buildType(schema, schemas, allSpecs)};`
+        );
       }
       lines.push('');
     }
@@ -353,7 +360,9 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
 const getOperationInputTypeName = op => {
   const hasRequestBody = Boolean(op.requestBody?.content?.['application/json']?.schema);
   const hasParameters = Array.isArray(op.parameters) && op.parameters.length > 0;
-  return hasRequestBody || hasParameters ? `${capitalize(op.operationId)}Input` : 'Record<string, never>';
+  return hasRequestBody || hasParameters
+    ? `${capitalize(op.operationId)}Input`
+    : 'Record<string, never>';
 };
 
 const getOperationOutputTypeName = op => {
@@ -391,14 +400,18 @@ const buildOperationTypeMaps = operations => {
   }
   lines.push('}');
   lines.push('');
-  lines.push('export type RuntimeApiInput<K extends RuntimeApiEndpointType> = RuntimeApiInputMap[K];');
-  lines.push('export type RuntimeApiOutput<K extends RuntimeApiEndpointType> = RuntimeApiOutputMap[K];');
+  lines.push(
+    'export type RuntimeApiInput<K extends RuntimeApiEndpointType> = RuntimeApiInputMap[K];'
+  );
+  lines.push(
+    'export type RuntimeApiOutput<K extends RuntimeApiEndpointType> = RuntimeApiOutputMap[K];'
+  );
   lines.push('');
 
   return lines.join('\n');
 };
 
-const buildEndpointEnum = (allOperations) => {
+const buildEndpointEnum = allOperations => {
   const lines = [];
 
   // Deduplicate by operationId
@@ -422,7 +435,9 @@ const buildEndpointEnum = (allOperations) => {
 
   lines.push('} as const;');
   lines.push('');
-  lines.push('export type RuntimeApiEndpointType = typeof RuntimeApiEndpoint[keyof typeof RuntimeApiEndpoint];');
+  lines.push(
+    'export type RuntimeApiEndpointType = typeof RuntimeApiEndpoint[keyof typeof RuntimeApiEndpoint];'
+  );
   lines.push('');
 
   // Endpoint metadata
@@ -448,14 +463,14 @@ const buildEndpointEnum = (allOperations) => {
 /**
  * Convert OpenAPI path (e.g., /chats/{sessionId}) to Express path (e.g., /chats/:sessionId)
  */
-const toExpressPath = (openApiPath) => {
+const toExpressPath = openApiPath => {
   return openApiPath.replace(/\{([^}]+)\}/g, ':$1');
 };
 
 /**
  * Extract parameter names from OpenAPI path
  */
-const extractParams = (path) => {
+const extractParams = path => {
   const matches = path.match(/\{([^}]+)\}/g) || [];
   return matches.map(m => m.slice(1, -1));
 };
@@ -466,7 +481,7 @@ const extractQueryParams = (parameters = []) => {
     .map(param => param.name);
 };
 
-const buildRemoteBrowserRoutes = (remoteSpec) => {
+const buildRemoteBrowserRoutes = remoteSpec => {
   const lines = [];
   const browserRoutes = remoteSpec?.['x-aglit-browser-routes'];
   if (!browserRoutes || typeof browserRoutes !== 'object') {
@@ -513,9 +528,7 @@ const buildRemoteBrowserRoutes = (remoteSpec) => {
   }
   lines.push('} as const;');
   lines.push('');
-  lines.push(
-    'export type RemoteBrowserRouteId = keyof typeof REMOTE_ROUTE_PATTERNS;'
-  );
+  lines.push('export type RemoteBrowserRouteId = keyof typeof REMOTE_ROUTE_PATTERNS;');
   lines.push('');
   lines.push('export interface RemoteBrowserRouteDefinition {');
   lines.push('  page: RemoteBrowserRoutePage;');
@@ -532,7 +545,9 @@ const buildRemoteBrowserRoutes = (remoteSpec) => {
     lines.push(`    page: ${JSON.stringify(route.page)},`);
     lines.push(`    openApiPath: ${JSON.stringify(route.openApiPath)},`);
     lines.push(`    expressPath: ${JSON.stringify(route.expressPath)},`);
-    lines.push(`    params: [${route.params.map(param => JSON.stringify(param)).join(', ')}] as const,`);
+    lines.push(
+      `    params: [${route.params.map(param => JSON.stringify(param)).join(', ')}] as const,`
+    );
     lines.push('  },');
   }
   lines.push('};');
@@ -577,7 +592,7 @@ const buildRemoteBrowserRoutes = (remoteSpec) => {
   lines.push('  }');
   lines.push('  const params: Record<string, string> = {};');
   lines.push('  routeDef.params.forEach((param, index) => {');
-  lines.push('    params[param] = decodeURIComponent(match[index + 1] || \'\');');
+  lines.push("    params[param] = decodeURIComponent(match[index + 1] || '');");
   lines.push('  });');
   lines.push('  return params;');
   lines.push('};');
@@ -601,9 +616,7 @@ const buildRemoteBrowserRoutes = (remoteSpec) => {
   lines.push('  return null;');
   lines.push('}');
   lines.push('');
-  lines.push(
-    'export function buildRemoteBrowserRoutePath<K extends RemoteBrowserRouteId>('
-  );
+  lines.push('export function buildRemoteBrowserRoutePath<K extends RemoteBrowserRouteId>(');
   lines.push('  routeId: K,');
   lines.push('  params: RemoteBrowserRouteParamsMap[K]');
   lines.push('): string {');
@@ -612,7 +625,9 @@ const buildRemoteBrowserRoutes = (remoteSpec) => {
   lines.push('  for (const key of def.params) {');
   lines.push('    const value = (params as Record<string, string>)[key];');
   lines.push("    if (value === undefined || value === null || value === '') {");
-  lines.push("      throw new Error(`Missing required browser route parameter '${key}' for route '${routeId}'`);");
+  lines.push(
+    "      throw new Error(`Missing required browser route parameter '${key}' for route '${routeId}'`);"
+  );
   lines.push('    }');
   lines.push('    path = path.replace(`:${key}`, encodeURIComponent(String(value)));');
   lines.push('  }');
@@ -637,7 +652,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push("export const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';");
   lines.push('');
   lines.push('export const REMOTE_ACCESS_PREFIXES = {');
-  lines.push("  remote: REMOTE_ACCESS_API_PREFIX,");
+  lines.push('  remote: REMOTE_ACCESS_API_PREFIX,');
   lines.push('} as const;');
   lines.push('');
   lines.push("export type RemoteAccessContext = 'remote';");
@@ -686,7 +701,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   }
 
   lines.push('export interface RouteDefinition {');
-  lines.push('  method: \'GET\' | \'POST\' | \'PUT\' | \'DELETE\' | \'PATCH\';');
+  lines.push("  method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';");
   lines.push('  /** OpenAPI path format: /chats/{sessionId} */');
   lines.push('  openApiPath: string;');
   lines.push('  /** Express path format: /chats/:sessionId */');
@@ -703,7 +718,9 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('');
 
   lines.push('/** Route definitions for all Runtime API endpoints */');
-  lines.push('export const RUNTIME_API_ROUTE_DEFS: Record<RuntimeApiEndpointType, RouteDefinition> = {');
+  lines.push(
+    'export const RUNTIME_API_ROUTE_DEFS: Record<RuntimeApiEndpointType, RouteDefinition> = {'
+  );
 
   for (const [opId, op] of uniqueOps) {
     const expressPath = toExpressPath(op.path);
@@ -718,7 +735,9 @@ const buildContextRoutes = (baseOps, remoteOps) => {
     lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    queryParams: [${queryParams.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    security: [${op.security.map(value => `'${value}'`).join(', ')}] as const,`);
-    lines.push(`    remotePath: ${inRemote ? `REMOTE_ACCESS_API_PREFIX + '${expressPath}'` : 'null'},`);
+    lines.push(
+      `    remotePath: ${inRemote ? `REMOTE_ACCESS_API_PREFIX + '${expressPath}'` : 'null'},`
+    );
     lines.push('  },');
   }
 
@@ -755,7 +774,9 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  for (const key of def.params) {');
   lines.push('    const value = inputRecord[key];');
   lines.push('    if (value === undefined || value === null) {');
-  lines.push("      throw new Error(`Missing required path parameter '${key}' for operation '${operationId}'`);");
+  lines.push(
+    "      throw new Error(`Missing required path parameter '${key}' for operation '${operationId}'`);"
+  );
   lines.push('    }');
   lines.push('    params[key] = String(value);');
   lines.push('  }');
@@ -774,14 +795,18 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('    if (value === undefined || value === null) {');
   lines.push('      continue;');
   lines.push('    }');
-  lines.push("    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {");
+  lines.push(
+    "    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {"
+  );
   lines.push('      query[key] = value;');
   lines.push('    }');
   lines.push('  }');
   lines.push('  return Object.keys(query).length > 0 ? query : undefined;');
   lines.push('};');
   lines.push('');
-  lines.push('export const getRuntimeApiRequestBodyFromInput = <K extends RuntimeApiEndpointType>(');
+  lines.push(
+    'export const getRuntimeApiRequestBodyFromInput = <K extends RuntimeApiEndpointType>('
+  );
   lines.push('  operationId: K,');
   lines.push('  input: RuntimeApiInput<K>');
   lines.push('): unknown => {');
@@ -791,10 +816,12 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  }');
   lines.push('  const inputRecord = (input ?? {}) as Record<string, unknown>;');
   lines.push("  if ('body' in inputRecord) {");
-  lines.push("    return inputRecord.body === undefined ? undefined : inputRecord.body;");
+  lines.push('    return inputRecord.body === undefined ? undefined : inputRecord.body;');
   lines.push('  }');
   lines.push('  const bodyEntries = Object.entries(inputRecord).filter(([key, value]) => {');
-  lines.push("    return !def.params.includes(key) && !def.queryParams.includes(key) && value !== undefined;");
+  lines.push(
+    '    return !def.params.includes(key) && !def.queryParams.includes(key) && value !== undefined;'
+  );
   lines.push('  });');
   lines.push('  if (bodyEntries.length === 0) {');
   lines.push('    return undefined;');
@@ -840,13 +867,17 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  input: RuntimeApiInput<K>,');
   lines.push('  context?: RemoteAccessContext');
   lines.push('): string {');
-  lines.push('  return buildRuntimeApiPath(operationId, getRuntimeApiPathParamsFromInput(operationId, input), context);');
+  lines.push(
+    '  return buildRuntimeApiPath(operationId, getRuntimeApiPathParamsFromInput(operationId, input), context);'
+  );
   lines.push('}');
   lines.push('');
   lines.push('export type RuntimeApiQueryValue = string | number | boolean | null | undefined;');
   lines.push('export type RuntimeApiQueryParams = Record<string, RuntimeApiQueryValue>;');
   lines.push('');
-  lines.push('const appendRuntimeApiQuery = (path: string, query?: RuntimeApiQueryParams): string => {');
+  lines.push(
+    'const appendRuntimeApiQuery = (path: string, query?: RuntimeApiQueryParams): string => {'
+  );
   lines.push('  if (!query) {');
   lines.push('    return path;');
   lines.push('  }');
@@ -863,7 +894,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  return queryString ? `${path}?${queryString}` : path;');
   lines.push('};');
   lines.push('');
-  lines.push('const trimTrailingSlash = (value: string): string => value.replace(/\\/+$/, \'\');');
+  lines.push("const trimTrailingSlash = (value: string): string => value.replace(/\\/+$/, '');");
   lines.push('');
   lines.push('export function buildRuntimeApiUrl<K extends RuntimeApiEndpointType>(');
   lines.push('  operationId: K,');
@@ -878,11 +909,15 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('    buildRuntimeApiPath(operationId, params, options?.context),');
   lines.push('    options?.query');
   lines.push('  );');
-  lines.push('  const baseUrl = typeof options?.baseUrl === \'string\' ? options.baseUrl.trim() : \'\';');
+  lines.push(
+    "  const baseUrl = typeof options?.baseUrl === 'string' ? options.baseUrl.trim() : '';"
+  );
   lines.push('  if (!baseUrl) {');
   lines.push('    return path;');
   lines.push('  }');
-  lines.push('  return `${trimTrailingSlash(baseUrl)}${path.startsWith(\'/\') ? path : `/${path}`}`;');
+  lines.push(
+    "  return `${trimTrailingSlash(baseUrl)}${path.startsWith('/') ? path : `/${path}`}`;"
+  );
   lines.push('}');
   lines.push('');
   lines.push('export function buildRuntimeApiUrlFromInput<K extends RuntimeApiEndpointType>(');
@@ -903,16 +938,20 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('    buildRuntimeApiPathFromInput(operationId, input, options?.context),');
   lines.push('    Object.keys(mergedQuery).length > 0 ? mergedQuery : undefined');
   lines.push('  );');
-  lines.push('  const baseUrl = typeof options?.baseUrl === \'string\' ? options.baseUrl.trim() : \'\';');
+  lines.push(
+    "  const baseUrl = typeof options?.baseUrl === 'string' ? options.baseUrl.trim() : '';"
+  );
   lines.push('  if (!baseUrl) {');
   lines.push('    return path;');
   lines.push('  }');
-  lines.push('  return `${trimTrailingSlash(baseUrl)}${path.startsWith(\'/\') ? path : `/${path}`}`;');
+  lines.push(
+    "  return `${trimTrailingSlash(baseUrl)}${path.startsWith('/') ? path : `/${path}`}`;"
+  );
   lines.push('}');
   lines.push('');
   lines.push('export interface RuntimeApiPreparedRequest<K extends RuntimeApiEndpointType> {');
   lines.push('  operationId: K;');
-  lines.push('  method: RouteDefinition[\'method\'];');
+  lines.push("  method: RouteDefinition['method'];");
   lines.push('  path: string;');
   lines.push('  url: string;');
   lines.push('  body?: unknown;');
@@ -1013,7 +1052,9 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('      }');
   lines.push('    ): Promise<RuntimeApiOutput<K>> {');
   lines.push('      if (!config.transport) {');
-  lines.push("        throw new Error('createRuntimeApiClient requires a transport to execute requests');");
+  lines.push(
+    "        throw new Error('createRuntimeApiClient requires a transport to execute requests');"
+  );
   lines.push('      }');
   lines.push('      return config.transport(');
   lines.push('        this.prepare(operationId, input, options)');
@@ -1043,8 +1084,8 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('');
   lines.push('    // Build regex from express path');
   lines.push('    const regexStr = def.expressPath');
-  lines.push('      .replace(/:[^/]+/g, \'([^/]+)\')');
-  lines.push('      .replace(/\\//g, \'\\\\/\');');
+  lines.push("      .replace(/:[^/]+/g, '([^/]+)')");
+  lines.push("      .replace(/\\//g, '\\\\/');");
   lines.push('    const regex = new RegExp(`^${regexStr}$`);');
   lines.push('    const match = pathWithoutPrefix.match(regex);');
   lines.push('');
@@ -1068,7 +1109,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('export function getRoutesForContext(');
   lines.push("  context: 'base' | RemoteAccessContext");
   lines.push('): Array<{ operationId: RuntimeApiEndpointType; method: string; path: string }> {');
-  lines.push('  if (context === \'base\') {');
+  lines.push("  if (context === 'base') {");
   lines.push('    return BASE_ROUTES.map(r => {');
   lines.push('      const op = Object.entries(RUNTIME_API_ROUTE_DEFS).find(');
   lines.push('        ([_, def]) => def.method === r.method && def.openApiPath === r.path');
@@ -1089,7 +1130,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   return lines.join('\n');
 };
 
-const capitalize = (str) => str.charAt(0).toUpperCase() + str.slice(1);
+const capitalize = str => str.charAt(0).toUpperCase() + str.slice(1);
 
 const main = () => {
   console.log('[sync-runtime-api] Reading OpenAPI specs...');
@@ -1129,9 +1170,7 @@ const main = () => {
 
   // Extract operations from each context
   const baseOps = extractOperations(baseSpec.paths || {}, allSpecs, 'base');
-  const remoteOps = remoteSpec
-    ? extractOperations(remoteSpec.paths || {}, allSpecs, 'remote')
-    : [];
+  const remoteOps = remoteSpec ? extractOperations(remoteSpec.paths || {}, allSpecs, 'remote') : [];
 
   // Combine all operations
   const allOperations = [...baseOps, ...remoteOps];

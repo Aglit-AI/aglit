@@ -170,7 +170,7 @@ describe('persisted task definition contract', () => {
 describe('representative generated first-party action contracts', () => {
   it.each([
     ['p1_chat', { action: 'send_message', message: 'hello' }],
-    ['p1_task', { action: 'get', task_id: 'task-id' }],
+    ['p1_task', { action: 'get', taskId: 'task-id' }],
     ['p1_desktop', { action: 'list' }],
     ['p1_system', { action: 'get_chat_config' }],
   ])('accepts canonical %s input from its generated action schema', (toolId, args) => {
@@ -179,7 +179,7 @@ describe('representative generated first-party action contracts', () => {
 
   it.each([
     ['p1_chat', { action: 'send_message', message: 'hello', unexpected: true }],
-    ['p1_task', { action: 'get', task_id: 'task-id', unexpected: true }],
+    ['p1_task', { action: 'get', taskId: 'task-id', unexpected: true }],
     ['p1_desktop', { action: 'list', unexpected: true }],
     ['p1_system', { action: 'get_chat_config', unexpected: true }],
   ])('rejects unknown %s input before execution', (toolId, args) => {
@@ -188,4 +188,19 @@ describe('representative generated first-party action contracts', () => {
     if (validation.ok) return;
     expect(validation.unknownFields).toEqual(['unexpected']);
   });
+});
+
+it('rejects conflicting task and chat reasoning before scheduling', () => {
+  const task = {
+    ...baseTask({ action: 'send_message', message: 'Benchmark', reasoning_effort: 'medium' }),
+    complexity: 'low',
+    schemaVersion: 1,
+  };
+  expect(validateTaskDefinition(task, { persisted: false })).toMatchObject({
+    accepted: false,
+    rejection: { code: 'invalid_tool_arguments' },
+  });
+  expect(
+    validateTaskDefinition({ ...task, complexity: 'medium' }, { persisted: false })
+  ).toMatchObject({ accepted: true });
 });

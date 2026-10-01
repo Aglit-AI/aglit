@@ -1275,8 +1275,48 @@ try {
     }
   }
 
+  function Restore-ManagedWindowsIdleProbeRuntime {
+    param($Expected, [hashtable]$Headers)
+    $fresh = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+    $activeId = [string]$Expected.supervisor.activeGenerationId
+    $active = $Expected.supervisor.generations.($activeId)
+    if ($fresh.success -ne $true -or $fresh.supervisor.activeGenerationId -cne $activeId -or
+        $fresh.supervisor.process.pid -ne $Expected.supervisor.process.pid -or
+        $fresh.supervisor.process.buildInfo.supervisorFingerprint -cne $Expected.supervisor.process.buildInfo.supervisorFingerprint -or
+        $fresh.supervisor.generations.($activeId).appPath -cne $active.appPath -or
+        [string]::IsNullOrWhiteSpace([string]$active.appPath)) {
+      throw 'Windows idle-probe recovery ownership changed; preserving runtime.'
+    }
+    # The old controller may predate recover-active support for unhealthy live
+    # generations. Its normal isolated promotion path preserves old work until
+    # native ownership drains; never kill a process or force-reap to pass this gate.
+    $recoveryId = 'idle-probe-recovery-' + [Guid]::NewGuid().ToString('N')
+    $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $Headers -ContentType 'application/json' -Body (@{appPath=$active.appPath;generationId=$recoveryId} | ConvertTo-Json -Compress) -TimeoutSec 300
+    if ($promotion.success -ne $true -or $promotion.activeGenerationId -cne $recoveryId) {
+      throw 'Windows idle-probe recovery did not confirm exact replacement promotion.'
+    }
+    $deadline = (Get-Date).AddSeconds(90)
+    do {
+      $fresh = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+      if ($fresh.success -ne $true -or $fresh.supervisor.activeGenerationId -cne $recoveryId -or
+          $fresh.supervisor.process.pid -ne $Expected.supervisor.process.pid -or
+          $fresh.supervisor.process.buildInfo.supervisorFingerprint -cne $Expected.supervisor.process.buildInfo.supervisorFingerprint) {
+        throw 'Windows idle-probe recovery changed controller ownership.'
+      }
+      $otherLive = @($fresh.supervisor.generations.PSObject.Properties | Where-Object { $_.Name -cne $recoveryId -and $_.Value.status -notin @('stopped','failed') })
+      if ($otherLive.Count -eq 0) {
+        # Re-prove all safety conditions from the replacement's authoritative
+        # drain endpoint. A busy/unknown result still aborts the controller swap.
+        Assert-ManagedWindowsColdRefreshIdle -Status $fresh -Expected $fresh -Headers $Headers
+        return $fresh
+      }
+      Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    throw 'Windows idle-probe recovery retained old owners; controller refresh aborted.'
+  }
+
   function Refresh-ManagedWindowsIdleController {
-    param([string]$CandidateExe, $CandidateBuild, $Expected, [hashtable]$Headers)
+    param([string]$CandidateExe, $CandidateBuild, $Expected, [hashtable]$Headers, [switch]$RecoveryAttempted)
     $expectedFingerprint = [string]$Expected.supervisor.process.buildInfo.supervisorFingerprint
     $candidateFingerprint = [string]$CandidateBuild.supervisorFingerprint
     if ([string]::IsNullOrWhiteSpace($expectedFingerprint) -or [string]::IsNullOrWhiteSpace($candidateFingerprint) -or
@@ -1328,7 +1368,16 @@ try {
     $replacement = $runnerText.Replace($exeAssignment, ('$exe = "' + $CandidateExe + '"'))
     $replacement = $replacement.Replace($wdAssignment, ('$wd = "' + (Split-Path -Parent $CandidateExe) + '"'))
     $fresh = Get-ManagedWindowsSupervisorStatus -Headers $Headers
-    Assert-ManagedWindowsColdRefreshIdle -Status $fresh -Expected $Expected -Headers $Headers
+    try {
+      Assert-ManagedWindowsColdRefreshIdle -Status $fresh -Expected $Expected -Headers $Headers
+    } catch {
+      # Recover once only for a transport timeout, never for a busy/unknown drain
+      # response, auth rejection, changed ownership, or any other safety failure.
+      if ($RecoveryAttempted -or $_.Exception -isnot [System.Net.WebException] -or
+          $_.Exception.Status -ne [System.Net.WebExceptionStatus]::Timeout) { throw }
+      $recovered = Restore-ManagedWindowsIdleProbeRuntime -Expected $fresh -Headers $Headers
+      return (Refresh-ManagedWindowsIdleController -CandidateExe $CandidateExe -CandidateBuild $CandidateBuild -Expected $recovered -Headers $Headers -RecoveryAttempted)
+    }
     $recoveryTaskNow = Get-ScheduledTask -TaskName $recoveryTaskName -ErrorAction SilentlyContinue
     if ([bool]$recoveryTaskNow -ne [bool]$recoveryTask) { throw 'Windows recovery watchdog ownership changed during refresh preflight.' }
     if ((Get-FileHash -LiteralPath $runnerPath -Algorithm SHA256).Hash -cne $runnerHash -or
@@ -3470,6 +3519,9 @@ const path = require('path');
       $generationStage = Join-Path $appRoot ('.aglit-deploys\' + $generationId + '.stage')
       New-Item -ItemType Directory -Path $generationStage -ErrorAction Stop | Out-Null
       $excludedResources = @((Join-Path $generationBaselineRoot 'resources'), $liveResourcesDir, $stagedResourcesDir, (Join-Path $appRoot '.aglit-deploys')) + @($previousResourcesToRetire)
+      # Legacy provider homes and Git metadata belong to the baseline/user-data root,
+      # never to a disposable application generation.
+      $excludedResources += @('.codex', '.codex-home', 'codex-home', 'codex-proxy-home', '.git') | ForEach-Object { Join-Path $generationBaselineRoot $_ }
       & robocopy.exe $generationBaselineRoot $generationStage /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD $excludedResources /XF "$liveResourcesDir.managed-install.lock" | Out-Null
       if ($LASTEXITCODE -gt 7) { throw "Failed to stage the Windows executable and DLLs (robocopy $LASTEXITCODE); serving runtime preserved." }
       [System.IO.Directory]::Move($stagedResourcesDir, (Join-Path $generationStage 'resources'))

@@ -184,6 +184,7 @@ export type PushNotificationType =
   | 'task_clarification_required'
   | 'task_created'
   | 'task_updated'
+  | 'agent_message'
   | 'session_completed'
   | 'session_error'
   | 'todo_completed'

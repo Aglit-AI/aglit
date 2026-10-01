@@ -806,7 +806,8 @@ class VoiceWebSocketService {
       void this.speakFiller(
         session,
         `\${action:typing} ${approvalMessage}`,
-        session.config.language || 'en'
+        session.config.language || 'en',
+        'approval'
       );
       return;
     }
@@ -1661,7 +1662,7 @@ class VoiceWebSocketService {
           ttsVoice,
           ttsSpeed,
           summonedViaWakeWord,
-          speakReasoningEnabled: msg.speakReasoningEnabled === true,
+          speakReasoningEnabled: false,
           voiceBasedApprovalsEnabled: msg.voiceBasedApprovalsEnabled === true,
         };
         session.activeChatSessionId =
@@ -2164,7 +2165,7 @@ class VoiceWebSocketService {
                 voiceLog(
                   `🗣️ [VoiceWS] Global: Queueing TTS for avatar speak: "${speakText.slice(0, 50)}..."`
                 );
-                void this.queueSpeech(routingSessionId, `\${action:idle} ${speakText}`);
+                void this.queueSpeech(routingSessionId, `\${action:idle} ${speakText}`, 'speak');
               }
             }
 
@@ -2201,7 +2202,7 @@ class VoiceWebSocketService {
                     voiceLog(
                       `🗣️ [VoiceWS] respond_to_user: Queueing finalMessage: "${finalMessage.slice(0, 50)}..."`
                     );
-                    void this.queueSpeech(routingSessionId, finalMessageWithIdle);
+                    void this.queueSpeech(routingSessionId, finalMessageWithIdle, 'reply');
                     session.finalMessageSpoken = true;
                   }
                 } catch {
@@ -2210,7 +2211,7 @@ class VoiceWebSocketService {
                   voiceLog(
                     `🗣️ [VoiceWS] respond_to_user: Queueing finalMessage: "${finalMessage.slice(0, 50)}..."`
                   );
-                  void this.queueSpeech(routingSessionId, finalMessageWithIdle);
+                  void this.queueSpeech(routingSessionId, finalMessageWithIdle, 'reply');
                   session.finalMessageSpoken = true;
                 }
 
@@ -3736,7 +3737,14 @@ class VoiceWebSocketService {
   /**
    * Queue speech for TTS playback. Returns a promise that resolves when the speech is complete.
    */
-  public queueSpeech(chatSessionId: string, text: string): Promise<void> {
+  public queueSpeech(
+    chatSessionId: string,
+    text: string,
+    intent: 'speak' | 'reply' | 'approval' | 'progress' = 'progress'
+  ): Promise<void> {
+    // Only explicit conversation actions may produce audio. Progress, errors,
+    // reasoning and automatic fillers remain visible in the chat UI.
+    if (intent === 'progress') return Promise.resolve();
     const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
     if (!voiceSessionId) {
       voiceConsoleLog(
@@ -3937,7 +3945,12 @@ class VoiceWebSocketService {
    * Speak a filler phrase via TTS - uses the consolidated speech queue.
    * Filler has highest priority (0) so it plays before tool_reason and speech.
    */
-  private async speakFiller(session: VoiceSession, text: string, _language: string): Promise<void> {
+  private async speakFiller(
+    session: VoiceSession,
+    text: string,
+    _language: string,
+    intent: 'approval' | 'progress' = 'progress'
+  ): Promise<void> {
     const chatSessionId = session.config.sessionId;
 
     voiceConsoleLog(`🗣️ [VoiceWS] speakFiller called: "${text}", sessionId=${chatSessionId}`);
@@ -3949,7 +3962,7 @@ class VoiceWebSocketService {
 
     // Use the consolidated speech queue - filler has highest priority
     // This prevents race conditions with tool_reason and speech TTS
-    void this.queueSpeech(chatSessionId, text);
+    void this.queueSpeech(chatSessionId, text, intent);
   }
 
   private sanitizeToolReasonForVoice(reason?: string | null): string | null {
@@ -4770,7 +4783,7 @@ class VoiceWebSocketService {
                 voiceLog(
                   `🗣️ [VoiceWS] Stream respond_to_user: queueing final message: "${finalMessage.slice(0, 50)}..."`
                 );
-                void this.queueSpeech(chatSessionId, finalMessageWithIdle);
+                void this.queueSpeech(chatSessionId, finalMessageWithIdle, 'reply');
                 session.finalMessageSpoken = true;
               } else {
                 voiceLog(`🗣️ [VoiceWS] Stream respond_to_user: final message already spoken`);
@@ -7036,7 +7049,7 @@ class VoiceWebSocketService {
       });
 
       if (/[a-z0-9]/i.test(spokenResponse.replace(/\$\{action:[^}]+\}/g, ''))) {
-        void this.speakFiller(session, spokenResponse, session.config.language || 'en');
+        void this.speakFiller(session, spokenResponse, session.config.language || 'en', 'approval');
       }
       return true;
     }
@@ -7138,7 +7151,7 @@ class VoiceWebSocketService {
       );
 
       if (/[a-z0-9]/i.test(spokenResponse.replace(/\$\{action:[^}]+\}/g, ''))) {
-        void this.speakFiller(session, spokenResponse, session.config.language || 'en');
+        void this.speakFiller(session, spokenResponse, session.config.language || 'en', 'approval');
       }
 
       intentLog(action, approvalText, 'high', operationSucceeded ? 'handled' : 'failed');

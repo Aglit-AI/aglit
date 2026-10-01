@@ -656,6 +656,36 @@ describe('Public API worker security and CORS', () => {
     expect(record?.computerCount).toBe(50);
   });
 
+  it('accepts a summary-only hire inquiry without inventing budget or frequency', async () => {
+    const env = createEnv();
+    const response = await app.request(
+      '/api/demo-requests',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'buyer@example.com',
+          requestType: 'hire_employee',
+          workflowDescription: 'Try reconciling my monthly expenses with the demo team.',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(201);
+    const record = (await env.DEMO_REQUESTS.get(
+      'demo-request:hire_employee:buyer@example.com',
+      'json'
+    )) as Record<string, unknown> | null;
+    expect(record).toMatchObject({
+      email: 'buyer@example.com',
+      requestType: 'hire_employee',
+      workflowDescription: 'Try reconciling my monthly expenses with the demo team.',
+    });
+    expect(record).not.toHaveProperty('maxAnnualCommitUsd');
+    expect(record).not.toHaveProperty('workflowFrequency');
+  });
+
   it('sends hire employee request notifications through Gmail when configured', async () => {
     const privateKey = await exportTestPrivateKeyPem();
     const env = {

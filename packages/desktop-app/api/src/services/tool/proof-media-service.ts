@@ -31,6 +31,32 @@ type ScopedAsset = {
   assetUri: string;
 };
 
+// Source files can be shared as deliverables, but reading code is not evidence that
+// an estimate is correct or that a feature works. Keep them out of the proof path.
+const SOURCE_CODE_EXTENSIONS = new Set([
+  '.c',
+  '.cc',
+  '.cpp',
+  '.cs',
+  '.go',
+  '.h',
+  '.hpp',
+  '.java',
+  '.js',
+  '.jsx',
+  '.kt',
+  '.mjs',
+  '.cjs',
+  '.php',
+  '.py',
+  '.rb',
+  '.rs',
+  '.sh',
+  '.swift',
+  '.ts',
+  '.tsx',
+]);
+
 const MIME_BY_EXTENSION: Record<string, string> = {
   '.aac': 'audio/aac',
   '.flac': 'audio/flac',
@@ -173,6 +199,12 @@ export const resolveProofMedia = async (options: {
   });
   if (!source) {
     return { error: 'The proof asset is missing or outside this agent session.' };
+  }
+  if (SOURCE_CODE_EXTENSIONS.has(path.extname(source.localPath).toLowerCase())) {
+    return {
+      error:
+        'A source code file does not demonstrate the outcome. Attach it as a deliverable instead; use an inspected product image or video for feature proof, or omit proof for an estimate.',
+    };
   }
 
   const mimeType = inferMimeType(source.localPath, options.mimeType);

@@ -1,0 +1,333 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import type { PendingUserMessageEntry } from './pending-user-message-service';
+import { isInternalQueuedMessageSource } from './hidden-user-message-projection';
+
+export const DELIVERED_IDEMPOTENCY_TTL_MS = 10 * 60_000;
+export const normalizePendingMessage = (message: string): string =>
+  message.replace(/\s+/g, ' ').trim();
+
+const DURABLE_CLAIM_STALE_MS = 60_000;
+
+const resolveDurableQueueRoot = (): string | null => {
+  const configured = process.env.AGLIT_PENDING_USER_MESSAGE_DIR?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'test') return null;
+  return path.join(os.homedir(), '.aglit-ai', 'runtime', 'pending-user-messages');
+};
+
+const safeReadJson = <T>(filePath: string): T | null => {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Cross-process mailbox for follow-ups. Provider generations overlap during managed deploys, so
+ * an in-memory queue alone can strand a user message in the process that received the UI request
+ * while the active provider continues executing tools in an older process.
+ */
+export class DurablePendingUserMessageStore {
+  readonly rootDir: string | null;
+
+  constructor(rootDir: string | null = resolveDurableQueueRoot()) {
+    this.rootDir = rootDir;
+  }
+
+  get enabled(): boolean {
+    return Boolean(this.rootDir);
+  }
+
+  private sessionDir(sessionId: string): string {
+    const sessionKey = crypto.createHash('sha256').update(sessionId).digest('hex');
+    return path.join(this.rootDir!, sessionKey);
+  }
+
+  private queueDir(sessionId: string): string {
+    return path.join(this.sessionDir(sessionId), 'queue');
+  }
+
+  private deliveredDir(sessionId: string): string {
+    return path.join(this.sessionDir(sessionId), 'delivered');
+  }
+
+  private idempotencyHash(key: string): string {
+    return crypto.createHash('sha256').update(key).digest('hex');
+  }
+
+  private ensureDirs(sessionId: string): void {
+    fs.mkdirSync(this.queueDir(sessionId), { recursive: true });
+    fs.mkdirSync(this.deliveredDir(sessionId), { recursive: true });
+  }
+
+  private deliveredMarkerPath(sessionId: string, idempotencyKey: string): string {
+    return path.join(this.deliveredDir(sessionId), `${this.idempotencyHash(idempotencyKey)}.json`);
+  }
+
+  private hasDeliveredKey(sessionId: string, idempotencyKey?: string): boolean {
+    if (!idempotencyKey || !this.enabled) return false;
+    const markerPath = this.deliveredMarkerPath(sessionId, idempotencyKey);
+    const marker = safeReadJson<{ expiresAt?: number }>(markerPath);
+    if ((marker?.expiresAt ?? 0) > Date.now()) return true;
+    try {
+      fs.unlinkSync(markerPath);
+    } catch {
+      // Missing/contended marker is already clear.
+    }
+    return false;
+  }
+
+  private readQueuedEntry(filePath: string): PendingUserMessageEntry {
+    const stored = JSON.parse(fs.readFileSync(filePath, 'utf8')) as PendingUserMessageEntry & {
+      messageDigest?: string;
+    };
+    if (
+      typeof stored?.message !== 'string' ||
+      !stored.message.length ||
+      (stored.messageDigest &&
+        stored.messageDigest !==
+          crypto.createHash('sha256').update(JSON.stringify(stored.message)).digest('hex'))
+    ) {
+      throw new Error('Pending user input integrity check failed');
+    }
+    const { messageDigest: _digest, ...entry } = stored;
+    return entry;
+  }
+
+  private readQueuedEntries(
+    sessionId: string
+  ): Array<{ filePath: string; entry: PendingUserMessageEntry }> {
+    if (!this.enabled) return [];
+    const queueDir = this.queueDir(sessionId);
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(queueDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+    const now = Date.now();
+    for (const name of names) {
+      if (!name.includes('.claim-')) continue;
+      const claimPath = path.join(queueDir, name);
+      try {
+        if (now - fs.statSync(claimPath).mtimeMs < DURABLE_CLAIM_STALE_MS) continue;
+        const originalPath = claimPath.slice(0, claimPath.indexOf('.claim-'));
+        if (!fs.existsSync(originalPath)) fs.renameSync(claimPath, originalPath);
+      } catch {
+        // Another process recovered or consumed the claim.
+      }
+    }
+    try {
+      names = fs.readdirSync(queueDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+    return names
+      .filter(name => name.endsWith('.json'))
+      .flatMap(name => {
+        const filePath = path.join(queueDir, name);
+        try {
+          return [{ filePath, entry: this.readQueuedEntry(filePath) }];
+        } catch (error) {
+          // A different owner may have claimed the file after the directory read.
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+          throw new Error('Cannot load complete pending user input: ' + String(error));
+        }
+      })
+      .sort(
+        (left, right) =>
+          (left.entry.queuedAt ?? 0) - (right.entry.queuedAt ?? 0) ||
+          left.filePath.localeCompare(right.filePath)
+      );
+  }
+
+  queue(sessionId: string, entry: PendingUserMessageEntry): boolean {
+    if (!this.enabled || !sessionId || !entry.message.trim()) return false;
+    this.ensureDirs(sessionId);
+    if (this.hasDeliveredKey(sessionId, entry.idempotencyKey)) return false;
+    const normalizedMessage = normalizePendingMessage(entry.message);
+    const duplicate = this.readQueuedEntries(sessionId).some(candidate => {
+      if (entry.idempotencyKey || candidate.entry.idempotencyKey) {
+        return candidate.entry.idempotencyKey === entry.idempotencyKey;
+      }
+      return (
+        normalizePendingMessage(candidate.entry.message) === normalizedMessage &&
+        (candidate.entry.source ?? '') === (entry.source ?? '') &&
+        (candidate.entry.displayMessage ?? '') === (entry.displayMessage ?? '') &&
+        Boolean(candidate.entry.hiddenFromConversation) === Boolean(entry.hiddenFromConversation)
+      );
+    });
+    if (duplicate) return false;
+    const fileName = entry.idempotencyKey
+      ? `key-${this.idempotencyHash(entry.idempotencyKey)}.json`
+      : `${String(entry.queuedAt ?? Date.now()).padStart(13, '0')}-${process.pid}-${crypto.randomUUID()}.json`;
+    const targetPath = path.join(this.queueDir(sessionId), fileName);
+    const tempPath = `${targetPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
+    try {
+      fs.writeFileSync(
+        tempPath,
+        JSON.stringify({
+          ...entry,
+          messageDigest: crypto
+            .createHash('sha256')
+            .update(JSON.stringify(entry.message))
+            .digest('hex'),
+        }),
+        { encoding: 'utf8', flag: 'wx' }
+      );
+      if (entry.idempotencyKey && fs.existsSync(targetPath)) {
+        fs.unlinkSync(tempPath);
+        return false;
+      }
+      fs.renameSync(tempPath, targetPath);
+      return true;
+    } catch (error) {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        // Best-effort temp cleanup.
+      }
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      throw error; // Do not acknowledge a follow-up that was not durably queued.
+    }
+  }
+
+  setNativeUserInput(sessionId: string, enabled: boolean): void {
+    if (!this.enabled) return;
+    this.ensureDirs(sessionId);
+    const marker = path.join(this.sessionDir(sessionId), 'native-user-input.json');
+    if (enabled) {
+      const temporary = marker + '.tmp-' + crypto.randomUUID();
+      fs.writeFileSync(temporary, JSON.stringify({ enabled: true }), 'utf8');
+      fs.renameSync(temporary, marker);
+    } else fs.rmSync(marker, { force: true });
+  }
+
+  usesNativeUserInput(sessionId: string): boolean {
+    return (
+      this.enabled &&
+      safeReadJson<{ enabled: boolean }>(
+        path.join(this.sessionDir(sessionId), 'native-user-input.json')
+      )?.enabled === true
+    );
+  }
+
+  /** The native provider owns human input; tools may inspect availability but never consume it. */
+  peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[] {
+    return this.readQueuedEntries(sessionId)
+      .map(candidate => candidate.entry)
+      .filter(entry => !isInternalQueuedMessageSource(entry.source));
+  }
+
+  /** Called only after the provider confirms the exact user item in its conversation. */
+  acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void {
+    const candidate = this.readQueuedEntries(sessionId).find(
+      candidate => candidate.entry.idempotencyKey === key
+    );
+    if (!candidate) return;
+    if (candidate.entry.message !== message)
+      throw new Error('Native user-message content mismatch');
+    const markerPath = this.deliveredMarkerPath(sessionId, key);
+    const temporary = markerPath + '.tmp-' + crypto.randomUUID();
+    fs.writeFileSync(
+      temporary,
+      JSON.stringify({
+        expiresAt: Date.now() + DELIVERED_IDEMPOTENCY_TTL_MS,
+      }),
+      'utf8'
+    );
+    fs.renameSync(temporary, markerPath);
+    fs.unlinkSync(candidate.filePath);
+  }
+
+  consumePendingEntry(sessionId: string): PendingUserMessageEntry | null {
+    for (const candidate of this.readQueuedEntries(sessionId)) {
+      if (
+        this.usesNativeUserInput(sessionId) &&
+        !isInternalQueuedMessageSource(candidate.entry.source)
+      )
+        continue;
+      const claimPath = `${candidate.filePath}.claim-${process.pid}-${crypto.randomUUID()}`;
+      try {
+        fs.renameSync(candidate.filePath, claimPath);
+      } catch {
+        continue;
+      }
+      let entry: PendingUserMessageEntry;
+      try {
+        entry = this.readQueuedEntry(claimPath);
+      } catch (error) {
+        fs.renameSync(claimPath, candidate.filePath);
+        throw error;
+      }
+      if (entry?.idempotencyKey) {
+        this.ensureDirs(sessionId);
+        const markerPath = this.deliveredMarkerPath(sessionId, entry.idempotencyKey);
+        const tempMarker = `${markerPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
+        try {
+          fs.writeFileSync(
+            tempMarker,
+            JSON.stringify({ expiresAt: Date.now() + DELIVERED_IDEMPOTENCY_TTL_MS }),
+            'utf8'
+          );
+          fs.renameSync(tempMarker, markerPath);
+        } catch {
+          try {
+            fs.unlinkSync(tempMarker);
+          } catch {
+            // Best-effort marker cleanup.
+          }
+        }
+      }
+      try {
+        fs.unlinkSync(claimPath);
+      } catch {
+        // A stale claim is ignored after the entry has been read.
+      }
+      if (entry?.message) return entry;
+    }
+    return null;
+  }
+
+  /** Return an unaccepted provider batch to the mailbox, preserving its identity and order. */
+  restoreEntries(sessionId: string, entries: PendingUserMessageEntry[]): void {
+    if (!this.enabled) return;
+    for (const entry of entries) {
+      if (entry.idempotencyKey) {
+        try {
+          fs.unlinkSync(this.deliveredMarkerPath(sessionId, entry.idempotencyKey));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+      }
+      this.queue(sessionId, entry);
+    }
+  }
+
+  consumeAll(sessionId: string): PendingUserMessageEntry[] {
+    const entries: PendingUserMessageEntry[] = [];
+    let entry: PendingUserMessageEntry | null;
+    while ((entry = this.consumePendingEntry(sessionId))) entries.push(entry);
+    return entries;
+  }
+
+  hasPending(sessionId: string): boolean {
+    return this.readQueuedEntries(sessionId).length > 0;
+  }
+
+  clear(sessionId: string): void {
+    if (!this.enabled) return;
+    fs.rmSync(this.sessionDir(sessionId), { recursive: true, force: true });
+  }
+
+  clearAll(): void {
+    if (!this.enabled) return;
+    fs.rmSync(this.rootDir!, { recursive: true, force: true });
+  }
+}

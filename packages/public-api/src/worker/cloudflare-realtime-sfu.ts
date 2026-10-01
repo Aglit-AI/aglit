@@ -1,4 +1,11 @@
 import { createHash } from 'node:crypto';
+import {
+  closeRealtimeSessionState,
+  readRealtimeSessionState,
+  writeRealtimeSessionState,
+  type RealtimeSessionStateEnv,
+  type RealtimeDataChannelMutation,
+} from './realtime-session-state';
 
 const CLOUDFLARE_REALTIME_API_ORIGIN = 'https://rtc.live.cloudflare.com/v1';
 const REALTIME_SESSION_KEY_PREFIX = 'remote-desktop-realtime-session:';
@@ -110,18 +117,19 @@ export type CloudflareRealtimeConfigEnv = {
   CLOUDFLARE_REALTIME_API_TOKEN?: string;
 };
 
-export type CloudflareRealtimeEnv = CloudflareRealtimeConfigEnv & {
-  USER_SESSIONS: {
-    get(key: string, type: 'text'): Promise<string | null>;
-    put(key: string, value: string, options?: any): Promise<void>;
-    delete(key: string): Promise<void>;
-    list(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<{
-      keys: Array<{ name: string }>;
-      list_complete?: boolean;
-      cursor?: string;
-    }>;
+export type CloudflareRealtimeEnv = CloudflareRealtimeConfigEnv &
+  RealtimeSessionStateEnv & {
+    USER_SESSIONS: {
+      get(key: string, type: 'text'): Promise<string | null>;
+      put(key: string, value: string, options?: any): Promise<void>;
+      delete(key: string): Promise<void>;
+      list(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<{
+        keys: Array<{ name: string }>;
+        list_complete?: boolean;
+        cursor?: string;
+      }>;
+    };
   };
-};
 
 export type CloudflareRealtimeSessionRecord = {
   realtimeSessionId: string;
@@ -372,10 +380,41 @@ const sourceScopeMembershipKey = (
   realtimeSessionId: string
 ): string => `${buildCloudflareRealtimeSourceScopePrefix(scope)}${realtimeSessionId}`;
 
+type RealtimeSessionWriteOptions = {
+  dataChannelMutation?: RealtimeDataChannelMutation;
+  waitUntil?: (work: Promise<void>) => void;
+};
+
+const completeRealtimeSessionMirrors = async (
+  env: CloudflareRealtimeEnv,
+  record: CloudflareRealtimeSessionRecord,
+  mirrors: Promise<unknown>,
+  options: RealtimeSessionWriteOptions
+): Promise<void> => {
+  if (record.participantRole === 'viewer' && env.REALTIME_SESSION_STATE && options.waitUntil) {
+    // Viewer authorization and channel negotiation read the committed Durable Object record.
+    // Legacy discovery indexes can finish under the request lifetime without delaying SDP.
+    options.waitUntil(
+      mirrors
+        .then(() => undefined)
+        .catch(error => {
+          console.warn('[CloudflareRealtime] Viewer legacy index synchronization failed', {
+            message: error instanceof Error ? error.message : String(error),
+          });
+        })
+    );
+    return;
+  }
+  await mirrors;
+};
+
 export const storeCloudflareRealtimeSession = async (
   env: CloudflareRealtimeEnv,
-  record: CloudflareRealtimeSessionRecord
+  record: CloudflareRealtimeSessionRecord,
+  options: RealtimeSessionWriteOptions = {}
 ): Promise<void> => {
+  // Complete the globally consistent write before exposing this session to another caller.
+  record = await writeRealtimeSessionState(env, record, options.dataChannelMutation);
   const serialized = JSON.stringify(record);
   const writes = [
     env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
@@ -389,11 +428,12 @@ export const storeCloudflareRealtimeSession = async (
       })
     );
   }
-  await Promise.all([
-    ...writes,
-    cacheRealtimeSession(record),
-    upsertRealtimeScopeState(env, record),
-  ]);
+  await completeRealtimeSessionMirrors(
+    env,
+    record,
+    Promise.all([...writes, cacheRealtimeSession(record), upsertRealtimeScopeState(env, record)]),
+    options
+  );
   logRealtimeKvMetric({
     caller: 'realtime-session-update',
     flow: record.participantRole,
@@ -405,8 +445,11 @@ export const storeCloudflareRealtimeSession = async (
 
 export const createCloudflareRealtimeSession = async (
   env: CloudflareRealtimeEnv,
-  record: CloudflareRealtimeSessionRecord
+  record: CloudflareRealtimeSessionRecord,
+  options: RealtimeSessionWriteOptions = {}
 ): Promise<void> => {
+  // Complete the globally consistent write before exposing this session to another caller.
+  record = await writeRealtimeSessionState(env, record, options.dataChannelMutation);
   const serialized = JSON.stringify(record);
   const writes = [
     env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
@@ -428,11 +471,12 @@ export const createCloudflareRealtimeSession = async (
   // Creating an SFU publisher session does not make it viewable. The active source index is
   // promoted only by storeCloudflareRealtimeSession after a local video track is registered, so
   // a half-started replacement can never hide the last ready publisher during a deploy.
-  await Promise.all([
-    ...writes,
-    cacheRealtimeSession(record),
-    upsertRealtimeScopeState(env, record),
-  ]);
+  await completeRealtimeSessionMirrors(
+    env,
+    record,
+    Promise.all([...writes, cacheRealtimeSession(record), upsertRealtimeScopeState(env, record)]),
+    options
+  );
   logRealtimeKvMetric({
     caller: 'realtime-session-create',
     flow: record.participantRole,
@@ -447,6 +491,11 @@ export const loadCloudflareRealtimeSession = async (
   realtimeSessionId: string,
   options: { readOnlyCache?: boolean; caller?: string } = {}
 ): Promise<CloudflareRealtimeSessionRecord | null> => {
+  // This state is the authorization and handshake source of truth. Per-colo caches and KV
+  // can lag a new viewer by 60 seconds, longer than the publisher's input-attachment deadline.
+  const consistent = await readRealtimeSessionState(env, realtimeSessionId);
+  if (consistent?.found) return consistent.record;
+  // Sessions created before this binding was deployed remain readable until they expire.
   const cached = await readCachedRealtimeSession(realtimeSessionId);
   if (cached) {
     logRealtimeKvMetric({
@@ -483,6 +532,7 @@ export const deleteCloudflareRealtimeSession = async (
   realtimeSessionId: string
 ): Promise<void> => {
   const record = await loadCloudflareRealtimeSession(env, realtimeSessionId);
+  await closeRealtimeSessionState(env, realtimeSessionId);
   const deletes: Promise<void>[] = [env.USER_SESSIONS.delete(sessionKey(realtimeSessionId))];
   if (record) {
     deletes.push(env.USER_SESSIONS.delete(scopeMembershipKey(record, realtimeSessionId)));
@@ -664,31 +714,7 @@ const loadCloudflareRealtimeSourceActiveSession = async (
   return null;
 };
 
-const dataChannelSourceKey = (channel: Record<string, unknown>): string | null => {
-  const location = typeof channel.location === 'string' ? channel.location : '';
-  const sessionId = typeof channel.sessionId === 'string' ? channel.sessionId : '';
-  const name = typeof channel.dataChannelName === 'string' ? channel.dataChannelName : '';
-  return location && name ? `${location}\u001f${sessionId}\u001f${name}` : null;
-};
-
-export const mergeCloudflareRealtimeDataChannels = (
-  existing: Array<Record<string, unknown>> | undefined,
-  incoming: Array<Record<string, unknown>>
-): Array<Record<string, unknown>> => {
-  const merged = [...(existing ?? [])];
-  for (const channel of incoming) {
-    const id = typeof channel.id === 'number' ? channel.id : null;
-    const sourceKey = dataChannelSourceKey(channel);
-    for (let index = merged.length - 1; index >= 0; index -= 1) {
-      const candidate = merged[index];
-      const sameId = id !== null && candidate?.id === id;
-      const sameSource = sourceKey !== null && dataChannelSourceKey(candidate) === sourceKey;
-      if (sameId || sameSource) merged.splice(index, 1);
-    }
-    merged.push(channel);
-  }
-  return merged;
-};
+export { mergeCloudflareRealtimeDataChannels } from './remote-access/realtime-datachannel-ids';
 
 type RealtimeOperation =
   | { action: 'create-session'; body?: Record<string, unknown>; correlationId: string }

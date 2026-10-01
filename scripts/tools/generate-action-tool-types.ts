@@ -8,7 +8,9 @@
  * Run from monorepo root: node --experimental-strip-types scripts/generate-action-tool-types.ts
  */
 const fs = require('node:fs');
+const { booleanSchemaType } = require('../sync/boolean-schema-type');
 const path = require('node:path');
+const prettier = require('prettier');
 
 const monorepoRoot = path.resolve(__dirname, '..', '..');
 const packagesRoot = path.join(monorepoRoot, 'packages');
@@ -34,6 +36,8 @@ const optional = (property: string, schema: any): boolean =>
   !Array.isArray(schema?.required) || !schema.required.includes(property);
 
 const buildType = (schema: any, schemas: Record<string, any>): string => {
+  const booleanType = booleanSchemaType(schema);
+  if (booleanType) return booleanType;
   if (!schema) return 'unknown';
   if (schema.$ref) {
     const name = schema.$ref.split('/').pop();
@@ -134,7 +138,8 @@ const findSpecFiles = (): string[] => {
   for (const toolsDir of toolPackagePaths) {
     if (!fs.existsSync(toolsDir)) continue;
 
-    const toolDirs = fs.readdirSync(toolsDir, { withFileTypes: true })
+    const toolDirs = fs
+      .readdirSync(toolsDir, { withFileTypes: true })
       .filter(entry => entry.isDirectory())
       .map(entry => entry.name);
 
@@ -149,7 +154,7 @@ const findSpecFiles = (): string[] => {
   return specFiles;
 };
 
-const run = () => {
+const run = async () => {
   const specFiles = findSpecFiles();
 
   if (specFiles.length === 0) {
@@ -206,8 +211,16 @@ const run = () => {
   const output = `${blocks.join('\n\n')}\n`;
 
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  fs.writeFileSync(outputPath, output, 'utf-8');
+  const formatOptions = await prettier.resolveConfig(outputPath);
+  const formatted = await prettier.format(output, { ...formatOptions, parser: 'typescript' });
+  fs.writeFileSync(outputPath, formatted, 'utf-8');
   console.log(`Generated action tool types at ${outputPath}`);
 };
 
-run();
+module.exports = { buildType };
+if (require.main === module) {
+  run().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

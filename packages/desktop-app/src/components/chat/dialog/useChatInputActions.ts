@@ -47,6 +47,7 @@ export type UseChatInputRuntimeStateParams = {
   currentSessionId: string | null;
   sessionId: string | null;
   loading: boolean;
+  localSendPending?: boolean;
   hasExecutingToolExecution?: boolean;
   awaitingUserMessage: boolean;
   isChatActive: boolean;
@@ -65,6 +66,7 @@ export const useChatInputRuntimeState = ({
   currentSessionId,
   sessionId,
   loading,
+  localSendPending,
   hasExecutingToolExecution,
   awaitingUserMessage,
   isChatActive,
@@ -91,6 +93,7 @@ export const useChatInputRuntimeState = ({
   const { sessionIsActive, stopAvailable, showQueuePendingButton, sendDisabled } =
     deriveChatInputRuntimeState({
       loading,
+      localSendPending,
       hasExecutingToolExecution,
       awaitingUserMessage,
       isChatActive,

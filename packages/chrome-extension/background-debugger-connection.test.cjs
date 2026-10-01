@@ -17,6 +17,7 @@ function loadDebuggerConnections(attach) {
     },
     state: { attachedTabIds: new Set() },
     debuggerConnectionPromises: new Map(),
+    debuggerOperationLocks: new Map(),
     sendDebuggerCommand: async () => ({}),
     scheduleDebuggerDetach() {},
     withTimeout(promise, timeoutMs, timeoutMessage) {
@@ -123,6 +124,7 @@ test('reset drops an idle stale action lock instead of queueing behind it', asyn
     Number,
     debuggerActiveOperationCounts: new Map(),
     debuggerConnectionPromises: new Map(),
+    debuggerOperationLocks: new Map(),
     debuggerActionLocks,
     fileInputOperationLocks,
     fileInputActiveOperationCounts: new Map(),
@@ -151,6 +153,7 @@ test('reset refuses to interrupt an active debugger command', async () => {
     Number,
     debuggerActiveOperationCounts: new Map([[42, 1]]),
     debuggerConnectionPromises: new Map(),
+    debuggerOperationLocks: new Map(),
     debuggerActionLocks,
     fileInputOperationLocks: new Map(),
     fileInputActiveOperationCounts: new Map(),
@@ -186,6 +189,7 @@ test('reset refuses to clear a real in-flight file input operation', async () =>
     debuggerOperationLocks: new Map(),
     debuggerActiveOperationCounts: new Map(),
     debuggerConnectionPromises: new Map(),
+    debuggerOperationLocks: new Map(),
     debuggerActionLocks: new Map(),
     fileInputOperationLocks,
     fileInputActiveOperationCounts: new Map(),
@@ -238,4 +242,27 @@ test('native messages dispatch debugger attach, detach, and reset to the shared 
   }
   const unknown = await context.handleNativeMessageCore({ type: 'not-a-command' });
   assert.equal(unknown.ok, false);
+});
+
+test('reset preserves a queued tab operation before its debugger attachment completes', async () => {
+  const resetStart = source.indexOf('async function handleResetDebugger(');
+  const resetEnd = source.indexOf('\nasync function handleCaptureScreenshot(', resetStart);
+  const pending = new Promise(() => {});
+  const locks = new Map([[42, pending]]);
+  const context = vm.createContext({
+    Number,
+    debuggerActiveOperationCounts: new Map(),
+    debuggerConnectionPromises: new Map(),
+    debuggerOperationLocks: locks,
+    debuggerActionLocks: new Map(),
+    fileInputOperationLocks: new Map(),
+    fileInputActiveOperationCounts: new Map(),
+    clearDebuggerDetachTimer() {},
+    state: { attachedTabIds: new Set([42]) },
+    async detachDebugger() { throw new Error('must not detach'); },
+  });
+  vm.runInContext(source.slice(resetStart, resetEnd), context);
+  const result = await context.handleResetDebugger({ tabId: 42 });
+  assert.equal(result.ok, false);
+  assert.equal(locks.get(42), pending);
 });
