@@ -1548,7 +1548,17 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             sessionId: prepared.sessionId,
             title: prepared.subscription.agentName ?? null,
           });
-          if (!isCurrentTransport()) return;
+          if (!isCurrentTransport()) {
+            // Native startup may finish after End's first stop request. Stop it
+            // again unless a newer native session now owns the bridge.
+            const current = get();
+            if (!current._nativeVoiceTransportStarting && !current._nativeVoiceTransportActive) {
+              await nativeTransport.stop().catch(error => {
+                console.warn('🎤 [VoiceService] Cancelled native startup cleanup failed:', error);
+              });
+            }
+            return;
+          }
 
           set({
             connectionState: 'connected',

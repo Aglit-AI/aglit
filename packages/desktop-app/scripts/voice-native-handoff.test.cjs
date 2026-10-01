@@ -20,7 +20,7 @@ const deferred = () => {
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture(options = {}) {
   const sockets = [], timers = new Set(), listeners = new Set();
-  let starts = 0, stops = 0;
+  let starts = 0, stops = 0, nativeRunning = false;
   class Socket {
     static CONNECTING = 0; static OPEN = 1; static CLOSED = 3;
     constructor() {
@@ -36,8 +36,9 @@ function fixture(options = {}) {
       starts++;
       if (options.startFailure) throw new Error('Native start rejected');
       if (options.startGate) await options.startGate.promise;
+      nativeRunning = true;
     },
-    stop: async () => { stops++; },
+    stop: async () => { stops++; nativeRunning = false; },
     sendMessage: () => true,
   };
   const window = {
@@ -91,6 +92,7 @@ function fixture(options = {}) {
   return {
     store, sockets, timers, listeners, native, window,
     starts: () => starts, stops: () => stops,
+    nativeRunning: () => nativeRunning,
     cleanup: () => { store.getState().disconnect(); timers.clear(); },
   };
 }
@@ -148,12 +150,26 @@ for (const action of ['stopCapture', 'disconnect']) {
     assert.equal(f.listeners.size, 1);
     f.store.getState()[action]();
     gate.resolve(); await capturing;
-    assert.equal(f.stops(), 1);
+    assert.equal(f.stops(), 2);
+    assert.equal(f.nativeRunning(), false);
     assert.equal(f.listeners.size, 0);
     assert.equal(f.store.getState()._nativeVoiceTransportActive, false);
     assert.equal(f.store.getState().isCapturing, false);
   });
 }
+test('cancelled startup cleanup preserves a newer native owner', async t => {
+  const gate = deferred();
+  const f = fixture({ startGate: gate }); t.after(f.cleanup);
+  const first = f.store.getState().startCapture(); await tick();
+  f.store.getState().stopCapture();
+  const second = f.store.getState().startCapture(); await tick();
+  gate.resolve(); await Promise.all([first, second]);
+  assert.equal(f.starts(), 2);
+  assert.equal(f.stops(), 1);
+  assert.equal(f.nativeRunning(), true);
+  assert.equal(f.store.getState()._nativeVoiceTransportActive, true);
+  assert.equal(f.listeners.size, 1);
+});
 test('failed native start cleans listeners and releases ownership for retry', async t => {
   const f = fixture({ startFailure: true }); t.after(f.cleanup);
   await f.store.getState().startCapture();
