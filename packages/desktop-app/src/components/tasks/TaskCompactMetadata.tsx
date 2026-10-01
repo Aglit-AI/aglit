@@ -81,12 +81,6 @@ export function TaskParentCard({
     </button>
   );
 }
-const CATEGORY_COLORS = [
-  { backgroundColor: '#eef2ff', color: '#3730a3' },
-  { backgroundColor: '#ecfdf5', color: '#065f46' },
-  { backgroundColor: '#fffbeb', color: '#92400e' },
-  { backgroundColor: '#fff1f2', color: '#9f1239' },
-];
 
 export function getTaskAssigneeName(
   summary: P1ChatConversationSummary,
@@ -159,18 +153,11 @@ export function TaskCompactMetadata({
           {status}
         </span>
       ) : null}
-      {categories.map(category => {
-        const color =
-          CATEGORY_COLORS[
-            Array.from(category).reduce((hash, character) => hash + character.charCodeAt(0), 0) %
-              CATEGORY_COLORS.length
-          ];
-        return (
-          <TaskMetadataPill key={category} style={color} title={category}>
-            <span className="break-words">{category}</span>
-          </TaskMetadataPill>
-        );
-      })}
+      {categories.map(category => (
+        <TaskMetadataPill key={category} title={category}>
+          <span className="break-words">{category}</span>
+        </TaskMetadataPill>
+      ))}
       {parentId && !project && onOpenParentTask ? (
         <TaskParentCard
           parentId={parentId}
@@ -183,11 +170,7 @@ export function TaskCompactMetadata({
           title={project.name}
           onActivate={parentId && onOpenParentTask ? () => onOpenParentTask(parentId) : undefined}
         >
-          <FolderKanban
-            className="h-3 w-3 shrink-0"
-            style={{ color: project.color }}
-            aria-hidden="true"
-          />
+          <FolderKanban className="h-3 w-3 shrink-0" aria-hidden="true" />
           <span className="break-words">{project.name}</span>
         </TaskMetadataPill>
       ) : null}
