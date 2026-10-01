@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const test = require('node:test');
 const { gzipSync } = require('node:zlib');
+const { safeTransportCauseCode } = require('./aglit-codex-signed-proxy');
 
 const responsesCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-codex-signed-proxy-test-'));
 process.env.AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR = responsesCacheDir;
@@ -17,12 +18,24 @@ test.after(() => fs.rmSync(responsesCacheDir, { recursive: true, force: true }))
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const close = server => new Promise(resolve => server.close(resolve));
 
+test('transport diagnostics expose only recognized cause codes', () => {
+  assert.equal(safeTransportCauseCode({ cause: { code: 'ECONNRESET', message: 'secret' } }), 'ECONNRESET');
+  assert.equal(safeTransportCauseCode({ cause: { code: 'CUSTOM_SECRET', message: 'secret' } }), null);
+  assert.equal(safeTransportCauseCode(null), null);
+});
+
 test('preflight forwards signed requests and preserves upstream authentication failures', async () => {
   let status = 401;
   const received = [];
   const upstream = http.createServer((req, res) => {
     received.push({ path: req.url, signature: req.headers['x-aglit-request-signature'] });
     req.resume();
+    if (status === 200) {
+      const body = gzipSync(JSON.stringify({ ready: true }));
+      res.writeHead(200, { 'content-encoding': 'gzip', 'content-length': body.length });
+      res.end(body);
+      return;
+    }
     res.writeHead(status, status === 204 ? { 'x-aglit-model-gateway-preflight': 'ready' } : {});
     res.end(status === 204 ? undefined : 'Authentication denied');
   });
@@ -40,6 +53,7 @@ test('preflight forwards signed requests and preserves upstream authentication f
       AGLIT_MANAGED_DEVICE_PRIVATE_KEY_PATH: keyPath,
       AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID: 'preflight-test-device',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '0',
+      AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_HOST: '127.0.0.1',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
     },
@@ -64,15 +78,20 @@ test('preflight forwards signed requests and preserves upstream authentication f
       .update(fs.readFileSync('scripts/tools/aglit-codex-signed-proxy.js')).digest('hex'));
     assert.equal(health.authMode, 'managed-device');
     assert.equal(health.deviceId, 'preflight-test-device');
-    for (status of [401, 403, 204]) {
+    for (status of [401, 403, 204, 200]) {
       const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/preflight`, {
         method: 'POST', body: '{}',
       });
       assert.equal(response.status, status);
       assert.equal(response.headers.get('x-aglit-model-gateway-preflight'), status === 204 ? 'ready' : null);
-      await response.text();
+      if (status === 200) {
+        assert.equal(response.headers.get('content-encoding'), 'gzip');
+        assert.deepEqual(await response.json(), { ready: true });
+      } else {
+        await response.text();
+      }
     }
-    assert.equal(received.length, 3);
+    assert.equal(received.length, 4);
     assert.ok(received.every(request => request.path === '/v1/preflight' && request.signature));
   } finally {
     proxy.kill('SIGTERM');

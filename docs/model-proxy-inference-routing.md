@@ -61,6 +61,16 @@ the expected managed-device identity. A stale signer is replaced only after its
 active and queued requests drain; failed readiness blocks rollout rather than
 accepting a legacy health-only fallback. An on-disk update is not a running update.
 
+For managed-device HTTPS, the signer uses a fresh Node HTTP/1.1 connection to
+the configured public origin rather than a process-global `fetch` pool. An
+explicit connect-host override still uses the same signed path, `Host`, and TLS
+server name; it does not grant a new route or identity. Raw response encoding
+and length headers are preserved on this path. A failed local signer response
+may include a recognized `causeCode` for transport diagnosis, but never a raw
+nested error, request header, or credential. A successful local `/health` or
+models listing is not inference proof: verify a real signed model response and
+the original session's tool activity before declaring recovery.
+
 All of the following must be true on that device’s live session. Any one miss
 is a Fail for “using the Aglit provider”:
 

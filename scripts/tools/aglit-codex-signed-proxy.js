@@ -27,6 +27,11 @@ const DEFAULT_HTTP2_SESSION_COUNT = 1;
 // uploads a short-lived session of their own; this is a routing threshold,
 // not a request-size limit.
 const DEFAULT_HTTP2_ISOLATED_UPLOAD_BYTES = 256 * 1024;
+const SAFE_TRANSPORT_CAUSE_CODES = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH',
+  'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'UND_ERR_SOCKET',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+]);
 const RESPONSES_BODY_CACHE_TTL_MS = 60 * 60 * 1000;
 const MAX_RESPONSES_BODY_CACHE_ENTRIES = 128;
 const MAX_PERSISTED_RESPONSES_BODY_CACHE_ENTRY_BYTES = 32 * 1024 * 1024;
@@ -1338,7 +1343,9 @@ async function handleRequest(req, res, config, sharedTransport) {
     // HTTP/2. Otherwise health reports idle while requests are still in flight.
     release = await sharedTransport.gate.acquire(abortController.signal);
     resetIdleTimer();
-    const upstream = config.http2ConnectHost
+    const useNodeHttpTransport = Boolean(config.http2ConnectHost) ||
+      (config.authMode === 'managed-device' && upstreamUrl.protocol === 'https:');
+    const upstream = useNodeHttpTransport
       ? await requestViaConnectHost(config, {
           method,
           url: upstreamUrl,
@@ -1357,7 +1364,8 @@ async function handleRequest(req, res, config, sharedTransport) {
     resetIdleTimer();
     const responseHeaders = {};
     upstream.headers.forEach((value, key) => {
-      if (key.toLowerCase() === 'content-encoding') {
+      if (!useNodeHttpTransport &&
+        (key.toLowerCase() === 'content-encoding' || key.toLowerCase() === 'content-length')) {
         return;
       }
 
@@ -1377,7 +1385,7 @@ async function handleRequest(req, res, config, sharedTransport) {
 
 function requestViaConnectHost(config, options) {
   const targetUrl = options.url;
-  const connectHost = config.http2ConnectHost;
+  const connectHost = config.http2ConnectHost || targetUrl.hostname;
   const connectPort =
     config.http2ConnectPort ||
     Number(targetUrl.port) ||
@@ -1394,6 +1402,7 @@ function requestViaConnectHost(config, options) {
         path: `${targetUrl.pathname}${targetUrl.search}`,
         headers,
         signal: options.signal,
+        agent: false,
       },
       upstreamRes => {
         resolve({
@@ -1420,6 +1429,15 @@ function requestViaConnectHost(config, options) {
     }
     upstreamReq.end();
   });
+}
+
+function safeTransportCauseCode(error) {
+  const nestedErrors = Array.isArray(error?.cause?.errors) ? error.cause.errors : [];
+  const candidates = [error, error?.cause, ...nestedErrors];
+  for (const candidate of candidates) {
+    if (SAFE_TRANSPORT_CAUSE_CODES.has(candidate?.code)) return candidate.code;
+  }
+  return null;
 }
 
 function handleUpgrade(req, socket, head, config) {
@@ -1631,6 +1649,7 @@ function main() {
           JSON.stringify({
             error: queueFull ? 'signed_proxy_overloaded' : 'signed_proxy_failed',
             message: error instanceof Error ? error.message : String(error),
+            causeCode: safeTransportCauseCode(error),
           })
         );
       })
@@ -1699,5 +1718,5 @@ function main() {
   });
 }
 
-module.exports = { rewriteResponsesRequestPathForUpstream };
+module.exports = { rewriteResponsesRequestPathForUpstream, safeTransportCauseCode };
 if (require.main === module) main();
