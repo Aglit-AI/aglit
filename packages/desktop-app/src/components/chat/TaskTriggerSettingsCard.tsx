@@ -24,6 +24,14 @@ type Trigger = {
   eventType?: string;
 };
 
+export type TaskTriggerCardData = {
+  name: string;
+  status: string;
+  sequenceMessage: string | null;
+  nextRunAt: string | null;
+  triggers: Trigger[];
+};
+
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -55,7 +63,6 @@ export function TaskTriggerSettingsCard({
   deviceId,
   workspaceId,
 }: Props) {
-  const [open, setOpen] = useState(false);
   const identity = useTaskQueryIdentity();
   const query = useQuery({
     queryKey: [
@@ -99,8 +106,12 @@ export function TaskTriggerSettingsCard({
     },
   });
 
-  const task = query.data;
-  if (task?.status !== 'active' || task.triggers.length === 0) return null;
+  return query.data ? <TaskTriggerSettingsView task={query.data} /> : null;
+}
+
+export function TaskTriggerSettingsView({ task }: { task: TaskTriggerCardData }) {
+  const [open, setOpen] = useState(false);
+  if (task.status !== 'active' || task.triggers.length === 0) return null;
 
   const summary =
     task.triggers.length === 1
