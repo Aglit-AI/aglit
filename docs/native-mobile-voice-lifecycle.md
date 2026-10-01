@@ -12,8 +12,10 @@ owns the transport; native implementations manage their reconnects.
 
 Explicit stop or disconnect advances the generation, removes the native event
 listener and sends native stop even if startup is pending. A late startup result
-cannot reactivate capture. Failed startup releases ownership and stops any
-partially started native session, allowing a subsequent deliberate retry.
+cannot reactivate capture. A late successful startup gets another native stop
+request unless a newer native session owns the bridge. Failed startup releases
+ownership and stops any partially started native session, allowing a subsequent
+deliberate retry.
 
 Run the focused supporting checks from the repository root:
 
