@@ -3,12 +3,14 @@ const { createHash, generateKeyPairSync } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const http2 = require('node:http2');
+const https = require('node:https');
 const net = require('node:net');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const test = require('node:test');
 const { gzipSync } = require('node:zlib');
+const forge = require('node-forge');
 const { safeTransportCauseCode } = require('./aglit-codex-signed-proxy');
 
 const responsesCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-codex-signed-proxy-test-'));
@@ -93,6 +95,89 @@ test('preflight forwards signed requests and preserves upstream authentication f
     }
     assert.equal(received.length, 4);
     assert.ok(received.every(request => request.path === '/v1/preflight' && request.signature));
+  } finally {
+    proxy.kill('SIGTERM');
+    await exited;
+    await close(upstream);
+  }
+});
+
+test('managed HTTPS uses a fresh trusted connection to the signed origin by default', async () => {
+  const keys = forge.pki.rsa.generateKeyPair(2048);
+  const certificate = forge.pki.createCertificate();
+  certificate.publicKey = keys.publicKey;
+  certificate.serialNumber = '01';
+  certificate.validity.notBefore = new Date(Date.now() - 60_000);
+  certificate.validity.notAfter = new Date(Date.now() + 60_000);
+  certificate.setSubject([{ name: 'commonName', value: '127.0.0.1' }]);
+  certificate.setIssuer(certificate.subject.attributes);
+  certificate.setExtensions([
+    { name: 'basicConstraints', cA: true },
+    { name: 'subjectAltName', altNames: [{ type: 7, ip: '127.0.0.1' }] },
+  ]);
+  certificate.sign(keys.privateKey, forge.md.sha256.create());
+  const certificatePem = forge.pki.certificateToPem(certificate);
+  const certificatePath = path.join(responsesCacheDir, 'managed-https-cert.pem');
+  fs.writeFileSync(certificatePath, certificatePem);
+  const sockets = new Set();
+  const requests = [];
+  const upstream = https.createServer({
+    cert: certificatePem,
+    key: forge.pki.privateKeyToPem(keys.privateKey),
+  }, (request, response) => {
+    sockets.add(request.socket);
+    requests.push({
+      host: request.headers.host,
+      signature: request.headers['x-aglit-request-signature'],
+      servername: request.socket.servername,
+    });
+    request.resume();
+    const body = gzipSync(JSON.stringify({ ready: true }));
+    response.writeHead(200, { 'content-encoding': 'gzip', 'content-length': body.length });
+    response.end(body);
+  });
+  await listen(upstream);
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const keyPath = path.join(responsesCacheDir, 'managed-https-key.pem');
+  fs.writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'managed-device',
+      AGLIT_MANAGED_DEVICE_PRIVATE_KEY_PATH: keyPath,
+      AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID: 'managed-https-test-device',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `https://127.0.0.1:${upstream.address().port}`,
+      NODE_EXTRA_CA_CERTS: certificatePath,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const exited = new Promise(resolve => proxy.once('exit', resolve));
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Proxy startup timed out')), 5_000);
+      proxy.once('error', error => { clearTimeout(timeout); reject(error); });
+      proxy.once('exit', code => { clearTimeout(timeout); reject(new Error(`Proxy exited: ${code}`)); });
+      proxy.stdout.on('data', data => {
+        if (data.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+    });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-encoding'), 'gzip');
+      assert.deepEqual(await response.json(), { ready: true });
+    }
+    assert.equal(sockets.size, 2);
+    assert.ok(requests.every(request =>
+      request.host === `127.0.0.1:${upstream.address().port}` &&
+      request.servername === '127.0.0.1' && request.signature
+    ));
   } finally {
     proxy.kill('SIGTERM');
     await exited;
