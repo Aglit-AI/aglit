@@ -1,7 +1,7 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
-import React, {
+import {
   memo,
   useCallback,
   useEffect,
@@ -61,6 +61,7 @@ import {
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
 import { getMessageAuthor, resolveMessageSenderLabel } from './messageAuthor';
+import { getToolPillMouseWheelDelta } from './toolPillWheel';
 import {
   decodeCodexMarkersForPlainText,
   hasMarkdown,
@@ -935,28 +936,6 @@ export const MessageItem = memo(function MessageItem({
   const previousToolCountRef = useRef<number>(0);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
-  const handleToolPillWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-    if (event.shiftKey) {
-      return;
-    }
-    const container = toolScrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-    const canScroll = container.scrollWidth > container.clientWidth + 4;
-    if (!canScroll) {
-      return;
-    }
-    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-    if (delta === 0) {
-      return;
-    }
-    event.preventDefault();
-    container.scrollLeft += delta;
-    const maxScrollLeft = container.scrollWidth - container.clientWidth;
-    wasToolScrollAtEndRef.current = maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
-    lastToolScrollLeftRef.current = container.scrollLeft;
-  }, []);
   const toolPillEntries = useMemo(
     () =>
       buildToolPillExecutions(toolDisplayList, item.timestamp, {
@@ -1067,14 +1046,11 @@ export const MessageItem = memo(function MessageItem({
       return;
     }
     const wheelHandler = (event: WheelEvent) => {
-      if (event.shiftKey) {
-        return;
-      }
       const canScroll = container.scrollWidth > container.clientWidth + 4;
       if (!canScroll) {
         return;
       }
-      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      const delta = getToolPillMouseWheelDelta(event, container.clientWidth);
       if (delta === 0) {
         return;
       }
@@ -1453,8 +1429,6 @@ export const MessageItem = memo(function MessageItem({
                         maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
                       lastToolScrollLeftRef.current = container.scrollLeft;
                     }}
-                    onWheel={handleToolPillWheel}
-                    onWheelCapture={handleToolPillWheel}
                   >
                     {renderedPillEntries.map((entry, pillIdx) => {
                       const isApproving = isToolPillApproving(entry.pillTool, entry.sourceTool);
