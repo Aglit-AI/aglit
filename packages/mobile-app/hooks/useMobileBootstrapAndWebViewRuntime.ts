@@ -690,13 +690,7 @@ true;
                   JSON.stringify(normalizedEncryptionKeys)
                 ).catch(() => {});
               }
-              if (sharedKeychainModule) {
-                await sharedKeychainModule
-                  .storeEncryptionKey(normalizedEncryptionKeys.privateKeyBase64)
-                  .catch((err: unknown) =>
-                    console.warn('[auth] Failed to sync encryption key to shared keychain:', err)
-                  );
-              }
+
               if (!syncMountedWebViewBridgeStateRef.current('bootstrap-restore-encryption-keys')) {
                 injectMobileWebViewBridgeRepair(
                   chatWebViewRef,

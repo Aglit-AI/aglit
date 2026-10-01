@@ -13,6 +13,7 @@ import {
 import { deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
+import { preparePersistentNotificationEncryptionIdentity } from '../notifications/mobilePushEncryptionIdentity';
 
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
 const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
@@ -736,14 +737,6 @@ export function useAnywhereAccessVerification(props: any) {
       await Promise.all(persistTasks).catch(err =>
         console.warn('[2FA] Failed to persist silent bootstrap keys:', err)
       );
-
-      if (sharedKeychainModule) {
-        try {
-          await sharedKeychainModule.storeEncryptionKey(encryptionKeys.privateKeyBase64);
-        } catch (err) {
-          console.warn('[2FA] Failed to store silent bootstrap encryption key:', err);
-        }
-      }
 
       if (targetDeviceId) {
         persistRemoteSessionMap({
@@ -1841,14 +1834,6 @@ export function useAnywhereAccessVerification(props: any) {
         );
       }
 
-      if (sharedKeychainModule && shouldUpdateEncryptionContext) {
-        try {
-          await sharedKeychainModule.storeEncryptionKey(encryptionKeys.privateKeyBase64);
-        } catch (err) {
-          console.warn('[2FA] Failed to store encryption key in shared keychain:', err);
-        }
-      }
-
       try {
         const storedToken = await SecureStore.getItemAsync(PUSH_TOKEN_STORAGE_KEY);
         const authHeaders = buildAuthHeaders();
@@ -1893,11 +1878,20 @@ export function useAnywhereAccessVerification(props: any) {
           }
 
           if (storedRegistration) {
+            const notificationIdentity = await preparePersistentNotificationEncryptionIdentity({
+              privateKeyBase64: encryptionKeysRef.current?.privateKeyBase64,
+              publicKeyBase64: encryptionPublicKey,
+              keyStore: sharedKeychainModule,
+              derivePublicKeyBase64: deriveECDHPublicKeyBase64,
+            });
+            if (!notificationIdentity.ready) {
+              throw new Error('Notification installation encryption identity is unavailable');
+            }
             const updated = await registerDeviceWithBackend(
               storedRegistration,
               authHeaders,
               userEmail,
-              encryptionPublicKey
+              notificationIdentity.publicKeyBase64
             );
             if (updated) {
               await SecureStore.setItemAsync(
