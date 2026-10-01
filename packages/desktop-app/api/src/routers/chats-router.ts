@@ -1,6 +1,9 @@
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import managedDeviceRegistrations from '../../../../public-api/src/worker/registered-device-catalog.json';
-import { resolveEmployeeDeviceInventory } from '../services/devices/registered-device-service';
+import {
+  resolveEmployeeDeviceInventory,
+  selectEmployeeInventoryAssignments,
+} from '../services/devices/registered-device-service';
 import { listChatDesktopParticipants } from '../services/devices/chat-desktop-participants';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { Request, Response } from 'express';
@@ -2348,11 +2351,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return res.status(503).json({ error: 'Workspace device registration is unavailable' });
     }
     try {
-      const inventory = resolveEmployeeDeviceInventory(managedDeviceRegistrations, assignments, {
+      const deviceScope = {
         workspaceId,
         agentId,
         primaryLaptopDeviceId,
-      });
+      };
+      const inventory = resolveEmployeeDeviceInventory(
+        managedDeviceRegistrations,
+        selectEmployeeInventoryAssignments(assignments, deviceScope),
+        deviceScope
+      );
       const participants = await listChatDesktopParticipants(
         storageManager,
         managedDeviceRegistrations,

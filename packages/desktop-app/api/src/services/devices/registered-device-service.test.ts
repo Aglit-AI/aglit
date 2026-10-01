@@ -75,6 +75,12 @@ test('directory validates visible employees and their manager chain without unre
     resolveEmployeeDeviceInventory(organizationRegistry, scoped, scope).devices.map(device => device.deviceId),
     ['laptop', 'phone']
   );
+  assert.equal(
+    resolveAssignedDeviceConnection(
+      organizationRegistry, organizationAssignments, scope, 'phone', 'screen_view', 'laptop'
+    ).transport,
+    'ios_bridge'
+  );
   assert.throws(() => resolveEmployeeDeviceInventory(registry, scoped, scope), /registered primary laptop/);
   assert.throws(() => selectEmployeeInventoryAssignments(organizationAssignments, {
     ...scope, primaryLaptopDeviceId: 'other-laptop',
