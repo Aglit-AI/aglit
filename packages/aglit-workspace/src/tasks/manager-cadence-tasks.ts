@@ -9,13 +9,24 @@ type ChatArguments = Omit<
 type ManagerCadence = {
   teamId: string;
   agentId: string;
+  managerName: string;
   timezone: string;
 };
 
 // Time zones must match each manager's local schedule when provisioned on that manager's device.
 const MANAGERS: readonly ManagerCadence[] = [
-  { teamId: 'aglit-squad', agentId: 'aglit-mike-agent', timezone: 'America/Los_Angeles' },
-  { teamId: 'demo-team', agentId: 'aglit-milly-agent', timezone: 'America/Los_Angeles' },
+  {
+    teamId: 'aglit-squad',
+    agentId: 'aglit-mike-agent',
+    managerName: 'Mike',
+    timezone: 'America/Los_Angeles',
+  },
+  {
+    teamId: 'demo-team',
+    agentId: 'aglit-milly-agent',
+    managerName: 'Milly',
+    timezone: 'America/Los_Angeles',
+  },
 ];
 
 const HOURLY_STANDUP = `Run the manager's Hourly Standup for the authorized team. Reconcile the canonical task board with persisted task/run/todo evidence and recent provider/tool progress since the previous check, including each actual owner, blockers, proof, and latest employee updates. Inspect employee sessions, tool activity, provider attachment, and artifacts directly for routine oversight. Send follow-ups only to correct a specific issue, unblock overdue work, or coordinate ownership; repeated status-only replies are not progress. Keep the original task and its history. Bound the check and skip unchanged rapid retries.
@@ -46,9 +57,9 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
     runMode: 'scheduled',
     installOnManager: { teamId: manager.teamId, agentId: manager.agentId },
     task: {
-      name: 'Sprint',
+      name: 'Hourly Standup',
       description:
-        'Check manager progress, resolve bounded blockers, and review delivery lessons each hour.',
+        `${manager.managerName} reviews tasks with the team each hour, checks progress and blockers, and cleans up completed or stale work and Project associations.`,
       status: 'active',
       categories: [],
       trigger: [

@@ -14,8 +14,10 @@ task templates.
 ## Manager cadence
 
 `resources.tasks` combines the accounting templates with `MANAGER_CADENCE_TASKS`. The existing
-`aglit-squad-daily-standup` and `demo-team-daily-standup` IDs export an hourly `Sprint` in the manager's
-local time zone. Retrospective work runs within Sprint; no separate weekly retro template is exported.
+`aglit-squad-daily-standup` and `demo-team-daily-standup` IDs export `Hourly Standup` in the manager's
+local time zone. Each description names the manager reviewing tasks with the team and cleaning up
+completed or stale work and Project associations. Retrospective work runs within Hourly Standup;
+no separate weekly retro template is exported.
 Every cadence template keeps tool
 auto-approval disabled. Preserve the rest of the workspace resources when provisioning these
 templates, and reconcile existing task IDs instead of creating duplicate timers. Updating these
