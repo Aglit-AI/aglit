@@ -1920,6 +1920,7 @@ export class TaskTool extends BaseTool {
     const { action: _, ...cleanUpdates } = updates;
 
     const updateRequest: UpdateTaskRequest = {};
+    let accessibleProjectParent: Task | null = null;
     if (cleanUpdates.complexity !== undefined) updateRequest.complexity = cleanUpdates.complexity;
     if (cleanUpdates.name !== undefined) updateRequest.name = String(cleanUpdates.name);
     if (cleanUpdates.kind !== undefined) updateRequest.kind = cleanUpdates.kind;
@@ -1939,9 +1940,11 @@ export class TaskTool extends BaseTool {
       updateRequest.systemTaskKey = parseOptionalNonEmptyString(cleanUpdates.systemTaskKey);
     if ((cleanUpdates as Record<string, unknown>).parentTaskId !== undefined) {
       const parentId = parseOptionalNonEmptyString(cleanUpdates.parentTaskId);
+      const accessibleParent = parentId ? await this.resolveAccessibleTask(parentId, args) : null;
+      if (accessibleParent?.kind === 'project') accessibleProjectParent = accessibleParent;
       if (
         parentId &&
-        !(await this.resolveAccessibleTask(parentId, args)) &&
+        !accessibleParent &&
         args._employeeTaskDelegation?.projectParentTaskId !== parentId
       ) {
         return this.createErrorResult(`Parent task not found or inaccessible: ${parentId}`);
@@ -2046,16 +2049,26 @@ export class TaskTool extends BaseTool {
     }
 
     const task = materializeTaskForOutput(
-      await this.taskService.updateTask(
-        existingTask.id,
-        updateRequest,
-        args._employeeTaskDelegation?.projectParentTaskId
-          ? {
-              id: args._employeeTaskDelegation.projectParentTaskId,
-              workspaceId: args._employeeTaskDelegation.workspaceId,
-            }
-          : undefined
-      )
+      !args._employeeTaskDelegation &&
+        accessibleProjectParent &&
+        getScopedWorkspaceId(args) === accessibleProjectParent.workspaceId &&
+        Object.keys(updateRequest).length === 1 &&
+        updateRequest.parentTaskId === accessibleProjectParent.id
+        ? await this.taskService.assignTaskToProject(
+            existingTask.id,
+            accessibleProjectParent.id,
+            accessibleProjectParent.workspaceId!
+          )
+        : await this.taskService.updateTask(
+            existingTask.id,
+            updateRequest,
+            args._employeeTaskDelegation?.projectParentTaskId
+              ? {
+                  id: args._employeeTaskDelegation.projectParentTaskId,
+                  workspaceId: args._employeeTaskDelegation.workspaceId,
+                }
+              : undefined
+          )
     );
     if (task.priority && updateRequest.priority !== undefined) {
       const durableRuntime = container.resolve(DurableTaskRuntimeStore);

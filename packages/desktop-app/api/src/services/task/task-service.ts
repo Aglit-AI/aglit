@@ -48,6 +48,7 @@ import {
   TASK_DEFINITION_SCHEMA_VERSION,
   validateTaskDefinition,
 } from './task-definition-contract';
+import { planTaskProjectAssignment } from './task-project-assignment';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -4025,6 +4026,42 @@ export class TaskService {
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds?.length ? { blockedByTaskIds } : {}),
     };
+  }
+
+  /** Project-only metadata assignment after the caller has authorized task and project scope. */
+  async assignTaskToProject(
+    taskId: string,
+    projectId: string,
+    authorizedWorkspaceId: string
+  ): Promise<Task> {
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    if (await isManagedTaskId(this.storageManager, canonicalTaskId)) {
+      throw new Error('Managed pointer references cannot be assigned to projects locally');
+    }
+    // Keep persisted historical fields intact; lifecycle/list projections normalize old records.
+    const records = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
+    const tasks = records.map(([, task]) => task);
+    const root = tasks.find(task => task.id === canonicalTaskId);
+    const project = await this.getTaskForLifecycle(projectId);
+    if (!root || !project) throw new Error('Local task or project not found');
+    const updates = planTaskProjectAssignment(
+      tasks,
+      root,
+      project,
+      authorizedWorkspaceId,
+      new Date().toISOString()
+    );
+    // Validate every reachable record before the first metadata write.
+    for (const task of updates) {
+      if (await isManagedTaskId(this.storageManager, task.id)) {
+        throw new Error('Managed pointer references cannot be assigned to projects locally');
+      }
+    }
+    for (const task of updates) {
+      await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), task);
+    }
+    this.clearTaskListCache();
+    return updates.find(task => task.id === root.id) ?? root;
   }
 
   async updateTask(
