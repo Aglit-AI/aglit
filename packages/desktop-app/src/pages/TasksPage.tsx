@@ -9,7 +9,7 @@ import {
   ChevronRight,
   Clock,
   Grid3X3,
-  ListFilter,
+  List,
   Loader2,
   Mail,
   Plus,
@@ -3438,7 +3438,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 title={tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'}
               >
                 {tasksView === 'board' ? (
-                  <ListFilter className="h-4 w-4" />
+                  <List className="h-4 w-4" />
                 ) : (
                   <Grid3X3 className="h-4 w-4" />
                 )}
