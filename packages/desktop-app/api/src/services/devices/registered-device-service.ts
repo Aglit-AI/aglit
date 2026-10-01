@@ -64,7 +64,11 @@ export function resolveAssignedDeviceConnection(
   capability: RegisteredDeviceDescriptor['capabilities'][number],
   runtimeHostDeviceId: string
 ): RegisteredDeviceConnection {
-  const inventory = resolveEmployeeDeviceInventory(rawRegistry, assignments, scope);
+  const inventory = resolveEmployeeDeviceInventory(
+    rawRegistry,
+    selectEmployeeInventoryAssignments(assignments, scope),
+    scope
+  );
   const selected = inventory.devices.find(device => device.deviceId === targetDeviceId);
   if (!selected || !selected.capabilities.includes(capability)) {
     throw new Error('The assigned device does not support this action');
