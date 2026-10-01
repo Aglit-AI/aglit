@@ -5,7 +5,10 @@ import { isChatStarred, resolveChatStarRef, useChatStars } from './useChatStars'
 
 const mockInvoke = jest.fn();
 const mockGetChat = jest.fn();
-let mockUserId = 'user-a';
+let mockUserId: string | null = 'user-a';
+let mockRemoteContext = false;
+let mockRemoteAuthenticated = false;
+let mockRemoteAccountLabel: string | null = null;
 jest.mock('@aglit-ai/public-api-client', () => ({
   createPublicApiClient: () => ({ invoke: (...args: unknown[]) => mockInvoke(...args) }),
 }));
@@ -13,7 +16,19 @@ jest.mock('../config/api', () => ({ getRemotePublicApiAuthHeaders: () => ({}) })
 jest.mock('../api/runtime-api', () => ({
   getRuntimeAPI: () => ({ getChat: (...args: unknown[]) => mockGetChat(...args) }),
 }));
-jest.mock('./useAuth', () => ({ useAuth: () => ({ user: { id: mockUserId } }) }));
+jest.mock('./useAuth', () => ({
+  useAuth: () => ({ user: mockUserId ? { id: mockUserId } : null }),
+}));
+jest.mock('../config/app-execution-context', () => ({
+  isRemoteBrowserContext: () => mockRemoteContext,
+}));
+jest.mock('../stores/remoteBootstrapStore', () => ({
+  useRemoteBootstrapStore: (selector: (state: unknown) => unknown) =>
+    selector({
+      remoteAuthenticated: mockRemoteAuthenticated,
+      remoteAccountLabel: mockRemoteAccountLabel,
+    }),
+}));
 
 const scope = { workspaceId: 'workspace-a', deviceId: 'device-a' };
 const ref = { ...scope, agentId: 'manager', sessionId: 'standup' };
@@ -34,6 +49,72 @@ beforeEach(() => {
   mockInvoke.mockReset();
   mockGetChat.mockReset();
   mockUserId = 'user-a';
+  mockRemoteContext = false;
+  mockRemoteAuthenticated = false;
+  mockRemoteAccountLabel = null;
+});
+
+it('loads and saves hosted web/mobile stars without a desktop auth user', async () => {
+  mockRemoteContext = true;
+  mockRemoteAuthenticated = true;
+  mockRemoteAccountLabel = 'authenticated@example.com';
+  mockUserId = null;
+  mockInvoke.mockImplementation(async (_path, request) =>
+    request.method === 'PUT' ? request.body : { choices: [] }
+  );
+  const summaries = [summary];
+  const hook = renderHook(() => useChatStars(true, summaries, scope));
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  await act(async () => {
+    await hook.result.current.setStarred(ref, false);
+  });
+  expect(mockInvoke).toHaveBeenCalledWith('/users/me/chat-stars', {
+    method: 'PUT',
+    body: { ...ref, starred: false },
+  });
+  expect(isChatStarred(summary, ref, hook.result.current.choices)).toBe(false);
+});
+
+it('does not reuse desktop identity before remote authentication or after logout', async () => {
+  mockRemoteContext = true;
+  mockRemoteAccountLabel = 'authenticated@example.com';
+  mockInvoke.mockResolvedValue({ choices: [{ ...ref, starred: true }] });
+  const summaries = [summary];
+  const hook = renderHook(() => useChatStars(true, summaries, scope));
+  expect(hook.result.current.ready).toBe(false);
+  expect(mockInvoke).not.toHaveBeenCalled();
+  mockRemoteAuthenticated = true;
+  hook.rerender();
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  mockRemoteAuthenticated = false;
+  hook.rerender();
+  expect(hook.result.current.ready).toBe(false);
+  expect(hook.result.current.choices).toEqual([]);
+});
+
+it('discards a hosted account response after switching authenticated accounts', async () => {
+  mockRemoteContext = true;
+  mockRemoteAuthenticated = true;
+  mockRemoteAccountLabel = 'first@example.com';
+  mockUserId = null;
+  let finish!: (value: unknown) => void;
+  mockInvoke
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        })
+    )
+    .mockResolvedValue({ choices: [] });
+  const summaries: P1ChatConversationSummary[] = [];
+  const hook = renderHook(() => useChatStars(true, summaries, scope));
+  mockRemoteAccountLabel = 'second@example.com';
+  hook.rerender();
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  await act(async () => {
+    finish({ choices: [{ ...ref, starred: true }] });
+  });
+  expect(hook.result.current.choices).toEqual([]);
 });
 
 it('keeps an acknowledged unstar during a stale focus read without blocking later device changes', async () => {

@@ -5,6 +5,8 @@ import type { P1ChatConversationSummary, P1ChatConversation } from '@aglit-ai/ty
 import { getRemotePublicApiAuthHeaders } from '../config/api';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { useAuth } from './useAuth';
+import { isRemoteBrowserContext } from '../config/app-execution-context';
+import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 
 type Choice = components['schemas']['PublicApiChatStarChoice'];
 type Ref = Omit<Choice, 'starred'>;
@@ -47,7 +49,17 @@ export function useChatStars(
   scope: { workspaceId?: string | null; deviceId?: string | null }
 ) {
   const { user } = useAuth();
-  const accountKey = user?.id || '';
+  const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
+  const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
+  // Hosted web/mobile deliberately has no desktop useAuth user. This key only
+  // isolates client state; the preference API authenticates the actual user.
+  // Require the authenticated bootstrap email, never a generic display label.
+  const remoteEmail = remoteAccountLabel?.trim().toLowerCase() || '';
+  const accountKey = isRemoteBrowserContext()
+    ? remoteAuthenticated && remoteEmail.includes('@')
+      ? `remote:${remoteEmail}`
+      : ''
+    : user?.id || '';
   const [state, setState] = useState<{ accountKey: string; choices: Choice[]; ready: boolean }>({
     accountKey: '',
     choices: [],
