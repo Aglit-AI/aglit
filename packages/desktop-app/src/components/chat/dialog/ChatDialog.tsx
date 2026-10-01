@@ -3490,6 +3490,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       title: sessionTitleSource.title,
       persistedTaskTitle,
       sessionContext: sessionTitleSource.sessionContext,
+      messages: sessionTitleSource.messages,
       taskId: linkedTaskId,
       fallback: persistedTaskTitle,
     }).title;
