@@ -73,6 +73,17 @@ describe('realtime voice without a browser', () => {
     }
   });
 
+  it('releases a remote track delivered after Stop without restarting audio playback', async () => {
+    await voice.start();
+    voice.stop();
+    const remoteTrack = { stop: jest.fn() };
+    peer.ontrack({ streams: [], track: remoteTrack });
+    expect(remoteTrack.stop).toHaveBeenCalledTimes(1);
+    expect(output.play).not.toHaveBeenCalled();
+    expect(output.setStream).toHaveBeenCalledTimes(1);
+    expect(output.setStream).toHaveBeenCalledWith(null);
+  });
+
   it('releases capture that completes after Stop without creating a connection', async () => {
     let resolveCapture!: (stream: any) => void;
     environment.capture = jest.fn(() => new Promise(resolve => { resolveCapture = resolve; }));

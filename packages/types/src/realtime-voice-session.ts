@@ -132,6 +132,10 @@ export class RealtimeVoiceSession {
 
       this.output = output;
       peer.ontrack = event => {
+        if (this.stopped) {
+          event.track.stop();
+          return;
+        }
         output.setStream(this.environment.incomingStream(event));
         void output
           .play()
