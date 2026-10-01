@@ -33,6 +33,7 @@ import {
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
+import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
@@ -1100,7 +1101,7 @@ const NewTaskFieldLabel = ({ children }: { children: React.ReactNode }): React.R
   </span>
 );
 
-const NewTaskDialog = React.memo(function NewTaskDialog({
+export const NewTaskDialog = React.memo(function NewTaskDialog({
   open,
   creating,
   projects,
@@ -3996,17 +3997,11 @@ export const TasksPage = React.memo(function TasksPage() {
                     className="mb-6 min-w-0"
                     aria-label={`${group.name} tasks`}
                   >
-                    <div className="mb-2 flex items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="h-3 w-3 shrink-0 rounded-full"
-                        style={{ backgroundColor: group.color }}
-                      />
-                      <h2 className="min-w-0 truncate text-sm font-bold text-neutral-900">
-                        {group.name}
-                      </h2>
-                      <span className="text-xs text-neutral-500">{group.summaries.length}</span>
-                    </div>
+                    <TaskProjectHeading
+                      name={group.name}
+                      color={group.color}
+                      count={group.summaries.length}
+                    />
                     <div className="min-w-0">
                       <TaskBoardPanel
                         issuePrefix={taskIssuePrefix}
