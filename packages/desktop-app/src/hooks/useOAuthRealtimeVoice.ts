@@ -12,8 +12,17 @@ import { useVoiceServiceStore } from '../stores/voiceServiceStore';
 // Stop the previous microphone synchronously before opening another chat's call.
 let stopActiveBrowserVoice: (() => void) | null = null;
 
+export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
+  /** Completed OpenAI turns bypass all legacy Cartesia transcript processing. */
+  onRealtimeTurn?: (text: string) => void;
+  /** Recognition preview only; never an invitation to dispatch a partial turn. */
+  onRealtimeTranscript?: (text: string) => void;
+};
+
 /** Retains chat controls while replacing its Cartesia/PCM path with OAuth WebRTC. */
-export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoiceServiceResult & {
+export function useOAuthRealtimeVoice(
+  options: UseOAuthRealtimeVoiceOptions
+): UseVoiceServiceResult & {
   speakText: (text: string) => void;
 } {
   const isLocalDesktop = isElectronDesktopContext();
@@ -73,7 +82,10 @@ export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoice
             break;
           case 'partial':
             setTranscription(event.text);
-            // Realtime endpointing is authoritative; avoid the old partial-text early dispatch.
+            (callbacks.current.onRealtimeTranscript ?? callbacks.current.onPartialTranscription)?.(
+              event.text
+            );
+            // Realtime endpointing is authoritative; partials are display-only.
             break;
           case 'request':
             setTranscription(event.text);
@@ -175,7 +187,8 @@ export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoice
     connectWebSocket: async () => {},
     disconnectWebSocket: stop,
     // Text requests still use the canonical chat send handler; never submit them to a parallel agent.
-    sendTextMessage: text => callbacks.current.onTranscription?.(text),
+    sendTextMessage: text =>
+      (callbacks.current.onRealtimeTurn ?? callbacks.current.onTranscription)?.(text),
     speakText,
   };
 }

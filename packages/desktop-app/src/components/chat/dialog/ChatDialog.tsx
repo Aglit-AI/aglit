@@ -169,6 +169,7 @@ import {
   useChatStreamEventSubscription,
 } from './chatStreamEventBusStore';
 import { resolveDesktopStreamPanePercent } from './publicStreamLayout';
+import { resolveChatVoiceSessionScope } from './resolveChatVoiceSessionScope';
 import {
   resolveChatDialogDeviceId,
   resolveSessionActionDeviceId,
@@ -239,6 +240,7 @@ import { useToolApprovals } from './useToolApprovals';
 import { useToolStateEvents } from './useToolStateEvents';
 import { useToolSummary } from './useToolSummary';
 import { useToolTimelineEvents } from './useToolTimelineEvents';
+import { isLegacyDuplicateVoiceTranscript } from './voiceTranscriptFilter';
 
 const EMPTY_AVAILABLE_TOOLS_BY_ID = new Map<string, MCPTool>();
 
@@ -301,26 +303,6 @@ const normalizeTextChatFillerPhrase = (phrase: string): string => {
 
 const areEquivalentTextChatFillerPhrases = (left: string, right: string): boolean =>
   normalizeTextChatFillerPhrase(left) === normalizeTextChatFillerPhrase(right);
-
-const normalizeVoiceTranscript = (value: string): string =>
-  String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'")
-    .replace(/[^\p{L}\p{N}\s'".,!?-]/gu, '');
-
-const areLikelyDuplicateTranscriptions = (a: string, b: string): boolean => {
-  const left = normalizeVoiceTranscript(a);
-  const right = normalizeVoiceTranscript(b);
-  if (!left || !right) return false;
-  if (left === right) return true;
-  if (left.length >= 8 && right.length >= 8) {
-    return left.includes(right) || right.includes(left);
-  }
-  return false;
-};
 
 const toTimestamp = (value: unknown): number | null => {
   if (value instanceof Date) {
@@ -4177,23 +4159,46 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     serverLoop: voiceServerLoopEnabled,
     wakeWords: resolvedWakeWords, // Prefer prop (from overlay init) over agent config
     summonedViaWakeWord,
+    onRealtimeTranscript: text => {
+      setVoiceTranscription(text.trim() || null);
+    },
+    onRealtimeTurn: text => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      setVoiceTranscription(trimmed);
+      // Endpointing and duplicate event IDs are owned by the OpenAI transport.
+      // Every completed user turn enters canonical durable delivery directly.
+      if (isVoiceModeRef.current) {
+        void sendVoiceMessage(trimmed).catch(error => {
+          console.warn('[Browser voice] Message dispatch failed', {
+            name: error instanceof Error ? error.name : 'UnknownError',
+          });
+        });
+      } else {
+        setMessage(previous => previous + (previous.trim() ? ' ' : '') + trimmed);
+      }
+    },
     onTranscription: text => {
       const trimmed = text.trim();
       if (!trimmed || trimmed.length < 2) {
         return;
       }
       const suppressSend =
-        intentResolvedTranscriptionRef.current === trimmed ||
-        intentResolvedTranscriptionRef.current === text;
+        isElectronDesktopContext() &&
+        (intentResolvedTranscriptionRef.current === trimmed ||
+          intentResolvedTranscriptionRef.current === text);
       if (suppressSend) {
         intentResolvedTranscriptionRef.current = null;
       }
       const now = Date.now();
       const lastTranscription = lastTranscriptionRef.current;
       if (
-        lastTranscription &&
-        areLikelyDuplicateTranscriptions(lastTranscription.text, trimmed) &&
-        now - lastTranscription.timestamp < 1500
+        isLegacyDuplicateVoiceTranscript(
+          lastTranscription,
+          trimmed,
+          now,
+          isElectronDesktopContext()
+        )
       ) {
         return;
       }
@@ -4214,7 +4219,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }, displayTimeMs);
       const normalizedFinal = normalizeSpokenText(trimmed);
       const earlyCommit = earlyCommitRef.current;
-      if (earlyCommit) {
+      if (isElectronDesktopContext() && earlyCommit) {
         const normalizedEarly = normalizeSpokenText(earlyCommit.text);
         if (
           Date.now() - earlyCommit.timestamp < 5000 &&
@@ -4267,7 +4272,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         window.clearTimeout(partialCommitTimerRef.current);
         partialCommitTimerRef.current = null;
       }
-      if (!shouldEndpointPartial(trimmed)) {
+      // OpenAI owns completed-turn boundaries. Display partial recognition but never
+      // run the legacy Cartesia timer that submits unfinished words as a separate turn.
+      if (!isElectronDesktopContext() || !shouldEndpointPartial(trimmed)) {
         return;
       }
       partialCommitTimerRef.current = window.setTimeout(() => {
