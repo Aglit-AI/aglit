@@ -2701,6 +2701,33 @@ describe('ChatTool', () => {
       expect(result.timedOut).toBe(false);
     });
 
+    it('resolves an audited conversational reply despite unfinished todos without task completion metadata', async () => {
+      mockSessionTodoService.checkCanFinalize.mockResolvedValueOnce({ canFinalize: false });
+      const result = await (chatTool as any).awaitFinalizedMessage({
+        sessionId: 'task-conversational-response',
+        agentId: 'test-agent',
+        timeoutMs: 5_000,
+        start: jest.fn().mockImplementation(async () => {
+          emitGlobalSessionEvent('task-conversational-response', 'test-agent', {
+            type: 'message_added',
+            message: {
+              role: 'assistant',
+              content: 'Acceptance is still open.',
+              metadata: { fromRespondToUserTool: true, responseIntent: 'reply' },
+            },
+          });
+          return true;
+        }),
+      });
+      expect(result).toMatchObject({
+        finalMessage: 'Acceptance is still open.',
+        finalMessageSource: 'respond_to_user',
+        responseIntent: 'reply',
+        timedOut: false,
+      });
+      expect(mockSessionTodoService.checkCanFinalize).not.toHaveBeenCalled();
+    });
+
     it('should not resolve from a visible assistant status message when unresolved todos remain', async () => {
       jest.useFakeTimers();
       try {
@@ -3348,9 +3375,32 @@ describe('ChatTool', () => {
   });
 
   describe('queue_message action', () => {
+    it('rejects an assistant answer queued back into its own session before side effects', async () => {
+      const result = await chatTool.execute(
+        {
+          action: 'queue_message',
+          session_id: 'test-session-123',
+          message: 'Here is my retrospective.',
+        },
+        { id: 'native-reply-tool', agentId: 'test-agent', sessionId: 'test-session-123' }
+      );
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            text: expect.stringContaining('cannot deliver an assistant reply'),
+          }),
+        ])
+      );
+      expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();
+      expect(mockLogUserMessage).not.toHaveBeenCalled();
+    });
     beforeEach(() => {
       mockPendingUserMessageService.queue.mockClear();
       mockLogUserMessage.mockClear();
+      jest
+        .spyOn(chatTool as any, 'resolveExistingSession')
+        .mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
     });
 
     it.each(['completed', 'active'])(
@@ -3693,7 +3743,7 @@ describe('ChatTool', () => {
                 { ...context, metadata: { userInitiated: true } },
                 { kind: 'agent', id: 'manager-agent', displayName: 'Mike', role: 'manager' }
               )
-            : context;
+            : { ...context, sessionId: 'scheduler-session' };
         const message = 'Keep the current approval pending.\nThis is an internal progress update.';
         const result = await chatTool.execute(
           {

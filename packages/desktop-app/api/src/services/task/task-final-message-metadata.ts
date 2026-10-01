@@ -5,6 +5,9 @@ export function isCanonicalTaskFinalMessageMetadata(value: unknown): boolean {
   if (!isRecord(value)) {
     return false;
   }
+  if (value['responseIntent'] !== undefined && value['responseIntent'] !== 'complete_task') {
+    return false;
+  }
   if (
     value['awaitFinalMessageTimedOut'] === true ||
     value['await_final_message_timed_out'] === true ||

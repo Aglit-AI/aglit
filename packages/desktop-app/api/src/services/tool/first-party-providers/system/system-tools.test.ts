@@ -1618,12 +1618,10 @@ describe('SystemToolsProvider approval gating', () => {
       const provider = createProviderWithStubs({
         pausedToolService: { registerUserInputRequest, waitForApprovalResolution },
         sessionTodoService: {
-          checkCanFinalize: jest
-            .fn()
-            .mockResolvedValue({
-              canFinalize: false,
-              unresolvedMessage: '47 backlog todos remain',
-            }),
+          checkCanFinalize: jest.fn().mockResolvedValue({
+            canFinalize: false,
+            unresolvedMessage: '47 backlog todos remain',
+          }),
         },
       });
       const result = await provider.executeTool(
@@ -2211,6 +2209,7 @@ describe('SystemToolsProvider approval gating', () => {
   );
 
   it('blocks respond_to_user when unresolved todos are still active and hints request_clarification', async () => {
+    // Omitted intent remains guarded completion for existing callers.
     const releaseProviderInvocations = jest
       .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
       .mockResolvedValue({ success: true, errors: [] });
@@ -2263,6 +2262,115 @@ describe('SystemToolsProvider approval gating', () => {
     expect(message).toContain('request_clarification');
     expect(checkCanFinalize).toHaveBeenCalledWith('agent-blocked-1', 'session-blocked-1');
     expect(releaseProviderInvocations).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['pending', 'active'],
+    ['completed', 'active'],
+    ['pending', 'paused'],
+    ['completed', 'paused'],
+  ])(
+    'delivers an exact conversational reply preserving %s todos and %s task status',
+    async (todoStatus, taskStatus) => {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'respond-conversational-'));
+      const agentId = 'reply-agent';
+      const sessionId = 'reply-session';
+      const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+      const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+      const release = jest
+        .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
+        .mockResolvedValue({ success: true, errors: [] });
+      const task = { id: 'unfinished-task', status: taskStatus, workspaceId: 'workspace' };
+      const checkCanFinalize = jest.fn().mockResolvedValue({ canFinalize: false });
+      const listTasks = jest.fn().mockResolvedValue([{ id: 'unfinished-child', status: 'active' }]);
+      const applyChatSessionTaskLifecycleEvent = jest.fn();
+      const sendSessionCompletedPushNotification = jest.fn();
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString() })
+      );
+      const todoPath = path.join(sessionDir, 'todo-list.json');
+      const todos = JSON.stringify({ items: [{ id: 'pending-proof', status: todoStatus }] });
+      fs.writeFileSync(todoPath, todos);
+      appendSessionTimelineEntry(sessionDir, {
+        role: 'assistant',
+        content: 'A lengthy prior thought that must not replace this concise answer. '.repeat(10),
+        timestamp: new Date().toISOString(),
+        metadata: { messageType: 'thought' },
+      });
+      try {
+        const provider = createProviderWithStubs({
+          taskService: {
+            resolveTaskBySessionId: jest.fn().mockResolvedValue(task),
+            listTasks,
+            applyChatSessionTaskLifecycleEvent,
+          },
+          sessionTodoService: { checkCanFinalize },
+          agentService: { sendSessionCompletedPushNotification },
+        });
+        const result = await provider.executeTool(
+          'p1_system',
+          {
+            action: 'respond_to_user',
+            responseIntent: 'reply',
+            finalMessage: 'Live acceptance remains open.',
+          },
+          { id: 'reply-execution', agentId, sessionId } as any
+        );
+        expect(result.isError).toBe(false);
+        expect(result._meta).toMatchObject({
+          responseIntent: 'reply',
+          finalMessage: 'Live acceptance remains open.',
+        });
+        expect(checkCanFinalize).not.toHaveBeenCalled();
+        expect(listTasks).not.toHaveBeenCalled();
+        expect(applyChatSessionTaskLifecycleEvent).not.toHaveBeenCalled();
+        expect(sendSessionCompletedPushNotification).not.toHaveBeenCalled();
+        expect(task.status).toBe(taskStatus);
+        expect(fs.readFileSync(todoPath, 'utf8')).toBe(todos);
+        expect(release).toHaveBeenCalledWith(sessionId, {
+          reason: 'respond_to_user replied',
+          disposition: 'completed',
+        });
+        expect(readRecentSessionTimelineEntries(sessionDir, { limit: 10 })).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              role: 'assistant',
+              content: 'Live acceptance remains open.',
+              metadata: expect.objectContaining({
+                responseIntent: 'reply',
+                messageType: 'message',
+              }),
+            }),
+          ])
+        );
+      } finally {
+        release.mockRestore();
+        userDataSpy.mockRestore();
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it('rejects unknown response intent before consuming messages or releasing the provider', async () => {
+    const release = jest
+      .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
+      .mockResolvedValue({ success: true, errors: [] });
+    const resolveTaskBySessionId = jest.fn();
+    try {
+      const provider = createProviderWithStubs({ taskService: { resolveTaskBySessionId } });
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'respond_to_user', responseIntent: 'skip_guards', finalMessage: 'Done.' },
+        { agentId: 'invalid-agent', sessionId: 'invalid-session' } as any
+      );
+      expect(result.isError).toBe(true);
+      expect(resolveTaskBySessionId).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+    } finally {
+      release.mockRestore();
+    }
   });
 
   it('suppresses request_clarification while the same session has a pending approval', async () => {
