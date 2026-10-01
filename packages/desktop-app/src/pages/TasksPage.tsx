@@ -3055,6 +3055,7 @@ export const TasksPage = React.memo(function TasksPage() {
         const promise = getRuntimeAPI()
           .initSession({
             agentId: taskAgentId,
+            ...(taskDeviceId ? { deviceId: taskDeviceId } : {}),
             ...(selectedWorkspaceTaskScopeId ? { workspaceId: selectedWorkspaceTaskScopeId } : {}),
             userInitiated: true,
             focus: false,
