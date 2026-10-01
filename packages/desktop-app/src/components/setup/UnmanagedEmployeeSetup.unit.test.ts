@@ -18,8 +18,12 @@ describe('unmanaged employee setup', () => {
     expect(html).toContain('owner@example.com');
     expect(html).toContain('Local only · Anywhere Access off');
     expect(html).toContain('checked="" value="vm"');
-    expect(html).toContain('Run on this Mac');
-    expect(html).not.toContain('Test mode is not isolated.');
+    expect(html).toContain('What device would you like your virtual employee to control?');
+    expect(html).toContain('Virtual Machine');
+    expect(html).toContain('On Device');
+    expect(html).toContain('value="none"');
+    expect(html).not.toContain('On Device is not isolated.');
+    expect(html).toContain('required=""');
     expect(html).toContain('does not grant access or send invitations');
     expect(html).toContain('Credential sharing is unavailable');
     expect(html).not.toContain('Shared folders');
@@ -33,27 +37,41 @@ describe('unmanaged employee setup', () => {
     expect(html).toContain('Shared folders');
   });
 
-  it('warns when the explicit host test mode is selected', () => {
+  it('warns when the explicit on-device mode is selected without changing setup fields', () => {
     const html = renderToStaticMarkup(
-      createElement(UnmanagedEmployeeSetup, { ...props, initialExecutionTarget: 'host-test' })
+      createElement(UnmanagedEmployeeSetup, { ...props, initialExecutionTarget: 'host' })
     );
-    expect(html).toContain('checked="" value="host-test"');
-    expect(html).toContain('Test mode is not isolated.');
+    expect(html).toContain('checked="" value="host"');
+    expect(html).toContain('On Device is not isolated.');
     expect(html).toContain('never falls back to it automatically');
     expect(html).toContain('Host settings unchanged');
-    expect(html).toContain('Host test setup is unavailable');
+    expect(html).toContain('On Device setup is unavailable');
+    expect(html).toContain('Agent system prompt');
+    expect(html).toContain('Import skills');
     expect(html).not.toContain('Local only · Anywhere Access off');
   });
 
-  it('only enables host-test submission after host readiness and local-only access are verified', () => {
+  it('only enables on-device submission after host readiness and local-only access are verified', () => {
     const html = renderToStaticMarkup(
       createElement(UnmanagedEmployeeSetup, {
         ...props,
-        initialExecutionTarget: 'host-test',
-        hostTestAvailable: true,
+        initialExecutionTarget: 'host',
+        onDeviceAvailable: true,
       })
     );
-    expect(html).not.toContain('Host test setup is unavailable');
+    expect(html).not.toContain('On Device setup is unavailable');
     expect(html).toContain('Host settings unchanged');
+  });
+
+  it('offers sign-in without any local setup fields or submission when none is selected', () => {
+    const html = renderToStaticMarkup(
+      createElement(UnmanagedEmployeeSetup, { ...props, initialExecutionTarget: 'none' })
+    );
+    expect(html).toContain('checked="" value="none"');
+    expect(html).toContain('Sign in to connect devices');
+    expect(html).toContain('Sign-in is unavailable in this host.');
+    expect(html).not.toContain('Employee name');
+    expect(html).not.toContain('Set up locally');
+    expect(html).not.toContain('Import skills');
   });
 });
