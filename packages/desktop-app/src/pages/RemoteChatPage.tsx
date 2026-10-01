@@ -133,6 +133,7 @@ import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
+import { resolveRemoteChatBootstrapLoading } from './remoteChatBootstrapLoading';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -6072,15 +6073,18 @@ export function RemoteChatPage({
     agentId &&
     initialSessionSnapshot
   );
-  const showBootstrapLoading = Boolean(
-    !sessionIdParam &&
-    !showLoginDialog &&
-    !requiresTwoFactor &&
-    !error &&
-    !canUseEmbeddedInitialContent &&
-    !hasChatShellContent &&
-    (isInitializing || !signingKeysRestored || isAuthenticated)
-  );
+  const bootstrapLoading = resolveRemoteChatBootstrapLoading({
+    sessionId: sessionIdParam,
+    showLoginDialog,
+    requiresTwoFactor,
+    error,
+    canUseEmbeddedInitialContent,
+    hasChatShellContent,
+    isInitializing,
+    signingKeysRestored,
+    isAuthenticated,
+  });
+  const showBootstrapLoading = bootstrapLoading !== null;
   const hasQueuedRemoteNewChatLaunch = useMemo(() => {
     const normalizedSessionId =
       typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
@@ -6509,7 +6513,7 @@ export function RemoteChatPage({
           />
         </main>
       ) : showBootstrapLoading ? (
-        sessionIdParam ? (
+        bootstrapLoading === 'conversation' ? (
           <div className="flex min-h-0 flex-1" role="status" aria-live="polite">
             <RemoteWorkspaceLoadingState
               title="Loading conversation"
