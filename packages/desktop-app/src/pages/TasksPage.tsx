@@ -6,9 +6,9 @@ import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import {
   CalendarClock,
   Clock,
+  Filter,
   Grid3X3,
   List,
-  ListFilter,
   Loader2,
   Mail,
   Plus,
@@ -3718,7 +3718,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 aria-controls="task-filters"
                 className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedProjectId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskDateScope !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
               >
-                <ListFilter className="h-4 w-4" aria-hidden="true" />
+                <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
               {mobileTaskSearchOpen ? (
                 <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:hidden">
