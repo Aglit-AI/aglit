@@ -49,6 +49,41 @@ const createTestApp = (
   });
 
 describe('createPushNotificationManagementWorker', () => {
+  it('rejects a signed device workspace mismatch before notification side effects', async () => {
+    const kv = createInMemoryKV();
+    const app = createTestApp(undefined, async (c: Context, next: Next) => {
+      c.set('authenticatedUser', { id: 'user-1', email: 'user@example.com' });
+      c.set('managedDeviceAuth', { ok: true, deviceId: 'ecc0ab8810cb1ebf' });
+      await next();
+    });
+    const response = await app.request('/me/push/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload: {
+        type: 'task_created', title: 'Task', body: 'Created', data: { workspaceId: 'other' },
+      } }),
+    }, { PUSH_DEVICES: kv });
+    expect(response.status).toBe(403);
+    expect(await kv.get('push-notification-audit:user-1')).toBeNull();
+  });
+  it('merges partial settings and rejects unknown inputs before writing', async () => {
+    const kv = createInMemoryKV();
+    const testEnv = { PUSH_DEVICES: kv };
+    const app = createTestApp();
+    const put = (preferences: unknown) => app.request('/me/push/preferences', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preferences }),
+    }, testEnv);
+    expect((await put({ taskCreated: false })).status).toBe(200);
+    expect((await put({ notificationsFromICs: false })).status).toBe(200);
+    const before = await (await app.request('/me/push/preferences', {}, testEnv)).json();
+    expect(before).toMatchObject({ preferences: {
+      taskCreated: false, notificationsFromICs: false, notificationsFromManagers: true,
+      crossAgentCommunication: true,
+    } });
+    expect((await put({ spoofedRole: 'manager' })).status).toBe(400);
+    expect((await put({ crossAgentCommunication: 'false' })).status).toBe(400);
+    expect(await (await app.request('/me/push/preferences', {}, testEnv)).json()).toEqual(before);
+  });
   let env: {
     PUSH_DEVICES: ReturnType<typeof createInMemoryKV>;
     APNS_KEY: string;
