@@ -1,3 +1,14 @@
+/** Route scope wins over cached header state; it supplies no authorization. */
+export const resolveRemoteWorkspaceDeviceId = (options: {
+  routeDeviceId?: string | null;
+  headerDeviceId?: string | null;
+  scopeDeviceId?: string | null;
+}): string | null =>
+  options.routeDeviceId?.trim() ||
+  options.headerDeviceId?.trim() ||
+  options.scopeDeviceId?.trim() ||
+  null;
+
 export const selectRemoteDeviceMetadataCandidates = <T extends { deviceId: string }>(
   devices: readonly T[],
   selectedDeviceId: string | null

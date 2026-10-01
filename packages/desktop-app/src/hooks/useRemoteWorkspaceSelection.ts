@@ -14,6 +14,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useRemoteWorkspaceSelectionStore } from '../stores/remoteWorkspaceSelectionStore';
 import {
   resolveRemoteManagedWorkspaceReference,
+  resolveRemoteWorkspaceDeviceId,
   selectRemoteDeviceMetadataCandidates,
 } from './remoteDeviceWorkspaceSelection';
 import { useWorkspace } from './useWorkspace';
@@ -34,11 +35,11 @@ export function useRemoteWorkspaceSelection() {
     () => routeWorkspaceId?.trim() || remoteScopeWorkspaceId?.trim() || null,
     [remoteScopeWorkspaceId, routeWorkspaceId]
   );
-  const selectedRemoteDeviceId =
-    remoteHeaderSelectedDeviceId?.trim() ||
-    routeDeviceId?.trim() ||
-    remoteScopeDeviceId?.trim() ||
-    null;
+  const selectedRemoteDeviceId = resolveRemoteWorkspaceDeviceId({
+    routeDeviceId,
+    headerDeviceId: remoteHeaderSelectedDeviceId,
+    scopeDeviceId: remoteScopeDeviceId,
+  });
   const isRemoteScopedPage = Boolean(
     forcedReferenceId || remoteScopeDeviceId?.trim() || routeDeviceId?.trim()
   );

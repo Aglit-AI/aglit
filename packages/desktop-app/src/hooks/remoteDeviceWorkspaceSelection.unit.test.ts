@@ -1,8 +1,48 @@
 import {
   resolveRemoteManagedWorkspaceReference,
   resolveRemoteEmployeeSelectionView,
+  resolveRemoteWorkspaceDeviceId,
   selectRemoteDeviceMetadataCandidates,
 } from './remoteDeviceWorkspaceSelection';
+
+describe('routed employee workspace metadata', () => {
+  const devices = [
+    { deviceId: 'agle-device', agentName: 'Agle' },
+    { deviceId: 'mike-device', agentName: 'Mike' },
+  ];
+
+  it('keeps Mike selected on Tasks when cached header and scope still point to Agle', () => {
+    const deviceId = resolveRemoteWorkspaceDeviceId({
+      routeDeviceId: ' mike-device ',
+      headerDeviceId: 'agle-device',
+      scopeDeviceId: 'agle-device',
+    });
+    expect(selectRemoteDeviceMetadataCandidates(devices, deviceId)).toEqual([devices[1]]);
+  });
+
+  it('does not display cached Agle metadata while the routed employee hydrates', () => {
+    const deviceId = resolveRemoteWorkspaceDeviceId({
+      routeDeviceId: 'unloaded-device',
+      headerDeviceId: 'agle-device',
+    });
+    expect(selectRemoteDeviceMetadataCandidates(devices, deviceId)).toEqual([]);
+  });
+
+  it('preserves header selection without an explicit employee route', () => {
+    expect(
+      resolveRemoteWorkspaceDeviceId({
+        routeDeviceId: ' ',
+        headerDeviceId: ' mike-device ',
+        scopeDeviceId: 'agle-device',
+      })
+    ).toBe('mike-device');
+  });
+
+  it('uses scoped state only when both route and header selection are absent', () => {
+    expect(resolveRemoteWorkspaceDeviceId({ scopeDeviceId: 'mike-device' })).toBe('mike-device');
+    expect(resolveRemoteWorkspaceDeviceId({})).toBeNull();
+  });
+});
 
 describe('selectRemoteDeviceMetadataCandidates', () => {
   const devices = [
