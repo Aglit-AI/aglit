@@ -71,6 +71,76 @@ const createService = async (
 };
 
 describe('ChatHistoryService', () => {
+  it('discovers an old indexed stand-up outside the recent window with unchanged pagination and workspace denial', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-indexed-history-'));
+    try {
+      const owner = 'manager-test';
+      jest.doMock('./chat-orchestrator-service', () => ({
+        emitEventToSession: jest.fn(),
+        isSessionActive: () => false,
+        wasSessionFinalized: () => false,
+      }));
+      jest.doMock('../provider/codex-native-invocation', () => ({}));
+      const parent = path.join(tmpRoot, 'agents', owner, 'sessions');
+      const { ensureCanonicalStandupChat } = await import('./canonical-standup-chat');
+      const { appendSessionTimelineEntry } = await import('./session-timeline-log');
+      const standup = await ensureCanonicalStandupChat({
+        taskId: 'standup-task',
+        workspaceId: 'workspace-a',
+        deviceId: 'device-a',
+        agentId: owner,
+        title: 'Team Stand-up',
+        resolveSessionPath: id => path.join(parent, id),
+      });
+      fs.utimesSync(standup.sessionPath, new Date(0), new Date(0));
+      for (let i = 0; i < 110; i++) {
+        const sessionPath = path.join(parent, 'recent-' + i);
+        fs.mkdirSync(sessionPath);
+        fs.writeFileSync(
+          path.join(sessionPath, 'session-config.json'),
+          JSON.stringify({
+            sessionId: 'recent-' + i,
+            agentId: owner,
+            workspaceId: 'workspace-a',
+            deviceId: 'device-a',
+            taskId: 'recent-task-' + i,
+            title: 'Recent task',
+          })
+        );
+        appendSessionTimelineEntry(sessionPath, {
+          role: 'user',
+          timestamp: new Date().toISOString(),
+          content: 'Recent conversation ' + i,
+        });
+      }
+      const service = await createService(tmpRoot);
+      const response = await (service as any)._getRecentConversationsImpl({
+        agentId: owner,
+        workspaceId: 'workspace-a',
+        limit: 2,
+      });
+      expect(response.defaultConversations.map((chat: any) => chat.id)).toEqual([
+        standup.sessionId,
+      ]);
+      expect(response.conversations).toHaveLength(2);
+      expect(response.conversations.map((chat: any) => chat.id)).not.toContain(standup.sessionId);
+      expect(response.hasMore).toBe(true);
+      expect(response.totalCount).toBe(100);
+      expect(response.defaultConversations[0].messages).toEqual([]);
+      expect(response.defaultConversations[0].toolExecutions).toEqual([]);
+      const denied = await (service as any)._getRecentConversationsImpl({
+        agentId: owner,
+        workspaceId: 'workspace-b',
+        limit: 2,
+      });
+      expect(denied.defaultConversations).toEqual([]);
+      expect(denied.conversations).toEqual([]);
+    } finally {
+      jest.dontMock('./chat-orchestrator-service');
+      jest.dontMock('../provider/codex-native-invocation');
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 20_000); // Cold service compilation on the VM can exceed Jest's five-second default.
   it('serves a persisted recent-chat snapshot immediately after service restart', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const persistedResponse = {

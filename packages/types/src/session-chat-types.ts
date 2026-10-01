@@ -869,6 +869,8 @@ export interface SessionHistoryQuery {
  */
 export interface SessionHistoryResponse {
   conversations: SessionConversation[] | ConversationSummary[];
+  /** Authorized indexed defaults, independent of recent-history pagination. */
+  defaultConversations?: SessionConversation[];
   totalCount: number;
   hasMore: boolean;
   scannedPaths: string[]; // Session directories scanned

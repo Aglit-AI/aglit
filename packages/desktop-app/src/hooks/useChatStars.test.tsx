@@ -1,0 +1,152 @@
+import type { P1ChatConversationSummary } from '@aglit-ai/types';
+import { act, renderHook, waitFor } from '@testing-library/react';
+
+import { isChatStarred, resolveChatStarRef, useChatStars } from './useChatStars';
+
+const mockInvoke = jest.fn();
+const mockGetChat = jest.fn();
+let mockUserId = 'user-a';
+jest.mock('@aglit-ai/public-api-client', () => ({
+  createPublicApiClient: () => ({ invoke: (...args: unknown[]) => mockInvoke(...args) }),
+}));
+jest.mock('../config/api', () => ({ getRemotePublicApiAuthHeaders: () => ({}) }));
+jest.mock('../api/runtime-api', () => ({
+  getRuntimeAPI: () => ({ getChat: (...args: unknown[]) => mockGetChat(...args) }),
+}));
+jest.mock('./useAuth', () => ({ useAuth: () => ({ user: { id: mockUserId } }) }));
+
+const scope = { workspaceId: 'workspace-a', deviceId: 'device-a' };
+const ref = { ...scope, agentId: 'manager', sessionId: 'standup' };
+const summary = {
+  id: ref.sessionId,
+  agentId: ref.agentId,
+  title: 'Stand-up',
+  agentName: 'Manager',
+  lastActivity: '2026-10-01T00:00:00Z',
+  messageCount: 0,
+  toolExecutionCount: 0,
+  hasErrors: false,
+  status: 'completed',
+  sessionContext: { ...scope, defaultStarred: true },
+} as unknown as P1ChatConversationSummary;
+
+beforeEach(() => {
+  mockInvoke.mockReset();
+  mockGetChat.mockReset();
+  mockUserId = 'user-a';
+});
+
+it('keeps an acknowledged unstar during a stale focus read without blocking later device changes', async () => {
+  const summaries = [summary];
+  const now = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+  mockInvoke.mockImplementation(async (_path, request) =>
+    request.method === 'PUT' ? request.body : { choices: [{ ...ref, starred: true }] }
+  );
+  try {
+    const hook = renderHook(() => useChatStars(true, summaries, scope));
+    await waitFor(() => expect(hook.result.current.ready).toBe(true));
+    await act(async () => {
+      await hook.result.current.setStarred(ref, false);
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(isChatStarred(summary, ref, hook.result.current.choices)).toBe(false);
+    clock.mockReturnValue(now + 10_001);
+    await act(async () => {
+      await hook.result.current.refresh();
+    });
+    expect(isChatStarred(summary, ref, hook.result.current.choices)).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('retains an explicit unstar when the menu remounts with the default designation', async () => {
+  const summaries = [summary];
+  const choices: unknown[] = [];
+  mockInvoke.mockImplementation(async (_path, request) => {
+    if (request.method === 'GET') return { choices: [...choices] };
+    choices.splice(0, choices.length, request.body);
+    return request.body;
+  });
+  const first = renderHook(() => useChatStars(true, summaries, scope));
+  await waitFor(() => expect(first.result.current.ready).toBe(true));
+  expect(isChatStarred(summary, ref, first.result.current.choices)).toBe(true);
+  await act(async () => {
+    await first.result.current.setStarred(ref, false);
+  });
+  first.unmount();
+  const second = renderHook(() => useChatStars(true, summaries, scope));
+  await waitFor(() => expect(second.result.current.ready).toBe(true));
+  expect(isChatStarred(summary, ref, second.result.current.choices)).toBe(false);
+});
+
+it('hydrates only exact current workspace/device stars, retaining server activity', async () => {
+  const summaries = [
+    { ...summary, sessionContext: { workspaceId: 'other', deviceId: 'other-device' } },
+  ] as unknown as P1ChatConversationSummary[];
+  mockInvoke.mockResolvedValue({
+    choices: [
+      { ...ref, starred: true },
+      { ...ref, workspaceId: 'other', starred: true },
+    ],
+  });
+  mockGetChat.mockResolvedValue({
+    conversation: {
+      ...summary,
+      status: 'active',
+      executionStatus: 'running',
+      messageCount: 12,
+      hasPendingApproval: true,
+    },
+  });
+  const hook = renderHook(() => useChatStars(true, summaries, scope));
+  await waitFor(() => expect(hook.result.current.hydrated).toHaveLength(1));
+  expect(mockGetChat).toHaveBeenCalledTimes(1);
+  expect(mockGetChat).toHaveBeenCalledWith(
+    'standup',
+    'manager',
+    { includeMessages: false, includeToolExecutions: false },
+    'workspace-a',
+    'device-a'
+  );
+  expect(hook.result.current.hydrated[0]).toMatchObject({
+    status: 'active',
+    executionStatus: 'running',
+    messageCount: 12,
+    hasPendingApproval: true,
+  });
+});
+
+it('does not treat another scoped session with the same ID as the same preference', () => {
+  const other = {
+    ...summary,
+    sessionContext: { workspaceId: 'other', deviceId: 'other-device', defaultStarred: true },
+  } as P1ChatConversationSummary;
+  expect(isChatStarred(other, resolveChatStarRef(other, scope), [{ ...ref, starred: false }])).toBe(
+    true
+  );
+});
+
+it('does not expose a prior account response after switching accounts', async () => {
+  let finish!: (value: unknown) => void;
+  mockInvoke
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        })
+    )
+    .mockResolvedValue({ choices: [] });
+  const summaries: P1ChatConversationSummary[] = [];
+  const hook = renderHook(() => useChatStars(true, summaries, scope));
+  mockUserId = 'user-b';
+  hook.rerender();
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  await act(async () => {
+    finish({ choices: [{ ...ref, starred: false }] });
+  });
+  expect(hook.result.current.choices).toEqual([]);
+});

@@ -38,6 +38,15 @@ $defs:
     type: object
     additionalProperties: true
     properties:
+      workspaceId:
+        type: string
+        description: Persisted owning workspace. Presentation linkage never grants access.
+      deviceId:
+        type: string
+        description: Persisted owning device. Presentation linkage never grants access.
+      defaultStarred:
+        type: boolean
+        description: Canonical stand-up designation. The authenticated user's persisted explicit star choice, including false, takes precedence.
       reasoningEffortOverride:
         type: [string, 'null']
         enum: [low, medium, high, xhigh, null]
