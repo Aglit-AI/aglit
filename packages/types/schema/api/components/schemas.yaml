@@ -2218,6 +2218,10 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        reportHandoffPolicy:
+          type: string
+          enum: [hourly_persistent_chat]
+          description: Explicit opt-in for an hourly chat report whose audited handoff completes each occurrence while feature-work todos remain open in one persistent task chat.
         chatTarget:
           readOnly: true
           $ref: '#/components/schemas/TaskChatTarget'
@@ -2415,6 +2419,10 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        reportHandoffPolicy:
+          type: string
+          enum: [hourly_persistent_chat]
+          description: Explicit opt-in for one persistent hourly report chat and report-only occurrence handoff.
         requestedByEmail:
           type: string
           format: email
@@ -2498,6 +2506,10 @@ components:
           type: string
           nullable: true
           description: Chat session mapped to this task, when the task represents a chat.
+        reportHandoffPolicy:
+          type: string
+          enum: [hourly_persistent_chat]
+          description: Explicit opt-in for one persistent hourly report chat and report-only occurrence handoff.
         requestedByEmail:
           type: string
           format: email

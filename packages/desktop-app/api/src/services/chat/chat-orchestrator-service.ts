@@ -1680,6 +1680,20 @@ export const isSessionProviderExplicitlyReleased = (sessionId: string): boolean 
 export const clearReleasedProviderInvocationsForSession = async (
   sessionId: string
 ): Promise<void> => {
+  // A released provider may still be shutting down when the next explicit turn arrives.
+  // Give that same process a short chance to exit; never clear a live provider record.
+  const exitingPids = readPersistedInvocationRecords()
+    .filter(
+      record =>
+        record.sessionId === sessionId &&
+        (record.status === 'released' || record.status === 'releasing') &&
+        record.pid &&
+        isProviderProcessTreeAlive(record.pid)
+    )
+    .map(record => record.pid as number);
+  if (exitingPids.length > 0) {
+    await waitForProviderTreesToExit(exitingPids, 2_000);
+  }
   for (const record of readPersistedInvocationRecords()) {
     if (
       record.sessionId === sessionId &&

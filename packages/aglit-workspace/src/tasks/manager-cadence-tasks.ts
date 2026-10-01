@@ -65,6 +65,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
       description:
         `${manager.managerName} reviews tasks with the team each hour, checks progress and blockers, and cleans up completed or stale work and Project associations.`,
       status: 'active',
+      reportHandoffPolicy: 'hourly_persistent_chat',
       categories: [],
       trigger: [
         {

@@ -19,6 +19,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
+import { ensureCanonicalStandupChat } from '../chat/canonical-standup-chat';
 import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
 import {
   ensureSessionTimeline,
@@ -3202,7 +3203,12 @@ export class TaskService {
     if (managerReplica !== undefined) return managerReplica;
     const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
     if (bundledTask) {
-      return normalizeTask(synchronizeGeneratedChatTaskObjective(bundledTask));
+      const runtimeState = await this.getManagedTaskRuntimeState(bundledTask.id);
+      return normalizeTask(
+        synchronizeGeneratedChatTaskObjective(
+          this.applyManagedTaskRuntimeState(bundledTask, runtimeState)
+        )
+      );
     }
 
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
@@ -3237,13 +3243,17 @@ export class TaskService {
     if (managerReplica !== undefined) return managerReplica;
     const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
     if (bundledTask) {
-      const admission = validateTaskDefinition(synchronizeGeneratedChatTaskObjective(bundledTask), {
-        persisted: false,
-      });
+      const runtimeState = await this.getManagedTaskRuntimeState(bundledTask.id);
+      const admission = validateTaskDefinition(
+        synchronizeGeneratedChatTaskObjective(
+          this.applyManagedTaskRuntimeState(bundledTask, runtimeState)
+        ),
+        { persisted: false }
+      );
       if (!admission.accepted) {
         throw new Error(`Bundled task definition rejected: ${JSON.stringify(admission.rejection)}`);
       }
-      return normalizeTask(admission.task);
+      return normalizeTask(await this.provisionManagedHourlyReportChat(admission.task));
     }
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
@@ -3261,7 +3271,7 @@ export class TaskService {
           `Managed source task definition rejected: ${JSON.stringify(admission.rejection)}`
         );
       }
-      return normalizeTask(admission.task);
+      return normalizeTask(await this.provisionManagedHourlyReportChat(admission.task));
     }
 
     const local = await this.storageManager.get<Task>(
@@ -3617,6 +3627,9 @@ export class TaskService {
         : {}),
       ...(workspaceId ? { workspaceId } : {}),
       ...(chatSessionId ? { chatSessionId } : {}),
+      ...(payload.reportHandoffPolicy
+        ? { reportHandoffPolicy: payload.reportHandoffPolicy }
+        : {}),
       ...(requestedByEmail ? { requestedByEmail } : {}),
       ...(allowedNotificationRecipientEmails.length > 0
         ? { allowedNotificationRecipientEmails }
@@ -3652,12 +3665,46 @@ export class TaskService {
         `Task definition rejected before persistence: ${JSON.stringify(admission.rejection)}`
       );
     }
-    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), admission.task);
+    const provisionedTask = await this.provisionHourlyReportChat(admission.task);
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), provisionedTask);
     if (kind === 'project' && !suppliedChatSessionId) {
       await this.ensureProjectChatSession(admission.task);
     }
     this.clearTaskListCache();
-    return admission.task;
+    return provisionedTask;
+  }
+
+  private async provisionHourlyReportChat(task: Task): Promise<Task> {
+    if (task.reportHandoffPolicy !== 'hourly_persistent_chat') return task;
+    const agentId = getTaskDefinitionAgentId(task);
+    const deviceId = toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID);
+    const workspaceId = toTrimmedString(task.workspaceId);
+    if (!agentId || !deviceId || !workspaceId) {
+      throw new Error('Hourly report chat requires an owning agent, managed device, and workspace');
+    }
+    const chat = await ensureCanonicalStandupChat({
+      taskId: task.id,
+      workspaceId,
+      deviceId,
+      agentId,
+      title: task.name,
+      ...(task.chatSessionId ? { canonicalSessionId: task.chatSessionId } : {}),
+      resolveSessionPath: sessionId =>
+        getAgentSessionPath(this.storageManager, agentId, sessionId, {
+          ensureDirectory: true,
+        }),
+    });
+    return { ...task, chatSessionId: chat.sessionId };
+  }
+
+  private async provisionManagedHourlyReportChat(task: Task): Promise<Task> {
+    const ready = await this.provisionHourlyReportChat(task);
+    if (ready.chatSessionId && ready.chatSessionId !== task.chatSessionId) {
+      // Managed definitions remain immutable. Only their authorized runtime chat binding
+      // is persisted, so the next timer sees the same target before launching a provider.
+      await this.updateTask(task.id, { chatSessionId: ready.chatSessionId });
+    }
+    return ready;
   }
 
   private async ensureProjectChatSession(task: Task): Promise<void> {
@@ -4358,13 +4405,24 @@ export class TaskService {
       workspaceId: toTrimmedString(updateRecord.workspaceId) ?? getTaskWorkspaceId(existing),
       now,
     });
+    let ready = merged;
+    if (merged.reportHandoffPolicy) {
+      const admission = validateTaskDefinition(merged, { persisted: true });
+      if (!admission.accepted) {
+        throw new Error(`Task definition rejected before persistence: ${JSON.stringify(admission.rejection)}`);
+      }
+      if (!existing.chatSessionId || existing.chatSessionId !== merged.chatSessionId ||
+          existing.reportHandoffPolicy !== merged.reportHandoffPolicy) {
+        ready = await this.provisionHourlyReportChat(admission.task);
+      }
+    }
 
-    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), merged);
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), ready);
     if (kind === 'project' && !existing.chatSessionId) {
-      await this.ensureProjectChatSession(merged);
+      await this.ensureProjectChatSession(ready);
     }
     this.clearTaskListCache();
-    return merged;
+    return ready;
   }
 
   async deleteTask(taskId: string): Promise<void> {

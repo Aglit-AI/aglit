@@ -6206,16 +6206,27 @@ export class TaskSchedulerService {
     const persistedTask =
       (await this.taskService.getTaskForExecution(task.id).catch(() => null)) ?? task;
     const configuredAgentId = getConfiguredTaskAgentId(task);
+    const persistentReport = persistedTask.reportHandoffPolicy === 'hourly_persistent_chat';
+    const canonicalReportSessionId = persistentReport
+      ? coerceNativeSessionId(persistedTask.chatSessionId)
+      : null;
+    if (persistentReport && !canonicalReportSessionId) {
+      throw new Error(`Hourly report ${task.id} has no persisted canonical chat`);
+    }
     const existingTaskSessionId =
+      canonicalReportSessionId ??
       this.getExistingTaskSessionId(persistedTask) ?? this.getExistingTaskSessionId(task);
     const sharedTaskSession = await this.isTaskSessionShared(task.id, existingTaskSessionId);
+    if (persistentReport && sharedTaskSession) {
+      throw new Error(`Hourly report ${task.id} has a chat shared with another task`);
+    }
     const existingTaskSessionPresent = Boolean(
       existingTaskSessionId &&
       configuredAgentId &&
       readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
     );
     const shouldUseFreshRunSession =
-      sharedTaskSession ||
+      (!persistentReport && sharedTaskSession) ||
       ((triggerSource === 'manual' || triggerSource === 'scenario') &&
         this.isCreateChatTaskWithExplicitSession(task) &&
         !existingTaskSessionPresent);
@@ -6225,6 +6236,7 @@ export class TaskSchedulerService {
     const taskNextRunAt = typeof task.nextRunAt === 'string' ? Date.parse(task.nextRunAt) : NaN;
     const shouldPreferLatestRunSession =
       !shouldUseFreshRunSession &&
+      !persistentReport &&
       triggerSource === 'time' &&
       !getTimeTrigger(persistedTask.trigger) &&
       ((Number.isFinite(persistedTaskNextRunAt) && persistedTaskNextRunAt <= startedAt.getTime()) ||
@@ -6233,6 +6245,11 @@ export class TaskSchedulerService {
     const latestRunSessionIsShared = await this.isTaskSessionShared(
       task.id,
       latestRunNodeSessionId
+    );
+    const latestRunChatIsPersisted = Boolean(
+      latestRunNodeSessionId &&
+        configuredAgentId &&
+        readPersistedChatDispatchEvidence(configuredAgentId, latestRunNodeSessionId).sessionPresent
     );
     const newTaskSessionId = `task-${task.id}-${runId}`;
     const freshCreateSessionContext: WorkflowContext = {
@@ -6259,7 +6276,15 @@ export class TaskSchedulerService {
           )
         : null;
     const reusableTaskSessionId =
+      canonicalReportSessionId ??
       (shouldPreferLatestRunSession && !latestRunSessionIsShared ? latestRunNodeSessionId : null) ??
+      (triggerSource === 'time' &&
+      task.sequence?.tool?.config?.toolId === TOOL_IDS.chat &&
+      !shouldUseFreshRunSession &&
+      !latestRunSessionIsShared &&
+      latestRunChatIsPersisted
+        ? latestRunNodeSessionId
+        : null) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(persistedTask)) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(task)) ??
       (shouldUseFreshRunSession || shouldPreferLatestRunSession
@@ -6273,6 +6298,7 @@ export class TaskSchedulerService {
         ? readPersistedChatDispatchEvidence(configuredAgentId, reusableTaskSessionId)
         : null;
     const reusableChatSessionExists =
+      (persistentReport && reusableChatSessionEvidence?.sessionPresent === true) ||
       !reusableTaskSessionId ||
       !isChatTask ||
       !configuredAgentId ||
@@ -6284,6 +6310,9 @@ export class TaskSchedulerService {
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
       freshConfiguredChatSessionId ??
       (shouldUseFreshRunSession && !sharedTaskSession ? runId : newTaskSessionId);
+    if (persistentReport && taskSessionId !== canonicalReportSessionId) {
+      throw new Error(`Hourly report ${task.id} cannot launch outside its canonical chat`);
+    }
     const scheduledTimeTrigger = getTimeTrigger(task.trigger);
     const onceTriggerIdentity =
       scheduledTimeTrigger?.frequency === 'once'
@@ -7705,7 +7734,18 @@ export class TaskSchedulerService {
         });
         return 'paused';
       }
-      if (this.readTaskRunTodosUnresolved(reconciledRun)) {
+      const timeTrigger = getTimeTrigger(task.trigger);
+      // This explicit task contract lets an audited report finish one occurrence while
+      // leaving feature-work todos open in its canonical chat. Ordinary tasks still wait.
+      const recurringReportHandoff =
+        terminalReason.type === 'handoff' &&
+        terminalReason.action === 'respond_to_user' &&
+        timeTrigger !== null &&
+        timeTrigger.frequency === 'hourly' &&
+        task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+        Boolean(task.chatSessionId) &&
+        task.chatSessionId === reconciledRun.chatSessionId;
+      if (this.readTaskRunTodosUnresolved(reconciledRun) && !recurringReportHandoff) {
         // A blocked respond_to_user is not task completion. Keep the durable run open so provider
         // recovery can resume this exact session and finish its todos without creating another run
         // or injecting a synthetic "continue" message.
@@ -7732,7 +7772,6 @@ export class TaskSchedulerService {
               ? `Task "${task.name || task.id}" reached respond_to_user.`
               : `Task "${task.name || task.id}" requested clarification.`,
       });
-      const timeTrigger = getTimeTrigger(task.trigger);
       const recurring = timeTrigger && timeTrigger.frequency !== 'once';
       const retainsEmailTrigger = getEmailTriggers(task.trigger).length > 0;
       const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
@@ -8885,6 +8924,44 @@ export class TaskSchedulerService {
         throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
       }
       autopilotSessionId = sessionId;
+      if (sessionId && sessionId !== context.sessionId) {
+        const priorSessionId = context.sessionId;
+        const durableRun = await this.durableRuntime.get(context.runId);
+        if (
+          durableRun?.sessionId === priorSessionId &&
+          (durableRun.state === 'waiting' ||
+            durableRun.state === 'starting' ||
+            durableRun.state === 'running')
+        ) {
+          const rebound = await this.durableRuntime.rebindProviderlessSession({
+            runId: context.runId,
+            taskId: task.id,
+            priorSessionId,
+            sessionId,
+          });
+          if (!rebound) {
+            throw new Error(
+              `Task ${task.id} could not bind run ${context.runId} to its delivered chat session`
+            );
+          }
+        }
+        context.sessionId = sessionId;
+        const persistedRun = await this.taskService.getTaskRun(task.id, context.runId);
+        if (persistedRun) {
+          const actionSnapshot = isRecord(persistedRun.actionSnapshot)
+            ? { ...persistedRun.actionSnapshot }
+            : {};
+          await this.taskService.recordTaskRun(task.id, {
+            ...persistedRun,
+            chatSessionId: sessionId,
+            actionSnapshot: {
+              ...actionSnapshot,
+              workflowContext: context,
+            },
+          });
+        }
+        await this.taskService.updateTask(task.id, { chatSessionId: sessionId });
+      }
       await this.ensureTaskSessionRegistered(task, context, {
         agentId: chatAgentId,
         sessionId: sessionId ?? ensuredTaskSessionId,

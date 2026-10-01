@@ -7,6 +7,7 @@ import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 import { FileStorageManager } from '../core/file-storage-manager';
+import { getAgentSessionPath } from '../chat/session-path-resolver';
 import * as teamEnergyService from '../provider/team-energy-service';
 import * as delegatedRepairMonitor from './delegated-repair-monitor';
 import { invalidateManagedResourcesSnapshotCache } from '../workspace/workspace-service';
@@ -132,6 +133,7 @@ describe('TaskService email trigger runtime state', () => {
   const originalDeployGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID;
   const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
   const originalManagedWorkspaceIds = process.env.AGLIT_MANAGED_WORKSPACE_IDS;
+  const originalManagedDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID;
   let tempRoot: string;
   let storageManager: FileStorageManager;
   let taskService: TaskServiceType;
@@ -176,6 +178,11 @@ describe('TaskService email trigger runtime state', () => {
     } else {
       process.env.AGLIT_MANAGED_WORKSPACE_IDS = originalManagedWorkspaceIds;
     }
+    if (originalManagedDeviceId === undefined) {
+      delete process.env.AGLIT_MANAGED_DEVICE_ID;
+    } else {
+      process.env.AGLIT_MANAGED_DEVICE_ID = originalManagedDeviceId;
+    }
     invalidateManagedResourcesSnapshotCache(storageManager);
     await storageManager.dispose();
     fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -211,6 +218,30 @@ describe('TaskService email trigger runtime state', () => {
     expect(task.ticketNumber).toBeGreaterThan(0);
     expect((await taskService.getTaskForLifecycle(taskId, 'ws_aglit'))?.id).toBe(taskId);
     expect((await taskService.getTaskForExecution(taskId, 'ws_aglit'))?.id).toBe(taskId);
+  });
+
+  it('provisions and persists one canonical chat before a new workspace report runs', async () => {
+    process.env.AGLIT_MANAGED_DEVICE_ID = 'new-workspace-manager-device';
+    const task = await taskService.createTask({
+      name: 'Team stand-up',
+      workspaceId: 'new-workspace',
+      status: 'active',
+      reportHandoffPolicy: 'hourly_persistent_chat',
+      trigger: [{ type: 'time', frequency: 'hourly', startDate: '2026-10-01', timeOfDay: '09:00', timezone: 'America/Los_Angeles' }],
+      sequence: { tool: { id: 'report', type: 'call-tool', config: {
+        toolId: 'p1_chat', agentId: 'new-workspace-manager',
+        arguments: { action: 'send_message', message: 'Report progress.' },
+      } } },
+    } as any);
+
+    expect(task.chatSessionId).toBeTruthy();
+    const sessionPath = getAgentSessionPath(storageManager, 'new-workspace-manager', task.chatSessionId!, {
+      ensureDirectory: false,
+    });
+    const config = JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8'));
+    expect(config).toMatchObject({ taskId: task.id, workspaceId: 'new-workspace', sessionId: task.chatSessionId });
+    expect(fs.existsSync(path.join(sessionPath, 'timeline', 'manifest.json'))).toBe(true);
+    expect((await taskService.getTaskForExecution(task.id, 'new-workspace'))?.chatSessionId).toBe(task.chatSessionId);
   });
 
   it('persists task complexity, defaults low, and preserves it on unrelated updates', async () => {
