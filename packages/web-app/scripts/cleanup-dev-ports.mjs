@@ -16,8 +16,6 @@ const normalizePorts = values => {
   return Array.from(unique);
 };
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
 const listListeningPids = port => {
   try {
     if (isWindows) {
@@ -48,49 +46,18 @@ const listListeningPids = port => {
   }
 };
 
-const killPid = (pid, signal) => {
-  try {
-    if (isWindows) {
-      const args = signal === 'SIGKILL' ? ['/PID', pid, '/T', '/F'] : ['/PID', pid, '/T'];
-      execFileSync('taskkill', args, { stdio: ['ignore', 'ignore', 'ignore'] });
-      return true;
-    }
-    process.kill(Number(pid), signal);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const clearPort = async port => {
-  let pids = listListeningPids(port);
-  if (pids.length === 0) {
-    return;
-  }
-
-  console.log(`[web-dev] Releasing port ${port}: ${pids.join(', ')}`);
-  for (const pid of pids) {
-    killPid(pid, 'SIGTERM');
-  }
-
-  await sleep(400);
-  pids = listListeningPids(port);
-  if (pids.length === 0) {
-    return;
-  }
-
-  console.log(`[web-dev] Forcing port ${port} clear: ${pids.join(', ')}`);
-  for (const pid of pids) {
-    killPid(pid, 'SIGKILL');
-  }
-};
-
-const main = async () => {
+const main = () => {
   const ports = normalizePorts(process.argv.slice(2));
   const effectivePorts = ports.length > 0 ? ports : DEFAULT_PORTS;
   for (const port of effectivePorts) {
-    await clearPort(port);
+    const pids = listListeningPids(port);
+    if (pids.length > 0) {
+      console.error(
+        `[web-dev] Port ${port} is already in use by PID ${pids.join(', ')}. Reuse that dev server or stop its owner before restarting.`
+      );
+      process.exitCode = 1;
+    }
   }
 };
 
-await main();
+main();
