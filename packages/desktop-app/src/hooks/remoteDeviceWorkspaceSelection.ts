@@ -1,3 +1,27 @@
+/** Explicit navigation remains a target even when the device is unavailable; not an auth grant. */
+export const hasExplicitRemoteDeviceRoute = (
+  route: { matched?: boolean; deviceId?: string | null } | null | undefined
+): boolean => Boolean(route?.matched && route.deviceId?.trim());
+
+export const resolveRemoteDeviceSelectionAfterRefresh = (options: {
+  routeDeviceId?: string | null;
+  currentDeviceId?: string | null;
+  preferredDeviceId?: string | null;
+  devices: readonly { deviceId: string }[];
+}): string | null => {
+  const routeDeviceId = options.routeDeviceId?.trim();
+  if (routeDeviceId) {
+    return routeDeviceId;
+  }
+  for (const candidate of [options.currentDeviceId, options.preferredDeviceId]) {
+    const deviceId = candidate?.trim();
+    if (deviceId && options.devices.some(device => device.deviceId === deviceId)) {
+      return deviceId;
+    }
+  }
+  return options.devices[0]?.deviceId ?? options.currentDeviceId ?? null;
+};
+
 /** Route scope wins over cached header state; it supplies no authorization. */
 export const resolveRemoteWorkspaceDeviceId = (options: {
   routeDeviceId?: string | null;

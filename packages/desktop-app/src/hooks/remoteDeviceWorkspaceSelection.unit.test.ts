@@ -1,9 +1,53 @@
+import { matchRemoteRoute } from '../config/remote-route-paths';
+
 import {
+  hasExplicitRemoteDeviceRoute,
+  resolveRemoteDeviceSelectionAfterRefresh,
   resolveRemoteManagedWorkspaceReference,
   resolveRemoteEmployeeSelectionView,
   resolveRemoteWorkspaceDeviceId,
   selectRemoteDeviceMetadataCandidates,
 } from './remoteDeviceWorkspaceSelection';
+
+describe('explicit employee routing during device recovery', () => {
+  it.each(['tasks', 'chats/session-123', 'chats'])(
+    'protects the canonical %s device route without a workspace from fallback navigation',
+    suffix => {
+      const route = matchRemoteRoute(`/employees/miki-device/${suffix}`);
+      expect(route.workspaceId).toBeNull();
+      expect(hasExplicitRemoteDeviceRoute(route)).toBe(true);
+    }
+  );
+
+  it('allows automatic selection only for an entry without an explicit matched device', () => {
+    expect(hasExplicitRemoteDeviceRoute({ matched: true, deviceId: null })).toBe(false);
+    expect(hasExplicitRemoteDeviceRoute({ matched: false, deviceId: 'miki-device' })).toBe(false);
+    expect(hasExplicitRemoteDeviceRoute(null)).toBe(false);
+  });
+
+  it('retains the routed device when a refresh temporarily returns only another employee', () => {
+    expect(
+      resolveRemoteDeviceSelectionAfterRefresh({
+        routeDeviceId: 'miki-device',
+        currentDeviceId: 'agle-device',
+        devices: [{ deviceId: 'agle-device' }],
+      })
+    ).toBe('miki-device');
+  });
+
+  it('retains ordinary selection and first-device fallback on unscoped entry', () => {
+    const devices = [{ deviceId: 'agle-device' }, { deviceId: 'miki-device' }];
+    expect(
+      resolveRemoteDeviceSelectionAfterRefresh({ currentDeviceId: 'miki-device', devices })
+    ).toBe('miki-device');
+    expect(
+      resolveRemoteDeviceSelectionAfterRefresh({ preferredDeviceId: 'miki-device', devices })
+    ).toBe('miki-device');
+    expect(resolveRemoteDeviceSelectionAfterRefresh({ currentDeviceId: 'missing', devices })).toBe(
+      'agle-device'
+    );
+  });
+});
 
 describe('routed employee workspace metadata', () => {
   const devices = [

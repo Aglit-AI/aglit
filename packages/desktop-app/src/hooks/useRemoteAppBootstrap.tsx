@@ -94,7 +94,11 @@ import {
   isRemoteWorkspaceLoginEntry,
   resolveRemoteWorkspaceLoginRedirect,
 } from '../utils/remoteWorkspaceAuthRedirect';
-import { resolveRemoteEmployeeSelectionView } from './remoteDeviceWorkspaceSelection';
+import {
+  hasExplicitRemoteDeviceRoute,
+  resolveRemoteDeviceSelectionAfterRefresh,
+  resolveRemoteEmployeeSelectionView,
+} from './remoteDeviceWorkspaceSelection';
 import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
 
 const clearStaleRemoteWorkspaceSessionState = (
@@ -1495,9 +1499,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
   const effectiveRouteWorkspaceId = routeWorkspaceId ?? routeFromLocation?.workspaceId ?? null;
-  const hasExplicitScopedRoute = Boolean(
-    routeFromLocation?.matched && routeFromLocation.deviceId && routeFromLocation.workspaceId
-  );
+  const hasExplicitScopedRoute = hasExplicitRemoteDeviceRoute(routeFromLocation);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const clearRemoteResolvedContext = useRemoteResolvedContextStore(state => state.clearContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -2049,17 +2051,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           return fallbackDevices.length > 0 ? [...fallbackDevices] : [];
         }
         setRemoteHeaderDevices(userDevices);
-        const preferred = readTrimmedString(preferredDeviceId);
-        setRemoteHeaderSelectedDeviceId(current => {
-          const currentId = readTrimmedString(current);
-          if (currentId && userDevices.some(device => device.deviceId === currentId)) {
-            return currentId;
-          }
-          if (preferred && userDevices.some(device => device.deviceId === preferred)) {
-            return preferred;
-          }
-          return userDevices[0]?.deviceId ?? current;
-        });
+        setRemoteHeaderSelectedDeviceId(current =>
+          resolveRemoteDeviceSelectionAfterRefresh({
+            routeDeviceId: hasExplicitScopedRoute ? effectiveDeviceId : null,
+            currentDeviceId: current,
+            preferredDeviceId,
+            devices: userDevices,
+          })
+        );
         await refreshRemoteUserDeviceNames().catch(() => undefined);
         return userDevices;
       } catch (error) {

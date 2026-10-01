@@ -1,6 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 
+import { matchRemoteRoute } from '../config/remote-route-paths';
+import { hasExplicitRemoteDeviceRoute } from './remoteDeviceWorkspaceSelection';
+
 const source = fs.readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.tsx'), 'utf8');
 
 describe('useRemoteAppBootstrap authorization request lifecycle', () => {
@@ -107,7 +110,9 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
   });
 
   it('keeps explicit device and workspace routes authoritative during recovery', () => {
-    expect(source).toContain('const hasExplicitScopedRoute = Boolean(');
+    expect(hasExplicitRemoteDeviceRoute(matchRemoteRoute('/employees/miki-device/tasks'))).toBe(
+      true
+    );
     expect(source).toContain(
       "!hasExplicitScopedRoute &&\n            (await routeToFirstAccessibleUserDevice('missing-runtime-bootstrap-material'))"
     );
