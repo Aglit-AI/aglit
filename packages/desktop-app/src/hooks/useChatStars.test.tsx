@@ -4,14 +4,28 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { isChatStarred, resolveChatStarRef, useChatStars } from './useChatStars';
 
 const mockInvoke = jest.fn();
+const mockTransport = jest.fn();
 const mockGetChat = jest.fn();
 let mockUserId: string | null = 'user-a';
 let mockRemoteContext = false;
 let mockRemoteAuthenticated = false;
 let mockRemoteAccountLabel: string | null = null;
-jest.mock('@aglit-ai/public-api-client', () => ({
-  createPublicApiClient: () => ({ invoke: (...args: unknown[]) => mockInvoke(...args) }),
-}));
+jest.mock('@aglit-ai/public-api-client', () => {
+  const actual = jest.requireActual('@aglit-ai/public-api-client');
+  return {
+    ...actual,
+    createPublicApiClient: (config: Record<string, unknown>) =>
+      actual.createPublicApiClient({
+        ...config,
+        fetch: async (url: string, init: RequestInit) => {
+          mockTransport(url, init);
+          const input = init.body ? JSON.parse(String(init.body)) : {};
+          const payload = await mockInvoke('/users/me/chat-stars', input);
+          return { ok: true, status: 200, json: async () => payload };
+        },
+      }),
+  };
+});
 jest.mock('../config/api', () => ({ getRemotePublicApiAuthHeaders: () => ({}) }));
 jest.mock('../api/runtime-api', () => ({
   getRuntimeAPI: () => ({ getChat: (...args: unknown[]) => mockGetChat(...args) }),
@@ -47,6 +61,7 @@ const summary = {
 
 beforeEach(() => {
   mockInvoke.mockReset();
+  mockTransport.mockReset();
   mockGetChat.mockReset();
   mockUserId = 'user-a';
   mockRemoteContext = false;
@@ -60,18 +75,30 @@ it('loads and saves hosted web/mobile stars without a desktop auth user', async 
   mockRemoteAccountLabel = 'authenticated@example.com';
   mockUserId = null;
   mockInvoke.mockImplementation(async (_path, request) =>
-    request.method === 'PUT' ? request.body : { choices: [] }
+    'starred' in request ? request : { choices: [] }
   );
   const summaries = [summary];
   const hook = renderHook(() => useChatStars(true, summaries, scope));
   await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  expect(mockTransport).toHaveBeenCalledWith(
+    expect.stringContaining('/api/users/me/chat-stars'),
+    expect.objectContaining({ method: 'GET', body: undefined, credentials: 'include' })
+  );
   await act(async () => {
     await hook.result.current.setStarred(ref, false);
   });
   expect(mockInvoke).toHaveBeenCalledWith('/users/me/chat-stars', {
-    method: 'PUT',
-    body: { ...ref, starred: false },
+    ...ref,
+    starred: false,
   });
+  expect(mockTransport).toHaveBeenLastCalledWith(
+    expect.stringContaining('/api/users/me/chat-stars'),
+    expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ ...ref, starred: false }),
+      credentials: 'include',
+    })
+  );
   expect(isChatStarred(summary, ref, hook.result.current.choices)).toBe(false);
 });
 
@@ -122,7 +149,7 @@ it('keeps an acknowledged unstar during a stale focus read without blocking late
   const now = Date.now();
   const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
   mockInvoke.mockImplementation(async (_path, request) =>
-    request.method === 'PUT' ? request.body : { choices: [{ ...ref, starred: true }] }
+    'starred' in request ? request : { choices: [{ ...ref, starred: true }] }
   );
   try {
     const hook = renderHook(() => useChatStars(true, summaries, scope));
@@ -148,9 +175,9 @@ it('retains an explicit unstar when the menu remounts with the default designati
   const summaries = [summary];
   const choices: unknown[] = [];
   mockInvoke.mockImplementation(async (_path, request) => {
-    if (request.method === 'GET') return { choices: [...choices] };
-    choices.splice(0, choices.length, request.body);
-    return request.body;
+    if (!('starred' in request)) return { choices: [...choices] };
+    choices.splice(0, choices.length, request);
+    return request;
   });
   const first = renderHook(() => useChatStars(true, summaries, scope));
   await waitFor(() => expect(first.result.current.ready).toBe(true));

@@ -76,7 +76,7 @@ export function useChatStars(
     if (!enabled || !accountKey) return;
     const epoch = ++generation.current;
     try {
-      const response = await client.invoke('/users/me/chat-stars', { method: 'GET' });
+      const response = await client.invoke('/users/me/chat-stars', {});
       if (!('choices' in response)) throw new Error('Invalid star list response');
       if (epoch !== generation.current || accountRef.current !== accountKey) return;
       const next = new Map(response.choices.map(choice => [chatStarIdentity(choice), choice]));
@@ -208,8 +208,8 @@ export function useChatStars(
       setError(null);
       try {
         const response = await client.invoke('/users/me/chat-stars', {
-          method: 'PUT',
-          body: { ...ref, starred },
+          ...ref,
+          starred,
         });
         if (!('starred' in response)) throw new Error('Invalid star choice response');
         if (accountRef.current !== accountKey) return;
