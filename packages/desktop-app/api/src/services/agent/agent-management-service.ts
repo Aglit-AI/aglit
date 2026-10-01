@@ -8902,6 +8902,7 @@ export class AgentManagementService {
 
     const expectedSessionPath = resolveSessionPath(this.storageManager, {
       sessionId: requestSessionId,
+      agentId: params.agentId,
     });
     const absoluteSessionPath = path.resolve(expectedSessionPath);
     const approvedSessionRoots = new Set<string>([absoluteSessionPath]);
@@ -8926,7 +8927,10 @@ export class AgentManagementService {
         : path.resolve(absoluteSessionPath, candidatePath);
 
       const parsedSessionPath = extractAgentSessionFromPath(resolvedCandidatePath);
-      if (parsedSessionPath && parsedSessionPath.sessionId === requestSessionId) {
+      if (
+        parsedSessionPath?.agentId === params.agentId &&
+        parsedSessionPath.sessionId === requestSessionId
+      ) {
         approvedSessionRoots.add(parsedSessionPath.sessionRoot);
         try {
           approvedSessionRoots.add(fs.realpathSync.native(parsedSessionPath.sessionRoot));
