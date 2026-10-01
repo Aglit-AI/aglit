@@ -5201,6 +5201,15 @@ export class AgentManagementService {
             normalizedToolAction === 'reject' ||
             normalizedToolAction === 'list'));
       const executeToolsChildCall = _meta.executeToolsChildCall === true;
+      const readActions: Record<string, readonly string[]> = {
+        p1_file: ['view', 'search_paths', 'search_content'],
+        p1_task: ['get', 'list', 'get_run', 'list_runs', 'get_active_count'],
+        p1_terminal: ['view', 'list', 'snapshot'],
+        p1_system: ['get_chat_config'],
+        p1_iphone: ['status', 'list'],
+      };
+      const isIndependentlyApprovedRead =
+        !requiresApproval && readActions[toolName]?.includes(normalizedToolAction) === true;
       if (forceDesktopApprovalsForExecuteTools && !executeToolsChildCall) {
         args = await this.enrichExecuteToolsBatchPreviewArgs({
           agentId,
@@ -5232,7 +5241,8 @@ export class AgentManagementService {
         !isApprovalResolverTool &&
         !sessionAutoApprove &&
         !neverRequiresApproval &&
-        !executeToolsChildCall
+        !executeToolsChildCall &&
+        !isIndependentlyApprovedRead
       ) {
         const sessionPendingApprovals =
           this.toolApprovalService.listPendingApprovalsForSession(requestSessionId);
