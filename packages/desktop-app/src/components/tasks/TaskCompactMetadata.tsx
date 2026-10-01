@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { CircleDot, FolderKanban, ListChecks, Tag } from 'lucide-react';
+import { CircleDot, FolderKanban, ListChecks } from 'lucide-react';
 
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
@@ -79,7 +79,6 @@ export function TaskParentCard({
     </button>
   );
 }
-const CATEGORY_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#f43f5e'];
 
 export function getTaskAssigneeName(
   summary: P1ChatConversationSummary,
@@ -182,19 +181,11 @@ export function TaskCompactMetadata({
           {status}
         </span>
       ) : null}
-      {categories.map(category => {
-        const color =
-          CATEGORY_COLORS[
-            Array.from(category).reduce((hash, character) => hash + character.charCodeAt(0), 0) %
-              CATEGORY_COLORS.length
-          ];
-        return (
-          <TaskMetadataPill key={category} title={category}>
-            <Tag className="h-3 w-3 shrink-0" style={{ color }} aria-hidden="true" />
-            <span className="break-words">{category}</span>
-          </TaskMetadataPill>
-        );
-      })}
+      {categories.map(category => (
+        <TaskMetadataPill key={category} title={category}>
+          <span className="break-words">{category}</span>
+        </TaskMetadataPill>
+      ))}
       {parentId &&
       (reference?.parentKind === 'task' || (!reference && !project)) &&
       onOpenParentTask ? (
@@ -213,11 +204,7 @@ export function TaskCompactMetadata({
               : undefined
           }
         >
-          <FolderKanban
-            className="h-3 w-3 shrink-0"
-            style={{ color: project.color }}
-            aria-hidden="true"
-          />
+          <FolderKanban className="h-3 w-3 shrink-0" aria-hidden="true" />
           <span className="break-words">{project.name}</span>
         </TaskMetadataPill>
       ) : null}
