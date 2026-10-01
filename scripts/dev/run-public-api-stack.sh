@@ -167,6 +167,15 @@ acquire_dev_stack_lock() {
       rmdir "$DEV_STACK_LOCK_DIR" 2>/dev/null || true
       continue
     fi
+    if [[ -z "$owner_pid" ]] &&
+      node -e 'const fs=require("fs");try{const stat=fs.lstatSync(process.argv[1]);process.exit(stat.isDirectory()&&Date.now()-stat.mtimeMs>=10000?0:1)}catch{process.exit(1)}' "$DEV_STACK_LOCK_DIR"; then
+      if [[ -z "$(cat "$DEV_STACK_LOCK_OWNER" 2>/dev/null || true)" ]]; then
+        rm -f "$DEV_STACK_LOCK_OWNER"
+        if rmdir "$DEV_STACK_LOCK_DIR" 2>/dev/null; then
+          continue
+        fi
+      fi
+    fi
 
     if is_requested_stack_healthy; then
       echo "Reusing shared local Public API stack (owner PID ${owner_pid:-unknown})."

@@ -41,6 +41,8 @@ The existing `scripts/dev/run-public-api-stack.sh` owns the shared public/model 
 
 A healthy listener set without a shared launcher still needs supervision: the launcher acquires the lock and monitors those existing services rather than exiting. Lock contention reuses an existing healthy owner.
 
+If a launcher dies between creating its lock directory and recording its PID, another launcher reclaims the empty-owner lock only after ten seconds. A valid owner PID is not reclaimed by this fallback; if directory removal fails, the contender remains on the normal wait path.
+
 The shared launcher supervises public and model services independently. A service exit retries after two seconds without terminating its healthy sibling. A previously running model service is reused; the launcher never takes ownership of its process merely because its port is present. A live public owner is allowed to finish startup and perform its own worker recovery instead of starting another owner. Launcher shutdown terminates only process trees it launched.
 
 Local company-allowlist seeding starts asynchronously after the host proxy is listening and worker processes have started. It has a 120-second deadline that forcibly terminates only the seed's owned process tree, including children that ignore graceful termination; a failed seed retries after 60 seconds and reports elapsed time. Shutdown includes the seed process tree. HTTP readiness is separate from authorization-data readiness: existing consolidated authentication/authorization remains authoritative, missing records remain denied, and no permissive scoped fallback is introduced. These changes do not add routes, flags, servers, or deployment behavior.
