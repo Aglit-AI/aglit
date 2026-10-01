@@ -18,7 +18,7 @@ type Dependencies = {
   getAccountId(): string | null;
   /** Canonical idempotent queue_message receipt, never a fire-and-forget provider ack. */
   deliver(turn: MobileVoiceTurn, signal: AbortSignal): Promise<void>;
-  onError?(error: unknown): void;
+  onError?(error: unknown, turn?: MobileVoiceTurn): void;
 };
 
 /** Accepted speech survives Stop Voice and process restart, and never crosses accounts. */
@@ -30,6 +30,7 @@ export class MobileVoiceOutbox {
   private epoch = 0;
   private closed = false;
   private rerun = false;
+  private rejectedScopes = new Set<string>();
   constructor(private readonly dependencies: Dependencies) {}
 
   async accept(scope: MobileVoiceScope, text: string, clientMessageId: string): Promise<void> {
@@ -70,8 +71,14 @@ export class MobileVoiceOutbox {
     this.resume();
   }
 
-  resume(): void {
+  private scopeKey(turn: MobileVoiceTurn): string {
+    const { deviceId, workspaceId, agentId, sessionId } = turn.scope;
+    return JSON.stringify([turn.accountId, deviceId, workspaceId, agentId, sessionId]);
+  }
+
+  resume(retryRejectedScopes = false): void {
     if (this.closed) return;
+    if (retryRejectedScopes) this.rejectedScopes.clear();
     if (this.flushing) {
       this.rerun = true;
       return;
@@ -85,6 +92,7 @@ export class MobileVoiceOutbox {
     const abort = new AbortController();
     this.abort = abort;
     const flushing = (async () => {
+      let delivering: MobileVoiceTurn | undefined;
       try {
         while (
           !this.closed &&
@@ -92,18 +100,35 @@ export class MobileVoiceOutbox {
           this.dependencies.getAccountId() === accountId
         ) {
           await this.persistence.catch(() => {});
-          const [turn] = (await this.dependencies.storage.list(accountId)).sort(
-            (a, b) => a.createdAt - b.createdAt
-          );
+          delivering = undefined;
+          const turn: MobileVoiceTurn | undefined = (await this.dependencies.storage.list(accountId))
+            .sort((a, b) => a.createdAt - b.createdAt)
+            .find(item => !this.rejectedScopes.has(this.scopeKey(item)));
           if (!turn) return;
           if (turn.accountId !== accountId) throw new Error('Voice outbox account mismatch.');
-          await this.dependencies.deliver(turn, abort.signal);
+          delivering = turn;
+          try {
+            await this.dependencies.deliver(turn, abort.signal);
+          } catch (error) {
+            if (abort.signal.aborted || this.closed || epoch !== this.epoch) throw error;
+            const status =
+              error && typeof error === 'object' && 'status' in error
+                ? Number((error as { status: unknown }).status)
+                : null;
+            if (status === 401 || status === 403 || status === 404 || status === 409) {
+              // Preserve the rejected chat, while allowing independent chats to reach their receipts.
+              this.rejectedScopes.add(this.scopeKey(turn));
+              this.dependencies.onError?.(error, turn);
+              continue;
+            }
+            throw error;
+          }
           // A receipt belongs to this exact account and ID even if the account changed in flight.
           await this.dependencies.storage.remove(accountId, turn.clientMessageId);
         }
       } catch (error) {
         if (abort.signal.aborted || this.closed || epoch !== this.epoch) return;
-        this.dependencies.onError?.(error);
+        this.dependencies.onError?.(error, delivering);
         const status =
           error && typeof error === 'object' && 'status' in error
             ? Number((error as { status: unknown }).status)
@@ -129,6 +154,7 @@ export class MobileVoiceOutbox {
   suspend(): void {
     ++this.epoch;
     this.rerun = false;
+    this.rejectedScopes.clear();
     this.abort?.abort();
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;

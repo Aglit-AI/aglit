@@ -29,6 +29,8 @@ jest.mock('../voice/mobileVoiceRuntimeTransport', () => ({
 jest.mock('../voice/mobileRealtimeVoiceController', () => ({
   MobileRealtimeVoiceController: jest.fn(),
 }));
+jest.mock('../voice/mobileVoiceOutbox', () => ({ MobileVoiceOutbox: jest.fn() }));
+import { MobileVoiceOutbox } from '../voice/mobileVoiceOutbox';
 import { MobileRealtimeVoiceController } from '../voice/mobileRealtimeVoiceController';
 import { useMobileOAuthRealtimeVoice } from './useMobileOAuthRealtimeVoice';
 describe('native OAuth Voice shell boundary', () => {
@@ -37,6 +39,7 @@ describe('native OAuth Voice shell boundary', () => {
     permission: jest.Mock,
     resolve: jest.Mock,
     inject: jest.Mock;
+  let outboxDependencies: any;
   const options = () => ({
     accountId: 'native-account',
     deviceId: 'native-device',
@@ -57,6 +60,10 @@ describe('native OAuth Voice shell boundary', () => {
     resolve = jest.fn(() => ({}));
     inject = jest.fn();
     (MobileRealtimeVoiceController as jest.Mock).mockImplementation(() => ({ start, stop }));
+    (MobileVoiceOutbox as jest.Mock).mockImplementation(dependencies => {
+      outboxDependencies = dependencies;
+      return { accept: jest.fn(), resume: jest.fn(), suspend: jest.fn(), close: jest.fn() };
+    });
   });
   it('uses native device/workspace and ignores caller-supplied account, keys and workspace', async () => {
     const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
@@ -142,4 +149,34 @@ describe('native OAuth Voice shell boundary', () => {
     expect(start).not.toHaveBeenCalled();
     unmount();
   });
+  it('keeps a newer microphone owner when a saved older chat fails, but stops on its own failure', async () => {
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    for (const sessionId of ['old-chat', 'new-chat']) {
+      await act(async () => {
+        await result.current.handleNativeRealtimeVoiceMessage({
+          type: 'nativeRealtimeVoiceStart', id: sessionId, ownerId: sessionId,
+          scope: { agentId: 'employee', sessionId },
+        });
+      });
+    }
+    const stops = stop.mock.calls.length;
+    const displays = inject.mock.calls.length;
+    const turn = (sessionId: string, accountId = 'native-account') => ({
+      accountId, clientMessageId: sessionId, text: 'Saved fictional request', createdAt: 1,
+      scope: { deviceId: 'native-device', workspaceId: 'native-workspace', agentId: 'employee', sessionId },
+    });
+    await act(async () => {
+      outboxDependencies.onError(new Error('old revoked'), turn('old-chat'));
+      outboxDependencies.onError(new Error('old account'), turn('new-chat', 'other-account'));
+    });
+    expect(stop).toHaveBeenCalledTimes(stops);
+    expect(inject).toHaveBeenCalledTimes(displays);
+    await act(async () => {
+      outboxDependencies.onError(new Error('current revoked'), turn('new-chat'));
+    });
+    expect(stop).toHaveBeenCalledTimes(stops + 1);
+    expect(inject.mock.calls.at(-1)[0]).toContain('Voice request is saved');
+    unmount();
+  });
+
 });

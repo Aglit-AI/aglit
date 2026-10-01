@@ -129,4 +129,27 @@ describe('durable native Voice outbox', () => {
     await expect(outbox.accept(scope, 'Changed', 'id')).rejects.toThrow('different turn');
     expect(deliver).not.toHaveBeenCalled();
   });
+  it('retains a revoked chat without blocking a different chat or changing retry identities', async () => {
+    let restored = false;
+    const newScope = { ...scope, sessionId: 'new-chat' };
+    deliver.mockImplementation(async (turn: MobileVoiceTurn) => {
+      if (turn.scope.sessionId === scope.sessionId && !restored) {
+        throw Object.assign(new Error('revoked old chat'), { status: 403 });
+      }
+    });
+    await outbox.accept(scope, 'Old chat request', 'old-id');
+    await settle();
+    await outbox.accept(newScope, 'New chat request', 'new-id');
+    await settle();
+    expect(deliver.mock.calls.map(([turn]) => turn.clientMessageId)).toEqual(['old-id', 'new-id']);
+    expect(records.map(turn => turn.clientMessageId)).toEqual(['old-id']);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(deliver).toHaveBeenCalledTimes(2);
+    restored = true;
+    outbox.resume(true);
+    await settle();
+    expect(deliver.mock.calls.map(([turn]) => turn.clientMessageId)).toEqual(['old-id', 'new-id', 'old-id']);
+    expect(records).toEqual([]);
+  });
+
 });

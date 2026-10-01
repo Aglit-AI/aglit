@@ -85,7 +85,17 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
         ExpoCrypto.digestStringAsync(ExpoCrypto.CryptoDigestAlgorithm.SHA256, value)
       ),
       deliver: transport.deliver,
-      onError: () => {
+      onError: (_error, turn) => {
+        const scope = activeScope.current;
+        if (
+          turn &&
+          (turn.accountId !== current.current.accountId ||
+            !scope ||
+            turn.scope.deviceId !== scope.deviceId ||
+            turn.scope.workspaceId !== scope.workspaceId ||
+            turn.scope.agentId !== scope.agentId ||
+            turn.scope.sessionId !== scope.sessionId)
+        ) return;
         emit({
           type: 'error',
           message: 'Voice request is saved. Open this chat to reconnect and send it.',
@@ -135,12 +145,12 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
     lastEvent.current = null;
     service.current!.outbox.suspend();
     void service.current!.controller.stop();
-    service.current!.outbox.resume();
+    service.current!.outbox.resume(true);
   }, [options.accountId, options.deviceId, options.workspaceId]);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
-        service.current!.outbox.resume();
+        service.current!.outbox.resume(true);
         // Restore display state; native call/dispatch never depends on this event.
         if (lastEvent.current) emit(lastEvent.current);
       }
@@ -207,6 +217,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
           throw new Error('Voice start was cancelled.');
         await service.current!.controller.start(scope);
         if (owner.current !== message.ownerId) throw new Error('Voice start was cancelled.');
+        service.current!.outbox.resume(true);
         respond();
       } catch (error) {
         if (owner.current === message.ownerId) {
