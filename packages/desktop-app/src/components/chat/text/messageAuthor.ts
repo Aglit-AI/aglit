@@ -1,5 +1,6 @@
 const LOCAL_OPTIMISTIC_USER_SOURCES = new Set([
   'local_optimistic_text_send',
+  'local_optimistic_user_send',
   'remote_new_chat_handoff',
   'remote_scoped_launch',
 ]);
