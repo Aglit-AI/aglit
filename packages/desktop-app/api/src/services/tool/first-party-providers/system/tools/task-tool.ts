@@ -52,6 +52,7 @@ import {
 } from '../../../../task/task-image-context';
 
 import { compactTasksForList } from '../../../../task/task-list-output';
+import { createTaskProjectResolver } from '../../../../task/task-project-reference';
 import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
 import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
@@ -2743,11 +2744,15 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
 
   private readonly taskListSnapshots = new WeakMap<Task[], Map<string, Task[]>>();
+  private readonly taskProjectResolvers = new WeakMap<
+    Task[],
+    Map<string, ReturnType<typeof createTaskProjectResolver>>
+  >();
 
   private async listTasks(args: TaskToolArgs): Promise<CallToolResult> {
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
-    const projectId = parseOptionalNonEmptyString(args.project_id);
+    let projectId = parseOptionalNonEmptyString(args.project_id);
     const cycleFilter = parseOptionalNonEmptyString(args.cycle_start_date);
     if (cycleFilter && cycleFilter !== 'backlog' && !/^\d{4}-\d{2}-\d{2}$/.test(cycleFilter)) {
       return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
@@ -2767,6 +2772,7 @@ export class TaskTool extends BaseTool {
       if (!project || project.kind !== 'project') {
         return this.createErrorResult(`Project not found or inaccessible: ${projectId}`);
       }
+      projectId = project.id;
     }
 
     const scopedWorkspaceId = getScopedWorkspaceId(args);
@@ -2801,6 +2807,27 @@ export class TaskTool extends BaseTool {
       includeCycleless,
     ]);
     let scopedTasks = scopedSnapshots.get(scope);
+    let projectResolvers = this.taskProjectResolvers.get(tasks);
+    if (!projectResolvers) {
+      projectResolvers = new Map();
+      this.taskProjectResolvers.set(tasks, projectResolvers);
+    }
+    const authorizationScope = JSON.stringify([
+      scopedWorkspaceId,
+      defaultWorkspaceId,
+      strictWorkspaceScope,
+    ]);
+    let projectResolver = projectResolvers.get(authorizationScope);
+    if (!projectResolver) {
+      projectResolver = createTaskProjectResolver(
+        tasks.filter(task =>
+          isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+            strict: strictWorkspaceScope,
+          })
+        )
+      );
+      projectResolvers.set(authorizationScope, projectResolver);
+    }
     if (!scopedTasks) {
       scopedTasks = tasks.filter(
         task =>
@@ -2816,8 +2843,8 @@ export class TaskTool extends BaseTool {
                 (includeCycleless && !task.cycleStartDate && task.kind !== 'project'))) &&
           (!projectId ||
             (projectId === 'unassigned'
-              ? !task.parentTaskId && task.kind !== 'project'
-              : task.parentTaskId === projectId))
+              ? projectResolver.resolve(task).status === 'none' && task.kind !== 'project'
+              : projectResolver.resolve(task).projectId === projectId))
       );
       scopedSnapshots.set(scope, scopedTasks);
     }
@@ -2835,7 +2862,7 @@ export class TaskTool extends BaseTool {
         cursor: args.cursor,
       });
 
-    const enriched = page;
+    const enriched = page.map(projectResolver.project);
 
     return this.createSuccessResult(
       {
@@ -2869,6 +2896,25 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Task data is incomplete for ${taskId}`);
     }
 
+    // Exact details use the same authorized resolver as get, without loading
+    // every task/run merely to classify one historic parent reference.
+    const ancestry = [task];
+    const resolvedAliases: { task: Task; identifier: string }[] = [];
+    const seen = new Set([task.id]);
+    let ancestor = task;
+    for (let depth = 0; depth < 64 && ancestor.parentTaskId; depth++) {
+      const identifier = ancestor.parentTaskId.trim();
+      const parent = await this.resolveAccessibleTask(identifier, args);
+      if (!parent || parent.workspaceId !== task.workspaceId) break;
+      resolvedAliases.push({ task: parent, identifier });
+      if (seen.has(parent.id)) break;
+      ancestry.push(parent);
+      seen.add(parent.id);
+      if (parent.kind === 'project') break;
+      ancestor = parent;
+    }
+    const projectResolver = createTaskProjectResolver(ancestry, resolvedAliases);
+
     // A delegated create may start its run even if the manager's signed response
     // times out. Include the persisted run identity in the exact recovery read so
     // the manager can link its canonical task to the already-running chat.
@@ -2880,7 +2926,7 @@ export class TaskTool extends BaseTool {
       {
         success: true,
         action: 'get',
-        task: materializeTaskForOutput(task),
+        task: materializeTaskForOutput(projectResolver.project(task)),
         ...(latestRun
           ? {
               runId: latestRun.id,

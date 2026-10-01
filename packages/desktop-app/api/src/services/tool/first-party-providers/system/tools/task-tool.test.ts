@@ -60,6 +60,139 @@ import { TaskTool } from './task-tool';
 import * as callerChatHistory from '../../../../chat/chat-history-service';
 
 describe('TaskTool', () => {
+  it('resolves Project references before filtered pagination without exposing foreign ancestry', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'managed-workspace',
+      workspaceIdSource: 'session',
+      defaultWorkspaceId: 'managed-workspace',
+    });
+    const project = {
+      id: 'project',
+      name: 'Authorized Project',
+      kind: 'project',
+      workspaceId: 'managed-workspace',
+      status: 'draft',
+    };
+    const parent = {
+      id: 'ordinary-parent',
+      name: 'Retired parent',
+      chatSessionId: 'parent-session',
+      parentTaskId: project.id,
+      workspaceId: 'managed-workspace',
+      status: 'completed',
+    };
+    const child = {
+      id: 'child',
+      name: 'Original child',
+      parentTaskId: 'parent-session',
+      workspaceId: 'managed-workspace',
+      status: 'paused',
+      trigger: [],
+      sequence: { tool: { id: 'chat', type: 'call-tool', config: {} } },
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    };
+    const denied = {
+      ...project,
+      id: 'denied-project',
+      name: 'Foreign Project',
+      workspaceId: 'other-workspace',
+    };
+    const missing = { ...child, id: 'unresolved', parentTaskId: denied.id };
+    const queryTaskList = jest.fn().mockImplementation(async (tasks: any[]) => ({
+      page: tasks.filter(task => task.id === child.id || task.id === missing.id),
+      total: 2,
+      hasMore: false,
+    }));
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return { queryTaskList };
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      return {};
+    });
+    const originals = [project, parent, child, denied, missing];
+    const before = JSON.stringify(originals);
+    const tool = new TaskTool(
+      { listTasks: jest.fn().mockResolvedValue(originals) } as any,
+      {} as any
+    );
+    const result = await tool.execute(
+      { action: 'list', kind: 'task', limit: 2, strict_workspace_scope: true },
+      { agentId: 'root-agent' } as any
+    );
+    expect(result.isError).toBe(false);
+    expect((result._meta?.result as any).tasks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: child.id,
+          parentTaskId: 'parent-session',
+          projectReference: {
+            status: 'project',
+            parentKind: 'task',
+            parentId: parent.id,
+            projectId: project.id,
+            projectName: project.name,
+          },
+        }),
+        expect.objectContaining({ id: missing.id, projectReference: { status: 'unavailable' } }),
+      ])
+    );
+    expect(JSON.stringify(originals)).toBe(before);
+    expect(queryTaskList.mock.calls[0][0]).not.toContain(project);
+    expect(queryTaskList.mock.calls[0][0]).not.toContain(denied);
+  });
+
+  it('resolves exact Project references through authorized original aliases without listing all tasks', async () => {
+    const project = {
+      id: 'project',
+      kind: 'project',
+      name: 'Authorized Project',
+      workspaceId: 'managed-workspace',
+    };
+    const parent = {
+      id: 'parent',
+      kind: 'task',
+      parentTaskId: project.id,
+      workspaceId: 'managed-workspace',
+    };
+    const child = {
+      id: 'child',
+      name: 'Original child',
+      status: 'paused',
+      parentTaskId: 'legacy-parent-alias',
+      workspaceId: 'managed-workspace',
+      trigger: [],
+      sequence: { tool: { id: 'chat', type: 'call-tool', config: {} } },
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    };
+    const listTasks = jest.fn();
+    const tool = new TaskTool({ listTasks } as any, {} as any);
+    const resolve = jest
+      .fn()
+      .mockImplementation(
+        async (id: string) =>
+          (({ child, 'legacy-parent-alias': parent, project }) as any)[id] ?? null
+      );
+    (tool as any).resolveAccessibleTask = resolve;
+    const result = await (tool as any).getTask({ taskId: child.id });
+    expect(result.isError).toBe(false);
+    expect((result._meta?.result as any).task).toMatchObject({
+      id: child.id,
+      parentTaskId: 'legacy-parent-alias',
+      projectReference: {
+        status: 'project',
+        parentId: parent.id,
+        parentKind: 'task',
+        projectId: project.id,
+      },
+    });
+    expect(listTasks).not.toHaveBeenCalled();
+    expect(resolve.mock.calls.map(call => call[0])).toEqual([
+      'child',
+      'legacy-parent-alias',
+      'project',
+    ]);
+  });
   it.each(['employee-agent', 'other-agent', undefined])(
     'limits participant mutation to the task owner: %s',
     async callerAgentId => {

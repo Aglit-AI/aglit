@@ -6042,6 +6042,30 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
+        projectReference:
+          type: object
+          readOnly: true
+          additionalProperties: false
+          required: [status]
+          description: Read-only Project ancestry resolved from authorized tasks in this workspace. Does not change parentTaskId. Missing, ambiguous, cyclic or inaccessible ancestry is unavailable; absent field means not yet resolved.
+          properties:
+            status:
+              type: string
+              enum: [project, none, unavailable]
+            parentKind:
+              type: string
+              enum: [task, project]
+              description: Kind of the authorized immediate parent; legacy missing kind is task.
+            parentId:
+              type: string
+              description: Canonical ID of the authorized immediate parent.
+            projectId:
+              type: string
+              description: Canonical ID of the authorized ancestor Project.
+            projectName:
+              type: string
+            projectColor:
+              type: string
         cycleStartDate:
           type: string
           format: date
