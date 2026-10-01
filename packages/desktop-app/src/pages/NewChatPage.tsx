@@ -151,6 +151,7 @@ import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import {
   isCompactStreamWindow,
+  isSelectedStreamExpanded,
   shouldShowConversationTextOnly,
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
@@ -3505,7 +3506,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     [handleSelectLiveStreamTile]
   );
-  const embeddedLiveStreamExpanded = Boolean(expandedLiveStream);
   const initialDesktopPlaceholderStream = React.useMemo<WorkspaceConfiguredStream | null>(
     () =>
       isRemoteScopedRoute || isMobileEmbeddedNewChat
@@ -7084,6 +7084,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       desktopPlatform: selectedDesktopParticipant.platform,
     } as LiveStream;
   }, [selectedDesktopParticipant, selectedEmployeeDesktop, participantBaseStream]);
+  const embeddedLiveStreamExpanded = isSelectedStreamExpanded({
+    selectedStreamId: fullscreenLiveStreamId,
+    liveStreamId: expandedLiveStream?.streamId,
+    placeholderStreamId: compactDesktopStream?.streamId,
+  });
   const compactDesktopPreview =
     chatDesktopParticipants.participants.length > 0 ? (
       <>

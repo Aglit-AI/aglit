@@ -30,3 +30,18 @@ export const shouldShowConversationTextOnly = ({
   hasActiveChat &&
   (isAuditChatRoute ||
     (!participantDesktopOpen && !hasStreamStageSurface && !isRemoteLaunchedDesktopView));
+
+/** A selected desktop placeholder can open fullscreen before its first stream event. */
+export const isSelectedStreamExpanded = ({
+  selectedStreamId,
+  liveStreamId,
+  placeholderStreamId,
+}: {
+  selectedStreamId: string | null;
+  liveStreamId?: string | null;
+  placeholderStreamId?: string | null;
+}): boolean =>
+  Boolean(
+    selectedStreamId &&
+    (selectedStreamId === liveStreamId || selectedStreamId === placeholderStreamId)
+  );
