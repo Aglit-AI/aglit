@@ -20,7 +20,7 @@ const DEFAULT_WORKER_ID = 'mike';
 const DEFAULT_MAX_CONCURRENT_STREAMS = 32;
 const DEFAULT_MAX_QUEUED_REQUESTS = 256;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
-const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
+const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 300_000;
 const DEFAULT_HTTP2_SESSION_COUNT = 1;
 // A large cache-seeding upload can consume the shared HTTP/2 connection's
 // outbound flow-control window and delay unrelated tiny deltas. Give such
