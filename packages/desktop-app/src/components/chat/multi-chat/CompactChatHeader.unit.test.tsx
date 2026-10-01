@@ -120,7 +120,7 @@ describe('CompactChatHeader', () => {
     expect(text).not.toContain('Task TASK-43');
   });
 
-  it('retains unread black styling on an expanded chat until its receipt is viewed', () => {
+  it('shows attention on a minimized bar while expanded chat headers remain neutral', () => {
     const chat: MiniChatDescriptor = {
       sessionId: 'expanded',
       agentId: 'mike',
@@ -130,8 +130,9 @@ describe('CompactChatHeader', () => {
     const { container, rerender } = render(
       <CompactChatHeader chat={chat} attention="reply" onMinimize={() => undefined} />
     );
+    expect(container.querySelector('header')?.className).toContain('bg-white');
+    rerender(<CompactChatHeader chat={chat} attention="reply" onRestore={() => undefined} />);
     expect(container.querySelector('header')?.className).toContain('bg-neutral-950');
-    expect(container.querySelector('button')?.className).toContain('text-neutral-300');
     rerender(<CompactChatHeader chat={chat} attention={null} />);
     expect(container.querySelector('header')?.className).toContain('bg-white');
   });

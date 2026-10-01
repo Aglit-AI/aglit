@@ -91,6 +91,7 @@ import {
   type RemoteCameraRequest,
 } from '../RemoteCameraCapture';
 import { TaskAdmissionBanner } from '../TaskAdmissionBanner';
+import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
@@ -102,7 +103,6 @@ import {
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { desktopStreamTransitionName } from '../multi-chat/chatPresentationTransition';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
-import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -209,6 +209,7 @@ import {
   getVisibleCollapsedStreams,
   isFreshPublicVisualStream,
   resolveCollapsedPreviewClickAction,
+  resolveCollapsedPreviewExpansionTarget,
   shouldAllowPublicSidebarStreamPane,
   shouldShowCollapsedStreamPreviews,
   shouldUseMobileFullscreenStreamLayout,
@@ -7074,7 +7075,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // from Settings > Audit without mounting a competing WebRTC viewer.
         setActivityDialogStream(null);
         setHasExplicitPublicStreamExpansion(true);
-        openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
+        const expansionTarget = resolveCollapsedPreviewExpansionTarget({
+          stream,
+          desktopStream,
+          isCompactViewport: isCompactPublicViewport || isMobileEmbeddedPublicChat,
+        });
+        if (expansionTarget) {
+          openLiveStreamWithTracking(
+            expansionTarget.sessionId || previewSessionId,
+            expansionTarget.streamId,
+            'collapsed_preview'
+          );
+        } else {
+          // A browser/app thumbnail focuses its target but opens the computer on iPhone.
+          onRequestStreamSelect?.();
+          void handleOpenComputer({ targetSessionId: previewSessionId }).catch(error =>
+            console.warn('[ChatDialog] Failed to open thumbnail desktop:', error)
+          );
+        }
         void focusLiveStreamPreviewTarget({
           stream,
           agentId: stream.agentId || agentId,
@@ -7092,9 +7110,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [
       agentId,
+      desktopStream,
       effectiveRemoteDeviceId,
+      handleOpenComputer,
       handleOpenTerminal,
+      isCompactPublicViewport,
       isDesktopSplitLayout,
+      isMobileEmbeddedPublicChat,
+      onRequestStreamSelect,
       openLiveStreamWithTracking,
       sharedWorkspaceId,
     ]
@@ -7132,15 +7155,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isMiniChat: isMiniChatDialog,
       })
     ) {
-      // Public web/mobile hides the historical WebRTC preview rail, but compact
-      // existing chats still need one desktop takeover target plus the files thumbnail.
-      if (
-        isCompactPublicViewport &&
-        !isMiniChatDialog &&
-        !props.additionalStreamPreview &&
-        !suppressPublicStreamPaneResolved
-      ) {
-        return getCompactPublicCollapsedStreams(orderedStreams, fileActivityStreams);
+      // Compact chats retain navigation thumbnails beside the single desktop viewer.
+      if (isCompactPublicViewport && !isMiniChatDialog) {
+        return getCompactPublicCollapsedStreams(orderedStreams, fileActivityStreams, {
+          includeDesktop: !props.additionalStreamPreview,
+        });
       }
       return fileActivityStreams;
     }
@@ -7237,6 +7256,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       emphasized={useUniversalWindowedSizing && !isMiniChatDialog}
                       selected={stream.streamId === livePublicPaneStream?.streamId}
                       allowLiveWebRtcPreview={
+                        !isPublicLayout &&
                         !suppressPublicStreamPaneResolved &&
                         !isPersistentLiveStreamExpanded &&
                         !isDesktopStream(stream)

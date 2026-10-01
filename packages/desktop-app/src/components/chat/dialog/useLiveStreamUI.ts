@@ -653,13 +653,13 @@ export function useLiveStreamUI({
     () =>
       Boolean(
         activeStreamId &&
-          orderedStreams.some(
-            stream =>
-              stream.streamId === activeStreamId &&
-              !isTerminalStream(stream) &&
-              !isFileStream(stream) &&
-              canRenderInLiveStreamSurface(stream)
-          )
+        orderedStreams.some(
+          stream =>
+            stream.streamId === activeStreamId &&
+            !isTerminalStream(stream) &&
+            !isFileStream(stream) &&
+            canRenderInLiveStreamSurface(stream)
+        )
       ),
     [activeStreamId, orderedStreams]
   );
@@ -1785,8 +1785,11 @@ export function useLiveStreamUI({
       if (!targetSessionId) {
         return;
       }
-      const desktopStreamId = desktopStream?.streamId ?? null;
-      const desktopStreamIsReady = Boolean(isReadyDesktopStream(desktopStream));
+      const desktopStreamMatchesTarget = desktopStream?.sessionId === targetSessionId;
+      const desktopStreamId = desktopStreamMatchesTarget ? (desktopStream?.streamId ?? null) : null;
+      const desktopStreamIsReady = Boolean(
+        desktopStreamMatchesTarget && isReadyDesktopStream(desktopStream)
+      );
       const desktopStreamIsShowing = Boolean(
         desktopStreamId &&
         (activeStreamId === desktopStreamId ||
@@ -1822,7 +1825,7 @@ export function useLiveStreamUI({
       setDesktopStreamPinned(!isAutomaticOpen);
 
       if (isPublicLayout) {
-        if (desktopStream?.streamId && isReadyDesktopStream(desktopStream)) {
+        if (desktopStream?.streamId && desktopStreamIsReady) {
           setPendingPublicPaneStream({
             ...desktopStream,
             sessionId: desktopStream.sessionId ?? targetSessionId,
@@ -1890,7 +1893,7 @@ export function useLiveStreamUI({
         return;
       }
 
-      if (isReadyDesktopStream(desktopStream) && desktopStream.streamId) {
+      if (desktopStreamIsReady && desktopStream?.streamId) {
         setActiveStreamId(desktopStream.streamId);
         return;
       }
