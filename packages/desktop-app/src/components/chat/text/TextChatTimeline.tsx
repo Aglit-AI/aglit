@@ -4364,7 +4364,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       >
         <div
           ref={timelineContentRef}
-          className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}
+          className={`flex flex-col min-h-full ${timelineConversationPaddingClass}`}
         >
           {effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
             <div className="flex w-full justify-center pb-3">
