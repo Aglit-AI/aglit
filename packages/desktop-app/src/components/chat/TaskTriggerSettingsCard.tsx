@@ -6,6 +6,7 @@ import { CalendarClock, X } from 'lucide-react';
 
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { executeTool } from '../../hooks/useToolsAPI';
+import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
 
 type Props = {
   taskId: string;
@@ -111,12 +112,13 @@ export function TaskTriggerSettingsCard({
 
 export function TaskTriggerSettingsView({ task }: { task: TaskTriggerCardData }) {
   const [open, setOpen] = useState(false);
-  if (task.status !== 'active' || task.triggers.length === 0) return null;
+  const activeTriggers = getActiveTaskTriggers(task.triggers, task.status, task.nextRunAt);
+  if (activeTriggers.length === 0) return null;
 
   const summary =
-    task.triggers.length === 1
-      ? describeTaskTrigger(task.triggers[0])
-      : `${task.triggers.length} active triggers`;
+    activeTriggers.length === 1
+      ? describeTaskTrigger(activeTriggers[0])
+      : `${activeTriggers.length} active triggers`;
 
   return (
     <>
@@ -167,7 +169,7 @@ export function TaskTriggerSettingsView({ task }: { task: TaskTriggerCardData })
                   </button>
                 </div>
                 <ul className="mt-4 space-y-2">
-                  {task.triggers.map((trigger, index) => (
+                  {activeTriggers.map((trigger, index) => (
                     <li
                       key={index}
                       className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs"
@@ -176,10 +178,11 @@ export function TaskTriggerSettingsView({ task }: { task: TaskTriggerCardData })
                     </li>
                   ))}
                 </ul>
-                <div className="mt-4 border-t border-neutral-200 pt-3 text-xs">
-                  <span className="font-semibold">Next run:</span>{' '}
-                  {task.nextRunAt || 'Not scheduled'}
-                </div>
+                {activeTriggers.some(trigger => trigger.type === 'time') ? (
+                  <div className="mt-4 border-t border-neutral-200 pt-3 text-xs">
+                    <span className="font-semibold">Next run:</span> {task.nextRunAt}
+                  </div>
+                ) : null}
                 <div className="mt-4 border-t border-neutral-200 pt-3">
                   <h3 className="text-xs font-semibold">Scheduled message</h3>
                   {task.sequenceMessage ? (

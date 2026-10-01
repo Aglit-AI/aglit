@@ -130,7 +130,7 @@ describe('TaskTriggerSettingsCard', () => {
       data: {
         name: 'Weekly Retro',
         status: 'active',
-        nextRunAt: null,
+        nextRunAt: '2026-10-02T23:00:00.000Z',
         sequenceMessage: null,
         triggers: [
           {
@@ -154,8 +154,49 @@ describe('TaskTriggerSettingsCard', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'Weekly on Fri at 16:00 America/Los_Angeles'
     );
-    expect(screen.getByRole('dialog')).toHaveTextContent('Next run: Not scheduled');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Next run: 2026-10-02T23:00:00.000Z');
     expect(screen.getByRole('dialog')).toHaveTextContent('No chat message is configured');
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+  it('hides an unscheduled one-time trigger on an active in-progress task', () => {
+    useQuery.mockReturnValue({
+      data: {
+        name: 'Integrate and deploy consolidated release',
+        status: 'active',
+        nextRunAt: null,
+        sequenceMessage: null,
+        triggers: [
+          { type: 'time', frequency: 'once', timeOfDay: '09:00', timezone: 'America/Los_Angeles' },
+        ],
+      },
+    });
+    render(
+      <TaskTriggerSettingsCard
+        taskId="release-task"
+        sessionId="release-session"
+        agentId="agent-1"
+      />
+    );
+    expect(screen.queryByRole('button', { name: 'View task triggers' })).not.toBeInTheDocument();
+  });
+
+  it('shows an active event trigger without requiring a timed next run', () => {
+    useQuery.mockReturnValue({
+      data: {
+        name: 'Handle email',
+        status: 'active',
+        nextRunAt: null,
+        sequenceMessage: null,
+        triggers: [{ type: 'time', frequency: 'once' }, { type: 'email' }],
+      },
+    });
+    render(
+      <TaskTriggerSettingsCard taskId="mail-task" sessionId="mail-session" agentId="agent-1" />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'View task triggers' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Email trigger');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Once');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Next run:');
     expect(executeTool).not.toHaveBeenCalled();
   });
 });
