@@ -124,6 +124,10 @@ jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
   usePersistedTaskMetadata: () => ({ data: undefined }),
 }));
 
+jest.mock('../../../hooks/useTaskProjectChat', () => ({
+  useTaskProjectChat: () => ({ openProject: undefined, pending: false }),
+}));
+
 jest.mock('../../../api/runtime-api', () => ({
   getRuntimeAPI: () => ({
     getChat: mockDock.mockGetChat,

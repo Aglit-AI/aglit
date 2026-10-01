@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react';
 
@@ -94,6 +95,46 @@ const renderHeader = async (element: ReactElement) => {
 };
 
 describe('DesktopChatHeader', () => {
+  it('places a parent Project icon before the task ID without repeating it beside the title', async () => {
+    const onOpenProject = jest.fn();
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={null}
+        agentId="agle"
+        allowSessionActions={true}
+        chatTitle="Repair Tasks"
+        currentSession={{ taskId: 'TASK-43' } as any}
+        project={{ id: 'project', name: 'Sprint', color: '#10b981', isSelf: false }}
+        onOpenProject={onOpenProject}
+      />
+    );
+    const icon = host.querySelector('button[aria-label="Open Project: Sprint"]');
+    expect(icon?.nextElementSibling?.textContent).toBe('TASK-43');
+    expect(host.querySelectorAll('.lucide-folder-kanban')).toHaveLength(1);
+    fireEvent.click(icon!);
+    expect(onOpenProject).toHaveBeenCalledTimes(1);
+    await cleanup();
+  });
+
+  it('places a Project’s own icon only before its title', async () => {
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={null}
+        agentId="agle"
+        allowSessionActions={true}
+        chatTitle="Sprint"
+        currentSession={{ taskId: 'TASK-44' } as any}
+        project={{ id: 'project', name: 'Sprint', color: '#f59e0b', isSelf: true }}
+      />
+    );
+    expect(
+      host.querySelector('[aria-label="Project: Sprint"]')?.nextElementSibling?.textContent
+    ).toBe('Sprint');
+    expect(host.querySelectorAll('.lucide-folder-kanban')).toHaveLength(1);
+    expect(host.querySelector('button[aria-label="Open Project: Sprint"]')).toBeNull();
+    await cleanup();
+  });
+
   beforeEach(() => {
     providerSettingsState.developerModeEnabled = false;
     providerSettingsState.isInitialized = true;

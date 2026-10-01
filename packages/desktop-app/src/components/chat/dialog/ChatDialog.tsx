@@ -31,7 +31,8 @@ import { useConversationPipeline } from '../../../hooks/useConversationPipeline'
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
 import { useOAuthRealtimeVoice } from '../../../hooks/useOAuthRealtimeVoice';
 import { useOAuthVoiceTimeline } from '../../../hooks/useOAuthVoiceTimeline';
-import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
+import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
+import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
@@ -3466,12 +3467,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
-  const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
+  const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
     taskId: linkedTaskId,
     sessionId: sessionTitleSource?.id ?? sessionId,
     agentId,
     workspaceId: workspaceId ?? remoteRouteWorkspaceId,
     deviceId: effectiveRemoteDeviceId,
+  });
+  const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
+  const { openProject, pending: projectPending } = useTaskProjectChat({
+    project: persistedTaskMetadata?.project,
+    deviceId: effectiveRemoteDeviceId,
+    workspaceId: workspaceId ?? remoteRouteWorkspaceId,
+    agentId,
   });
   const baseSessionTitle = useMemo(() => {
     if (!sessionTitleSource) {
@@ -7631,6 +7639,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           : undefined
       }
       chatTitle={sessionTitle}
+      project={persistedTaskMetadata?.project}
+      onOpenProject={openProject}
+      projectPending={projectPending}
       onExpand={!windowed && hasElectronOverlay ? openOverlay : undefined}
       onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
       logoHref={remoteNewChatHref}

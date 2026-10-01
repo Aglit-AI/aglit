@@ -1,11 +1,15 @@
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
+import type { PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
 import { CompactChatHeader } from './CompactChatHeader';
 
-let mockPersistedTaskMetadata:
-  | { title: string; ticketLabel: string; requestedByEmail: string }
-  | undefined;
+let mockPersistedTaskMetadata: PersistedTaskPresentationMetadata | undefined;
+const mockOpenProject = jest.fn();
+
+jest.mock('../../../hooks/useTaskProjectChat', () => ({
+  useTaskProjectChat: () => ({ openProject: mockOpenProject, pending: false }),
+}));
 
 jest.mock('./MiniChatSettingsPopover', () => ({
   MiniChatSettingsPopover: () => null,
@@ -18,6 +22,61 @@ jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
 describe('CompactChatHeader', () => {
   beforeEach(() => {
     mockPersistedTaskMetadata = undefined;
+    mockOpenProject.mockClear();
+  });
+
+  it('places one colored parent Project icon before the task ID and opens that Project', () => {
+    mockPersistedTaskMetadata = {
+      title: 'Repair Tasks',
+      ticketLabel: 'TASK-43',
+      requestedByEmail: '',
+      project: { id: 'canonical-project', name: 'Sprint', color: '#10b981', isSelf: false },
+    };
+    const { container, getByRole } = render(
+      <CompactChatHeader
+        chat={{ sessionId: 'existing', agentId: 'agle', title: 'Repair Tasks', participants: [] }}
+      />
+    );
+    const button = getByRole('button', { name: 'Open Project: Sprint' });
+    expect(button.parentElement?.nextElementSibling?.textContent).toBe('TASK-43');
+    expect(container.querySelectorAll('.lucide-folder-kanban')).toHaveLength(1);
+    expect(button.querySelector('svg')?.style.color).toBe('rgb(16, 185, 129)');
+    fireEvent.click(button);
+    expect(mockOpenProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('places a Project’s own icon only before its title', () => {
+    mockPersistedTaskMetadata = {
+      title: 'Sprint',
+      ticketLabel: 'TASK-44',
+      requestedByEmail: '',
+      project: { id: 'project', name: 'Sprint', color: '#f59e0b', isSelf: true },
+    };
+    const { container, getByText, queryByRole } = render(
+      <CompactChatHeader
+        chat={{ sessionId: 'project-chat', agentId: 'agle', title: 'Sprint', participants: [] }}
+      />
+    );
+    expect(getByText('Sprint').previousElementSibling?.getAttribute('aria-label')).toBe(
+      'Project: Sprint'
+    );
+    expect(container.querySelectorAll('.lucide-folder-kanban')).toHaveLength(1);
+    expect(queryByRole('button', { name: 'Open Project: Sprint' })).toBeNull();
+  });
+
+  it('omits Project icons and links when canonical metadata is unavailable', () => {
+    const { container } = render(
+      <CompactChatHeader
+        chat={{
+          sessionId: 'existing',
+          agentId: 'agle',
+          title: 'Repair Tasks',
+          taskId: 'task',
+          participants: [],
+        }}
+      />
+    );
+    expect(container.querySelectorAll('.lucide-folder-kanban')).toHaveLength(0);
   });
 
   it('shows the task ID before the agent and requester email', () => {

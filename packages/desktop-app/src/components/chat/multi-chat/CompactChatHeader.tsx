@@ -3,11 +3,13 @@ import type { KeyboardEvent } from 'react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
+import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
 import {
   type MiniChatDescriptor,
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
 
@@ -79,6 +81,13 @@ export function CompactChatHeader({
   });
   const employeeName =
     chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() || '';
+  const project = persistedTaskMetadata?.project;
+  const { openProject, pending: projectPending } = useTaskProjectChat({
+    project,
+    deviceId: chat.deviceId,
+    workspaceId: chat.workspaceId,
+    agentId: chat.agentId,
+  });
   const title = chat.title.trim() || employeeName || 'Assistant';
   const ticketLabel =
     persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
@@ -88,10 +97,11 @@ export function CompactChatHeader({
   const hasMetaLabel = Boolean(fixedMetaLabel || requesterEmail);
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
+  const hasAttention = attention !== null;
   const showAttention = isMinimizedBar && attention !== null;
   const showActivity = isMinimizedBar && active && !showAttention;
   const buttonClassName = `inline-flex ${isMini ? 'h-6 w-6' : 'h-8 w-8'} items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
-    showAttention
+    hasAttention
       ? 'text-neutral-300 hover:bg-white/10 hover:text-white focus-visible:ring-white/40'
       : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
   }`;
@@ -102,7 +112,7 @@ export function CompactChatHeader({
       className={`flex shrink-0 items-center border-b transition-colors ${
         isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
       } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
-        showAttention
+        hasAttention
           ? 'border-neutral-950 bg-neutral-950 text-white'
           : 'border-neutral-200 bg-white'
       }`}
@@ -126,7 +136,7 @@ export function CompactChatHeader({
       <ParticipantStack
         participants={chat.participants}
         density={density}
-        inverted={showAttention}
+        inverted={hasAttention}
       />
       <div className="min-w-0 flex-1 text-left">
         {showAttention ? (
@@ -134,26 +144,37 @@ export function CompactChatHeader({
             <span className="block truncate text-xs font-semibold leading-tight text-white">
               {ATTENTION_LABELS[attention]}
             </span>
-            <span className="block truncate text-[10px] font-medium leading-tight text-neutral-300">
-              {title}
+            <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight text-neutral-300">
+              {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
+              <span className="truncate">{title}</span>
             </span>
           </>
         ) : (
           <span
-            className={`block truncate font-semibold text-neutral-950 ${
+            className={`flex min-w-0 items-center gap-1.5 font-semibold ${hasAttention ? 'text-white' : 'text-neutral-950'} ${
               isMini ? 'text-sm leading-tight' : 'text-sm'
             }`}
             title={title || undefined}
           >
-            {title}
+            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
+            <span className="truncate">{title}</span>
           </span>
         )}
         {hasMetaLabel && !isMinimizedBar ? (
           <span
-            className={`flex min-w-0 items-center font-medium ${showAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
+            className={`flex min-w-0 items-center font-medium ${hasAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
             }`}
           >
+            {project && !project.isSelf && ticketLabel ? (
+              <span className="mr-1.5 inline-flex shrink-0">
+                <ProjectHeaderIcon
+                  project={project}
+                  onOpen={openProject}
+                  pending={projectPending}
+                />
+              </span>
+            ) : null}
             {fixedMetaLabel ? <span className="shrink-0">{fixedMetaLabel}</span> : null}
             {fixedMetaLabel && requesterEmail ? (
               <span className="shrink-0 px-1" aria-hidden="true">

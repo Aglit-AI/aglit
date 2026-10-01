@@ -735,6 +735,11 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
     },
     onSuccess: task => {
       syncTaskListCaches(queryClient, task);
+      if (task.kind === 'project') {
+        // Project color and identity are also shown in authorized descendant chat headers.
+        // Refresh each scoped lookup instead of copying metadata between scopes.
+        queryClient.invalidateQueries({ queryKey: ['tasks', 'display-title'] });
+      }
     },
   });
 }

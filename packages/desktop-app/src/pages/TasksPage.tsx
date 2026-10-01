@@ -35,6 +35,7 @@ import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
 import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
+import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import {
   pickDistinctTaskUpdate,
@@ -3884,6 +3885,21 @@ export const TasksPage = React.memo(function TasksPage() {
                     </button>
                   </span>
                 ) : null}
+                {projects.filter(project => project.id === selectedProjectId).map(project => (
+                  <ProjectColorPicker
+                    key={project.id}
+                    projectId={project.id}
+                    projectName={project.name}
+                    color={project.projectColor}
+                    disabled={!employeeDirectory.ready || updateTaskMutation.isPending}
+                    onSave={(projectId, projectColor) =>
+                      updateTaskMutation.mutateAsync({
+                        taskId: projectId,
+                        updates: { projectColor },
+                      })
+                    }
+                  />
+                ))}
                 {projects.some(project => project.id === selectedProjectId) ? (
                   <button
                     type="button"
