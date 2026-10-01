@@ -130,6 +130,7 @@ export function useMobileChatWebViewBridge(props: any) {
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
+  const runtimeHasHydratedRef = useRef(false);
   const mobileDesktopStreamFullscreenRef = useRef<boolean | null>(null);
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
@@ -237,6 +238,7 @@ export function useMobileChatWebViewBridge(props: any) {
 
   useEffect(() => {
     runtimeErrorRecoveryKeyRef.current = null;
+    runtimeHasHydratedRef.current = false;
   }, [renderedChatTargetKey]);
 
   const recoverFromWebViewRuntimeFailure = useCallback(
@@ -247,12 +249,10 @@ export function useMobileChatWebViewBridge(props: any) {
         kind,
         detail,
         previousRecoveryKey: runtimeErrorRecoveryKeyRef.current,
-        markReady: () => {
-          if (typeof setLoadedChatTargetKey === 'function') {
-            setLoadedChatTargetKey(renderedChatTargetKey);
-          }
+        hasHydrated: runtimeHasHydratedRef.current,
+        markNotReady: () => {
           if (typeof setChatReady === 'function') {
-            setChatReady(true);
+            setChatReady(false);
           }
         },
         notifyWebView: () => {
@@ -349,7 +349,11 @@ export function useMobileChatWebViewBridge(props: any) {
         console.warn('[WebViewUnhandledRejection]', {
           reason: parsed.reason,
         });
-        recoverFromWebViewRuntimeFailure('unhandled-rejection', parsed.reason);
+        recoverFromWebViewRuntimeFailure(
+          'unhandled-rejection',
+          parsed.reason,
+          messageIsRemoteSurface
+        );
         return;
       }
 
@@ -401,6 +405,7 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'webViewDocumentState') {
         if (parsed.hasMainDebug === true) {
+          if (!messageIsRemoteSurface) runtimeHasHydratedRef.current = true;
           if (typeof setChatReady === 'function') {
             setChatReady(true, mountedChatTarget);
           }
@@ -974,6 +979,7 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'REMOTE_CHAT_READY') {
+        if (!messageIsRemoteSurface) runtimeHasHydratedRef.current = true;
         console.log('[chat] REMOTE_CHAT_READY received', {
           targetKey: renderedChatTargetKey,
           isRemoteSurface: messageIsRemoteSurface,
