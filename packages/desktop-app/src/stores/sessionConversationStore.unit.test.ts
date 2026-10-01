@@ -1,4 +1,10 @@
+jest.mock('./webChatDockStore', () => ({
+  useWebChatDockStore: { getState: () => ({ chats: [] }) },
+}));
+
 import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+
+import { resolveMessageSenderLabel } from '../components/chat/text/messageAuthor';
 
 import {
   areConversationsEquivalent,
@@ -611,6 +617,28 @@ describe('mergeConversationPreservingLocalState anonymous thoughts', () => {
 });
 
 describe('areConversationsEquivalent', () => {
+  it('refreshes an unchanged transcript when hydration supplies a middle message sender', () => {
+    const messages = ['first', 'middle', 'last'].map(id => ({
+      id,
+      role: 'user' as const,
+      content: 'Same text',
+      timestamp: new Date('2026-09-30T22:54:12.000Z'),
+    }));
+    const left = buildConversation([], { messages });
+    const right = buildConversation([], {
+      messages: messages.map((message, index) =>
+        index === 1
+          ? {
+              ...message,
+              metadata: { author: { kind: 'user', id: 'qa@example.com', displayName: 'QA' } },
+            }
+          : message
+      ),
+    });
+    expect(areConversationsEquivalent(left, right)).toBe(false);
+    expect(areConversationsEquivalent(right, { ...right })).toBe(true);
+  });
+
   it('invalidates cached rendering when an older assignment gains its presentation', () => {
     const left = buildConversation([buildTool('assignment'), buildTool('later')]);
     const right = {
@@ -662,5 +690,86 @@ describe('areConversationsEquivalent', () => {
 
     expect(() => areConversationsEquivalent(left, right)).not.toThrow();
     expect(areConversationsEquivalent(left, right)).toBe(true);
+  });
+});
+
+describe('message sender hydration through snapshot merging', () => {
+  it('keeps legacy coordination unknown when snapshots contain no sender provenance', () => {
+    const message = {
+      id: 'legacy-coordination',
+      role: 'user' as const,
+      content: 'Allen requested this task; Mike is the manager',
+      timestamp: new Date('2026-07-21T12:00:00.000Z'),
+      metadata: { source: 'manager_task_follow_up' },
+    };
+    const existing = buildConversation([], { messages: [message] });
+    const incoming = buildConversation([], { messages: [{ ...message }] });
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+    expect(merged.messages[0].metadata?.author).toBeUndefined();
+    expect(
+      resolveMessageSenderLabel({
+        message: merged.messages[0],
+        isAssistantMessage: false,
+        requesterEmail: 'allen@aglit.ai',
+      })
+    ).toBe('Unknown sender');
+  });
+
+  it.each(['user', 'agent'] as const)(
+    'hydrates a matching cached row with a verified %s author',
+    kind => {
+      const message = {
+        id: 'persisted-row',
+        role: 'user' as const,
+        content: 'Please continue',
+        timestamp: new Date('2026-07-21T12:00:00.000Z'),
+        metadata: { source: 'manager_task_follow_up' },
+      };
+      const author = {
+        kind,
+        id: kind === 'user' ? 'qa@example.com' : 'qa-agent',
+        displayName: 'QA',
+      };
+      const existing = buildConversation([], { messages: [message] });
+      const incoming = buildConversation([], {
+        messages: [{ ...message, metadata: { ...message.metadata, author } }],
+      });
+      const merged = mergeConversationPreservingLocalState(existing, incoming);
+      expect(merged.messages).toHaveLength(1);
+      expect(merged.messages[0].metadata?.author).toEqual(author);
+      expect(areConversationsEquivalent(existing, merged)).toBe(false);
+      expect(
+        resolveMessageSenderLabel({ message: merged.messages[0], isAssistantMessage: false })
+      ).toBe('QA');
+
+      // A compact live event without speaker fields must not regress to Unknown sender.
+      const sparse = mergeConversationPreservingLocalState(merged, existing);
+      expect(sparse.messages[0].metadata?.author).toEqual(author);
+      expect(
+        resolveMessageSenderLabel({ message: sparse.messages[0], isAssistantMessage: false })
+      ).toBe('QA');
+    }
+  );
+
+  it('uses the newly verified speaker instead of a stale cached speaker', () => {
+    const message = {
+      id: 'persisted-row',
+      role: 'user' as const,
+      content: 'Continue',
+      timestamp: new Date('2026-07-21T12:00:00.000Z'),
+    };
+    const existing = buildConversation([], {
+      messages: [
+        {
+          ...message,
+          metadata: { author: { kind: 'user', id: 'old@example.com', displayName: 'Old' } },
+        },
+      ],
+    });
+    const author = { kind: 'agent', id: 'qa-agent', displayName: 'QA' };
+    const incoming = buildConversation([], { messages: [{ ...message, metadata: { author } }] });
+    expect(
+      mergeConversationPreservingLocalState(existing, incoming).messages[0].metadata?.author
+    ).toEqual(author);
   });
 });
