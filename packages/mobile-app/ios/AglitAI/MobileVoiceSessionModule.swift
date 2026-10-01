@@ -4,6 +4,9 @@ import CryptoKit
 import Foundation
 import React
 import UIKit
+#if canImport(WebRTC)
+import WebRTC
+#endif
 
 @objc(MobileVoiceSessionModule)
 class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
@@ -97,6 +100,29 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             } catch {
                 rejecter("AUDIO_SESSION_ERROR", "Failed to activate voice audio session", error)
             }
+        }
+    }
+
+    @objc
+    func updateVoiceSessionState(
+        _ options: NSDictionary,
+        resolver: @escaping RCTPromiseResolveBlock,
+        rejecter: @escaping RCTPromiseRejectBlock
+    ) {
+        DispatchQueue.main.async {
+            guard let sessionId = options["sessionId"] as? String,
+                  sessionId == self.currentSession?["sessionId"] as? String else {
+                resolver(false)
+                return
+            }
+            let speaking = options["speaking"] as? Bool ?? false
+            self.updateVoiceLiveActivity(
+                status: speaking ? "Speaking" : "Listening",
+                detail: speaking ? "Replying to your chat" : "Voice is on · Stop Voice in Aglit",
+                isMicrophoneActive: true,
+                isSpeaking: speaking
+            )
+            resolver(true)
         }
     }
 
@@ -257,10 +283,17 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
 
     private func activateAudioSession() throws {
         let audioSession = AVAudioSession.sharedInstance()
+        #if canImport(WebRTC)
+        // Preserve mixing when native WebRTC configures its recording audio unit.
+        let rtcConfiguration = RTCAudioSessionConfiguration.webRTC()
+        rtcConfiguration.categoryOptions.insert(.mixWithOthers)
+        rtcConfiguration.categoryOptions.insert(.defaultToSpeaker)
+        RTCAudioSessionConfiguration.setWebRTC(rtcConfiguration)
+        #endif
         try audioSession.setCategory(
             .playAndRecord,
             mode: .voiceChat,
-            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker, .mixWithOthers]
         )
         try audioSession.setActive(true)
         logNative("audio session active category=\(audioSession.category.rawValue) mode=\(audioSession.mode.rawValue)")

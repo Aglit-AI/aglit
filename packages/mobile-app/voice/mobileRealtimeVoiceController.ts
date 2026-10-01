@@ -14,6 +14,8 @@ export type MobileVoiceScope = {
 };
 
 type Dependencies = {
+  /** Native authenticated identity captured when the microphone is acquired. */
+  getAccountId?: () => string | null;
   createCall: (emit: (event: RealtimeVoiceEvent) => void) => RealtimeVoiceSession;
   /** Must use the native account's existing signed/encrypted device session. */
   readConversation: (scope: MobileVoiceScope, signal: AbortSignal) => Promise<SessionConversation>;
@@ -29,6 +31,7 @@ type Dependencies = {
 class VoiceOwnershipError extends Error {}
 
 type ActiveCall = {
+  accountId: string | null;
   epoch: number;
   scope: MobileVoiceScope;
   abort: AbortController;
@@ -57,7 +60,9 @@ export class MobileRealtimeVoiceController {
 
   private validateConversation(scope: MobileVoiceScope, conversation: SessionConversation): void {
     if (conversation.id !== scope.sessionId || conversation.agentId !== scope.agentId) {
-      throw new VoiceOwnershipError('Voice chat ownership changed. Open the chat again before starting Voice.');
+      throw new VoiceOwnershipError(
+        'Voice chat ownership changed. Open the chat again before starting Voice.'
+      );
     }
   }
 
@@ -74,7 +79,15 @@ export class MobileRealtimeVoiceController {
       if (epoch !== this.epoch) return;
       const abort = new AbortController();
       const call = this.dependencies.createCall(event => this.receive(epoch, event));
-      const active: ActiveCall = { epoch, scope, abort, call, seen: new Set(), pollTimer: null };
+      const active: ActiveCall = {
+        accountId: this.dependencies.getAccountId?.() ?? null,
+        epoch,
+        scope,
+        abort,
+        call,
+        seen: new Set(),
+        pollTimer: null,
+      };
       this.active = active;
       try {
         const conversation = await this.dependencies.readConversation(scope, abort.signal);
@@ -100,7 +113,9 @@ export class MobileRealtimeVoiceController {
   async stop(): Promise<void> {
     ++this.epoch;
     this.release();
-    const transition = this.lifecycle.catch(() => {}).then(() => this.dependencies.stopAudioSession());
+    const transition = this.lifecycle
+      .catch(() => {})
+      .then(() => this.dependencies.stopAudioSession());
     this.lifecycle = transition;
     await transition;
   }
@@ -112,26 +127,39 @@ export class MobileRealtimeVoiceController {
       const id = this.dependencies.createRequestId();
       // Completed turns remain accepted work after Stop Voice. Stop only ends the audio call.
       // The dispatcher owns durable persistence and canonical idempotent retry.
-      this.dispatchQueue = this.dispatchQueue.catch(() => {}).then(async () => {
-        await this.dependencies.dispatchTurn(active.scope, event.text, id);
-        this.dependencies.onTurnDispatched?.(active.scope, id);
-      }).catch(() => {
-        if (this.active === active) {
-          this.dependencies.onEvent({
-            type: 'error',
-            message: 'Unable to send the Voice request. Open the chat to retry.',
-          });
-          void this.stop();
-        }
-      });
+      this.dispatchQueue = this.dispatchQueue
+        .catch(() => {})
+        .then(async () => {
+          if (active.accountId && this.dependencies.getAccountId?.() !== active.accountId) {
+            throw new VoiceOwnershipError('Voice account changed before this turn was saved.');
+          }
+          await this.dependencies.dispatchTurn(active.scope, event.text, id);
+          this.dependencies.onTurnDispatched?.(active.scope, id);
+        })
+        .catch(() => {
+          if (this.active === active) {
+            this.dependencies.onEvent({
+              type: 'error',
+              message: 'Unable to send the Voice request. Open the chat to retry.',
+            });
+            void this.stop();
+          }
+        });
       // The browser renders this as recognition only. Native dispatch above owns the user card.
     }
     this.dependencies.onEvent(event);
     if (event.type === 'error') void this.stop();
   }
 
-  private consumeSpeech(active: ActiveCall, conversation: SessionConversation, seed: boolean): void {
-    for (const entry of getVoiceSpeechEntries(conversation.messages, conversation.toolExecutions ?? [])) {
+  private consumeSpeech(
+    active: ActiveCall,
+    conversation: SessionConversation,
+    seed: boolean
+  ): void {
+    for (const entry of getVoiceSpeechEntries(
+      conversation.messages,
+      conversation.toolExecutions ?? []
+    )) {
       const keys = [entry.key, ...entry.aliases];
       const alreadySpoken = keys.some(key => active.seen.has(key));
       keys.forEach(key => active.seen.add(key));
@@ -150,21 +178,34 @@ export class MobileRealtimeVoiceController {
 
   private async poll(active: ActiveCall): Promise<void> {
     try {
-      const conversation = await this.dependencies.readConversation(active.scope, active.abort.signal);
+      const conversation = await this.dependencies.readConversation(
+        active.scope,
+        active.abort.signal
+      );
       if (this.active !== active) return;
       this.validateConversation(active.scope, conversation);
       this.consumeSpeech(active, conversation, false);
     } catch (error) {
-      const status = error && typeof error === 'object' && 'status' in error
-        ? Number((error as { status: unknown }).status) : null;
-      if (this.active === active && (error instanceof VoiceOwnershipError || status === 401 || status === 403 || status === 404)) {
-        this.dependencies.onEvent({ type: 'error', message: 'Voice chat access changed. Open the chat again to reconnect.' });
+      const status =
+        error && typeof error === 'object' && 'status' in error
+          ? Number((error as { status: unknown }).status)
+          : null;
+      if (
+        this.active === active &&
+        (error instanceof VoiceOwnershipError || status === 401 || status === 403 || status === 404)
+      ) {
+        this.dependencies.onEvent({
+          type: 'error',
+          message: 'Voice chat access changed. Open the chat again to reconnect.',
+        });
         void this.stop();
       }
       // Transient network failures retain the call; authorization failures release the mic.
     } finally {
       if (this.active === active) {
-        active.pollTimer = setTimeout(() => { void this.poll(active); }, 2_000);
+        active.pollTimer = setTimeout(() => {
+          void this.poll(active);
+        }, 2_000);
       }
     }
   }

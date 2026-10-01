@@ -313,6 +313,38 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       console.warn('aglit-mobile-bridge-signing-error', error);
     }
 
+
+    // Only new iOS shells provide this OAuth bridge. Native owns dispatch/playback while suspended.
+    if (${JSON.stringify(Platform.OS === 'ios')}) {
+      if (!window.__AGLIT_NATIVE_REALTIME_VOICE__) {
+        var realtimePending = {};
+        var realtimeCounter = 0;
+        window.__AGLIT_NATIVE_REALTIME_VOICE__ = {
+          start: function(ownerId, scope) {
+            return new Promise(function(resolve, reject) {
+              var id = 'realtime-' + (++realtimeCounter);
+              var timeout = setTimeout(function() {
+                delete realtimePending[id];
+                window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStop',ownerId:ownerId}));
+                reject(new Error('Native Voice connection timed out.'));
+              }, 45000);
+              realtimePending[id] = {resolve:resolve,reject:reject,timeout:timeout};
+              window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStart',id:id,ownerId:ownerId,scope:scope}));
+            });
+          },
+          stop: function(ownerId) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStop',ownerId:ownerId}));
+          }
+        };
+        window.__AGLIT_HANDLE_NATIVE_REALTIME_VOICE_RESPONSE__ = function(response) {
+          var entry = realtimePending[response && response.id];
+          if (!entry) return;
+          delete realtimePending[response.id]; clearTimeout(entry.timeout);
+          if (response.error) entry.reject(new Error(response.error)); else entry.resolve();
+        };
+      }
+    }
+
     // Native voice transport bridge. The WebView voice runtime computes the signed
     // WebSocket URL and config, then native owns mic capture/playback so voice can
     // survive app backgrounding and lock-screen transitions.

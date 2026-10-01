@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OAuthRealtimeVoice } from '../utils/oauthRealtimeVoice';
+import { MobileNativeRealtimeVoice } from '../utils/mobileNativeRealtimeVoice';
 import {
   useVoiceService,
   type UseVoiceServiceOptions,
@@ -22,7 +23,7 @@ export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoice
   });
   const callbacks = useRef(options);
   callbacks.current = options;
-  const call = useRef<OAuthRealtimeVoice | null>(null);
+  const call = useRef<OAuthRealtimeVoice | MobileNativeRealtimeVoice | null>(null);
   const [recordingState, setRecordingState] =
     useState<UseVoiceServiceResult['recordingState']>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +58,8 @@ export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoice
       setRecordingState('connecting');
       scope.current = `${callbacks.current.agentId}:${sessionId}`;
       useVoiceServiceStore.getState().setActiveAgent(callbacks.current.agentId, sessionId);
-      const next = new OAuthRealtimeVoice(event => {
+      const nativeBridge = window.__AGLIT_NATIVE_REALTIME_VOICE__;
+      const receive = (event: import('@aglit-ai/types').RealtimeVoiceEvent) => {
         if (call.current !== next) return;
         switch (event.type) {
           case 'ready':
@@ -75,7 +77,14 @@ export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoice
             break;
           case 'request':
             setTranscription(event.text);
-            callbacks.current.onTranscription?.(event.text);
+            if (nativeBridge) {
+              // Native already persisted and queued this completed turn. Display recognition only.
+              (
+                callbacks.current.onRealtimeTranscript ?? callbacks.current.onPartialTranscription
+              )?.(event.text);
+            } else {
+              (callbacks.current.onRealtimeTurn ?? callbacks.current.onTranscription)?.(event.text);
+            }
             break;
           case 'error':
             stop();
@@ -83,10 +92,21 @@ export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoice
             setRecordingState('error');
             break;
         }
-      });
+      };
+      const next = nativeBridge
+        ? new MobileNativeRealtimeVoice(receive, nativeBridge)
+        : new OAuthRealtimeVoice(receive);
       call.current = next;
       try {
-        await next.start(callbacks.current.deviceId);
+        if (next instanceof MobileNativeRealtimeVoice) {
+          await next.start({
+            agentId: callbacks.current.agentId,
+            sessionId,
+            // The native shell selects the remote device; deviceId here is a microphone ID.
+          });
+        } else {
+          await next.start(callbacks.current.deviceId);
+        }
       } catch (cause) {
         if (call.current === next) {
           stop();
@@ -100,12 +120,19 @@ export function useOAuthRealtimeVoice(options: UseVoiceServiceOptions): UseVoice
   );
   useEffect(() => {
     const endWhenHidden = () => {
-      if (document.visibilityState === 'hidden') stop();
+      if (
+        document.visibilityState === 'hidden' &&
+        !(call.current instanceof MobileNativeRealtimeVoice)
+      )
+        stop();
     };
-    window.addEventListener('pagehide', stop);
+    const endBrowserPage = () => {
+      if (!(call.current instanceof MobileNativeRealtimeVoice)) stop();
+    };
+    window.addEventListener('pagehide', endBrowserPage);
     document.addEventListener('visibilitychange', endWhenHidden);
     return () => {
-      window.removeEventListener('pagehide', stop);
+      window.removeEventListener('pagehide', endBrowserPage);
       document.removeEventListener('visibilitychange', endWhenHidden);
       stop();
     };

@@ -1,0 +1,145 @@
+/** @jest-environment jsdom */
+import { act, renderHook } from '@testing-library/react';
+jest.mock('react-native', () => ({
+  Platform: { OS: 'ios' },
+  AppState: { addEventListener: () => ({ remove() {} }) },
+}));
+jest.mock('react-native-webrtc', () => ({}));
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => {},
+  deleteItemAsync: async () => {},
+}));
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => 'request-id',
+  CryptoDigestAlgorithm: { SHA256: 'sha256' },
+  digestStringAsync: async (value: string) => value,
+}));
+jest.mock('../lib/publicApiClient', () => ({ createMobilePublicApiClient: jest.fn() }));
+jest.mock('../config/mobileAppConstants', () => ({ MobileVoiceSessionModule: {} }));
+jest.mock('./useMobileNativeVoiceSession', () => ({
+  useMobileNativeVoiceSession: () => ({
+    startNativeVoiceSession: jest.fn(),
+    stopNativeVoiceSession: jest.fn(),
+  }),
+}));
+jest.mock('../voice/mobileVoiceRuntimeTransport', () => ({
+  createMobileVoiceRuntimeTransport: () => ({ readConversation: jest.fn(), deliver: jest.fn() }),
+}));
+jest.mock('../voice/mobileRealtimeVoiceController', () => ({
+  MobileRealtimeVoiceController: jest.fn(),
+}));
+import { MobileRealtimeVoiceController } from '../voice/mobileRealtimeVoiceController';
+import { useMobileOAuthRealtimeVoice } from './useMobileOAuthRealtimeVoice';
+describe('native OAuth Voice shell boundary', () => {
+  let start: jest.Mock,
+    stop: jest.Mock,
+    permission: jest.Mock,
+    resolve: jest.Mock,
+    inject: jest.Mock;
+  const options = () => ({
+    accountId: 'native-account',
+    deviceId: 'native-device',
+    workspaceId: 'native-workspace',
+    webViewRef: { current: { injectJavaScript: inject } },
+    requestMicrophonePermission: permission,
+    apiBaseUrl: 'https://example.invalid',
+    buildAuthHeaders: () => ({}),
+    resolveCredentials: resolve,
+    runtimeUrl: () => 'https://example.invalid',
+    refreshAccessTokenSafely: async () => {},
+    repairRemoteSessionAuth: async () => false,
+  });
+  beforeEach(() => {
+    start = jest.fn(async () => {});
+    stop = jest.fn(async () => {});
+    permission = jest.fn(async () => true);
+    resolve = jest.fn(() => ({}));
+    inject = jest.fn();
+    (MobileRealtimeVoiceController as jest.Mock).mockImplementation(() => ({ start, stop }));
+  });
+  it('uses native device/workspace and ignores caller-supplied account, keys and workspace', async () => {
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart',
+        id: '1',
+        ownerId: 'owner',
+        scope: {
+          agentId: 'employee',
+          sessionId: 'chat',
+          accountId: 'spoof',
+          workspaceId: 'spoof',
+          privateKey: 'spoof',
+        },
+      } as any);
+    });
+    expect(start).toHaveBeenCalledWith({
+      agentId: 'employee',
+      sessionId: 'chat',
+      deviceId: 'native-device',
+      workspaceId: 'native-workspace',
+    });
+    expect(resolve).toHaveBeenCalledWith(start.mock.calls[0][0]);
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStop',
+        ownerId: 'stale-window',
+      });
+    });
+    const prior = stop.mock.calls.length;
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStop',
+        ownerId: 'owner',
+      });
+    });
+    expect(stop.mock.calls.length).toBe(prior + 1);
+    unmount();
+  });
+  it('rejects a different device before microphone permission or native start', async () => {
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart',
+        id: '2',
+        ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat', deviceId: 'other-device' },
+      });
+    });
+    expect(start).not.toHaveBeenCalled();
+    expect(permission).not.toHaveBeenCalled();
+    expect(inject.mock.calls.at(-1)[0]).toContain('authenticated chat');
+    unmount();
+  });
+  it('honors Stop during permission acquisition and never starts late capture', async () => {
+    let grant!: (result: boolean) => void;
+    permission.mockImplementation(
+      () =>
+        new Promise<boolean>(resolvePermission => {
+          grant = resolvePermission;
+        })
+    );
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    let starting!: Promise<void>;
+    await act(async () => {
+      starting = result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart',
+        id: '3',
+        ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat' },
+      });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStop',
+        ownerId: 'owner',
+      });
+      grant(true);
+      await starting;
+    });
+    expect(start).not.toHaveBeenCalled();
+    unmount();
+  });
+});

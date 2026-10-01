@@ -57,6 +57,7 @@ interface MobileVoiceSessionModuleInterface {
     platform: string;
     sessionId?: string;
   }>;
+  updateVoiceSessionState?(options: { sessionId: string; speaking: boolean }): Promise<boolean>;
   stopVoiceSession(): Promise<boolean>;
   getCurrentVoiceSession(): Promise<{
     active: boolean;

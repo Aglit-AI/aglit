@@ -1,0 +1,221 @@
+import { useEffect, useRef } from 'react';
+import { AppState, Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+import * as ExpoCrypto from 'expo-crypto';
+import * as WebRTC from 'react-native-webrtc';
+import { RealtimeVoiceSession, type RealtimeVoiceEvent } from '@aglit-ai/types';
+import type { RemoteSessionCryptoProvider } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
+import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
+import {
+  createNativeRealtimeVoiceEnvironment,
+  type NativeWebRTCModule,
+} from '../voice/nativeRealtimeVoiceEnvironment';
+import {
+  MobileRealtimeVoiceController,
+  type MobileVoiceScope,
+} from '../voice/mobileRealtimeVoiceController';
+import { createMobileVoiceRuntimeTransport } from '../voice/mobileVoiceRuntimeTransport';
+import { MobileVoiceOutbox } from '../voice/mobileVoiceOutbox';
+import { createSecureMobileVoiceOutboxStorage } from '../voice/secureMobileVoiceOutboxStorage';
+import { useMobileNativeVoiceSession } from './useMobileNativeVoiceSession';
+
+type Options = {
+  accountId: string | null;
+  deviceId: string | null;
+  workspaceId: string | null;
+  webViewRef: { current: { injectJavaScript(script: string): void } | null };
+  requestMicrophonePermission(): Promise<boolean>;
+  apiBaseUrl: string;
+  buildAuthHeaders(): Record<string, string>;
+  resolveCredentials(scope: MobileVoiceScope): {
+    accountId: string;
+    provider: RemoteSessionCryptoProvider;
+  };
+  runtimeUrl: Parameters<typeof createMobileVoiceRuntimeTransport>[0]['url'];
+  refreshAccessTokenSafely(): Promise<void>;
+  repairRemoteSessionAuth(scope: MobileVoiceScope, reason?: string): Promise<boolean>;
+};
+type NativeMessage = {
+  type?: string;
+  id?: string;
+  ownerId?: string;
+  scope?: { agentId?: string; sessionId?: string; deviceId?: string | null };
+};
+
+/** The native shell owns scope/auth, microphone, completed turns, and audited replies even with a suspended WebView. */
+export function useMobileOAuthRealtimeVoice(options: Options) {
+  const current = useRef(options);
+  current.current = options;
+  const owner = useRef<string | null>(null);
+  const activeScope = useRef<MobileVoiceScope | null>(null);
+  const lastEvent = useRef<RealtimeVoiceEvent | null>(null);
+  const nativeAudio = useMobileNativeVoiceSession();
+  const audio = useRef(nativeAudio);
+  audio.current = nativeAudio;
+  const service = useRef<{
+    controller: MobileRealtimeVoiceController;
+    outbox: MobileVoiceOutbox;
+  } | null>(null);
+  const emit = (event: RealtimeVoiceEvent) => {
+    lastEvent.current = event;
+    if (!owner.current || !current.current.webViewRef.current) return;
+    const detail = { ownerId: owner.current, event };
+    injectSafeMobileJavaScript(
+      current.current.webViewRef.current,
+      'native-realtime-voice-event',
+      'window.dispatchEvent(new CustomEvent("aglitNativeRealtimeVoiceEvent",{detail:' +
+        JSON.stringify(detail) +
+        '})); true;'
+    );
+  };
+  if (!service.current) {
+    const transport = createMobileVoiceRuntimeTransport({
+      getAccountId: () => current.current.accountId,
+      resolveCredentials: scope => current.current.resolveCredentials(scope),
+      url: (...args) => current.current.runtimeUrl(...args),
+      refreshAccessTokenSafely: () => current.current.refreshAccessTokenSafely(),
+      repairRemoteSessionAuth: (scope, reason) =>
+        current.current.repairRemoteSessionAuth(scope, reason),
+    });
+    const outbox = new MobileVoiceOutbox({
+      getAccountId: () => current.current.accountId,
+      storage: createSecureMobileVoiceOutboxStorage(SecureStore, value =>
+        ExpoCrypto.digestStringAsync(ExpoCrypto.CryptoDigestAlgorithm.SHA256, value)
+      ),
+      deliver: transport.deliver,
+      onError: () => {
+        emit({
+          type: 'error',
+          message: 'Voice request is saved. Open this chat to reconnect and send it.',
+        });
+        void service.current?.controller.stop();
+      },
+    });
+    const controller = new MobileRealtimeVoiceController({
+      getAccountId: () => current.current.accountId,
+      createCall: event =>
+        new RealtimeVoiceSession(
+          event,
+          createNativeRealtimeVoiceEnvironment(
+            WebRTC as unknown as NativeWebRTCModule,
+            async (sdp, signal) => {
+              const accountId = current.current.accountId;
+              if (!accountId || !activeScope.current)
+                throw new Error('Sign in before starting Voice.');
+              const client = createMobilePublicApiClient(current.current.apiBaseUrl, {
+                resolveHeaders: () => current.current.buildAuthHeaders(),
+              });
+              const result = await client.invoke('/models/voice/realtime', { sdp }, { signal });
+              if (current.current.accountId !== accountId)
+                throw new Error('Voice account changed.');
+              return result;
+            }
+          )
+        ),
+      readConversation: transport.readConversation,
+      dispatchTurn: (scope, text, id) => outbox.accept(scope, text, id),
+      createRequestId: () => ExpoCrypto.randomUUID(),
+      startAudioSession: scope =>
+        audio.current.startNativeVoiceSession({
+          ...scope,
+          source: 'native-openai-realtime',
+          requireActive: true,
+        }),
+      stopAudioSession: () => audio.current.stopNativeVoiceSession('native-openai-realtime-stop'),
+      onEvent: emit,
+      onTurnDispatched: () => emit({ type: 'partial', text: '' }),
+    });
+    service.current = { controller, outbox };
+  }
+  useEffect(() => {
+    owner.current = null;
+    activeScope.current = null;
+    lastEvent.current = null;
+    service.current!.outbox.suspend();
+    void service.current!.controller.stop();
+    service.current!.outbox.resume();
+  }, [options.accountId, options.deviceId, options.workspaceId]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        service.current!.outbox.resume();
+        // Restore display state; native call/dispatch never depends on this event.
+        if (lastEvent.current) emit(lastEvent.current);
+      }
+    });
+    return () => {
+      subscription.remove();
+      service.current?.outbox.close();
+      void service.current?.controller.stop();
+    };
+  }, []);
+  return {
+    handleNativeRealtimeVoiceMessage: async (message: NativeMessage): Promise<void> => {
+      const id = typeof message.id === 'string' ? message.id : '';
+      const respond = (error?: string) => {
+        if (!id || !current.current.webViewRef.current) return;
+        injectSafeMobileJavaScript(
+          current.current.webViewRef.current,
+          'native-realtime-voice-response',
+          'window.__AGLIT_HANDLE_NATIVE_REALTIME_VOICE_RESPONSE__ && window.__AGLIT_HANDLE_NATIVE_REALTIME_VOICE_RESPONSE__(' +
+            JSON.stringify({ id, error: error ?? null }) +
+            '); true;'
+        );
+      };
+      if (message.type === 'nativeRealtimeVoiceStop') {
+        if (message.ownerId && message.ownerId === owner.current) {
+          owner.current = null;
+          activeScope.current = null;
+          lastEvent.current = null;
+          await service.current!.controller.stop();
+        }
+        respond();
+        return;
+      }
+      if (message.type !== 'nativeRealtimeVoiceStart') return;
+      try {
+        const input = message.scope;
+        const selected = current.current;
+        if (
+          Platform.OS !== 'ios' ||
+          !selected.accountId ||
+          !selected.deviceId ||
+          !message.ownerId ||
+          !input?.agentId?.trim() ||
+          !input.sessionId?.trim() ||
+          (input.deviceId && input.deviceId !== selected.deviceId)
+        )
+          throw new Error('Open an authenticated chat before starting Voice.');
+        const scope: MobileVoiceScope = {
+          deviceId: selected.deviceId,
+          workspaceId: selected.workspaceId,
+          agentId: input.agentId.trim(),
+          sessionId: input.sessionId.trim(),
+        };
+        selected.resolveCredentials(scope); // Existing native device keys only. Server read validates agent/session ownership.
+        const stopping = service.current!.controller.stop();
+        owner.current = message.ownerId;
+        activeScope.current = scope;
+        lastEvent.current = null;
+        await stopping;
+        if (owner.current !== message.ownerId) throw new Error('Voice start was cancelled.');
+        if (!(await selected.requestMicrophonePermission()))
+          throw new Error('Microphone permission is required for Voice.');
+        if (owner.current !== message.ownerId || current.current.accountId !== selected.accountId)
+          throw new Error('Voice start was cancelled.');
+        await service.current!.controller.start(scope);
+        if (owner.current !== message.ownerId) throw new Error('Voice start was cancelled.');
+        respond();
+      } catch (error) {
+        if (owner.current === message.ownerId) {
+          owner.current = null;
+          activeScope.current = null;
+          await service.current!.controller.stop();
+        }
+        respond(error instanceof Error ? error.message : 'Unable to start Voice.');
+      }
+    },
+  };
+}
