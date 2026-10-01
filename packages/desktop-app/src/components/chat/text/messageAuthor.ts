@@ -3,7 +3,6 @@ const LOCAL_OPTIMISTIC_USER_SOURCES = new Set([
   'remote_new_chat_handoff',
   'remote_scoped_launch',
 ]);
-const LOCAL_OPTIMISTIC_ID_PREFIX = 'local-optimistic-';
 
 type PersistedSpeaker = {
   kind: 'agent' | 'user';
@@ -71,13 +70,15 @@ export const resolveMessageSenderLabel = ({
     return name || 'Assistant';
   }
   const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
-  const isLocalOptimisticEcho = [message.id, message.clientMessageId].some(
-    value => typeof value === 'string' && value.startsWith(LOCAL_OPTIMISTIC_ID_PREFIX)
-  );
-  if (LOCAL_OPTIMISTIC_USER_SOURCES.has(source) || isLocalOptimisticEcho) {
+  // The backend marks scheduler dispatches separately from authenticated authors.
+  // Present their origin without inventing a person or changing persisted identity.
+  if (source === 'p1_chat' && message.metadata?.sourceDetail === 'background_task_execution') {
+    return 'Task automation';
+  }
+  if (LOCAL_OPTIMISTIC_USER_SOURCES.has(source)) {
     return 'You';
   }
   // A task requester is the audience, not evidence of who sent this message.
-  // Legacy coordination without persisted provenance must not impersonate them.
+  // Legacy coordination and client IDs without provenance must not impersonate them.
   return 'Unknown sender';
 };
