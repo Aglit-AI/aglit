@@ -6046,6 +6046,13 @@ components:
           type: string
           format: date
           description: Optional Monday date identifying the task's seven-day planning cycle. Absence means Backlog; unrelated to execution triggers.
+        workedCycleStartDates:
+          type: array
+          readOnly: true
+          description: Local Monday dates of cycles with persisted task-chat turns. Preserves actual work history independently of planned cycle membership.
+          items:
+            type: string
+            format: date
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.

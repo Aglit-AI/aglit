@@ -3827,7 +3827,18 @@ export class TaskService {
     monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     const currentCycle = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
     const shouldAssignCycle = (task: Task) =>
-      params.startedByUserTurn === true && task.kind !== 'project' && !task.cycleStartDate;
+      params.startedByUserTurn === true &&
+      task.kind !== 'project' &&
+      (!task.cycleStartDate || !task.workedCycleStartDates?.includes(currentCycle));
+    const cycleUpdates = (task: Task): Partial<Task> =>
+      shouldAssignCycle(task)
+        ? {
+            ...(!task.cycleStartDate ? { cycleStartDate: currentCycle } : {}),
+            workedCycleStartDates: [
+              ...new Set([...(task.workedCycleStartDates ?? []), currentCycle]),
+            ],
+          }
+        : {};
     const sourceTaskId = toOptionalTaskId(params.taskId);
     const sourceTask = sourceTaskId ? await this.getTask(sourceTaskId) : null;
     if (sourceTask) {
@@ -3849,7 +3860,7 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...sourceTask,
-              ...(shouldAssignCycle(sourceTask) ? { cycleStartDate: currentCycle } : {}),
+              ...cycleUpdates(sourceTask),
               chatSessionId: canonicalChatSessionId,
               ...(shouldRepairSequence
                 ? {
@@ -3918,7 +3929,7 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...existing,
-              ...(shouldAssignCycle(existing) ? { cycleStartDate: currentCycle } : {}),
+              ...cycleUpdates(existing),
               ...(shouldRepairSequence
                 ? {
                     sequence: this.createDefaultSequence({
@@ -3976,7 +3987,9 @@ export class TaskService {
       categories: [],
       status: 'active',
       source: 'chat-session',
-      ...(params.startedByUserTurn ? { cycleStartDate: currentCycle } : {}),
+      ...(params.startedByUserTurn
+        ? { cycleStartDate: currentCycle, workedCycleStartDates: [currentCycle] }
+        : {}),
       ...(workspaceId ? { workspaceId } : {}),
       ...(requestedByEmail ? { requestedByEmail } : {}),
       chatSessionId: sessionId,

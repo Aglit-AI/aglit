@@ -2350,8 +2350,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const [taskSettingsBusyAction, setTaskSettingsBusyAction] = React.useState<
     'save' | 'cancel' | 'duplicate' | null
   >(null);
-  const [newTaskDefaultColumnId] =
-    React.useState<TaskStatusBucket>('draft');
+  const [newTaskDefaultColumnId] = React.useState<TaskStatusBucket>('draft');
   const [creatingTask, setCreatingTask] = React.useState(false);
   const [runningTaskId, setRunningTaskId] = React.useState<string | null>(null);
   const taskMutationScope = isRemoteScopedPage
@@ -3360,8 +3359,16 @@ export const TasksPage = React.memo(function TasksPage() {
       [
         ...new Set(
           visibleTaskSummaries
-            .map(summary => readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate))
-            .filter((date): date is string => Boolean(date))
+            .flatMap(summary => {
+              const task = getTaskSettingsRecord(summary);
+              return [
+                readTrimmedString(task.cycleStartDate),
+                ...(Array.isArray(task.workedCycleStartDates) ? task.workedCycleStartDates : []),
+              ];
+            })
+            .filter(
+              (date): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+            )
         ),
       ]
         .sort()
@@ -3402,7 +3409,13 @@ export const TasksPage = React.memo(function TasksPage() {
               readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate) ===
                 (selectedCycleStartDate === 'current'
                   ? currentCycleStartDate
-                  : selectedCycleStartDate))) &&
+                  : selectedCycleStartDate) ||
+              (Array.isArray(getTaskSettingsRecord(summary).workedCycleStartDates) &&
+                (getTaskSettingsRecord(summary).workedCycleStartDates as string[]).includes(
+                  selectedCycleStartDate === 'current'
+                    ? currentCycleStartDate
+                    : selectedCycleStartDate
+                )))) &&
         (taskStatusScope === 'all' ||
           (getTaskStatusBucket(summary) === 'completed') === (taskStatusScope === 'completed'))
     );

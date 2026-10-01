@@ -2812,6 +2812,7 @@ export class TaskTool extends BaseTool {
             (cycleFilter === 'backlog'
               ? !task.cycleStartDate && task.kind !== 'project'
               : task.cycleStartDate === cycleFilter ||
+                task.workedCycleStartDates?.includes(cycleFilter) ||
                 (includeCycleless && !task.cycleStartDate && task.kind !== 'project'))) &&
           (!projectId ||
             (projectId === 'unassigned'

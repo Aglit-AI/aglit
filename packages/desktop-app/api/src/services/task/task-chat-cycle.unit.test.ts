@@ -13,7 +13,7 @@ describe('task chat planning cycle', () => {
       },
     },
   };
-  const task = (overrides = {}) => ({
+  const task = <T extends Record<string, unknown>>(overrides: T = {} as T) => ({
     id: 'existing',
     name: 'Task',
     status: 'paused',
@@ -29,7 +29,12 @@ describe('task chat planning cycle', () => {
     const service = Object.create(TaskService.prototype) as any;
     service.getTask = jest.fn(async () => source);
     service.resolveTaskBySessionId = jest.fn(async () => existing);
-    service.storageManager = { put: jest.fn(async () => undefined) };
+    service.storageManager = {
+      put: jest.fn(async (_db: string, _key: string, value: any) => {
+        if (source?.id === value.id) source = value;
+        if (existing?.id === value.id) existing = value;
+      }),
+    };
     service.clearTaskListCache = jest.fn();
     service.assignTaskTicketFields = jest.fn(async (value: any) => ({
       ...value,
@@ -58,22 +63,41 @@ describe('task chat planning cycle', () => {
     });
     const saved = service.storageManager.put.mock.calls[0][2];
     expect(saved.cycleStartDate).toBe('2026-09-28');
+    expect(saved.workedCycleStartDates).toEqual(['2026-09-28']);
     expect(saved.status).toBe('paused');
     expect(saved.sequence).toEqual(sequence);
   });
-  it.each([{ kind: 'project' }, { cycleStartDate: '2026-09-21' }])(
-    'preserves a Project or an existing explicit cycle: %j',
-    async overrides => {
-      const source = task(overrides);
-      const service = setup(source);
-      await service.ensureTaskForChatSession({
-        ...params,
-        taskId: source.id,
-        startedByUserTurn: true,
-      });
-      expect(service.storageManager.put).not.toHaveBeenCalled();
-    }
-  );
+  it('leaves Projects outside planning and worked cycles', async () => {
+    const source = task({ kind: 'project' });
+    const service = setup(source);
+    await service.ensureTaskForChatSession({
+      ...params,
+      taskId: source.id,
+      startedByUserTurn: true,
+    });
+    expect(service.storageManager.put).not.toHaveBeenCalled();
+  });
+  it('records renewed work across weeks without overwriting an explicit plan, a pause, or history', async () => {
+    const source = task({
+      cycleStartDate: '2026-09-21',
+      workedCycleStartDates: ['2026-09-21'],
+      latestRunStatus: 'running',
+      lastRunAt: '2026-09-21T10:00:00Z',
+    });
+    const service = setup(source);
+    const started = { ...params, taskId: source.id, startedByUserTurn: true };
+    await service.ensureTaskForChatSession(started);
+    await service.ensureTaskForChatSession(started);
+    expect(service.storageManager.put).toHaveBeenCalledTimes(1);
+    jest.setSystemTime(new Date(2026, 9, 6, 10));
+    await service.ensureTaskForChatSession(started);
+    const saved = service.storageManager.put.mock.calls[1][2];
+    expect(saved.cycleStartDate).toBe('2026-09-21');
+    expect(saved.workedCycleStartDates).toEqual(['2026-09-21', '2026-09-28', '2026-10-05']);
+    expect(saved.status).toBe('paused');
+    expect(saved.latestRunStatus).toBe('running');
+    expect(saved.lastRunAt).toBe(source.lastRunAt);
+  });
   it('assigns an existing session task and a newly started task', async () => {
     for (const existing of [task(), null]) {
       const service = setup(null, existing);
