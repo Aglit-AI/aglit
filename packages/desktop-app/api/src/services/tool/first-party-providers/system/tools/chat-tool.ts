@@ -4511,10 +4511,11 @@ export class ChatTool extends ChatInvocationTool {
 
     const sessionId = this.resolveSessionId(args.session_id, context);
     if (!sessionId) {
-      return this.createErrorResult('Session ID is required to set autopilot.');
+      return this.createErrorResult('Session ID is required to set the approval method.');
     }
 
-    const autoApprove = args.auto_approve_tools === true;
+    const toolApprovalMode = args.tool_approval_mode;
+    const autoApprove = toolApprovalMode ? false : args.auto_approve_tools === true;
 
     const resolvedSession = this.resolveExistingSession(agentId, sessionId);
     if (!resolvedSession) {
@@ -4525,21 +4526,34 @@ export class ChatTool extends ChatInvocationTool {
     const { sessionPath } = resolvedSession;
 
     try {
+      await updateSessionAgentMode(sessionPath, {
+        autoApproveTools: autoApprove,
+        ...(toolApprovalMode ? { toolApprovalMode } : {}),
+      });
       setSessionAutoApproveTools(sessionId, autoApprove);
-      await updateSessionAgentMode(sessionPath, { autoApproveTools: autoApprove });
 
-      const modeLabel = autoApprove ? 'enabled' : 'disabled';
-      console.log(`[ChatTool] Autopilot ${modeLabel} for session ${sessionId}`);
+      const modeLabel = toolApprovalMode ?? (autoApprove ? 'automatic' : 'manual');
+      console.log(`[ChatTool] Approval method ${modeLabel} for session ${sessionId}`);
 
       return {
-        content: [{ type: 'text', text: `Autopilot ${modeLabel} for session ${sessionId}.` }],
+        content: [{ type: 'text', text: `Approval method saved for this chat: ${modeLabel}.` }],
         isError: false,
-        _meta: { sessionId, autoApproveTools: autoApprove },
+        structuredContent: {
+          action: 'set_agent_mode',
+          success: true,
+          autoApproveTools: autoApprove,
+          ...(toolApprovalMode ? { toolApprovalMode } : {}),
+        },
+        _meta: {
+          sessionId,
+          autoApproveTools: autoApprove,
+          ...(toolApprovalMode ? { toolApprovalMode } : {}),
+        },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error('[ChatTool] Failed to set autopilot:', error);
-      return this.createErrorResult(`Failed to set autopilot: ${message}`);
+      console.error('[ChatTool] Failed to set approval method:', error);
+      return this.createErrorResult(`Failed to set approval method: ${message}`);
     }
   }
 

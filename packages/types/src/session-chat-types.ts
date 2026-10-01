@@ -300,6 +300,7 @@ export interface SessionContext {
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   /** Agent mode: auto-approve tools without user confirmation */
   autoApproveTools?: boolean;
+  toolApprovalMode?: 'intelligent' | 'read_only' | 'all';
   /** Voice mode: session uses voice/avatar mode */
   voiceMode?: boolean;
   /** Scene state for avatar mode (3D objects, background, lighting) */

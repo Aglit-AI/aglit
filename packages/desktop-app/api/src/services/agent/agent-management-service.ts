@@ -143,6 +143,7 @@ import {
 } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
+import { consumerToolApprovalMode, consumerToolRequiresApproval } from './consumer-tool-approval';
 import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
 import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
 import { shouldRequireRuntimeToolApproval } from './approval-runtime-policy';
@@ -5002,13 +5003,24 @@ export class AgentManagementService {
         normalizedToolRiskScore,
         args.x_aglit_ai_approval_request
       );
-      const enableDesktopApprovals =
+      let enableDesktopApprovals =
         this.useDesktopApprovals(_meta) ||
         forceDesktopApprovalsForExecuteTools ||
         explicitHighRiskApprovalRequest;
-      const toolApprovalMode = this.systemSettingsService
-        ? await this.systemSettingsService.getToolApprovalMode()
-        : 'all';
+      const approvalSessionPath =
+        requestSessionPathHint ||
+        (requestSessionId
+          ? resolveSessionPath(this.storageManager, { sessionId: requestSessionId, agentId })
+          : null);
+      const consumerMode = consumerToolApprovalMode(
+        approvalSessionPath ? readSessionConfig(approvalSessionPath)?.toolApprovalMode : null
+      );
+      if (consumerMode) enableDesktopApprovals = true;
+      const toolApprovalMode =
+        consumerMode ??
+        (this.systemSettingsService
+          ? await this.systemSettingsService.getToolApprovalMode()
+          : 'all');
       const autoApproveSessionScopedFileRead = this.shouldAutoApproveSessionScopedFileRead({
         requestedToolName: toolName || tool.id || tool.name || '',
         args,
@@ -5024,8 +5036,9 @@ export class AgentManagementService {
           });
       const operation = this.getToolOperation(args)?.toLowerCase();
       const neverRequiresApproval =
-        autoApproveSessionScopedFileRead ||
-        this.isNeverApprovalToolAction(toolName || tool.id || tool.name || '', operation);
+        !consumerMode &&
+        (autoApproveSessionScopedFileRead ||
+          this.isNeverApprovalToolAction(toolName || tool.id || tool.name || '', operation));
       const intelligentPolicyRequiresApproval =
         toolApprovalMode === 'intelligent'
           ? this.resolveIntelligentApprovalPolicyRequiresApproval({
@@ -5045,6 +5058,20 @@ export class AgentManagementService {
             (intelligentPolicyRequiresApproval ??
               (normalizedToolRiskScore !== null && normalizedToolRiskScore > 75))
           : !neverRequiresApproval && (staticRequiresApproval || dynamicRequiresApproval);
+      if (consumerMode) {
+        const schemaReadOnly = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation) === true;
+        const actionPolicy = this.resolveIntelligentApprovalPolicyRequiresApproval({
+          tool,
+          requestedToolName: toolName || tool.id || tool.name || '',
+          args,
+        });
+        requiresApproval = consumerToolRequiresApproval({
+          mode: consumerMode,
+          readOnly: schemaReadOnly || this.isCustomInvokeReadOnlyAction(args),
+          riskScore: normalizedToolRiskScore,
+          sensitive: actionPolicy === true,
+        });
+      }
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.
@@ -5186,6 +5213,7 @@ export class AgentManagementService {
         }
       }
 
+      if (consumerMode) sessionAutoApprove = false;
       let pendingToolExecutionIdFromApproval: string | null = null;
       let pendingToolStartEmitted = false;
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
@@ -5194,7 +5222,7 @@ export class AgentManagementService {
         params?.hiddenFromConversation === true ||
         _meta?.hiddenFromConversation === true ||
         this.shouldHideToolExecutionFromConversation(_meta, toolName, args, sessionPath);
-      if (hiddenToolCallRequested) {
+      if (hiddenToolCallRequested && !consumerMode) {
         requiresApproval = false;
       }
       const normalizedToolAction =
@@ -5233,7 +5261,7 @@ export class AgentManagementService {
       if (
         requestSessionId &&
         !userInitiated &&
-        !hiddenToolCallRequested &&
+        (!hiddenToolCallRequested || Boolean(consumerMode)) &&
         !isApprovalResolverTool &&
         !sessionAutoApprove &&
         !neverRequiresApproval &&
@@ -5403,12 +5431,13 @@ export class AgentManagementService {
       // authorize consequential tool actions on the requester's behalf. Explicit
       // high-risk approval requests still publish a native approval card and wait.
       const requiresRuntimeApproval = shouldRequireRuntimeToolApproval({
+        consumerApprovalMode: consumerMode ?? undefined,
         authenticatedEmployeeTaskDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
         requiresApproval,
         enableDesktopApprovals,
         sessionAutoApprove,
         userInitiated,
-        hiddenToolCallRequested,
+        hiddenToolCallRequested: hiddenToolCallRequested && !consumerMode,
         executeToolsChildCall,
       });
       let approvalStatusForMetadata: 'pending' | 'approved' | 'rejected' | 'not_required' =
@@ -5421,7 +5450,7 @@ export class AgentManagementService {
         | 'execute_tools_child_call'
         | null = requiresRuntimeApproval
         ? null
-        : hiddenToolCallRequested
+        : hiddenToolCallRequested && !consumerMode
           ? 'hidden_from_conversation'
           : userInitiated
             ? 'user_initiated'
@@ -9084,8 +9113,14 @@ export class AgentManagementService {
   }): Promise<boolean> {
     const { agentId, toolName } = params;
     const childArgs = params.args && typeof params.args === 'object' ? params.args : {};
+    const childSessionPath = params.sessionId
+      ? resolveSessionPath(this.storageManager, { sessionId: params.sessionId, agentId })
+      : null;
+    const consumerMode = consumerToolApprovalMode(
+      childSessionPath ? readSessionConfig(childSessionPath)?.toolApprovalMode : null
+    );
 
-    if (params.sessionId) {
+    if (params.sessionId && !consumerMode) {
       const inMemoryAutoApprove = getSessionAutoApproveTools(params.sessionId);
       if (inMemoryAutoApprove === true) {
         return false;
@@ -9106,9 +9141,9 @@ export class AgentManagementService {
       return true;
     }
 
-    const toolApprovalMode = this.systemSettingsService
-      ? await this.systemSettingsService.getToolApprovalMode()
-      : 'all';
+    const toolApprovalMode =
+      consumerMode ??
+      (this.systemSettingsService ? await this.systemSettingsService.getToolApprovalMode() : 'all');
 
     let tool: ProviderTool | null = null;
     try {
@@ -9127,6 +9162,23 @@ export class AgentManagementService {
       } as ProviderTool;
     }
 
+    if (consumerMode) {
+      return consumerToolRequiresApproval({
+        mode: consumerMode,
+        readOnly:
+          this.resolveAutoExecuteSetting(
+            tool.isReadOnly,
+            this.getToolOperation(childArgs)?.toLowerCase()
+          ) === true || this.isCustomInvokeReadOnlyAction(childArgs),
+        riskScore: this.extractToolRiskScore(childArgs),
+        sensitive:
+          this.resolveIntelligentApprovalPolicyRequiresApproval({
+            tool,
+            requestedToolName: toolName,
+            args: childArgs,
+          }) === true,
+      });
+    }
     return this.toolRequiresApproval(agentConfig, tool, toolName, toolApprovalMode, childArgs, {
       agentId,
       requestSessionId: params.sessionId,

@@ -6063,6 +6063,9 @@ ${toolsList}
           ...(contextText ? { contextText } : {}),
           ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
           ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+          ...(sessionConfig?.toolApprovalMode
+            ? { toolApprovalMode: sessionConfig.toolApprovalMode }
+            : {}),
           ...(voiceMode !== undefined ? { voiceMode } : {}),
           ...(sceneState ? { sceneState } : {}),
           ...(lastDialogContent ? { lastDialogContent } : {}),
@@ -6145,6 +6148,9 @@ ${toolsList}
                 ...(contextText ? { contextText } : {}),
                 ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
                 ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+                ...(sessionConfig?.toolApprovalMode
+                  ? { toolApprovalMode: sessionConfig.toolApprovalMode }
+                  : {}),
                 ...(voiceMode !== undefined ? { voiceMode } : {}),
                 ...(sceneState ? { sceneState } : {}),
                 ...(lastDialogContent ? { lastDialogContent } : {}),
@@ -6188,6 +6194,9 @@ ${toolsList}
             ...(contextText ? { contextText } : {}),
             ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
             ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+            ...(sessionConfig?.toolApprovalMode
+              ? { toolApprovalMode: sessionConfig.toolApprovalMode }
+              : {}),
             ...(voiceMode !== undefined ? { voiceMode } : {}),
             ...(sceneState ? { sceneState } : {}),
             ...(lastDialogContent ? { lastDialogContent } : {}),
@@ -6230,6 +6239,9 @@ ${toolsList}
       ...(configToolIds ? { toolIds: configToolIds } : {}),
       ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+      ...(sessionConfig?.toolApprovalMode
+        ? { toolApprovalMode: sessionConfig.toolApprovalMode }
+        : {}),
       ...(voiceMode !== undefined ? { voiceMode } : {}),
       ...(sceneState ? { sceneState } : {}),
       ...(lastDialogContent ? { lastDialogContent } : {}),
@@ -7034,6 +7046,7 @@ export async function updateSessionProviderSettings(
 
 export interface SessionAgentModePayload {
   autoApproveTools?: boolean;
+  toolApprovalMode?: 'intelligent' | 'read_only' | 'all';
 }
 
 export interface SessionLearningStatePayload {
@@ -7062,8 +7075,8 @@ export async function updateSessionAgentMode(
     return;
   }
 
-  const { autoApproveTools } = updates;
-  if (autoApproveTools === undefined) {
+  const { autoApproveTools, toolApprovalMode } = updates;
+  if (autoApproveTools === undefined && toolApprovalMode === undefined) {
     return;
   }
 
@@ -7081,12 +7094,16 @@ export async function updateSessionAgentMode(
       config.createdAt = timestamp;
     }
 
-    if (config.autoApproveTools === autoApproveTools) {
+    if (
+      config.autoApproveTools === autoApproveTools &&
+      config.toolApprovalMode === toolApprovalMode
+    ) {
       return;
     }
 
     const now = new Date().toISOString();
-    config.autoApproveTools = autoApproveTools;
+    if (autoApproveTools !== undefined) config.autoApproveTools = autoApproveTools;
+    if (toolApprovalMode !== undefined) config.toolApprovalMode = toolApprovalMode;
     config.updatedAt = now;
     if (!config.createdAt) {
       config.createdAt = now;
@@ -7099,6 +7116,7 @@ export async function updateSessionAgentMode(
     );
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session agent mode:', error);
+    throw error;
   }
 }
 

@@ -12,7 +12,11 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { useWebChatDockStore } from '../../../stores/webChatDockStore';
+import { useUpdateTask } from '../../../hooks/useTasks';
 import { stripPastedTags } from '../PastedContentInput';
+import { propagateChatTitle } from '../../../utils/chatTitlePropagation';
 
 interface UseChatTitleRenameOptions {
   /** Agent ID for the session */
@@ -58,7 +62,7 @@ export function useChatTitleRename({
   agentId,
   sessionId,
   sessionTitle,
-  reconnectSession,
+  reconnectSession: _reconnectSession,
   showError,
   canRename,
   renameDialogOpen,
@@ -69,6 +73,23 @@ export function useChatTitleRename({
   setRenameSubmitting,
 }: UseChatTitleRenameOptions): UseChatTitleRenameResult {
   const refreshSessionHistory = useSessionHistoryStore(state => state.loadRecentConversations);
+  const descriptor = useWebChatDockStore(state =>
+    state.chats.find(chat => chat.sessionId === sessionId && chat.agentId === agentId)
+  );
+  const conversation = useSessionConversationStore(state =>
+    sessionId ? state.conversations[sessionId] : undefined
+  );
+  const context = conversation?.sessionContext as Record<string, unknown> | undefined;
+  const taskId =
+    descriptor?.taskId ?? (typeof context?.taskId === 'string' ? context.taskId : undefined);
+  const deviceId =
+    descriptor?.deviceId ?? (typeof context?.deviceId === 'string' ? context.deviceId : undefined);
+  const workspaceId =
+    descriptor?.workspaceId ??
+    (typeof context?.workspaceId === 'string' ? context.workspaceId : undefined);
+  const updateTask = useUpdateTask(
+    deviceId && workspaceId ? { deviceId, workspaceId, agentId: agentId ?? undefined } : undefined
+  );
   const [optimisticSessionTitle, setOptimisticSessionTitle] = useState<string | null>(null);
   const displaySessionTitle = optimisticSessionTitle ?? sessionTitle;
 
@@ -113,31 +134,48 @@ export function useChatTitleRename({
       try {
         setRenameSubmitting(true);
         setOptimisticSessionTitle(trimmedTitle);
-        const result = await executeTool({
-          toolName: 'p1_chat',
-          args: {
-            action: 'rename',
-            session_id: targetSessionId,
-            agent_id: agentId ?? '',
-            title: trimmedTitle,
-          },
-          agentId: 'root-agent',
-          x_aglit_ai_tool_reason: 'UI: Rename chat session',
-        });
-        if (!result.success) {
-          throw new Error(result.error || 'Failed to rename chat');
+        if (taskId) {
+          await updateTask.mutateAsync({ taskId, updates: { name: trimmedTitle } });
+        } else {
+          const result = await executeTool({
+            toolName: 'p1_chat',
+            args: {
+              action: 'rename',
+              session_id: targetSessionId,
+              agent_id: agentId ?? '',
+              title: trimmedTitle,
+            },
+            agentId: agentId ?? 'root-agent',
+            deviceId: deviceId ?? undefined,
+            x_aglit_ai_tool_reason: 'UI: Rename chat session',
+          });
+          if (!result.success) {
+            throw new Error(result.error || 'Failed to rename chat');
+          }
         }
-        await reconnectSession();
-        await refreshSessionHistory(undefined, agentId ?? undefined).catch(() => {});
+        if (agentId) propagateChatTitle(targetSessionId, agentId, trimmedTitle, taskId);
+        void refreshSessionHistory(undefined, agentId ?? undefined, undefined, {
+          force: true,
+        }).catch(() => {});
       } catch (error) {
         console.error('[useChatTitleRename] Failed to rename chat:', error);
         setOptimisticSessionTitle(null);
         showError('Failed to rename chat.');
+        throw error;
       } finally {
         setRenameSubmitting(false);
       }
     },
-    [agentId, refreshSessionHistory, reconnectSession, sessionId, setRenameSubmitting, showError]
+    [
+      agentId,
+      deviceId,
+      taskId,
+      updateTask,
+      refreshSessionHistory,
+      sessionId,
+      setRenameSubmitting,
+      showError,
+    ]
   );
 
   // Close handler for dialog
@@ -150,9 +188,9 @@ export function useChatTitleRename({
   // Save handler that closes dialog on success
   const handleSaveAndClose = useCallback(() => {
     if (!canRename) return;
-    void handleSaveChatTitle(renameValue).then(() => {
-      setRenameDialogOpen(false);
-    });
+    void handleSaveChatTitle(renameValue)
+      .then(() => setRenameDialogOpen(false))
+      .catch(() => {});
   }, [canRename, handleSaveChatTitle, renameValue, setRenameDialogOpen]);
 
   return {
