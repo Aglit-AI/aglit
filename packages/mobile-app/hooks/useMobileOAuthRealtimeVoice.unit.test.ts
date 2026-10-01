@@ -16,7 +16,9 @@ jest.mock('expo-crypto', () => ({
   digestStringAsync: async (value: string) => value,
 }));
 jest.mock('../lib/publicApiClient', () => ({ createMobilePublicApiClient: jest.fn() }));
-jest.mock('../config/mobileAppConstants', () => ({ MobileVoiceSessionModule: {} }));
+jest.mock('../config/mobileAppConstants', () => ({
+  MobileVoiceSessionModule: { updateVoiceSessionState: jest.fn(async () => true) },
+}));
 jest.mock('./useMobileNativeVoiceSession', () => ({
   useMobileNativeVoiceSession: () => ({
     startNativeVoiceSession: jest.fn(),
@@ -30,6 +32,7 @@ jest.mock('../voice/mobileRealtimeVoiceController', () => ({
   MobileRealtimeVoiceController: jest.fn(),
 }));
 jest.mock('../voice/mobileVoiceOutbox', () => ({ MobileVoiceOutbox: jest.fn() }));
+import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
 import { MobileVoiceOutbox } from '../voice/mobileVoiceOutbox';
 import { MobileRealtimeVoiceController } from '../voice/mobileRealtimeVoiceController';
 import { useMobileOAuthRealtimeVoice } from './useMobileOAuthRealtimeVoice';
@@ -40,6 +43,7 @@ describe('native OAuth Voice shell boundary', () => {
     resolve: jest.Mock,
     inject: jest.Mock;
   let outboxDependencies: any;
+  let controllerDependencies: any;
   const options = () => ({
     accountId: 'native-account',
     deviceId: 'native-device',
@@ -59,7 +63,11 @@ describe('native OAuth Voice shell boundary', () => {
     permission = jest.fn(async () => true);
     resolve = jest.fn(() => ({}));
     inject = jest.fn();
-    (MobileRealtimeVoiceController as jest.Mock).mockImplementation(() => ({ start, stop }));
+    (MobileRealtimeVoiceController as jest.Mock).mockImplementation(dependencies => {
+      controllerDependencies = dependencies;
+      return { start, stop };
+    });
+    (MobileVoiceSessionModule!.updateVoiceSessionState as jest.Mock).mockClear();
     (MobileVoiceOutbox as jest.Mock).mockImplementation(dependencies => {
       outboxDependencies = dependencies;
       return { accept: jest.fn(), resume: jest.fn(), suspend: jest.fn(), close: jest.fn() };
@@ -176,6 +184,32 @@ describe('native OAuth Voice shell boundary', () => {
     });
     expect(stop).toHaveBeenCalledTimes(stops + 1);
     expect(inject.mock.calls.at(-1)[0]).toContain('Voice request is saved');
+    unmount();
+  });
+
+  it('updates native activity while WebView is unavailable and ignores late events after Stop', async () => {
+    const selected = options();
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(selected as any));
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart', ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat' },
+      });
+    });
+    selected.webViewRef.current = null as any;
+    await act(async () => {
+      controllerDependencies.onEvent({ type: 'ready' });
+      controllerDependencies.onEvent({ type: 'speaking', active: true });
+      controllerDependencies.onEvent({ type: 'speaking', active: false });
+    });
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenNthCalledWith(1, { sessionId: 'chat', speaking: false });
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenNthCalledWith(2, { sessionId: 'chat', speaking: true });
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenNthCalledWith(3, { sessionId: 'chat', speaking: false });
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({ type: 'nativeRealtimeVoiceStop', ownerId: 'owner' });
+      controllerDependencies.onEvent({ type: 'ready' });
+    });
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenCalledTimes(3);
     unmount();
   });
 

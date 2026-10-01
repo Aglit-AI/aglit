@@ -60,6 +60,16 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
   } | null>(null);
   const emit = (event: RealtimeVoiceEvent) => {
     lastEvent.current = event;
+    const sessionId = activeScope.current?.sessionId;
+    // ActivityKit must follow native transport state even while WebView is suspended.
+    if (owner.current && sessionId && (event.type === 'ready' || event.type === 'speaking')) {
+      void MobileVoiceSessionModule?.updateVoiceSessionState?.({
+        sessionId,
+        speaking: event.type === 'speaking' && event.active,
+      }).catch(() => {
+        // A display failure must never interrupt the active microphone or dispatch.
+      });
+    }
     if (!owner.current || !current.current.webViewRef.current) return;
     const detail = { ownerId: owner.current, event };
     injectSafeMobileJavaScript(
