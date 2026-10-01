@@ -8,6 +8,20 @@ import { useAuth } from './useAuth';
 export type TaskNotificationPreferences =
   components['schemas']['PublicApiPushNotificationPreferences'];
 
+export const taskNotificationSettings = [
+  { id: 'notificationsFromICs', label: 'Notifications from individual contributors' },
+  { id: 'notificationsFromManagers', label: 'Notifications from managers' },
+  { id: 'taskCreated', label: 'Task created' },
+  { id: 'crossAgentCommunication', label: 'Communication between agents' },
+] as const satisfies ReadonlyArray<{ id: keyof TaskNotificationPreferences; label: string }>;
+
+const hasTaskSettings = (
+  value: TaskNotificationPreferences | undefined
+): value is TaskNotificationPreferences =>
+  Boolean(
+    value && taskNotificationSettings.every(setting => typeof value[setting.id] === 'boolean')
+  );
+
 const client = createDesktopPublicApiClient();
 const route = '/users/me/push/preferences';
 
@@ -56,7 +70,8 @@ export function useTaskNotificationPreferences() {
     setState(old => ({ ...old, loading: true, error: null }));
     try {
       const response = await client.invoke(route, {});
-      if (!response.success || !response.preferences) throw new Error('Settings unavailable');
+      if (!response.success || !hasTaskSettings(response.preferences))
+        throw new Error('Settings unavailable');
       if (
         mounted.current &&
         currentAccount.current === origin &&
@@ -94,13 +109,18 @@ export function useTaskNotificationPreferences() {
       if (!account || busy.current || state.account !== account || !state.preferences) return;
       const origin = account;
       const generation = accountGeneration.current;
-      // Preserve other notification categories while updating the one selected control.
-      const preferences = { ...state.preferences, [key]: enabled };
+      // The server preserves omitted categories, including changes from other devices.
+      const preferences: components['schemas']['PublicApiPushNotificationPreferencesUpdateRequest']['preferences'] =
+        { [key]: enabled };
       busy.current = true;
       setState(old => ({ ...old, saving: true, error: null }));
       try {
         const response = await client.invoke(route, { preferences });
-        if (!response.success || !response.preferences || response.preferences[key] !== enabled) {
+        if (
+          !response.success ||
+          !hasTaskSettings(response.preferences) ||
+          response.preferences[key] !== enabled
+        ) {
           throw new Error('Preference was not persisted');
         }
         if (

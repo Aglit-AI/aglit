@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
+import { disabledNotificationPreference, resolveVerifiedNotificationSource } from './notification-preference-policy';
 import type {
   APNsEnvironment,
   DeviceRegistrationRequest,
@@ -73,6 +74,9 @@ export const hashPushEncryptedAssetToken = async (token: string): Promise<string
 };
 
 type PushNotificationPreferences = {
+  notificationsFromICs: boolean;
+  notificationsFromManagers: boolean;
+  crossAgentCommunication: boolean;
   taskCreated: boolean;
   taskCompleted: boolean;
   taskUpdates: boolean;
@@ -85,6 +89,9 @@ type PushNotificationPreferences = {
 };
 
 const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
+  notificationsFromICs: true,
+  notificationsFromManagers: true,
+  crossAgentCommunication: true,
   taskCreated: true,
   taskCompleted: true,
   taskUpdates: true,
@@ -812,9 +819,23 @@ export const createPushNotificationManagementWorker = (
     if (!userId) {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
-    const body = await c.req.json<{ preferences?: unknown }>();
-    const preferences = normalizePushNotificationPreferences(body?.preferences);
+    const body = await c.req.json<{ preferences?: unknown }>().catch(() => null);
+    if (!body || Object.keys(body).some(key => key !== 'preferences') ||
+      !body.preferences || typeof body.preferences !== 'object' || Array.isArray(body.preferences)) {
+      return c.json({ success: false, error: 'Expected a preferences object' }, 400);
+    }
+    const updates = body.preferences as Record<string, unknown>;
+    if (!Object.keys(updates).length || Object.entries(updates).some(([key, value]) =>
+      !Object.prototype.hasOwnProperty.call(DEFAULT_PUSH_NOTIFICATION_PREFERENCES, key) ||
+      typeof value !== 'boolean')) {
+      return c.json({ success: false, error: 'Unknown preference or non-boolean value' }, 400);
+    }
     const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
+    const stored = await pushDevices.get(`${PUSH_NOTIFICATION_PREFERENCES_PREFIX}${userId}`);
+    const preferences = normalizePushNotificationPreferences({
+      ...normalizePushNotificationPreferences(stored ? JSON.parse(stored) : null),
+      ...updates,
+    });
     await pushDevices.put(
       `${PUSH_NOTIFICATION_PREFERENCES_PREFIX}${userId}`,
       JSON.stringify(preferences)
@@ -850,6 +871,17 @@ export const createPushNotificationManagementWorker = (
 
       if (!body.payload && (!body.perDevicePayloads || body.perDevicePayloads.length === 0)) {
         return c.json({ success: false, error: 'payload or perDevicePayloads is required' }, 400);
+      }
+
+      const verifiedDevice = (c as Context).get('managedDeviceAuth') as { ok?: boolean; deviceId?: string } | undefined;
+      const verifiedDeviceId = verifiedDevice?.ok === true ? verifiedDevice.deviceId : undefined;
+      // Validate every source scope before asset writes, audit persistence, or delivery.
+      try {
+        for (const payload of [body.payload, ...(body.perDevicePayloads ?? []).map(entry => entry.payload)]) {
+          if (payload) resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.workspaceId);
+        }
+      } catch {
+        return c.json({ success: false, error: 'Notification source workspace is not authorized' }, 403);
       }
 
       const recipientEmails = normalizeNotificationRecipientEmails(body.recipientEmails);
@@ -1072,8 +1104,14 @@ export const createPushNotificationManagementWorker = (
         }
         const preferences = await getPreferences(recipientUserId);
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
-        if (!preferences[preferenceCategory]) {
-          const reason = `preference_disabled:${preferenceCategory}`;
+        const source = resolveVerifiedNotificationSource(
+          verifiedDeviceId,
+          payloadForDevice.data?.workspaceId
+        );
+        const disabled = disabledNotificationPreference(preferences, source, payloadForDevice.type) ??
+          (!preferences[preferenceCategory] ? preferenceCategory : undefined);
+        if (disabled) {
+          const reason = `preference_disabled:${disabled}`;
           results.push({
             deviceId,
             success: true,

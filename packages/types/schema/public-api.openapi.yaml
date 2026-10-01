@@ -2777,6 +2777,9 @@ components:
       type: object
       additionalProperties: false
       required:
+        - notificationsFromICs
+        - notificationsFromManagers
+        - crossAgentCommunication
         - taskCreated
         - taskCompleted
         - taskUpdates
@@ -2787,6 +2790,9 @@ components:
         - chatReplies
         - emailNotifications
       properties:
+        notificationsFromICs: { type: boolean, default: true, description: Enable notifications originating from authenticated individual contributors. }
+        notificationsFromManagers: { type: boolean, default: true, description: Enable notifications originating from authenticated managers. }
+        crossAgentCommunication: { type: boolean, default: true, description: Enable notifications about communication between agents. }
         taskCreated: { type: boolean, default: true }
         taskCompleted: { type: boolean, default: true }
         taskUpdates: { type: boolean, default: true }
@@ -2805,7 +2811,23 @@ components:
       required: [preferences]
       properties:
         preferences:
-          $ref: '#/components/schemas/PublicApiPushNotificationPreferences'
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          description: Partial update. Omitted fields preserve stored values. Scope comes only from the authenticated user.
+          properties:
+            notificationsFromICs: { type: boolean }
+            notificationsFromManagers: { type: boolean }
+            crossAgentCommunication: { type: boolean }
+            taskCreated: { type: boolean }
+            taskCompleted: { type: boolean }
+            taskUpdates: { type: boolean }
+            todoCompleted: { type: boolean }
+            todoCancelled: { type: boolean }
+            approvals: { type: boolean }
+            clarifications: { type: boolean }
+            chatReplies: { type: boolean }
+            emailNotifications: { type: boolean }
     PublicApiPushNotificationPreferencesResponse:
       type: object
       additionalProperties: false
