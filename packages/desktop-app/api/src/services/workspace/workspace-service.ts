@@ -1,4 +1,5 @@
 import { resolveManagedDeviceDisplayName } from '../agent/enterprise-agent-display-name';
+import { shouldInstallManagerTask } from './manager-task-installation';
 import {
   validateEmployeeManagement,
   type EmployeeDeviceAssignment,
@@ -75,6 +76,7 @@ interface PackageResourceManifest {
     toolHints?: WorkspaceToolHint[];
     employeeTeams?: WorkspaceEmployeeTeam[];
     employeeIds?: string[];
+    retiredTaskIds?: string[];
     deviceAssignments?: EmployeeDeviceAssignment[];
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
@@ -395,6 +397,11 @@ export interface ManagedResourcesSnapshot {
   references: PackageReferenceRecord[];
   agents: ManagedAgentResource[];
   tasks: ManagedTaskResource[];
+  retiredTasks?: Array<{
+    id: string;
+    source: ManagedSourceDescriptor;
+    reason: 'wrong_owner' | 'retired';
+  }>;
   customTools: ManagedCustomToolResource[];
   skills: ManagedSkillResource[];
   widgets: ManagedWidgetResource[];
@@ -1110,6 +1117,10 @@ function normalizeTasks(rawTasks: unknown): Array<Record<string, unknown>> {
       );
       const normalizedTask = deepClone(taskRecord);
       normalizedTask.id = normalizedTaskId;
+      if (Object.prototype.hasOwnProperty.call(record, 'installOnManager')) {
+        normalizedTask.installOnManager =
+          record.installOnManager === undefined ? null : deepClone(record.installOnManager);
+      }
 
       return normalizedTask;
     })
@@ -1293,6 +1304,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
         ? (metadata.employeeTeams as WorkspaceEmployeeTeam[])
         : [],
       employeeIds: Array.isArray(metadata.employeeIds) ? (metadata.employeeIds as string[]) : [],
+      retiredTaskIds: toStringArray(metadata.retiredTaskIds),
       deviceAssignments: Array.isArray(metadata.deviceAssignments)
         ? (metadata.deviceAssignments as EmployeeDeviceAssignment[])
         : [],
@@ -1672,6 +1684,7 @@ async function loadPackageManifestUncached(
             employeeIds: Array.isArray(resources.employeeIds)
               ? (resources.employeeIds as string[])
               : [],
+            retiredTaskIds: toStringArray(resources.retiredTaskIds),
             deviceAssignments: Array.isArray(resources.deviceAssignments)
               ? (resources.deviceAssignments as EmployeeDeviceAssignment[])
               : [],
@@ -2000,6 +2013,7 @@ function toManagedTaskResource(
   );
   const clonedTask = deepClone(rawTaskEnvelope);
   const taskRecord = toRecord(clonedTask) ?? {};
+  delete taskRecord.installOnManager;
 
   taskRecord.id = scopedId;
   const sourceCreatedAt =
@@ -2570,6 +2584,7 @@ async function computeManagedResourcesSnapshot(
 
   const agents: ManagedAgentResource[] = [];
   const tasks: ManagedTaskResource[] = [];
+  const retiredTasks: NonNullable<ManagedResourcesSnapshot['retiredTasks']> = [];
   const customTools: ManagedCustomToolResource[] = [];
   const skills: ManagedSkillResource[] = [];
   const widgets: ManagedWidgetResource[] = [];
@@ -2681,7 +2696,23 @@ async function computeManagedResourcesSnapshot(
       agents.push(managedAgent);
     });
 
+    for (const id of context.manifest.resources.retiredTaskIds ?? []) {
+      retiredTasks.push({ id, source, reason: 'retired' });
+    }
     context.manifest.resources.tasks.forEach((rawTask, index) => {
+      if (
+        !shouldInstallManagerTask({
+          task: rawTask,
+          localDeviceId: process.env.AGLIT_MANAGED_DEVICE_ID,
+          teams: context.manifest.resources.employeeTeams ?? [],
+          assignments: context.manifest.resources.deviceAssignments ?? [],
+          selectedAgents,
+        })
+      ) {
+        const id = typeof rawTask.id === 'string' ? rawTask.id.trim() : '';
+        if (id) retiredTasks.push({ id, source, reason: 'wrong_owner' });
+        return;
+      }
       const managedTask = toManagedTaskResource(
         rawTask,
         source,
@@ -2848,6 +2879,7 @@ async function computeManagedResourcesSnapshot(
     references: effectiveReferences,
     agents,
     tasks,
+    retiredTasks,
     customTools,
     skills,
     widgets,

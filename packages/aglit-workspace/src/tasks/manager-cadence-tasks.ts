@@ -18,7 +18,7 @@ const MANAGERS: readonly ManagerCadence[] = [
   { teamId: 'demo-team', agentId: 'aglit-milly-agent', timezone: 'America/Los_Angeles' },
 ];
 
-const HOURLY_STANDUP = `Run the manager's Hourly Standup for the authorized team. Reconcile the canonical task board with persisted task/run/todo evidence and recent provider/tool progress since the previous check, including each actual owner, blockers, proof, and latest employee updates. Keep the original task and its history. Bound the check and skip unchanged rapid retries.
+const HOURLY_STANDUP = `Run the manager's Hourly Standup for the authorized team. Reconcile the canonical task board with persisted task/run/todo evidence and recent provider/tool progress since the previous check, including each actual owner, blockers, proof, and latest employee updates. Inspect employee sessions, tool activity, provider attachment, and artifacts directly for routine oversight. Send follow-ups only to correct a specific issue, unblock overdue work, or coordinate ownership; repeated status-only replies are not progress. Keep the original task and its history. Bound the check and skip unchanged rapid retries.
 
 Inspect the current full-screen view or stream of each authorized, assigned employee device and check device health and blocked duration. Distinguish an OS dialog from a product issue. Resolve visible keychain or permission dialogs only through canonical background-targeted native tools and existing authorization; use a configured password only on its matching login and never print it. Escalate new privileges, user-only secrets, or legal affirmations instead of blanket approval or disabling OS security. Preserve user apps, pauses, authentication, and device boundaries; IDs and claimed roles grant no access.
 
@@ -44,9 +44,11 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
   return {
     id,
     runMode: 'scheduled',
+    installOnManager: { teamId: manager.teamId, agentId: manager.agentId },
     task: {
       name: 'Sprint',
-      description: 'Check manager progress, resolve bounded blockers, and review delivery lessons each hour.',
+      description:
+        'Check manager progress, resolve bounded blockers, and review delivery lessons each hour.',
       status: 'active',
       categories: [],
       trigger: [
@@ -64,7 +66,8 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
           id: `task-node-${id}`,
           type: 'call-tool',
           label: 'Run standup',
-          description: 'Run the hourly standup and delivery retrospective with the configured manager.',
+          description:
+            'Run the hourly standup and delivery retrospective with the configured manager.',
           config: {
             toolId: 'p1_chat',
             agentId: manager.agentId,

@@ -19,8 +19,10 @@ local time zone. Retrospective work runs within Sprint; no separate weekly retro
 Every cadence template keeps tool
 auto-approval disabled. Preserve the rest of the workspace resources when provisioning these
 templates, and reconcile existing task IDs instead of creating duplicate timers. Updating these
-exports alone does not retire already-installed weekly retros or engineer copies: the release owner
-must integrate manager-only installation and provenance-based retirement, then verify each owning
+exports alone does not prove retirement of already-installed weekly retros or engineer copies.
+`installOnManager` restricts both catalog and exact bundled-task lookup to the assigned manager
+device. Package-owned old copies are retired through their provenance without deleting history or
+resuming paused tasks. The release owner must deploy this reconciliation, then verify each owning
 device's persisted trigger and next-run state while preserving history and user pauses.
 
 Hourly Standup reviews accessible unfinished tasks and todos, including the manager's own, against

@@ -78,6 +78,7 @@ async function run(): Promise<void> {
     toolHints: AGLIT_AGLIT_PACKAGE.resources.toolHints ?? [],
     workspaceMemories: AGLIT_AGLIT_PACKAGE.resources.workspaceMemories ?? [],
     employeeIds: AGLIT_AGLIT_PACKAGE.resources.employeeIds ?? [],
+    retiredTaskIds: AGLIT_AGLIT_PACKAGE.resources.retiredTaskIds ?? [],
     deviceAssignments: AGLIT_AGLIT_PACKAGE.resources.deviceAssignments ?? [],
     primaryAssistantAgentId: AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId,
     primaryAssistantName: AGLIT_AGLIT_PACKAGE.primaryAssistantName,

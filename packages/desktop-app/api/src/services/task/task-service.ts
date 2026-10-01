@@ -33,6 +33,10 @@ import {
 } from '../workspace/workspace-service';
 import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import {
+  findRetiredPackageTaskCopy,
+  shouldInstallManagerTask,
+} from '../workspace/manager-task-installation';
+import {
   buildDelegatedRepairMonitorSnapshot,
   isDelegatedRepairTask,
   recordDelegatedRepairProviderQuota,
@@ -2988,6 +2992,42 @@ export class TaskService {
           isTaskAccessibleForWorkspaceScope(entry.task, scopedWorkspaceId, defaultWorkspaceId)
         )
       : snapshot.tasks;
+    const reconciledLocalTasks: Task[] = [];
+    for (const task of dedupedSystemTasks) {
+      const retirement = findRetiredPackageTaskCopy(
+        task as unknown as Record<string, unknown>,
+        snapshot.retiredTasks ?? [],
+        parsePackageSlugFromSourceUrl
+      );
+      if (!retirement || task.status !== 'active') {
+        reconciledLocalTasks.push(task);
+        continue;
+      }
+      const resolution = retirement.reason === 'retired' ? 'wont_do' : 'duplicate';
+      try {
+        const runs = await this.listTaskRunsForCanonicalTaskId(task.id);
+        const hasInFlightRun = runs.some(
+          run => run.status === 'pending' || run.status === 'running'
+        );
+        const updated = await this.updateTask(task.id, {
+          // Disable future deliveries while an existing run drains; do not project it as completed.
+          ...(hasInFlightRun
+            ? {}
+            : {
+                status: 'completed' as const,
+                resolution,
+                resolutionNote: 'Retired manager cadence schedule; run history preserved.',
+              }),
+          trigger: [],
+          nextRunAt: null,
+        });
+        reconciledLocalTasks.push(updated);
+      } catch (error) {
+        console.warn('[TaskService] Failed to retire package task copy:', task.id, error);
+        // Do not offer the retired schedule to the scheduler during a storage failure.
+        reconciledLocalTasks.push({ ...task, status: 'paused', trigger: [], nextRunAt: undefined });
+      }
+    }
     const managedTasks = scopedManagedEntries.map(entry => entry.task);
     appendTaskServiceDebugLog('list_tasks.phase.start', {
       phase: 'prune_legacy_imported_task_copies',
@@ -2995,7 +3035,7 @@ export class TaskService {
       managedTaskCount: managedTasks.length,
     });
     const retainedLocalTasks = this.filterLegacyImportedTaskCopies(
-      dedupedSystemTasks,
+      reconciledLocalTasks,
       managedTasks
     );
     const retainedLocalTasksAt =
@@ -3323,6 +3363,7 @@ export class TaskService {
     );
     const cacheIdentity = JSON.stringify({
       generationId: toTrimmedString(process.env.AGLIT_DEPLOY_GENERATION_ID) ?? null,
+      localDeviceId: toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID) ?? null,
       resourcesPath:
         typeof process.resourcesPath === 'string' ? path.resolve(process.resourcesPath) : null,
       roots: roots.map(root => path.resolve(root)),
@@ -3371,12 +3412,38 @@ export class TaskService {
         if (!fs.existsSync(filePath)) continue;
         const templates = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
         if (!Array.isArray(templates)) continue;
+        let metadata: Record<string, unknown> = {};
+        const metadataPath = path.join(path.dirname(path.dirname(filePath)), 'metadata.json');
+        try {
+          if (fs.existsSync(metadataPath)) {
+            metadata = asRecord(JSON.parse(fs.readFileSync(metadataPath, 'utf8'))) ?? {};
+          }
+        } catch {
+          // Missing or malformed roster metadata denies only manager-scoped templates.
+        }
         const bundleTimestamp = fs.statSync(filePath).mtime.toISOString();
         for (const value of templates) {
           const record = asRecord(value);
           const bundledTaskId = record ? toTrimmedString(record.id) : undefined;
           const task = record ? asRecord(record.task) : null;
-          if (!bundledTaskId || !task || tasksById.has(bundledTaskId)) continue;
+          if (!record || !bundledTaskId || !task || tasksById.has(bundledTaskId)) continue;
+          if (
+            Array.isArray(metadata.retiredTaskIds) &&
+            metadata.retiredTaskIds.includes(bundledTaskId)
+          )
+            continue;
+          if (
+            !shouldInstallManagerTask({
+              task: record,
+              localDeviceId: process.env.AGLIT_MANAGED_DEVICE_ID,
+              teams: Array.isArray(metadata.employeeTeams) ? metadata.employeeTeams : [],
+              assignments: Array.isArray(metadata.deviceAssignments)
+                ? metadata.deviceAssignments
+                : [],
+              selectedAgents: null,
+            })
+          )
+            continue;
           tasksById.set(bundledTaskId, {
             ...task,
             id: bundledTaskId,

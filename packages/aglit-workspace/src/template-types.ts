@@ -15,6 +15,8 @@ import type {
 export interface AglitTaskTemplate {
   id: string;
   runMode: 'on_demand' | 'scheduled';
+  /** Restrict installation to the code-owned team's assigned manager device. */
+  installOnManager?: { teamId: string; agentId: string };
   task: CreateTaskRequest;
 }
 
@@ -26,6 +28,8 @@ export interface AglitRepoResources {
 
   /** Independent employee roster; assignments cannot define roster completeness. */
   employeeIds?: string[];
+  /** Package task identities retired without deleting their persisted history. */
+  retiredTaskIds?: string[];
   /** Code-owned device assignments; primary laptops are mandatory when registering employees. */
   deviceAssignments?: EmployeeDeviceAssignment[];
   agents: AgentConfig[];

@@ -11,6 +11,7 @@ import {
   AGLIT_BASE_AGENT_ID,
 } from './agents/aglit-agle-agent';
 import { DEMO_TEAM_ACCOUNTING_TASKS } from './tasks/demo-team-accounting-tasks';
+import { MANAGER_CADENCE_TASKS } from './tasks/manager-cadence-tasks';
 import { SPREADSHEET_REPORT_SKILL } from './skills/spreadsheet-report';
 import { STATE_TAX_EVIDENCE_SKILL } from './skills/state-tax-evidence';
 import { COLORADO_REVENUE_ONLINE_SKILL } from './skills/colorado-revenue-online';
@@ -53,6 +54,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
     ],
     retiredEmployeeDeviceIds: ['fc9035e43a728bf5'],
+    retiredTaskIds: ['aglit-squad-weekly-retro', 'demo-team-weekly-retro'],
     employeeTeams: [
       {
         id: 'aglit-squad',
@@ -128,7 +130,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
     ],
     agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS],
-    tasks: DEMO_TEAM_ACCOUNTING_TASKS,
+    tasks: [...DEMO_TEAM_ACCOUNTING_TASKS, ...MANAGER_CADENCE_TASKS],
     customTools: [DEMO_REQUEST_TOOL],
     workspaceMemories: [
       {
