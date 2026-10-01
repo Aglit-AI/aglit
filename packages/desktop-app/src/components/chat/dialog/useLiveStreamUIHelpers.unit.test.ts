@@ -208,16 +208,30 @@ describe('getCompactPublicCollapsedStreams', () => {
     status: 'running',
   } as any;
 
-  it('prepends one desktop takeover target to the files thumbnail', () => {
+  it('retains browser navigation alongside one desktop takeover target and Files', () => {
     expect(
       getCompactPublicCollapsedStreams([browserStream, filesStream, desktopStream], [filesStream])
-    ).toEqual([desktopStream, filesStream]);
+    ).toEqual([browserStream, filesStream, desktopStream]);
   });
 
-  it('keeps files only when no desktop stream is present', () => {
+  it('keeps browser and files navigation when no desktop stream is present', () => {
     expect(getCompactPublicCollapsedStreams([browserStream, filesStream], [filesStream])).toEqual([
+      browserStream,
       filesStream,
     ]);
+  });
+
+  it('retains app and newest terminal navigation without duplicating an external desktop preview', () => {
+    const app = { streamId: 'app-1', appId: 'com.apple.TextEdit', createdAt: 500 } as any;
+    const terminal = { streamId: 'terminal-new', appId: 'terminal', createdAt: 400 } as any;
+    const olderTerminal = { streamId: 'terminal-old', appId: 'terminal', createdAt: 100 } as any;
+    expect(
+      getCompactPublicCollapsedStreams(
+        [app, terminal, olderTerminal, desktopStream, browserStream],
+        [],
+        { includeDesktop: false }
+      )
+    ).toEqual([app, terminal, browserStream]);
   });
 
   it('orders compact desktop and files thumbnails by creation time', () => {
@@ -226,6 +240,6 @@ describe('getCompactPublicCollapsedStreams', () => {
 
     expect(
       getCompactPublicCollapsedStreams([newerFiles, olderDesktop, browserStream], [newerFiles])
-    ).toEqual([newerFiles, olderDesktop]);
+    ).toEqual([browserStream, newerFiles, olderDesktop]);
   });
 });
