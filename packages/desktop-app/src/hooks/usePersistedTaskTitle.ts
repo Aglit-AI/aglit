@@ -43,11 +43,14 @@ const usePersistedTaskPresentationQuery = ({
       normalizedAgentId,
     ],
     enabled: Boolean(lookupId),
-    staleTime: 60_000,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
     retry: 1,
     queryFn: async (): Promise<PersistedTaskPresentationMetadata> => {
       const result = await executeTool({
         toolName: 'p1_task',
+        persistExecution: false,
         args: {
           action: 'get',
           taskId: lookupId,

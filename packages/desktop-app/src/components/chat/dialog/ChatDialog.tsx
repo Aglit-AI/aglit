@@ -3488,6 +3488,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     const resolved = resolveConversationDisplayTitle({
       title: sessionTitleSource.title,
+      persistedTaskTitle,
       sessionContext: sessionTitleSource.sessionContext,
       taskId: linkedTaskId,
       fallback: persistedTaskTitle,

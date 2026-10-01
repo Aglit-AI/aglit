@@ -196,6 +196,8 @@ export const buildTitleFromMessage = (message?: string | null): string => {
 };
 
 export type ConversationDisplayTitleInput = {
+  /** Fresh task metadata read in the authorized chat scope. */
+  persistedTaskTitle?: string | null;
   title?: string | null;
   sessionContext?: unknown;
   taskId?: string | null;
@@ -272,7 +274,8 @@ export const resolveConversationDisplayTitle = (
   const context = asRecord(input.sessionContext);
   const rawTitle = readTrimmedString(input.title);
   const taskLabel = readContextTaskLabel(input.sessionContext, input.taskId);
-  const taskTitle = readAuthoritativeTaskTitle(input.sessionContext);
+  const taskTitle =
+    readTrimmedString(input.persistedTaskTitle) || readAuthoritativeTaskTitle(input.sessionContext);
   const messageTitle = readMessageDerivedTitle(input.sessionContext);
   const resolveTitle = (title: string): string =>
     softenConversationTitleCaps(formatTaskConversationTitle(taskLabel, title));

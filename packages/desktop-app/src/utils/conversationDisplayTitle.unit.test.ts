@@ -29,6 +29,23 @@ describe('softenConversationTitleCaps', () => {
 });
 
 describe('resolveConversationDisplayTitle', () => {
+  it('hydrates the current task title over a reply notification label or stale session context', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'Mike replied',
+        persistedTaskTitle: 'Current release work',
+        sessionContext: { taskTitle: 'Old task name', titleSource: 'agent' },
+        taskId: 'AGLI-2568',
+      })
+    ).toEqual({ title: 'Current release work', hasExplicitTitle: true });
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'A normal chat title',
+        persistedTaskTitle: '',
+      }).title
+    ).toBe('A normal chat title');
+  });
+
   it('treats literal chat fallbacks as generic', () => {
     expect(isGenericConversationTitle('Chat')).toBe(true);
     expect(isGenericConversationTitle('New Chat')).toBe(true);
