@@ -290,6 +290,18 @@ acquire_dev_start_lock() {
       rmdir "$DEV_START_LOCK_DIR" 2>/dev/null || true
       continue
     fi
+    if [[ -z "$owner_pid" ]] && node -e '
+      const fs = require("node:fs");
+      const ownerPath = process.argv[1];
+      const lockPath = process.argv[2];
+      const path = fs.existsSync(ownerPath) ? ownerPath : lockPath;
+      process.exit(Date.now() - fs.statSync(path).mtimeMs >= 10_000 ? 0 : 1);
+    ' "$DEV_START_LOCK_OWNER" "$DEV_START_LOCK_DIR" 2>/dev/null; then
+      if [[ ! -s "$DEV_START_LOCK_OWNER" ]]; then
+        rm -f "$DEV_START_LOCK_OWNER"
+        rmdir "$DEV_START_LOCK_DIR" 2>/dev/null && continue
+      fi
+    fi
 
     # The first caller may have created the shared tmux session while this caller
     # was contending for the startup lock. Session ownership is absolute: reuse it
