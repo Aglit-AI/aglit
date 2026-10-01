@@ -47,6 +47,18 @@ describe('restricted deployment MCP canary', () => {
       ])
     ).toBe('aglit-agle-agent');
   });
+  it('selects only the employee assigned to the local managed device', () => {
+    const entries = [
+      { agent: { id: 'a-remote', managedSource: { type: 'employee' } } },
+      { agent: { id: 'z-local', managedSource: { type: 'employee' } } },
+    ];
+    expect(
+      selectDeployCanaryAgentFromManagedResources(entries, new Set(['z-local']))
+    ).toBe('z-local');
+    expect(() =>
+      selectDeployCanaryAgentFromManagedResources(entries, new Set(['missing']))
+    ).toThrow('No configured visible non-root employee');
+  });
   it('excludes core extras only in explicit canary mode and rejects broader supplied config', () => {
     expect(resolveMcpCatalogToolIds(['p1_system'], ['p1_phone', 'p1_todo'], true)).toEqual([
       'p1_system',
