@@ -37,6 +37,29 @@ function runtimeReferences() {
   return inspect('/bin/ps', ['-axo', 'args=']) + '\n' + inspect('/usr/sbin/lsof', ['-nP', '-Fpn']);
 }
 
+function launcherControllerReference() {
+  const ownerPath = path.join(
+    process.env.TMPDIR || '/tmp',
+    'aglit-ai-dev-electron-launch.lock',
+    'owner.json'
+  );
+  let owner;
+  try {
+    owner = JSON.parse(fs.readFileSync(ownerPath, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  }
+  if (!Number.isInteger(owner.pid) || owner.pid <= 0 || !owner.controllerPath) return '';
+  try {
+    process.kill(owner.pid, 0);
+  } catch (error) {
+    if (error.code === 'ESRCH') return '';
+    throw error;
+  }
+  return owner.controllerPath;
+}
+
 function pruneDevGenerations(
   root,
   {
@@ -44,6 +67,7 @@ function pruneDevGenerations(
     keep = 2,
     minAgeMs = 3600000,
     getReferences = runtimeReferences,
+    getControllerReference = launcherControllerReference,
     now = Date.now(),
   } = {}
 ) {
@@ -56,7 +80,7 @@ function pruneDevGenerations(
     .filter(entry => entry.isDirectory() && UUID.test(entry.name))
     .map(entry => ({ name: entry.name, dir: path.join(root, entry.name) }))
     .sort((a, b) => fs.statSync(b.dir).mtimeMs - fs.statSync(a.dir).mtimeMs);
-  let references = getReferences();
+  let references = getReferences() + '\n' + getControllerReference();
   // Durable supervisor selections protect recovery candidates that are not running yet.
   for (const appName of ['Aglit AI', 'Aglit AI (Dev)']) {
     const state = path.join(
@@ -73,7 +97,8 @@ function pruneDevGenerations(
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  const referenced = (refs, dir) => refs.includes(dir + '/') || refs.includes(dir + '"');
+  const referenced = (refs, dir) =>
+    refs.includes(dir + '/') || refs.includes(dir + path.sep) || refs.includes(dir + '"');
   const results = [];
   for (const [index, candidate] of candidates.entries()) {
     let reason =
@@ -91,7 +116,8 @@ function pruneDevGenerations(
     }
     if (!reason && hasRuntimeData(candidate.dir)) reason = 'embedded-runtime-data';
     if (!reason && apply) {
-      if (referenced(getReferences(), candidate.dir)) reason = 'runtime-reference-recheck';
+      if (referenced(getReferences() + '\n' + getControllerReference(), candidate.dir))
+        reason = 'runtime-reference-recheck';
       else fs.rmSync(candidate.dir, { recursive: true });
     }
     results.push({

@@ -49,3 +49,24 @@ test('a new runtime reference between inventory and deletion prevents collection
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('preserves an adopted controller referenced by the active launcher', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dev-retention-')));
+  try {
+    const old = path.join(root, '00000000-0000-0000-0000-000000000001');
+    const recent = path.join(root, '00000000-0000-0000-0000-000000000002');
+    for (const dir of [old, recent]) fs.mkdirSync(path.join(dir, 'desktop-app'), { recursive: true });
+    fs.utimesSync(old, 1, 1);
+    const result = pruneDevGenerations(root, {
+      apply: true,
+      keep: 1,
+      now: Date.now(),
+      getReferences: () => '',
+      getControllerReference: () => path.join(old, 'desktop-app', 'electron', 'runtime-supervisor.js'),
+    });
+    assert.equal(result[1].reason, 'runtime-reference');
+    assert.equal(fs.existsSync(old), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
