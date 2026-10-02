@@ -44,7 +44,9 @@ const chat = {
 };
 const open = () => {
   const view = render(
-    <MiniChatSettingsPopover chat={chat} isMini={false} buttonClassName="" iconClassName="" />
+    <MiniChatSettingsPopover chat={chat} buttonClassName="">
+      {chat.title}
+    </MiniChatSettingsPopover>
   );
   fireEvent.click(view.getByRole('button', { name: 'Chat settings' }));
   fireEvent.click(view.getByRole('button', { name: 'Approval method' }));
@@ -60,6 +62,22 @@ describe('chat approval settings', () => {
     };
     mockExecute.mockResolvedValue({ success: true, data: { agent: {} } });
   });
+  it('opens chat settings from the title trigger', async () => {
+    const view = render(
+      <MiniChatSettingsPopover chat={chat} buttonClassName="">
+        {chat.title}
+      </MiniChatSettingsPopover>
+    );
+    const title = view.getByRole('button', { name: 'Chat settings' });
+    expect(title.textContent).toBe('Chat');
+    expect(title.getAttribute('aria-expanded')).toBe('false');
+    expect(view.queryByRole('button', { name: 'Approval method' })).toBeNull();
+    fireEvent.click(title);
+    expect(title.getAttribute('aria-expanded')).toBe('true');
+    expect(view.getByRole('button', { name: 'Approval method' })).toBeTruthy();
+    await waitFor(() => expect(mockExecute).toHaveBeenCalled());
+  });
+
   it.each([
     ['Smart approval', 'intelligent'],
     ['Auto-approve read-only actions', 'read_only'],
