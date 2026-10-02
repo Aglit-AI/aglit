@@ -85,7 +85,7 @@ test('task updates preserve rich proof and exact scoped chat deep link', async (
   expect(expectedDeepLink).not.toMatch(/agentId=/);
 });
 
-test('completed task metadata is silent without a respond-to-user message and proof image', async () => {
+test('completed task metadata is silent without a respond-to-user message', async () => {
   const { service, calls } = createService();
   await service.sendTaskUpdatedNotification('token', 'aglit-agle-agent', 'task-1', {
     agentName: 'Agle',
@@ -147,3 +147,31 @@ test('approval notifications preserve exact remote session scope', async () => {
   expect(payload.data.deepLink).toBe(expectedDeepLink);
   expect(sensitivePayload.deepLink).toBe(expectedDeepLink);
 });
+
+test.each(['task', 'session'])(
+  'delivers a nonvisual %s completion with its scoped final response',
+  async kind => {
+    const { service, calls } = createService();
+    const finalMessage =
+      'Reviewed the delivered patch and recorded the remaining acceptance dependency.';
+    if (kind === 'task') {
+      await service.sendTaskUpdatedNotification('token', 'aglit-mike-agent', 'task-1', {
+        taskName: 'Review delivered patch',
+        status: 'completed',
+        ticketId: 'AGLI-100',
+        sessionId: 'session-1',
+        finalMessage,
+      });
+    } else {
+      await service.sendSessionCompletedNotification('token', 'aglit-mike-agent', 'session-1', {
+        taskName: 'Review delivered patch',
+        taskTicketId: 'AGLI-100',
+        finalMessage,
+        allowedNotificationRecipientEmails: ['owner@example.com'],
+      });
+    }
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1]).toMatchObject({ body: finalMessage, data: { sessionId: 'session-1' } });
+    expect((calls[0][1] as any).imageUrl).toBeUndefined();
+  }
+);

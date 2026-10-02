@@ -10292,11 +10292,11 @@ export class AgentManagementService {
       );
       if (taskContext.taskId && attentionKind === 'reply') {
         // A task completion notification is the persisted respond_to_user handoff itself.
-        // Never manufacture one from task metadata: the final response and its validated
-        // proof image are the user-facing outcome.
-        if (!finalMessage.trim() || !imageUrl?.trim()) {
+        // Never manufacture one from task metadata. Text and file outcomes are valid;
+        // attach a proof image when the completed work has visual evidence.
+        if (!finalMessage.trim()) {
           console.warn(
-            `⚠️ [AgentManagementService] Skipping task completion notification without respond_to_user message/proof: ${sessionId}`
+            `⚠️ [AgentManagementService] Skipping task completion notification without respond_to_user message: ${sessionId}`
           );
           return;
         }

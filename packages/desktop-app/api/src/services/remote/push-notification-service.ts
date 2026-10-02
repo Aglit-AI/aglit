@@ -2164,10 +2164,9 @@ export class PushNotificationService {
     const statusLabel = notificationFallbackBody(options.status, 'updated');
     const isCompleted = /^(completed|complete|done|finished|succeeded|success)$/i.test(statusLabel);
     const completionMessage = notificationFallbackBody(options.finalMessage, '');
-    const completionImageUrl = notificationFallbackBody(options.imageUrl, '');
-    if (isCompleted && (!completionMessage || !completionImageUrl)) {
+    if (isCompleted && !completionMessage) {
       console.warn(
-        `[PushNotificationService] Skipping finished-task notification without respond_to_user message/proof: ${taskId}`
+        `[PushNotificationService] Skipping finished-task notification without respond_to_user message: ${taskId}`
       );
       return [];
     }
@@ -2280,10 +2279,9 @@ export class PushNotificationService {
     const taskIdentity = notificationTaskIdentity(options?.taskTicketId, options?.taskName);
     const taskPublicId = options?.taskTicketId?.trim();
     const taskFinalMessage = notificationFallbackBody(options?.finalMessage, '');
-    const taskProofImageUrl = notificationFallbackBody(options?.imageUrl, '');
-    if (!isSpeak && taskIdentity && (!taskFinalMessage || !taskProofImageUrl)) {
+    if (!isSpeak && taskIdentity && !taskFinalMessage) {
       console.warn(
-        `[PushNotificationService] Skipping finished-task session notification without respond_to_user message/proof: ${sessionId}`
+        `[PushNotificationService] Skipping finished-task session notification without respond_to_user message: ${sessionId}`
       );
       return [];
     }
