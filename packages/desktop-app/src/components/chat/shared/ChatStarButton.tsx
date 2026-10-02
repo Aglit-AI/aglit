@@ -5,11 +5,13 @@ export function ChatStarButton({
   starred,
   disabled,
   onToggle,
+  overlay = false,
 }: {
   title: string;
   starred: boolean;
   disabled?: boolean;
   onToggle: () => void;
+  overlay?: boolean;
 }) {
   const label = `${starred ? 'Unstar' : 'Star'} ${title || 'chat'}`;
   return (
@@ -20,9 +22,21 @@ export function ChatStarButton({
       aria-pressed={starred}
       disabled={disabled}
       onClick={onToggle}
-      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-40 ${starred ? 'text-amber-600 hover:bg-amber-50' : 'text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700'}`}
+      className={`flex h-11 w-11 shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-40 ${overlay ? 'absolute right-0 top-0 z-10 items-start justify-end rounded-[10px] p-1' : 'items-center justify-center rounded-lg'} ${starred ? `text-amber-600 ${overlay ? '' : 'hover:bg-amber-50'}` : `text-neutral-400 ${overlay ? '' : 'hover:bg-neutral-100 hover:text-neutral-700'}`}`}
     >
-      <Star size={17} fill={starred ? 'currentColor' : 'none'} aria-hidden="true" />
+      <span
+        className={
+          overlay
+            ? 'flex h-6 w-6 items-center justify-center rounded-full bg-white/95 shadow-sm'
+            : undefined
+        }
+      >
+        <Star
+          size={overlay ? 14 : 17}
+          fill={starred ? 'currentColor' : 'none'}
+          aria-hidden="true"
+        />
+      </span>
     </button>
   );
 }

@@ -1604,13 +1604,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     effectiveRemoteWorkspaceId,
     effectiveRemoteDeviceId,
   ]);
-  const renderStar = (summary: P1ChatConversationSummary, displayTitle: string) => {
+  const renderStar = (summary: P1ChatConversationSummary, displayTitle: string, overlay = false) => {
     const ref = starRefFor(summary);
     if (!isRemoteWorkspaceContext || !ref) return null;
     const starred = stars.ready && isChatStarred(summary, ref, stars.choices);
     return (
       <ChatStarButton
         title={displayTitle}
+        overlay={overlay}
         starred={starred}
         disabled={!stars.ready || stars.pending.includes(chatStarIdentity(ref))}
         onToggle={() => {
@@ -2430,7 +2431,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       <span className="absolute bottom-1 left-1 right-1 truncate rounded bg-neutral-950/75 px-1 py-0.5 text-[9px] font-medium text-white" title={displayTitle}>{displayTitle}</span>
                     </>
                   )}
-                  <div className="flex justify-center">{renderStar(summary, displayTitle)}</div>
+                  {renderStar(summary, displayTitle, true)}
                 </div>
               );
             })}
