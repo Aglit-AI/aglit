@@ -11270,6 +11270,10 @@ async function main() {
                 : ['--host-id', host.hostId || host.dns]),
               '--no-install',
               '--require-signing',
+              ...(managedUnpackedRuntimeOnly &&
+                  Array.isArray(managedRolloutChangedFiles) &&
+                  isManagedUnpackedRuntimeOnlyEligible(managedRolloutChangedFiles)
+                ? ['--runtime-delta'] : []),
               ...(managedFullBundle ? ['--require-pnpm12'] : []),
             ],
             {
