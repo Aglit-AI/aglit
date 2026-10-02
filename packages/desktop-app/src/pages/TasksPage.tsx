@@ -2961,8 +2961,19 @@ export const TasksPage = React.memo(function TasksPage() {
         selectedWorkspaceTaskScopeId;
       const resolvedDeviceId =
         chatTarget?.deviceId || readTrimmedString(context?.deviceId) || taskDeviceId;
-      // The universal dock retains the authenticated device/workspace for each chat.
-      // Opening an existing task must not replace the collection or start a run.
+      // Small and short viewports do not render the dock. Open the same scoped
+      // conversation on the page instead of persisting an invisible window.
+      if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
+        navigateToRemoteScopedChatSession(sessionId, {
+          mode: 'text',
+          agentId: resolvedAgentId,
+          workspaceId: resolvedWorkspaceId,
+          deviceId: resolvedDeviceId,
+        });
+        setCurrentView('new-chat');
+        return;
+      }
+      // Opening an existing task must not start a run.
       if (typeof window !== 'undefined') {
         const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
         openMiniChat({
@@ -3055,6 +3066,7 @@ export const TasksPage = React.memo(function TasksPage() {
         const promise = getRuntimeAPI()
           .initSession({
             agentId: taskAgentId,
+            ...(taskDeviceId ? { deviceId: taskDeviceId } : {}),
             ...(selectedWorkspaceTaskScopeId ? { workspaceId: selectedWorkspaceTaskScopeId } : {}),
             userInitiated: true,
             focus: false,

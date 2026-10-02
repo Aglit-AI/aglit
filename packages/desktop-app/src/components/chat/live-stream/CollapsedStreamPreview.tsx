@@ -83,12 +83,13 @@ function StreamPreviewInteractiveCard({
 }) {
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target;
-    const interactiveTarget =
-      target instanceof Element
-        ? target.closest('button, a, input, select, textarea, [role="button"]')
-        : null;
-    if (interactiveTarget && interactiveTarget !== event.currentTarget) {
-      return;
+    if (target instanceof Element) {
+      const control = target.closest('button, a, input, select, textarea, [role="button"]');
+      // The card itself is a button. Image and label taps belong to it; only
+      // a distinct nested control (such as the audit action) owns its own click.
+      if (control && control !== event.currentTarget) {
+        return;
+      }
     }
     onExpand();
   };
