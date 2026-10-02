@@ -1,4 +1,5 @@
 import { createGenerationProxyAgent } from './generation-proxy-agent';
+import { readProviderInvocationRegistry } from './provider-invocation-registry';
 import { createLocalClient, resolveLocalSdkConfigPath } from '@aglit-ai/sdk';
 import {
   getProcessStartupReadiness,
@@ -953,9 +954,9 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
     return 0;
   }
   const invocationDir = PathManager.getActiveProviderInvocationsDir();
-  let invocationFiles: string[];
+  let invocationRecords: Awaited<ReturnType<typeof readProviderInvocationRegistry>>;
   try {
-    invocationFiles = fs.readdirSync(invocationDir).filter(filename => filename.endsWith('.json'));
+    invocationRecords = await readProviderInvocationRegistry(invocationDir);
   } catch (error) {
     // An unreadable registry is not proof that the old owner is idle.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
@@ -966,15 +967,8 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
     : null;
   const ownerPids = new Set(await listProcessTreePids(generation.pid));
   const matchedStreams = new Set<string>();
-  for (const filename of invocationFiles) {
+  for (const { filename, record } of invocationRecords) {
     try {
-      const record = JSON.parse(fs.readFileSync(path.join(invocationDir, filename), 'utf8')) as {
-        streamId?: unknown;
-        sessionId?: unknown;
-        pid?: unknown;
-        ownerProcessPid?: unknown;
-        status?: unknown;
-      };
       const streamId = typeof record.streamId === 'string' ? record.streamId.trim() : '';
       const sessionId = typeof record.sessionId === 'string' ? record.sessionId.trim() : '';
       const filenameId = filename.slice(0, -5);
