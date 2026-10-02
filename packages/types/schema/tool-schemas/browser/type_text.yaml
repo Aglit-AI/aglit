@@ -7,6 +7,12 @@ $defs:
         const: type_text
       text:
         type: string
+      typingDelayMs:
+        type: number
+        minimum: 0
+        maximum: 1000
+        default: 0
+        description: Delay between characters in milliseconds. Default 0 inserts text instantly. Use a positive delay only when the site requires human-like keyboard input.
       sensitive_text:
         type: boolean
         default: false
