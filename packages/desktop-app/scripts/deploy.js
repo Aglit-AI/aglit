@@ -10355,6 +10355,21 @@ async function acquireCommittedSourceCacheLock(lockPath) {
   }
 }
 
+function isCommittedSourceCacheInUse(stageRoot) {
+  const lockPath = `${stageRoot}.lock`;
+  if (!fs.existsSync(lockPath)) return false;
+  try {
+    const owner = JSON.parse(fs.readFileSync(path.join(lockPath, 'owner.json'), 'utf8'));
+    const pid = Number(owner?.pid);
+    // Preserve initializing or unrecognized locks and every live process.
+    if (!isPositiveInteger(pid) || processExists(pid)) return true;
+    fs.rmSync(lockPath, { recursive: true, force: true });
+    return false;
+  } catch {
+    return fs.existsSync(lockPath);
+  }
+}
+
 function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   if (!fs.existsSync(committedSourceRoot)) {
     return;
@@ -10395,7 +10410,7 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   for (const { entry, stageRoot } of stages) {
     // Public and desktop rollouts can build concurrently. The per-stage lock stays
     // held throughout install/build/deploy, so never detach another active source.
-    if (fs.existsSync(`${stageRoot}.lock`)) {
+    if (isCommittedSourceCacheInUse(stageRoot)) {
       continue;
     }
     if (!retainedSources.has(entry.name)) {
@@ -10471,7 +10486,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
   let removed = 0;
   let skippedLocked = 0;
   for (const { stageRoot, manifest } of stages) {
-    if (fs.existsSync(`${stageRoot}.lock`)) {
+    if (isCommittedSourceCacheInUse(stageRoot)) {
       skippedLocked += 1;
       continue;
     }
@@ -11718,6 +11733,7 @@ module.exports = {
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,
   pruneCommittedSourcePayloads,
+  pruneCommittedSourceCacheForDiskPressure,
   copyManagedMacUnpackedRootNodeModules,
   validateManagedMacUnpackedRootNodeModules,
   stageManagedMacSdkRuntime,
