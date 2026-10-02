@@ -11467,6 +11467,9 @@ async function main() {
         ensurePublicApiRemoteAccessBuildDependencies({ env: process.env });
       }
 
+      // The desktop deploy lock still protects the shared signed payload through promotion.
+      // Network transfer and guest health waits do not consume the local build CPU budget.
+      releaseLocalHeavyDeployLease();
       const rolloutResults = await deployManagedHosts({
         hosts: rolloutHosts,
         payloadsByPlatform,
@@ -11710,7 +11713,16 @@ if (require.main === module) {
   main();
 }
 
+function releaseLocalHeavyDeployLease(env = process.env) {
+  const signalPath = String(env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH || '').trim();
+  if (!signalPath) return false;
+  fs.writeFileSync(signalPath, 'desktop-local-build-complete\n');
+  log('Released local heavy-deploy CPU lease before managed host uploads.');
+  return true;
+}
+
 module.exports = {
+  releaseLocalHeavyDeployLease,
   stageManagedWindowsCodexRuntime,
   overlayManagedMacRuntimeResources,
   verifyManagedBundleIsolation,
