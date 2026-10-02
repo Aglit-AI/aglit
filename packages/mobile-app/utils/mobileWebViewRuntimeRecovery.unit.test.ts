@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   MOBILE_WEBVIEW_HYDRATION_TIMEOUT_MS,
+  isMobileWebViewDocumentHttpError,
   applyMobileWebViewRuntimeFailureRecovery,
   buildMobileWebViewInstanceKey,
   resolveMobileWebViewReloadTarget,
@@ -52,7 +53,7 @@ test('never reloads an already hydrated shared web app', () => {
 });
 
 test('slow mobile hydration after three seconds has time to settle without reloading', () => {
-  for (const bridgeElapsedMs of [3_000, 5_000, 15_000, 29_999]) {
+  for (const bridgeElapsedMs of [3_000, 5_000, 15_000, 30_000, 59_999]) {
     assert.equal(
       shouldRecoverMobileWebViewHydration({ hasMainDebug: false, bridgeElapsedMs }),
       false
@@ -168,4 +169,11 @@ test('recovery before the first route report retains the initial deep link', () 
     }),
     currentTarget
   );
+});
+
+test('only a document HTTP failure invalidates page readiness', () => {
+  const documentUrl = 'https://console.aglit.ai/employees/device/chats/session';
+  assert.equal(isMobileWebViewDocumentHttpError(documentUrl, documentUrl), true);
+  assert.equal(isMobileWebViewDocumentHttpError(documentUrl + '/thumbnail', documentUrl), false);
+  assert.equal(isMobileWebViewDocumentHttpError(undefined, documentUrl), false);
 });

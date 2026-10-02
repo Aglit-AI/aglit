@@ -36,7 +36,7 @@ export function applyMobileWebViewRuntimeFailureRecovery({
   return recoveryKey;
 }
 
-export const MOBILE_WEBVIEW_HYDRATION_TIMEOUT_MS = 30_000;
+export const MOBILE_WEBVIEW_HYDRATION_TIMEOUT_MS = 60_000;
 
 export function buildMobileWebViewInstanceKey({
   reloadKey,
@@ -87,4 +87,12 @@ export function resolveMobileWebViewReloadTarget({
   }
   // Never replay an old launch in a different employee scope.
   return null;
+}
+
+/** HTTP failures for images and media must not invalidate the mounted document. */
+export function isMobileWebViewDocumentHttpError(
+  requestUrl: string | null | undefined,
+  documentUrl: string | null | undefined
+): boolean {
+  return Boolean(requestUrl && documentUrl && requestUrl === documentUrl);
 }

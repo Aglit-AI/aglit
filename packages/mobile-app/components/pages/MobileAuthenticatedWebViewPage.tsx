@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import {
   ActivityIndicator,
@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
 
-import { buildMobileWebViewInstanceKey } from '../../utils/mobileWebViewRuntimeRecovery';
+import { buildMobileWebViewInstanceKey, isMobileWebViewDocumentHttpError } from '../../utils/mobileWebViewRuntimeRecovery';
 
 type WebViewSource = WebViewProps['source'];
 type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
@@ -71,6 +71,9 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  const documentUrlRef = useRef<string | undefined>(
+    source && 'uri' in source ? source.uri : undefined
+  );
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   const [webViewFailed, setWebViewFailed] = useState(false);
   useEffect(() => {
@@ -323,7 +326,10 @@ export function MobileAuthenticatedWebViewPage({
         allowsBackForwardNavigationGestures
         allowsLinkPreview={false}
         onMessage={handleMessage}
-        onLoadStart={onLoadStart}
+        onLoadStart={event => {
+          documentUrlRef.current = event.nativeEvent.url;
+          onLoadStart?.(event);
+        }}
         onLoadEnd={event => {
           // Authenticated redirects can skip before-content injection on either platform.
           // Reapply the guarded bridge to the final document so it can report readiness.
@@ -337,9 +343,10 @@ export function MobileAuthenticatedWebViewPage({
           onError?.(event);
         }}
         onHttpError={event => {
-          if (event.nativeEvent.url === (source && 'uri' in source ? source.uri : undefined)) {
-            setWebViewFailed(true);
+          if (!isMobileWebViewDocumentHttpError(event.nativeEvent.url, documentUrlRef.current)) {
+            return;
           }
+          setWebViewFailed(true);
           onHttpError?.(event);
         }}
       />
