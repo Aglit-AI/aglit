@@ -10394,11 +10394,10 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
       };
     })
     .sort((left, right) => right.mtimeMs - left.mtimeMs);
-  const retainedSources = new Set([activeStageId]);
+  const retainedSources = new Set();
   const reusableStages = stages
     .filter(
       ({ entry, stageRoot, manifest }) =>
-        entry.name !== activeStageId &&
         entry.name.startsWith('cache-') &&
         (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
         fs.existsSync(path.join(stageRoot, 'source', 'node_modules'))
@@ -10406,7 +10405,9 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
     .sort(
       (left, right) =>
         Number(right.manifest?.status === 'completed') -
-          Number(left.manifest?.status === 'completed') || right.mtimeMs - left.mtimeMs
+          Number(left.manifest?.status === 'completed') ||
+        Number(right.entry.name === activeStageId) - Number(left.entry.name === activeStageId) ||
+        right.mtimeMs - left.mtimeMs
     );
   for (const { entry } of reusableStages.slice(0, COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP)) {
     retainedSources.add(entry.name);
@@ -10426,7 +10427,10 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
     }
     try {
       const removalPaths = [path.join(stageRoot, 'source.tar'),
-        path.join(stageRoot, '.pnpm-install-store')];
+        path.join(stageRoot, '.pnpm-install-store'),
+        // Cache hits predate the archive exclusions; strip their unused assets too.
+        path.join(stageRoot, 'source', 'docs'),
+        path.join(stageRoot, 'source', 'test-coverage-reports')];
       if (!retainedSources.has(entry.name)) removalPaths.push(path.join(stageRoot, 'source'));
       for (const child of fs.readdirSync(stageRoot)) {
         if (child.startsWith('.source-prune-')) removalPaths.push(path.join(stageRoot, child));
@@ -10461,7 +10465,10 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
         mtimeMs: fs.statSync(stageRoot).mtimeMs,
       };
     })
-    .sort((left, right) => right.mtimeMs - left.mtimeMs);
+    .sort((left, right) =>
+      Number(right.manifest?.status === 'completed') - Number(left.manifest?.status === 'completed') ||
+      right.mtimeMs - left.mtimeMs
+    );
   let retained = 0;
   let removed = 0;
   let skippedLocked = 0;
@@ -10480,7 +10487,9 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       continue;
     }
     try {
-      fs.rmSync(path.join(stageRoot, '.pnpm-install-store'), { recursive: true, force: true });
+      for (const unused of ['.pnpm-install-store', 'source.tar', 'source/docs', 'source/test-coverage-reports']) {
+        fs.rmSync(path.join(stageRoot, unused), { recursive: true, force: true });
+      }
       const retainCompleted = (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') && retained < keepCount;
       if (retainCompleted) {
         retained += 1;

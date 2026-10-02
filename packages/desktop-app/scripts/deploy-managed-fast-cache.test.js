@@ -320,3 +320,30 @@ test('failed transport retry reuses completed dependencies only with matching so
   fs.writeFileSync(path.join(root, files[0]), 'changed');
   assert.equal(isCommittedSourceCacheResumable({...input, manifest}), false);
 });
+
+
+test('completion retention has one payload budget and strips assets from legacy cache hits', t => {
+  const { pruneCommittedSourcePayloads } = require('./deploy');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-retention-budget-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stage = (name, status) => {
+    const dir = path.join(root, name);
+    for (const child of ['node_modules', 'docs', 'test-coverage-reports']) {
+      fs.mkdirSync(path.join(dir, 'source', child), { recursive: true });
+    }
+    fs.writeFileSync(path.join(dir, 'committed-source-manifest.json'),
+      JSON.stringify({ status, dependenciesStatus: 'completed' }));
+    return dir;
+  };
+  const completed = stage('cache-completed', 'completed');
+  const failed = stage('cache-failed', 'failed');
+  pruneCommittedSourcePayloads(root, 'cache-failed');
+  assert.equal(fs.existsSync(path.join(failed, 'source')), false);
+  assert.equal(fs.existsSync(path.join(completed, 'source', 'node_modules')), true);
+  assert.equal(fs.existsSync(path.join(completed, 'source', 'docs')), false);
+  assert.equal(fs.existsSync(path.join(completed, 'source', 'test-coverage-reports')), false);
+  const latest = stage('cache-latest', 'completed');
+  pruneCommittedSourcePayloads(root, 'cache-latest');
+  assert.equal(fs.existsSync(path.join(latest, 'source', 'node_modules')), true);
+  assert.equal(fs.existsSync(path.join(completed, 'source')), false);
+});
