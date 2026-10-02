@@ -1,3 +1,4 @@
+import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { useCallback } from 'react';
 
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
@@ -191,6 +192,7 @@ export const useChatInputStream = (
           hasSessionId: Boolean(activeSessionId),
           hasAttachments: Boolean(attachments?.length),
           voiceMode,
+          browserVoice: voiceMode && !isElectronDesktopContext(),
           recordUserMessage,
         })
       ) {

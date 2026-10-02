@@ -45,6 +45,7 @@ export const shouldQueueDurableSessionFollowUp = ({
   hasSessionId,
   hasAttachments,
   voiceMode,
+  browserVoice = false,
   recordUserMessage,
 }: {
   sessionEnded: boolean;
@@ -52,10 +53,11 @@ export const shouldQueueDurableSessionFollowUp = ({
   hasSessionId: boolean;
   hasAttachments: boolean;
   voiceMode: boolean;
+  browserVoice?: boolean;
   recordUserMessage: boolean;
 }) =>
   (sessionEnded || sessionStopped || (voiceMode && browserVoice)) &&
   hasSessionId &&
   !hasAttachments &&
-  !voiceMode &&
+  (!voiceMode || browserVoice) &&
   recordUserMessage;

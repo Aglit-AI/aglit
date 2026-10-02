@@ -7232,7 +7232,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {visibleCollapsedStreams.length > 0 || props.additionalStreamPreview ? (
           <div
             className={
-              isVoiceMode
+              isVoiceMode && !isPublicLayout
                 ? 'absolute top-2 right-2 z-20 left-2 pointer-events-auto'
                 : isPublicLayout || windowed
                   ? 'flex items-center justify-start px-3 pt-2 pb-1'
