@@ -12,7 +12,7 @@ $defs:
         description: Action to perform.
       taskId:
         type: string
-        description: Task ID to update.
+        description: Exact task ID to update. An assigned manager accepts reviewed delegated work on its canonical manager record using status=completed; employee execution controls use p1_employee.
       complexity:
         type: string
         enum: [low, medium, high]
@@ -88,7 +88,7 @@ $defs:
           - active
           - paused
           - completed
-        description: Task status.
+        description: Task status. After inspecting original acceptance evidence, the assigned manager may set completed on the canonical delegated manager record; this does not rerun or stop the employee execution. Use p1_employee for delegated pauses, edits and continuation. A pause rejection does not prohibit manager acceptance.
       priority:
         type: string
         enum:
@@ -109,7 +109,7 @@ $defs:
         description: Terminal resolution reason. Use this to mark tasks resolved for reasons such as completed, cancelled, or duplicate without deleting audit history.
       resolutionNote:
         type: string
-        description: Short human-readable explanation for the task resolution.
+        description: Short human-readable explanation for the task resolution. For manager acceptance, record the original reviewed evidence and remaining limitations; preserve the employee owner, run and history.
       trigger:
         type: array
         description: Task trigger configuration (schedule, events, etc.).
