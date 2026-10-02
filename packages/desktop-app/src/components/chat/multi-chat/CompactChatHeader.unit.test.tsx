@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { fireEvent, render } from '@testing-library/react';
 
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
@@ -12,7 +14,17 @@ jest.mock('../../../hooks/useTaskProjectChat', () => ({
 }));
 
 jest.mock('./MiniChatSettingsPopover', () => ({
-  MiniChatSettingsPopover: () => null,
+  MiniChatSettingsPopover: ({
+    children,
+    buttonClassName,
+  }: {
+    children: ReactNode;
+    buttonClassName: string;
+  }) => (
+    <button type="button" className={buttonClassName} aria-label="Chat settings">
+      {children}
+    </button>
+  ),
 }));
 
 jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
@@ -155,6 +167,23 @@ describe('CompactChatHeader', () => {
       expect(container.querySelector('header')?.className).toContain('bg-white');
     }
   );
+
+  it('uses the title as the settings trigger only while the chat is open', () => {
+    const chat: MiniChatDescriptor = {
+      sessionId: 'title-settings',
+      agentId: 'mike',
+      title: 'Review result',
+      participants: [],
+    };
+    const { getByRole, queryByRole, rerender, container } = render(
+      <CompactChatHeader chat={chat} onMinimize={() => undefined} />
+    );
+    expect(getByRole('button', { name: 'Chat settings' }).textContent).toBe('Review result');
+    expect(container.querySelector('.lucide-settings')).toBeNull();
+    rerender(<CompactChatHeader chat={chat} onRestore={() => undefined} />);
+    expect(queryByRole('button', { name: 'Chat settings' })).toBeNull();
+    expect(getByRole('button', { name: 'Restore Review result' })).toBeTruthy();
+  });
 
   it('fills legacy session identity from the authoritative task record', () => {
     mockPersistedTaskMetadata = {

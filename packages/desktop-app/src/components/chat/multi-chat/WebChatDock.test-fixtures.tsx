@@ -112,7 +112,9 @@ jest.mock('../dialog/ChatDialog', () => ({
 }));
 
 jest.mock('./MiniChatSettingsPopover', () => ({
-  MiniChatSettingsPopover: () => null,
+  MiniChatSettingsPopover: ({ children }: { children: ReactNode }) => (
+    <button aria-label="Chat settings">{children}</button>
+  ),
 }));
 
 jest.mock('../../../hooks/useChatViewedUpdate', () => ({
