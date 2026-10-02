@@ -60,7 +60,7 @@ test('shrinking a task-originated chat returns to the chat dock', () => {
   minimizeMiniChatSession(chat);
   expect(useRemoteRouteStore.getState().pushRoute).toHaveBeenCalledWith(
     {
-      view: 'new-chat', sessionId: null, mode: 'text', agentId: 'mike',
+      view: 'new-chat', sessionId: null, agentId: 'mike',
       sessionInitAgentId: 'mike', deviceId: 'mike-device', workspaceId: 'workspace',
     }
   );
