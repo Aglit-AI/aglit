@@ -3,6 +3,37 @@
 const { DesktopKeyTool } = require('./key');
 
 describe('DesktopKeyTool background chords', () => {
+  it('delivers an explicit desktop Escape to OS focus without resolving an app or process', async () => {
+    const service = {
+      sendKeyAction: jest.fn().mockResolvedValue(undefined),
+      getAutomationMethod: jest.fn().mockReturnValue('macos_input_helper'),
+      getWindowById: jest.fn(), getWindows: jest.fn(), getFrontmostWindow: jest.fn(),
+      sendKeyToProcess: jest.fn(),
+    };
+    const tool = new DesktopKeyTool(service);
+    const result = await tool.execute({ appId: 'desktop', key: 'ESC' }, { agentId: 'agent', sessionId: 'session' });
+    expect(result.isError).toBe(false);
+    expect(service.sendKeyAction).toHaveBeenCalledWith(expect.objectContaining({ keys: ['esc'], action: 'press' }));
+    expect(service.getWindows).not.toHaveBeenCalled();
+    expect(service.getWindowById).not.toHaveBeenCalled();
+    expect(service.getFrontmostWindow).not.toHaveBeenCalled();
+    expect(service.sendKeyToProcess).not.toHaveBeenCalled();
+  });
+
+  it('allows explicit desktop keys in the public schema while rejecting untargeted app keys and unknown inputs', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const yaml = require('yaml');
+    const Ajv = require('ajv');
+    const schema = yaml.parse(fs.readFileSync(path.join(__dirname, '../../../../../../../../types/schema/tool-schemas/desktop/key.yaml'), 'utf8')).$defs.P1DesktopKeyInput;
+    const validate = new Ajv({ strict: false }).compile(schema);
+    expect(validate({ action: 'key', appId: 'desktop', key: 'ESC' })).toBe(true);
+    expect(validate({ action: 'key', windowId: 132, key: 'ESC' })).toBe(true);
+    expect(validate({ action: 'key', appId: 'com.google.Chrome', key: 'ESC' })).toBe(false);
+    expect(validate({ action: 'key', key: 'ESC' })).toBe(false);
+    expect(validate({ action: 'key', appId: 'desktop', key: 'ESC', unknown: true })).toBe(false);
+  });
+
   it('separates modifier keys from the process-scoped key press', async () => {
     const desktopService = {
       getWindowById: jest.fn().mockResolvedValue({
