@@ -1,5 +1,10 @@
 import fs from 'node:fs';
 import {
+  gmailSearchEvidenceScript,
+  gmailOpenUniqueThreadScript,
+  gmailThreadEvidenceScript,
+} from '../history-evidence';
+import {
   renderAglitTaskEmail,
   markdownToAglitEmailText,
 } from '../../shared/email-presentation/task-email-template.js';
@@ -1186,6 +1191,86 @@ export const runToolAction = async (
       toNonEmptyString(result.url) || buildSearchUrl(accountIndex, query)
     );
     if (authIntervention) return authIntervention;
+
+    if (context.action !== 'draft_reply') {
+      let evidence: any = { verified: false, empty: false, hasMore: false, messages: [] };
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const observed = await executeScript(
+          runtime,
+          target,
+          gmailSearchEvidenceScript(query, accountIndex),
+          `${reasonPrefix}: read search evidence`,
+          10000
+        ).catch(() => evidence);
+        if (observed && Array.isArray(observed.messages) && typeof observed.verified === 'boolean')
+          evidence = observed;
+        if (evidence?.verified) break;
+        if (attempt < 3) await runtime.sleep(400);
+      }
+      if (!evidence?.verified) {
+        return buildSuccessResult(context, APP_ID, target, {
+          ...result,
+          needsUserAction: true,
+          reason: 'history_unverified',
+          debugHint:
+            'Search navigation is not mailbox evidence. Read the loaded Gmail surface or retry after it loads; do not infer no prior email.',
+          data: { ...(result.data || {}), searchEvidence: evidence },
+        });
+      }
+      if (context.action === 'read_thread' && evidence.messages.length === 1 && !evidence.hasMore) {
+        const selected = evidence.messages[0];
+        const opened = await executeScript(
+          runtime,
+          target,
+          gmailOpenUniqueThreadScript(selected.subject),
+          `${reasonPrefix}: open unique conversation`,
+          10000
+        ).catch(() => ({ clicked: false }));
+        let threadEvidence: any = { verified: false, hasMore: false, messages: [] };
+        if (opened?.clicked) {
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            const observed = await executeScript(
+              runtime,
+              target,
+              gmailThreadEvidenceScript(
+                selected.subject,
+                selected.threadId || '',
+                query,
+                accountIndex
+              ),
+              `${reasonPrefix}: read conversation evidence`,
+              10000
+            ).catch(() => threadEvidence);
+            if (
+              observed &&
+              Array.isArray(observed.messages) &&
+              typeof observed.verified === 'boolean'
+            )
+              threadEvidence = observed;
+            if (threadEvidence?.verified) break;
+            if (attempt < 3) await runtime.sleep(400);
+          }
+        }
+        return buildSuccessResult(context, APP_ID, target, {
+          ...result,
+          ...(threadEvidence.verified
+            ? {}
+            : { needsUserAction: true, reason: 'thread_unverified' }),
+          data: { ...(result.data || {}), searchEvidence: evidence, threadEvidence },
+        });
+      }
+      return buildSuccessResult(context, APP_ID, target, {
+        ...result,
+        ...(context.action === 'read_thread'
+          ? {
+              needsUserAction: true,
+              reason: evidence.empty ? 'thread_not_found' : 'thread_selection_required',
+              debugHint: 'Refine the query to one conversation; no arbitrary thread was opened.',
+            }
+          : {}),
+        data: { ...(result.data || {}), searchEvidence: evidence },
+      });
+    }
 
     if (context.action === 'draft_reply' && fallbackBodyTextForTyping) {
       const clicked = await typeIntoSelectors(
