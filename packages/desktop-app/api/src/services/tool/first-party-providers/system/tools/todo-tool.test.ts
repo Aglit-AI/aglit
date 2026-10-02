@@ -396,8 +396,8 @@ describe('TodoTool', () => {
         success: true,
         items: [{ proof }],
         summary: { total: 1 },
-        canFinalize: status !== 'pending',
       });
+      expect(result.structuredContent).not.toHaveProperty('canFinalize');
       expect(((result.content as any[])[0] as any).text).toContain(proof.framePath);
       if (status === 'cancelled')
         expect(((result.content as any[])[0] as any).text).toContain(

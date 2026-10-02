@@ -813,24 +813,14 @@ export class TodoTool extends BaseTool {
 
       const summaryText = `\nSummary: ${summary.total} total | ${summary.pending} pending | ${summary.inProgress} in progress | ${summary.completed} completed | ${summary.cancelled} cancelled`;
 
-      const todoItems = items.filter(i => i.type === 'todo');
-      const unresolvedTodos = todoItems.filter(
-        i => i.status === 'pending' || i.status === 'in_progress'
-      );
-      const canFinalizeText =
-        unresolvedTodos.length === 0
-          ? '\n✓ All todos resolved - session can be finalized'
-          : `\n⚠ ${unresolvedTodos.length} unresolved todo(s) - must complete before finalizing`;
-
       const viewResult = {
         items: formattedItems,
         summary,
-        canFinalize: unresolvedTodos.length === 0,
       };
       const result = this.createSuccessResult(
         viewResult,
         'system',
-        `Todo List:\n${todoListText}${summaryText}${canFinalizeText}`
+        `Todo List:\n${todoListText}${summaryText}`
       );
       return {
         ...result,

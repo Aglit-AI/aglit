@@ -331,15 +331,11 @@ $defs:
           - completed
           - cancelled
         additionalProperties: false
-      canFinalize:
-        type: boolean
-        description: True only when no todo remains pending or in progress.
     required:
       - action
       - success
       - items
       - summary
-      - canFinalize
     additionalProperties: false
 p1_todo:
   displayName: Todo
