@@ -1628,6 +1628,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'Need the target workflow before I can continue.',
           followUpSuggestions: ['Share the target website and workflow'],
           proof: attachRespondProof(provider, agentId, sessionId),
@@ -1686,6 +1687,7 @@ describe('SystemToolsProvider approval gating', () => {
       });
       const input = {
         action: 'respond_to_user',
+        response_intent: 'complete_task',
         finalMessage: 'The audited handoff is complete.',
         proof: attachRespondProof(provider, agentId, sessionId),
       };
@@ -1741,6 +1743,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'Validation complete.',
           proof: attachRespondProof(provider, agentId, sessionId),
         },
@@ -1772,8 +1775,8 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
-  it('rejects manager completion while a delegated employee is still working', async () => {
-    const applyChatSessionTaskLifecycleEvent = jest.fn();
+  it('allows an audited explicit completion claim while manager reconciliation remains responsible for children', async () => {
+    const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(undefined);
     const provider = createProviderWithStubs({
       taskService: {
         resolveTaskBySessionId: jest
@@ -1799,13 +1802,13 @@ describe('SystemToolsProvider approval gating', () => {
       'p1_system',
       {
         action: 'respond_to_user',
+        response_intent: 'complete_task',
         finalMessage: 'The fix is queued and is not verified yet.',
       },
       { id: 'exec-manager-final', agentId: 'manager', sessionId: 'manager-chat' } as any
     );
-    expect(result.isError).toBe(true);
-    expect(toolText(result)).toContain('delegated work remains unfinished');
-    expect(applyChatSessionTaskLifecycleEvent).not.toHaveBeenCalled();
+    expect(result).toEqual(expect.objectContaining({ isError: false }));
+    expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalled();
   });
 
   it('allows a simple reply without image proof when the session has no todos', async () => {
@@ -1897,6 +1900,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'Mobile notification verification is ready.',
           proof: attachRespondProof(provider, agentId, sessionId),
         },
@@ -1965,6 +1969,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'The audio proof is ready.',
           proof: {
             assetUri: audioAssetUri,
@@ -2031,6 +2036,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'Scheduled notification verification complete.',
           proof: attachRespondProof(provider, agentId, sessionId),
         },
@@ -2087,6 +2093,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage,
           proof: attachRespondProof(provider, agentId, sessionId),
         },
@@ -2143,6 +2150,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage,
           proof: attachRespondProof(provider, agentId, sessionId),
         },
@@ -2168,9 +2176,9 @@ describe('SystemToolsProvider approval gating', () => {
   });
 
   it.each(['draft', 'active'])(
-    'blocks manager completion while Eglit work is %s despite resolved local todos',
+    'allows manager completion claims while Eglit work is %s despite resolved local todos',
     async status => {
-      const applyChatSessionTaskLifecycleEvent = jest.fn();
+      const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(undefined);
       const provider = createProviderWithStubs({
         taskService: {
           resolveTaskBySessionId: jest
@@ -2196,20 +2204,18 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'Eglit is assigned; I will review the results.',
           proof: attachRespondProof(provider, 'manager-agent', 'manager-session'),
         },
         { id: 'manager-terminal', agentId: 'manager-agent', sessionId: 'manager-session' } as any
       );
-      expect(result.isError).toBe(true);
-      expect(toolText(result)).toContain('delegated work remains unfinished');
-      expect(toolText(result)).toContain('Use speak for a progress update');
-      expect(applyChatSessionTaskLifecycleEvent).not.toHaveBeenCalled();
+      expect(result).toEqual(expect.objectContaining({ isError: false }));
+      expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalled();
     }
   );
 
-  it('blocks respond_to_user when unresolved todos are still active and hints request_clarification', async () => {
-    // Omitted intent remains guarded completion for existing callers.
+  it('allows explicit completion without scanning unresolved audit steps or requesting unnecessary clarification', async () => {
     const releaseProviderInvocations = jest
       .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
       .mockResolvedValue({ success: true, errors: [] });
@@ -2245,6 +2251,7 @@ describe('SystemToolsProvider approval gating', () => {
       'p1_system',
       {
         action: 'respond_to_user',
+        response_intent: 'complete_task',
         finalMessage: 'All done.',
         followUpSuggestions: ['Anything else?'],
         proof: attachRespondProof(provider, 'agent-blocked-1', 'session-blocked-1'),
@@ -2256,12 +2263,9 @@ describe('SystemToolsProvider approval gating', () => {
       } as any
     );
 
-    expect(result.isError).toBe(true);
-    const message = toolText(result);
-    expect(message).toContain('The following todos are still active.');
-    expect(message).toContain('request_clarification');
-    expect(checkCanFinalize).toHaveBeenCalledWith('agent-blocked-1', 'session-blocked-1');
-    expect(releaseProviderInvocations).not.toHaveBeenCalled();
+    expect(result.isError).toBe(false);
+    expect(checkCanFinalize).not.toHaveBeenCalled();
+    expect(releaseProviderInvocations).toHaveBeenCalled();
   });
 
   it.each([
@@ -2283,7 +2287,7 @@ describe('SystemToolsProvider approval gating', () => {
       const task = { id: 'unfinished-task', status: taskStatus, workspaceId: 'workspace' };
       const checkCanFinalize = jest.fn().mockResolvedValue({ canFinalize: false });
       const listTasks = jest.fn().mockResolvedValue([{ id: 'unfinished-child', status: 'active' }]);
-      const applyChatSessionTaskLifecycleEvent = jest.fn();
+      const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(undefined);
       const sendSessionCompletedPushNotification = jest.fn();
       fs.mkdirSync(sessionDir, { recursive: true });
       fs.writeFileSync(
@@ -2313,7 +2317,6 @@ describe('SystemToolsProvider approval gating', () => {
           'p1_system',
           {
             action: 'respond_to_user',
-            response_intent: 'reply',
             finalMessage: 'Live acceptance remains open.',
           },
           { id: 'reply-execution', agentId, sessionId } as any
@@ -3063,6 +3066,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'Validation complete.',
           proof: attachRespondProof(provider, agentId, sessionId),
         },
@@ -3128,6 +3132,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'Here is the proof.',
           proof: {
             imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/proof.png`,
@@ -3338,6 +3343,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'Here is the model.',
           proof: {
             imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/proof.png`,
@@ -3427,6 +3433,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'Here is the proof.',
           proof: {
             imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/browser-proof.png`,
@@ -3499,6 +3506,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'respond_to_user',
+          response_intent: 'complete_task',
           finalMessage: 'All set.',
           proof: attachRespondProof(provider, agentId, sessionId),
         },

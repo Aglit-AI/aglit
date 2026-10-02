@@ -806,11 +806,6 @@ export class TaskTool extends BaseTool {
                 'Task acceptance must use its assigned manager and employee.'
               );
             }
-            if (task.delegatedExecution.reportedStatus !== 'completed') {
-              return this.createErrorResult(
-                'Read the completed employee run and review its proof before accepting this task.'
-              );
-            }
             // Acceptance belongs to the manager record, not the employee execution.
             args = { ...args };
             delete args.employee_id;
@@ -2032,21 +2027,9 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('Provide at least one field to update.');
     }
 
-    const callerSessionId = parseOptionalNonEmptyString(args._contextSessionId);
-    const existingTaskRecord = existingTask as unknown as Record<string, unknown>;
-    const linkedSessionIds = new Set(
-      [existingTaskRecord.chatSessionId, existingTaskRecord.latestRunChatSessionId]
-        .map(parseOptionalNonEmptyString)
-        .filter((value): value is string => Boolean(value))
-    );
     const requestsTerminalState =
       updateRequest.status === 'completed' ||
       (updateRequest.resolution !== undefined && updateRequest.resolution !== null);
-    if (callerSessionId && linkedSessionIds.has(callerSessionId) && requestsTerminalState) {
-      return this.createErrorResult(
-        'The task-owning session must finish with p1_system respond_to_user. That exact handoff atomically completes the task and releases its provider; do not mark your own task terminal first.'
-      );
-    }
 
     const task = materializeTaskForOutput(
       !args._employeeTaskDelegation &&

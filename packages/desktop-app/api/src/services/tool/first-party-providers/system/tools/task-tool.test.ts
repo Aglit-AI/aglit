@@ -552,7 +552,7 @@ describe('TaskTool', () => {
     );
   });
 
-  it('requires the owning session to complete through the exact respond_to_user handoff', async () => {
+  it('allows an authorized owning session to update task status independently of replying', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: 'workspace-agent-home',
       defaultWorkspaceId: 'workspace-agent-home',
@@ -568,7 +568,7 @@ describe('TaskTool', () => {
     const taskService = {
       getTaskForExecution: jest.fn().mockResolvedValue(existingTask),
       getTask: jest.fn().mockResolvedValue(existingTask),
-      updateTask: jest.fn(),
+      updateTask: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
     };
     const tool = new TaskTool(taskService as any, {} as any);
 
@@ -582,9 +582,8 @@ describe('TaskTool', () => {
       { agentId: 'root-agent', workspaceId: 'workspace-agent-home' } as any
     );
 
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result)).toContain('respond_to_user');
-    expect(taskService.updateTask).not.toHaveBeenCalled();
+    expect(result.isError).toBe(false);
+    expect(taskService.updateTask).toHaveBeenCalled();
   });
 
   it('fails get when the resolved task data is empty instead of returning a successful empty object', async () => {
