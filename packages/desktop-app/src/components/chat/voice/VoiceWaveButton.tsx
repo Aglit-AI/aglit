@@ -252,10 +252,10 @@ export function VoiceWaveButton({
           {barHeights.map((height, index) => {
             // Always use varied heights - in idle, use base multipliers for waveform shape
             const idleHeight = BASE_MULTIPLIERS[index] * minBarHeight * 1.5;
-            const activeHeight = Math.max(
-              minBarHeight,
-              Math.min(maxBarHeight, height * maxBarHeight)
-            );
+            // Map the entire audio range above the visible baseline; clamping the
+            // scaled height to that baseline made quieter outer bars appear frozen.
+            const activeHeight =
+              minBarHeight + Math.max(0, Math.min(1, height)) * (maxBarHeight - minBarHeight);
 
             return (
               <div
