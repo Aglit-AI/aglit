@@ -12,6 +12,7 @@ $defs:
             appIcon: 👀
       file_path:
         type: string
+        description: Copy the exact absolute path returned by the original file, terminal or capture tool. A relative path in a chat summary is not file provenance; do not prepend a repository, agent directory or session root. If a read fails, inspect the original creation result before searching or recreating the artifact.
       start_line:
         type: integer
         minimum: 1
