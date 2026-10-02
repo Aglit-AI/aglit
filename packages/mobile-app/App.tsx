@@ -125,6 +125,7 @@ import {
 import {
   type MobileEmployeeRouteTarget,
   isMobileEmployeeRouteTargetChange,
+  resolveMobileEmployeeRouteAgentId,
 } from './utils/mobileRemoteRouteChange';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
@@ -2078,8 +2079,8 @@ function AppContent(): React.JSX.Element {
         deviceId: currentSelection.selectedDeviceId,
         workspaceId: normalizeMobileWebWorkspaceId(currentSelection.selectedWorkspaceId),
       });
-      const agentId = route.sessionInitAgentId ?? route.agentId ?? '';
       const previousScopedTarget = scopedChatTargetRef.current;
+      const agentId = resolveMobileEmployeeRouteAgentId(route, previousScopedTarget);
       const durableRouteSessionId = normalizeDurableMobileChatSessionId(route.sessionId);
       const sameEmployeeScope =
         previousScopedTarget?.deviceId === route.deviceId &&
@@ -2092,7 +2093,7 @@ function AppContent(): React.JSX.Element {
           ? previousScopedTarget.sessionId
           : undefined);
       const nextScopedChatTarget: ScopedMobileChatTarget = {
-        agentId: agentId || previousScopedTarget?.agentId || '',
+        agentId,
         title: 'Chat',
         deviceId: route.deviceId,
         workspaceId: route.workspaceId,
