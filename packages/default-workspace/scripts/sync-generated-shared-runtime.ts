@@ -52,4 +52,17 @@ walk(toolsRoot, entryPath => {
   generatedCount += 1;
 });
 
+// Standalone action tools cannot resolve workspace packages at runtime. Materialize
+// the canonical email presentation sources beside Gmail's packaged runtime shims.
+const typesSourceRoot = path.resolve(packageRoot, '..', 'types', 'src');
+const gmailGeneratedRoot = path.join(toolsRoot, 'custom_web_gmail', 'shared', 'generated');
+fs.mkdirSync(gmailGeneratedRoot, { recursive: true });
+for (const filename of ['task-email-template.ts', 'html-templates.ts']) {
+  const canonicalSource = fs.readFileSync(path.join(typesSourceRoot, filename), 'utf8');
+  fs.writeFileSync(
+    path.join(gmailGeneratedRoot, filename),
+    '// Generated from packages/types/src by sync-generated-shared-runtime.ts. Do not edit.\n' + canonicalSource
+  );
+}
+
 console.log(`[default-workspace] Synced generated shared runtime shims for ${generatedCount} tools.`);
