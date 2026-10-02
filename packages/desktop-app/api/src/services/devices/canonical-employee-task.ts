@@ -122,8 +122,9 @@ export async function ensureCanonicalManagerTask(
     return task;
   }
   const operation = (async () => {
-    if (parentTaskId) {
-      const parent = await tasks.getTaskForExecution(parentTaskId);
+    const validateManagerParent = async (id: string | undefined) => {
+      if (!id) return;
+      const parent = await tasks.getTaskForExecution(id);
       if (
         !parent ||
         parent.workspaceId !== scope.workspaceId ||
@@ -131,7 +132,7 @@ export async function ensureCanonicalManagerTask(
       ) {
         throw new Error('Canonical delegation parent does not belong to the manager');
       }
-    }
+    };
     const execution = {
       ...delegatedTaskExecution(scope, managerAgentId, 'manager'),
       ...employeeOutcomeRunScope(scope.employeeTaskId, reference.latestResult ?? {}),
@@ -140,7 +141,6 @@ export async function ensureCanonicalManagerTask(
     if (task) {
       if (
         task.workspaceId !== scope.workspaceId ||
-        (task.parentTaskId ?? undefined) !== parentTaskId ||
         !task.delegatedExecution ||
         Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
           ([field, value]) =>
@@ -150,6 +150,9 @@ export async function ensureCanonicalManagerTask(
       ) {
         throw new Error('Canonical delegated task collides with an unrelated task');
       }
+      // Project membership is editable planning state, not delegation identity. A historical
+      // handoff must not reject or overwrite an authorized reassignment on the canonical task.
+      await validateManagerParent(task.parentTaskId ?? undefined);
       assertCanonicalTicketReceipt(task, scope);
       task = await tasks.linkDelegatedTaskExecution(task.id, {
         ...execution,
@@ -160,6 +163,7 @@ export async function ensureCanonicalManagerTask(
         task = await tasks.updateTask(task.id, { status: 'active' });
       }
     } else {
+      await validateManagerParent(parentTaskId);
       const snapshot = reference.latestResult?.task as Partial<Task> | undefined;
       const payload: CreateTaskRequest = {
         name: String(
