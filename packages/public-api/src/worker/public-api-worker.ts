@@ -74,6 +74,7 @@ import { authenticateEmployeeRequest } from './remote-access/employee-task-deleg
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_CHAT_STARS?: DurableObjectNamespace;
+  USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
   USER_SESSIONS: KVNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
@@ -1204,3 +1205,5 @@ export class DevicePresenceDurableObject {
 
 // Private consistent state for cross-colo Realtime session authorization and handshakes.
 export { RealtimeSessionState } from './realtime-session-state';
+
+export { UserNotificationEventState } from './notification-event-state';

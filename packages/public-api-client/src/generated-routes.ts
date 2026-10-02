@@ -198,6 +198,12 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/push/notifications/stream': {
+    input: {
+  "after"?: string;
+};
+    output: unknown;
+  };
   '/users/me/push/preferences': {
     input: {} | components['schemas']['PublicApiPushNotificationPreferencesUpdateRequest'];
     output: components['schemas']['PublicApiPushNotificationPreferencesResponse'];
@@ -700,6 +706,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET"],
     target: 'api',
     responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/push/notifications/stream': {
+    pathTemplate: '/users/me/push/notifications/stream',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'text',
     requestBodyKeys: null,
   },
   '/users/me/push/preferences': {
