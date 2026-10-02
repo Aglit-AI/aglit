@@ -1,9 +1,9 @@
-import { buildRemoteChatReturnRoute } from "../utils/remoteChatReturnRoute";
+import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 /* eslint-disable max-lines */
-import React from "react";
+import React from 'react';
 
-import type { P1ChatConversationSummary } from "@aglit-ai/types";
-import { buildRemoteBrowserRoutePath } from "@aglit-ai/types";
+import type { P1ChatConversationSummary } from '@aglit-ai/types';
+import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import {
   CalendarClock,
   Clock,
@@ -18,61 +18,55 @@ import {
   Upload,
   Webhook,
   X,
-} from "lucide-react";
+} from 'lucide-react';
 
-import { typedApi } from "../api/desktop-api";
-import { getRuntimeAPI } from "../api/runtime-api";
-import { RecentConversationsPanel } from "../components/RecentConversationsPanel";
-import type { RemoteHeaderDeviceOption } from "../components/aglit/RemoteDeviceSelector";
-import { RemoteWorkspaceDeviceSelector } from "../components/aglit/RemoteWorkspaceDeviceSelector";
-import { RemoteWorkspaceHeader } from "../components/aglit/RemoteWorkspaceHeader";
+import { typedApi } from '../api/desktop-api';
+import { getRuntimeAPI } from '../api/runtime-api';
+import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
+import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
+import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
+import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
 import {
   type AglitWorkspace,
   deriveWorkspaceTaskIdPrefix,
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
-} from "../components/aglit/aglitWorkspaceModel";
-import { ChatInputPanel } from "../components/chat/shared/ChatInputPanel";
-import { ProjectColorPicker } from "../components/tasks/ProjectColorPicker";
-import {
-  TaskBoardPanel,
-  buildTaskIssueKeyMap,
-} from "../components/tasks/TaskBoardPanel";
-import { TaskGroupedListPanel } from "../components/tasks/TaskGroupedListPanel";
-import { TaskNotificationSettings } from "../components/tasks/TaskNotificationSettings";
-import { TaskProjectHeading } from "../components/tasks/TaskProjectHeading";
-import { TaskTimelinePanel } from "../components/tasks/TaskTimelinePanel";
+} from '../components/aglit/aglitWorkspaceModel';
+import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
+import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
+import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
+import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
+import { TaskNotificationSettings } from '../components/tasks/TaskNotificationSettings';
+import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
+import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
-} from "../components/tasks/taskPresentation";
-import { groupTasksByProject } from "../components/tasks/taskProjectGrouping";
-import { resolveTaskRecordProofPath } from "../components/tasks/taskProofPreview";
+} from '../components/tasks/taskPresentation';
+import { groupTasksByProject } from '../components/tasks/taskProjectGrouping';
+import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
-} from "../components/tasks/taskStatus";
+} from '../components/tasks/taskStatus';
 import {
   getLatestTaskActivity,
   shouldPreferTaskDefinition,
-} from "../components/tasks/taskSummaryFreshness";
-import {
-  planningCycleDate,
-  shiftPlanningCycle,
-} from "../components/tasks/taskTimelineDate";
-import { buildRemoteAccessViewPath } from "../config/api";
-import { isFloatingChatViewport } from "../constants/responsiveLayout";
-import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from "../constants/sessionHistoryPagination";
-import { useActiveSessionsStream } from "../hooks/useActiveSessionsStream";
-import { useAuth } from "../hooks/useAuth";
-import { useRemoteWorkspaceSelection } from "../hooks/useRemoteWorkspaceSelection";
-import { useTaskEmployeeDirectory } from "../hooks/useTaskEmployeeDirectory";
+} from '../components/tasks/taskSummaryFreshness';
+import { planningCycleDate, shiftPlanningCycle } from '../components/tasks/taskTimelineDate';
+import { buildRemoteAccessViewPath } from '../config/api';
+import { isFloatingChatViewport } from '../constants/responsiveLayout';
+import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
+import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
+import { useAuth } from '../hooks/useAuth';
+import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
+import { useTaskEmployeeDirectory } from '../hooks/useTaskEmployeeDirectory';
 import {
   taskNotificationSettings,
   useTaskNotificationPreferences,
-} from "../hooks/useTaskNotificationPreferences";
+} from '../hooks/useTaskNotificationPreferences';
 import {
   type TaskSequenceGraph,
   type TaskTrigger,
@@ -83,52 +77,39 @@ import {
   useRunTask,
   useTasks,
   useUpdateTask,
-} from "../hooks/useTasks";
-import { useToast } from "../hooks/useToast";
-import { useAgentConfigStore } from "../stores/agentConfigStore";
-import { useAgentStore } from "../stores/agentStore";
+} from '../hooks/useTasks';
+import { useToast } from '../hooks/useToast';
+import { useAgentConfigStore } from '../stores/agentConfigStore';
+import { useAgentStore } from '../stores/agentStore';
 import {
   type PendingAttachmentState,
   normalizePendingAttachments,
   useAttachmentStore,
-} from "../stores/attachmentStore";
-import { usePageStore } from "../stores/pageStore";
-import { useRemoteBootstrapStore } from "../stores/remoteBootstrapStore";
-import { useRemoteRouteStore } from "../stores/remoteRouteStore";
-import { useSessionHistoryStore } from "../stores/sessionHistoryStore";
-import { useSessionStreamingStore } from "../stores/sessionStreamingStore";
-import { useTasksSurfaceStore } from "../stores/tasksSurfaceStore";
-import type { TasksSurfaceView } from "../stores/tasksSurfaceStore";
-import {
-  resolveMiniChatTitle,
-  useWebChatDockStore,
-} from "../stores/webChatDockStore";
-import {
-  matchesWorkspace,
-  resolveManagedTaskSource,
-} from "../utils/aglitWorkspace";
+} from '../stores/attachmentStore';
+import { usePageStore } from '../stores/pageStore';
+import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
+import { useRemoteRouteStore } from '../stores/remoteRouteStore';
+import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
+import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
+import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
+import { resolveMiniChatTitle, useWebChatDockStore } from '../stores/webChatDockStore';
+import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import {
   formatTaskConversationTitle,
   isGenericConversationTitle,
-} from "../utils/conversationDisplayTitle";
-import { navigateToRemoteScopedChatSession } from "../utils/remoteScopedNavigation";
+} from '../utils/conversationDisplayTitle';
+import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 
-const getSummaryContext = (
-  summary: P1ChatConversationSummary,
-): Record<string, unknown> | null =>
-  summary.sessionContext && typeof summary.sessionContext === "object"
+const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
+  summary.sessionContext && typeof summary.sessionContext === 'object'
     ? (summary.sessionContext as Record<string, unknown>)
     : null;
 
 const readTrimmedString = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : undefined;
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
-const readContextValue = (
-  context: Record<string, unknown>,
-  key: string,
-): unknown | undefined =>
+const readContextValue = (context: Record<string, unknown>, key: string): unknown | undefined =>
   Object.prototype.hasOwnProperty.call(context, key) ? context[key] : undefined;
 
 type CompanyUserRow = {
@@ -136,7 +117,7 @@ type CompanyUserRow = {
   userEmail: string;
   roles: string[];
   scopes: Array<{
-    scopeType: "company" | "organization" | "team";
+    scopeType: 'company' | 'organization' | 'team';
     scopeId: string;
     roleLabel: string;
   }>;
@@ -153,50 +134,35 @@ type TaskNotificationRecipientOption = {
   roles: string[];
 };
 
-const DEFAULT_COMPANY_SCOPE_ID = "Default";
+const DEFAULT_COMPANY_SCOPE_ID = 'Default';
 
 const normalizeEmailList = (value: string[]): string[] =>
   Array.from(
-    new Set(
-      value
-        .map((entry) => entry.trim().toLowerCase())
-        .filter((entry) => entry.length > 0),
-    ),
+    new Set(value.map(entry => entry.trim().toLowerCase()).filter(entry => entry.length > 0))
   );
 
 const companyUserMatchesWorkspace = (
   user: CompanyUserRow,
-  workspace: Pick<AglitWorkspace, "organizationId" | "teamId">,
+  workspace: Pick<AglitWorkspace, 'organizationId' | 'teamId'>
 ): boolean => {
   const teamId = workspace.teamId?.trim();
   if (teamId) {
-    return user.scopes.some(
-      (scope) => scope.scopeType === "team" && scope.scopeId === teamId,
-    );
+    return user.scopes.some(scope => scope.scopeType === 'team' && scope.scopeId === teamId);
   }
   const organizationId = workspace.organizationId?.trim();
   if (organizationId) {
     return user.scopes.some(
-      (scope) =>
-        (scope.scopeType === "organization" || scope.scopeType === "company") &&
-        (scope.scopeId === organizationId ||
-          scope.scopeId === DEFAULT_COMPANY_SCOPE_ID),
+      scope =>
+        (scope.scopeType === 'organization' || scope.scopeType === 'company') &&
+        (scope.scopeId === organizationId || scope.scopeId === DEFAULT_COMPANY_SCOPE_ID)
     );
   }
   return true;
 };
 
-const TASK_DONE_STATUSES = new Set([
-  "completed",
-  "complete",
-  "done",
-  "finished",
-  "ended",
-]);
+const TASK_DONE_STATUSES = new Set(['completed', 'complete', 'done', 'finished', 'ended']);
 
-const getTaskRunRecords = (
-  record: Record<string, unknown>,
-): Record<string, unknown>[] =>
+const getTaskRunRecords = (record: Record<string, unknown>): Record<string, unknown>[] =>
   [
     record.run,
     record.currentRun,
@@ -206,7 +172,7 @@ const getTaskRunRecords = (
     record.latestTaskRun,
   ].filter(
     (value): value is Record<string, unknown> =>
-      Boolean(value) && typeof value === "object" && !Array.isArray(value),
+      Boolean(value) && typeof value === 'object' && !Array.isArray(value)
   );
 
 const getRecordStatus = (record: Record<string, unknown>): string | undefined =>
@@ -214,14 +180,12 @@ const getRecordStatus = (record: Record<string, unknown>): string | undefined =>
   readTrimmedString(record.runStatus) ??
   readTrimmedString(record.resultStatus) ??
   readTrimmedString(record.cancelledType) ??
-  (readTrimmedString(record.cancelledReason) ? "cancelled" : undefined) ??
-  (readTrimmedString(record.blockedReason) ? "blocked" : undefined);
+  (readTrimmedString(record.cancelledReason) ? 'cancelled' : undefined) ??
+  (readTrimmedString(record.blockedReason) ? 'blocked' : undefined);
 
 const getTaskEffectiveStatus = (task: UITask): string => {
   const taskRecord = task as Record<string, unknown>;
-  const runStatus = getTaskRunRecords(taskRecord)
-    .map(getRecordStatus)
-    .find(Boolean);
+  const runStatus = getTaskRunRecords(taskRecord).map(getRecordStatus).find(Boolean);
   return (
     getRecordStatus(taskRecord) ??
     readTrimmedString(taskRecord.status) ??
@@ -229,37 +193,30 @@ const getTaskEffectiveStatus = (task: UITask): string => {
     readTrimmedString(taskRecord.latestRunStatus) ??
     readTrimmedString(taskRecord.lastRunStatus) ??
     task.status ??
-    ""
+    ''
   );
 };
 
 const normalizeTaskCategoryList = (value: unknown): string[] =>
   Array.isArray(value)
-    ? value
-        .map((item) => (typeof item === "string" ? item.trim() : ""))
-        .filter(Boolean)
+    ? value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean)
     : [];
 
-const isOnDemandTaskDefinition = (
-  runMode: string | undefined,
-  categories: string[],
-): boolean => {
+const isOnDemandTaskDefinition = (runMode: string | undefined, categories: string[]): boolean => {
   const normalizedRunMode = runMode?.trim().toLowerCase();
-  if (normalizedRunMode === "on_demand" || normalizedRunMode === "on-demand") {
+  if (normalizedRunMode === 'on_demand' || normalizedRunMode === 'on-demand') {
     return true;
   }
-  return categories.some((category) => {
+  return categories.some(category => {
     const normalized = category.trim().toLowerCase();
-    return normalized === "on-demand" || normalized === "on_demand";
+    return normalized === 'on-demand' || normalized === 'on_demand';
   });
 };
 
-const getSummaryTaskId = (
-  summary: P1ChatConversationSummary,
-): string | undefined => {
+const getSummaryTaskId = (summary: P1ChatConversationSummary): string | undefined => {
   const context = getSummaryContext(summary);
   const contextTask =
-    context?.task && typeof context.task === "object"
+    context?.task && typeof context.task === 'object'
       ? (context.task as Record<string, unknown>)
       : null;
   const summaryRecord = summary as unknown as Record<string, unknown>;
@@ -273,12 +230,10 @@ const getSummaryTaskId = (
   );
 };
 
-const getSummaryChatSessionId = (
-  summary: P1ChatConversationSummary,
-): string | undefined => {
+const getSummaryChatSessionId = (summary: P1ChatConversationSummary): string | undefined => {
   const context = getSummaryContext(summary);
   const contextTask =
-    context?.task && typeof context.task === "object"
+    context?.task && typeof context.task === 'object'
       ? (context.task as Record<string, unknown>)
       : null;
   const runRecordCandidates = [
@@ -289,7 +244,7 @@ const getSummaryChatSessionId = (
     context?.taskRun,
   ].filter(
     (value): value is Record<string, unknown> =>
-      Boolean(value) && typeof value === "object" && !Array.isArray(value),
+      Boolean(value) && typeof value === 'object' && !Array.isArray(value)
   );
   return (
     readTrimmedString(context?.chatSessionId) ??
@@ -298,53 +253,48 @@ const getSummaryChatSessionId = (
     readTrimmedString(contextTask?.sessionId) ??
     runRecordCandidates
       .map(
-        (candidate) =>
-          readTrimmedString(candidate.chatSessionId) ??
-          readTrimmedString(candidate.sessionId),
+        candidate =>
+          readTrimmedString(candidate.chatSessionId) ?? readTrimmedString(candidate.sessionId)
       )
       .find(Boolean) ??
-    readTrimmedString(
-      (summary as unknown as Record<string, unknown>).chatSessionId,
-    )
+    readTrimmedString((summary as unknown as Record<string, unknown>).chatSessionId)
   );
 };
 
 const isGenericTaskTitle = (title: string | undefined): boolean => {
-  const normalized = title?.trim().toLowerCase() ?? "";
+  const normalized = title?.trim().toLowerCase() ?? '';
   return (
     isGenericConversationTitle(title) ||
-    normalized === "untitled task" ||
-    normalized === "chat session task" ||
-    normalized.startsWith("session ")
+    normalized === 'untitled task' ||
+    normalized === 'chat session task' ||
+    normalized.startsWith('session ')
   );
 };
 
-const buildTitleFromMessage = (
-  message: string | undefined,
-): string | undefined => {
-  const normalized = message?.replace(/\s+/g, " ").trim();
+const buildTitleFromMessage = (message: string | undefined): string | undefined => {
+  const normalized = message?.replace(/\s+/g, ' ').trim();
   if (!normalized) {
     return undefined;
   }
-  const withoutPunctuation = normalized.replace(/[.!?]+$/g, "").trim();
-  const words = withoutPunctuation.split(" ").filter(Boolean).slice(0, 8);
+  const withoutPunctuation = normalized.replace(/[.!?]+$/g, '').trim();
+  const words = withoutPunctuation.split(' ').filter(Boolean).slice(0, 8);
   if (words.length === 0) {
     return undefined;
   }
-  const title = words.join(" ");
+  const title = words.join(' ');
   return title.length > 72 ? `${title.slice(0, 69).trim()}...` : title;
 };
 
 const isGenericChatTaskText = (value: string | undefined): boolean => {
-  const normalized = value?.trim().toLowerCase() ?? "";
-  return normalized === "chat session task";
+  const normalized = value?.trim().toLowerCase() ?? '';
+  return normalized === 'chat session task';
 };
 
 const getBetterTaskTitle = (
   taskSummary: P1ChatConversationSummary,
   sessionSummary: P1ChatConversationSummary,
   sessionFirstMessage?: string,
-  sessionLatestMessage?: string,
+  sessionLatestMessage?: string
 ): string => {
   const taskTitle = taskSummary.title?.trim() || taskSummary.id;
   if (!isGenericTaskTitle(taskTitle)) {
@@ -355,8 +305,7 @@ const getBetterTaskTitle = (
     return sessionTitle;
   }
   const inferredTitle =
-    buildTitleFromMessage(sessionFirstMessage) ??
-    buildTitleFromMessage(sessionLatestMessage);
+    buildTitleFromMessage(sessionFirstMessage) ?? buildTitleFromMessage(sessionLatestMessage);
   if (inferredTitle) {
     return inferredTitle;
   }
@@ -365,13 +314,13 @@ const getBetterTaskTitle = (
 
 const getLatestSummary = (
   current: P1ChatConversationSummary | undefined,
-  candidate: P1ChatConversationSummary,
+  candidate: P1ChatConversationSummary
 ): P1ChatConversationSummary => {
   if (!current) {
     return candidate;
   }
-  const currentMs = Date.parse(String(current.lastActivity ?? ""));
-  const candidateMs = Date.parse(String(candidate.lastActivity ?? ""));
+  const currentMs = Date.parse(String(current.lastActivity ?? ''));
+  const candidateMs = Date.parse(String(candidate.lastActivity ?? ''));
   return (Number.isFinite(candidateMs) ? candidateMs : 0) >=
     (Number.isFinite(currentMs) ? currentMs : 0)
     ? candidate
@@ -379,7 +328,7 @@ const getLatestSummary = (
 };
 
 const buildSessionSummaryLookupByTaskId = (
-  summaries: P1ChatConversationSummary[],
+  summaries: P1ChatConversationSummary[]
 ): Map<string, P1ChatConversationSummary> => {
   const byTaskId = new Map<string, P1ChatConversationSummary>();
   for (const summary of summaries) {
@@ -394,22 +343,14 @@ const buildSessionSummaryLookupByTaskId = (
 
 const mergeTaskDefinitionWithSessionSummary = (
   taskSummary: P1ChatConversationSummary,
-  sessionSummary: P1ChatConversationSummary,
+  sessionSummary: P1ChatConversationSummary
 ): P1ChatConversationSummary => {
   const taskContext = getSummaryContext(taskSummary) ?? {};
   const sessionContext = getSummaryContext(sessionSummary) ?? {};
-  const taskLatestMessage = readTrimmedString(
-    taskContext.recentPreviewLatestMessage,
-  );
-  const sessionLatestMessage = readTrimmedString(
-    sessionContext.recentPreviewLatestMessage,
-  );
-  const taskFirstMessage = readTrimmedString(
-    taskContext.recentPreviewFirstMessage,
-  );
-  const sessionFirstMessage = readTrimmedString(
-    sessionContext.recentPreviewFirstMessage,
-  );
+  const taskLatestMessage = readTrimmedString(taskContext.recentPreviewLatestMessage);
+  const sessionLatestMessage = readTrimmedString(sessionContext.recentPreviewLatestMessage);
+  const taskFirstMessage = readTrimmedString(taskContext.recentPreviewFirstMessage);
+  const sessionFirstMessage = readTrimmedString(sessionContext.recentPreviewFirstMessage);
   const meaningfulTaskLatestMessage = isGenericChatTaskText(taskLatestMessage)
     ? undefined
     : taskLatestMessage;
@@ -417,17 +358,13 @@ const mergeTaskDefinitionWithSessionSummary = (
     ? undefined
     : taskFirstMessage;
   const taskLatestKind = readTrimmedString(taskContext.recentPreviewLatestKind);
-  const sessionLatestKind = readTrimmedString(
-    sessionContext.recentPreviewLatestKind,
-  );
-  const taskPreviewFramePath = readTrimmedString(
-    taskContext.recentPreviewFramePath,
-  );
+  const sessionLatestKind = readTrimmedString(sessionContext.recentPreviewLatestKind);
+  const taskPreviewFramePath = readTrimmedString(taskContext.recentPreviewFramePath);
   const sessionPreviewFramePath = resolveTaskRecordProofPath(sessionContext);
   const sessionId = sessionSummary.id?.trim();
   const preferTaskDefinition = shouldPreferTaskDefinition(
     taskSummary.lastActivity,
-    sessionSummary.lastActivity,
+    sessionSummary.lastActivity
   );
   const preferredLatestMessage = preferTaskDefinition
     ? meaningfulTaskLatestMessage || sessionLatestMessage
@@ -454,92 +391,80 @@ const mergeTaskDefinitionWithSessionSummary = (
       taskSummary,
       sessionSummary,
       sessionFirstMessage,
-      sessionLatestMessage,
+      sessionLatestMessage
     ),
     lastActivity:
-      getLatestTaskActivity(
-        taskSummary.lastActivity,
-        sessionSummary.lastActivity,
-      ) || taskSummary.lastActivity,
+      getLatestTaskActivity(taskSummary.lastActivity, sessionSummary.lastActivity) ||
+      taskSummary.lastActivity,
     messageCount: sessionSummary.messageCount ?? taskSummary.messageCount,
-    toolExecutionCount:
-      sessionSummary.toolExecutionCount ?? taskSummary.toolExecutionCount,
+    toolExecutionCount: sessionSummary.toolExecutionCount ?? taskSummary.toolExecutionCount,
     hasErrors: taskSummary.hasErrors || sessionSummary.hasErrors,
-    hasPendingApproval:
-      taskSummary.hasPendingApproval || sessionSummary.hasPendingApproval,
+    hasPendingApproval: taskSummary.hasPendingApproval || sessionSummary.hasPendingApproval,
     preview: preferTaskDefinition
-      ? (isGenericChatTaskText(taskSummary.preview)
-          ? undefined
-          : taskSummary.preview) ||
+      ? (isGenericChatTaskText(taskSummary.preview) ? undefined : taskSummary.preview) ||
         preferredLatestMessage ||
         preferredFirstMessage
       : sessionSummary.preview?.trim() ||
         preferredLatestMessage ||
         preferredFirstMessage ||
-        (isGenericChatTaskText(taskSummary.preview)
-          ? undefined
-          : taskSummary.preview),
+        (isGenericChatTaskText(taskSummary.preview) ? undefined : taskSummary.preview),
     status: taskSummary.status || sessionSummary.status,
     sessionContext: {
       ...taskContext,
       ...sessionContext,
-      taskId: taskOwnedContextValue("taskId"),
-      task: taskOwnedContextValue("task"),
-      status: taskOwnedContextValue("status"),
-      trigger: taskOwnedContextValue("trigger"),
-      runMode: taskOwnedContextValue("runMode"),
-      categories: taskOwnedContextValue("categories"),
-      isRecurring: taskOwnedContextValue("isRecurring"),
-      isOnDemand: taskOwnedContextValue("isOnDemand"),
-      createdAt: taskOwnedContextValue("createdAt"),
-      updatedAt: taskOwnedContextValue("updatedAt"),
-      parentTaskId: taskOwnedContextValue("parentTaskId"),
-      blockedByTaskIds: taskOwnedContextValue("blockedByTaskIds"),
-      todoSummary: taskOwnedContextValue("todoSummary"),
-      repairMonitor: taskOwnedContextValue("repairMonitor"),
-      repairMonitorSummary: taskOwnedContextValue("repairMonitorSummary"),
-      ticketId: taskOwnedContextValue("ticketId"),
-      ticketNumber: taskOwnedContextValue("ticketNumber"),
+      taskId: taskOwnedContextValue('taskId'),
+      task: taskOwnedContextValue('task'),
+      status: taskOwnedContextValue('status'),
+      trigger: taskOwnedContextValue('trigger'),
+      runMode: taskOwnedContextValue('runMode'),
+      categories: taskOwnedContextValue('categories'),
+      isRecurring: taskOwnedContextValue('isRecurring'),
+      isOnDemand: taskOwnedContextValue('isOnDemand'),
+      createdAt: taskOwnedContextValue('createdAt'),
+      updatedAt: taskOwnedContextValue('updatedAt'),
+      parentTaskId: taskOwnedContextValue('parentTaskId'),
+      blockedByTaskIds: taskOwnedContextValue('blockedByTaskIds'),
+      todoSummary: taskOwnedContextValue('todoSummary'),
+      repairMonitor: taskOwnedContextValue('repairMonitor'),
+      repairMonitorSummary: taskOwnedContextValue('repairMonitorSummary'),
+      ticketId: taskOwnedContextValue('ticketId'),
+      ticketNumber: taskOwnedContextValue('ticketNumber'),
       ...(sessionId ? { chatSessionId: sessionId } : {}),
-      recentPreviewFirstMessage: preferredFirstMessage || "",
-      recentPreviewLatestMessage: preferredLatestMessage || "",
+      recentPreviewFirstMessage: preferredFirstMessage || '',
+      recentPreviewLatestMessage: preferredLatestMessage || '',
       recentPreviewLatestKind:
-        preferredLatestKind ||
-        (preferredPreviewFramePath ? "visual_proof" : "") ||
-        "",
-      ...(typeof preferredContext.recentPreviewLatestIsReasoning === "boolean"
+        preferredLatestKind || (preferredPreviewFramePath ? 'visual_proof' : '') || '',
+      ...(typeof preferredContext.recentPreviewLatestIsReasoning === 'boolean'
         ? {
-            recentPreviewLatestIsReasoning:
-              preferredContext.recentPreviewLatestIsReasoning,
+            recentPreviewLatestIsReasoning: preferredContext.recentPreviewLatestIsReasoning,
           }
-        : typeof fallbackContext.recentPreviewLatestIsReasoning === "boolean"
+        : typeof fallbackContext.recentPreviewLatestIsReasoning === 'boolean'
           ? {
-              recentPreviewLatestIsReasoning:
-                fallbackContext.recentPreviewLatestIsReasoning,
+              recentPreviewLatestIsReasoning: fallbackContext.recentPreviewLatestIsReasoning,
             }
           : {}),
       recentPreviewFramePath: preferredPreviewFramePath,
-    } as P1ChatConversationSummary["sessionContext"],
+    } as P1ChatConversationSummary['sessionContext'],
   };
 };
 
 const getTaskAgentId = (task: UITask, fallbackAgentId: string): string => {
   const directAgentId = (task as Record<string, unknown>).agentId;
-  if (typeof directAgentId === "string" && directAgentId.trim().length > 0) {
+  if (typeof directAgentId === 'string' && directAgentId.trim().length > 0) {
     return directAgentId.trim();
   }
   const sequence = (task as Record<string, unknown>).sequence;
   const nodes =
     sequence &&
-    typeof sequence === "object" &&
+    typeof sequence === 'object' &&
     Array.isArray((sequence as { nodes?: unknown }).nodes)
       ? ((sequence as { nodes: unknown[] }).nodes as Record<string, unknown>[])
       : [];
   for (const node of nodes) {
     const config = node.config;
-    if (config && typeof config === "object") {
+    if (config && typeof config === 'object') {
       const agentId = (config as Record<string, unknown>).agentId;
-      if (typeof agentId === "string" && agentId.trim().length > 0) {
+      if (typeof agentId === 'string' && agentId.trim().length > 0) {
         return agentId.trim();
       }
     }
@@ -547,14 +472,12 @@ const getTaskAgentId = (task: UITask, fallbackAgentId: string): string => {
   return fallbackAgentId;
 };
 
-const taskStatusToSummaryStatus = (
-  task: UITask,
-): P1ChatConversationSummary["status"] => {
+const taskStatusToSummaryStatus = (task: UITask): P1ChatConversationSummary['status'] => {
   const normalizedStatus = getTaskEffectiveStatus(task).trim().toLowerCase();
-  if (normalizedStatus === "paused") {
-    return "paused";
+  if (normalizedStatus === 'paused') {
+    return 'paused';
   }
-  return TASK_DONE_STATUSES.has(normalizedStatus) ? "completed" : "active";
+  return TASK_DONE_STATUSES.has(normalizedStatus) ? 'completed' : 'active';
 };
 
 const taskToSummary = (
@@ -562,98 +485,77 @@ const taskToSummary = (
   options: {
     fallbackAgentId: string;
     fallbackAgentName: string;
-  },
+  }
 ): P1ChatConversationSummary => {
-  const updatedAt =
-    task.updatedAt ||
-    task.lastRunAt ||
-    task.createdAt ||
-    new Date().toISOString();
+  const updatedAt = task.updatedAt || task.lastRunAt || task.createdAt || new Date().toISOString();
   const descriptionText = sanitizeTaskPresentationText(task.description);
   const previewSubtitle = sanitizeTaskPresentationText(task.preview?.subtitle);
   const previewText =
     isGenericChatTaskText(descriptionText) && previewSubtitle
       ? previewSubtitle
       : isGenericChatTaskText(descriptionText)
-        ? ""
+        ? ''
         : descriptionText || previewSubtitle;
   const taskRecord = task as Record<string, unknown>;
   const ticketId =
-    typeof taskRecord.ticketId === "string" && taskRecord.ticketId.trim()
+    typeof taskRecord.ticketId === 'string' && taskRecord.ticketId.trim()
       ? taskRecord.ticketId.trim()
       : undefined;
   const ticketNumber =
-    typeof taskRecord.ticketNumber === "number" &&
-    Number.isInteger(taskRecord.ticketNumber)
+    typeof taskRecord.ticketNumber === 'number' && Number.isInteger(taskRecord.ticketNumber)
       ? taskRecord.ticketNumber
       : undefined;
   const workspaceId =
-    typeof taskRecord.__remoteWorkspaceId === "string" &&
-    taskRecord.__remoteWorkspaceId.trim()
+    typeof taskRecord.__remoteWorkspaceId === 'string' && taskRecord.__remoteWorkspaceId.trim()
       ? taskRecord.__remoteWorkspaceId.trim()
-      : typeof taskRecord.workspaceId === "string" &&
-          taskRecord.workspaceId.trim()
+      : typeof taskRecord.workspaceId === 'string' && taskRecord.workspaceId.trim()
         ? taskRecord.workspaceId.trim()
         : undefined;
   const deviceId =
-    typeof taskRecord.__remoteDeviceId === "string" &&
-    taskRecord.__remoteDeviceId.trim()
+    typeof taskRecord.__remoteDeviceId === 'string' && taskRecord.__remoteDeviceId.trim()
       ? taskRecord.__remoteDeviceId.trim()
       : undefined;
   const remoteAgentId =
-    typeof taskRecord.__remoteAgentId === "string" &&
-    taskRecord.__remoteAgentId.trim()
+    typeof taskRecord.__remoteAgentId === 'string' && taskRecord.__remoteAgentId.trim()
       ? taskRecord.__remoteAgentId.trim()
       : undefined;
   const remoteAgentName =
-    typeof taskRecord.__remoteAgentName === "string" &&
-    taskRecord.__remoteAgentName.trim()
+    typeof taskRecord.__remoteAgentName === 'string' && taskRecord.__remoteAgentName.trim()
       ? taskRecord.__remoteAgentName.trim()
       : undefined;
   const chatSessionId =
     task.chatTarget?.sessionId ||
-    (typeof taskRecord.chatSessionId === "string" &&
-    taskRecord.chatSessionId.trim()
+    (typeof taskRecord.chatSessionId === 'string' && taskRecord.chatSessionId.trim()
       ? taskRecord.chatSessionId.trim()
       : undefined);
   const parentTaskId =
-    typeof taskRecord.parentTaskId === "string" &&
-    taskRecord.parentTaskId.trim()
+    typeof taskRecord.parentTaskId === 'string' && taskRecord.parentTaskId.trim()
       ? taskRecord.parentTaskId.trim()
       : undefined;
   const requestedByEmail =
-    typeof taskRecord.requestedByEmail === "string" &&
-    taskRecord.requestedByEmail.trim()
+    typeof taskRecord.requestedByEmail === 'string' && taskRecord.requestedByEmail.trim()
       ? taskRecord.requestedByEmail.trim().toLowerCase()
-      : typeof taskRecord.requestedBy === "string" &&
-          taskRecord.requestedBy.trim()
+      : typeof taskRecord.requestedBy === 'string' && taskRecord.requestedBy.trim()
         ? taskRecord.requestedBy.trim().toLowerCase()
         : undefined;
   const runRecords = getTaskRunRecords(taskRecord);
   const effectiveStatus = getTaskEffectiveStatus(task);
   const taskProofFramePath = resolveTaskRecordProofPath(taskRecord);
   const recentPreviewFramePath =
-    taskProofFramePath ??
-    runRecords.map(resolveTaskRecordProofPath).find(Boolean);
-  const recentPreviewFirstMessage = readTrimmedString(
-    taskRecord.recentPreviewFirstMessage,
-  );
-  const recentPreviewLatestMessage = readTrimmedString(
-    taskRecord.recentPreviewLatestMessage,
-  );
-  const recentPreviewLatestKind = readTrimmedString(
-    taskRecord.recentPreviewLatestKind,
-  );
+    taskProofFramePath ?? runRecords.map(resolveTaskRecordProofPath).find(Boolean);
+  const recentPreviewFirstMessage = readTrimmedString(taskRecord.recentPreviewFirstMessage);
+  const recentPreviewLatestMessage = readTrimmedString(taskRecord.recentPreviewLatestMessage);
+  const recentPreviewLatestKind = readTrimmedString(taskRecord.recentPreviewLatestKind);
   const runMode = readTrimmedString(taskRecord.runMode);
   const categories = normalizeTaskCategoryList(taskRecord.categories);
   const isOnDemand = isOnDemandTaskDefinition(runMode, categories);
   const recentPreviewLatestIsReasoning =
-    typeof taskRecord.recentPreviewLatestIsReasoning === "boolean"
+    typeof taskRecord.recentPreviewLatestIsReasoning === 'boolean'
       ? taskRecord.recentPreviewLatestIsReasoning
       : undefined;
   const blockedByTaskIds = Array.isArray(taskRecord.blockedByTaskIds)
     ? taskRecord.blockedByTaskIds
-        .map((value) => (typeof value === "string" ? value.trim() : ""))
+        .map(value => (typeof value === 'string' ? value.trim() : ''))
         .filter(Boolean)
     : [];
   return {
@@ -690,41 +592,35 @@ const taskToSummary = (
       recentPreviewLatestMessage: pickDistinctTaskUpdate(
         previewText,
         recentPreviewLatestMessage,
-        task.preview?.subtitle,
+        task.preview?.subtitle
       ),
       recentPreviewLatestKind:
-        recentPreviewLatestKind ||
-        (task.status === "draft" ? "draft_task" : "task_definition"),
-      ...(typeof recentPreviewLatestIsReasoning === "boolean"
+        recentPreviewLatestKind || (task.status === 'draft' ? 'draft_task' : 'task_definition'),
+      ...(typeof recentPreviewLatestIsReasoning === 'boolean'
         ? { recentPreviewLatestIsReasoning }
         : {}),
       ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
-      isRecurring:
-        isOnDemand || (Array.isArray(task.trigger) && task.trigger.length > 0),
+      isRecurring: isOnDemand || (Array.isArray(task.trigger) && task.trigger.length > 0),
       ...(isOnDemand ? { isOnDemand: true } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
-      ...(taskRecord.todoSummary && typeof taskRecord.todoSummary === "object"
+      ...(taskRecord.todoSummary && typeof taskRecord.todoSummary === 'object'
         ? { todoSummary: taskRecord.todoSummary }
         : {}),
-      ...(taskRecord.repairMonitor &&
-      typeof taskRecord.repairMonitor === "object"
+      ...(taskRecord.repairMonitor && typeof taskRecord.repairMonitor === 'object'
         ? { repairMonitor: taskRecord.repairMonitor }
         : {}),
-      ...(typeof taskRecord.repairMonitorSummary === "string" &&
+      ...(typeof taskRecord.repairMonitorSummary === 'string' &&
       taskRecord.repairMonitorSummary.trim()
         ? { repairMonitorSummary: taskRecord.repairMonitorSummary.trim() }
         : {}),
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
-    } as P1ChatConversationSummary["sessionContext"],
+    } as P1ChatConversationSummary['sessionContext'],
   };
 };
 
-const summaryMatchesSearch = (
-  summary: P1ChatConversationSummary,
-  query: string,
-): boolean => {
+const summaryMatchesSearch = (summary: P1ChatConversationSummary, query: string): boolean => {
   const normalizedQuery = query.trim().toLowerCase();
   if (!normalizedQuery) {
     return true;
@@ -736,15 +632,13 @@ const summaryMatchesSearch = (
     summary.agentId,
     summary.agentName,
     summary.preview,
-    typeof context?.recentPreviewFirstMessage === "string"
-      ? context.recentPreviewFirstMessage
-      : "",
-    typeof context?.recentPreviewLatestMessage === "string"
+    typeof context?.recentPreviewFirstMessage === 'string' ? context.recentPreviewFirstMessage : '',
+    typeof context?.recentPreviewLatestMessage === 'string'
       ? context.recentPreviewLatestMessage
-      : "",
+      : '',
   ]
-    .filter((value): value is string => typeof value === "string")
-    .join(" ")
+    .filter((value): value is string => typeof value === 'string')
+    .join(' ')
     .toLowerCase();
   return searchable.includes(normalizedQuery);
 };
@@ -752,12 +646,12 @@ const summaryMatchesSearch = (
 const getSummaryWorkspaceId = (summary: P1ChatConversationSummary): string => {
   const context = getSummaryContext(summary);
   const workspaceId = context?.workspaceId;
-  return typeof workspaceId === "string" ? workspaceId.trim() : "";
+  return typeof workspaceId === 'string' ? workspaceId.trim() : '';
 };
 
 const summaryMatchesWorkspace = (
   summary: P1ChatConversationSummary,
-  selectedWorkspace: AglitWorkspace,
+  selectedWorkspace: AglitWorkspace
 ): boolean => {
   const context = getSummaryContext(summary);
   const contextTaskSource = resolveManagedTaskSource(context?.task);
@@ -767,10 +661,7 @@ const summaryMatchesWorkspace = (
 
   const workspaceId = getSummaryWorkspaceId(summary);
   if (workspaceId) {
-    return (
-      !isDefaultWorkspace(selectedWorkspace) &&
-      workspaceId === selectedWorkspace.id
-    );
+    return !isDefaultWorkspace(selectedWorkspace) && workspaceId === selectedWorkspace.id;
   }
 
   return isDefaultWorkspace(selectedWorkspace);
@@ -798,19 +689,18 @@ const parseSummaryTimeMs = (value: unknown): number => {
 const getSummaryActivityMs = (summary: P1ChatConversationSummary): number => {
   const context = getSummaryContext(summary);
   const task =
-    context?.task && typeof context.task === "object"
+    context?.task && typeof context.task === 'object'
       ? (context.task as Record<string, unknown>)
       : null;
   const latestKind =
-    typeof context?.recentPreviewLatestKind === "string"
+    typeof context?.recentPreviewLatestKind === 'string'
       ? context.recentPreviewLatestKind.trim().toLowerCase()
-      : "";
-  const definitionOnly =
-    latestKind === "task_definition" || latestKind === "draft_task";
+      : '';
+  const definitionOnly = latestKind === 'task_definition' || latestKind === 'draft_task';
   const runActivityMs = Math.max(
     parseSummaryTimeMs(context?.lastRunAt),
     parseSummaryTimeMs(task?.lastRunAt),
-    definitionOnly ? 0 : parseSummaryTimeMs(summary.lastActivity),
+    definitionOnly ? 0 : parseSummaryTimeMs(summary.lastActivity)
   );
   if (runActivityMs > 0) {
     return runActivityMs;
@@ -819,7 +709,7 @@ const getSummaryActivityMs = (summary: P1ChatConversationSummary): number => {
   // Real chat/run activity is handled above; definition-only cards belong to their creation week.
   const definitionActivityMs = Math.max(
     parseSummaryTimeMs(context?.createdAt),
-    parseSummaryTimeMs(task?.createdAt),
+    parseSummaryTimeMs(task?.createdAt)
   );
   if (definitionActivityMs > 0) {
     return definitionActivityMs;
@@ -829,37 +719,34 @@ const getSummaryActivityMs = (summary: P1ChatConversationSummary): number => {
 
 const compareSummariesByActivityDesc = (
   a: P1ChatConversationSummary,
-  b: P1ChatConversationSummary,
+  b: P1ChatConversationSummary
 ): number => {
   const activityDelta = getSummaryActivityMs(b) - getSummaryActivityMs(a);
   if (activityDelta !== 0) {
     return activityDelta;
   }
-  const fallbackDelta =
-    parseSummaryTimeMs(b.lastActivity) - parseSummaryTimeMs(a.lastActivity);
+  const fallbackDelta = parseSummaryTimeMs(b.lastActivity) - parseSummaryTimeMs(a.lastActivity);
   if (fallbackDelta !== 0) {
     return fallbackDelta;
   }
   return a.id.localeCompare(b.id);
 };
 
-const isOnDemandTaskTemplateSummary = (
-  summary: P1ChatConversationSummary,
-): boolean => {
+const isOnDemandTaskTemplateSummary = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
   const latestKind =
-    typeof context?.recentPreviewLatestKind === "string"
+    typeof context?.recentPreviewLatestKind === 'string'
       ? context.recentPreviewLatestKind.trim().toLowerCase()
-      : "";
+      : '';
   return (
     isOnDemandTaskSummary(summary) &&
-    (latestKind === "task_definition" || latestKind === "draft_task")
+    (latestKind === 'task_definition' || latestKind === 'draft_task')
   );
 };
 
 const compareTaskListSummaries = (
   a: P1ChatConversationSummary,
-  b: P1ChatConversationSummary,
+  b: P1ChatConversationSummary
 ): number => {
   const aIsOnDemandTemplate = isOnDemandTaskTemplateSummary(a);
   const bIsOnDemandTemplate = isOnDemandTaskTemplateSummary(b);
@@ -875,14 +762,14 @@ const formatWeekRange = (weekStartMs: number): string => {
   end.setDate(end.getDate() - 1);
   const sameYear = start.getFullYear() === end.getFullYear();
   const formatter = new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
   });
   const endFormatter = new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
   });
   return `${formatter.format(start)} - ${endFormatter.format(end)}`;
 };
@@ -891,33 +778,28 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{
   id: TaskStatusBucket;
   label: string;
 }> = [
-  { id: "draft", label: "Not Started" },
-  { id: "active", label: "In Progress" },
-  { id: "paused", label: "Needs Attention" },
-  { id: "completed", label: "Done" },
+  { id: 'draft', label: 'Not Started' },
+  { id: 'active', label: 'In Progress' },
+  { id: 'paused', label: 'Needs Attention' },
+  { id: 'completed', label: 'Done' },
 ];
 
 const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
-const NEW_TASK_ATTACHMENT_SESSION_ID = "new-task-dialog";
+const NEW_TASK_ATTACHMENT_SESSION_ID = 'new-task-dialog';
 const MAX_TASK_IMAGE_ATTACHMENTS = 4;
 const MAX_TASK_IMAGE_BYTES = 5 * 1024 * 1024;
-const TASK_IMAGE_MIME_TYPES = [
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-] as const;
+const TASK_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 type TaskImageMimeType = (typeof TASK_IMAGE_MIME_TYPES)[number];
 const isTaskImageMimeType = (value: string): value is TaskImageMimeType =>
-  TASK_IMAGE_MIME_TYPES.some((mimeType) => mimeType === value);
-type NewTaskTriggerMode = "once" | "recurring" | "email" | "webhook";
-type NewTaskFrequency = "hourly" | "daily" | "weekly" | "monthly" | "custom";
+  TASK_IMAGE_MIME_TYPES.some(mimeType => mimeType === value);
+type NewTaskTriggerMode = 'once' | 'recurring' | 'email' | 'webhook';
+type NewTaskFrequency = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
 
 type NewTaskAttachmentManifestItem = {
   name: string;
   mimeType: string;
   size: number;
-  kind: "image" | "file";
+  kind: 'image' | 'file';
   localUri?: string;
   dataUrl?: string;
 };
@@ -954,27 +836,27 @@ const NEW_TASK_TRIGGER_OPTIONS: Array<{
   icon: typeof Clock;
 }> = [
   {
-    id: "once",
-    label: "Run once",
-    description: "Start at a specific time.",
+    id: 'once',
+    label: 'Run once',
+    description: 'Start at a specific time.',
     icon: Clock,
   },
   {
-    id: "recurring",
-    label: "Recurring",
-    description: "Repeat on a schedule.",
+    id: 'recurring',
+    label: 'Recurring',
+    description: 'Repeat on a schedule.',
     icon: Repeat,
   },
   {
-    id: "email",
-    label: "Email",
-    description: "Launch from matching mail.",
+    id: 'email',
+    label: 'Email',
+    description: 'Launch from matching mail.',
     icon: Mail,
   },
   {
-    id: "webhook",
-    label: "Webhook",
-    description: "Launch from an event.",
+    id: 'webhook',
+    label: 'Webhook',
+    description: 'Launch from an event.',
     icon: Webhook,
   },
 ];
@@ -983,22 +865,19 @@ const NEW_TASK_FREQUENCY_OPTIONS: Array<{
   id: NewTaskFrequency;
   label: string;
 }> = [
-  { id: "daily", label: "Daily" },
-  { id: "hourly", label: "Hourly" },
-  { id: "weekly", label: "Weekly" },
-  { id: "monthly", label: "Monthly" },
-  { id: "custom", label: "Custom cron" },
+  { id: 'daily', label: 'Daily' },
+  { id: 'hourly', label: 'Hourly' },
+  { id: 'weekly', label: 'Weekly' },
+  { id: 'monthly', label: 'Monthly' },
+  { id: 'custom', label: 'Custom cron' },
 ];
 
-const getDefaultNewTaskCategoriesText = (
-  _columnId?: TaskStatusBucket | null,
-): string => "";
+const getDefaultNewTaskCategoriesText = (_columnId?: TaskStatusBucket | null): string => '';
 
 const getNewTaskColumnLabel = (columnId?: TaskStatusBucket | null): string =>
-  TASK_STATUS_COLUMN_OPTIONS.find((option) => option.id === columnId)?.label ??
-  "Not Started";
+  TASK_STATUS_COLUMN_OPTIONS.find(option => option.id === columnId)?.label ?? 'Not Started';
 
-const padDatePart = (value: number): string => String(value).padStart(2, "0");
+const padDatePart = (value: number): string => String(value).padStart(2, '0');
 
 const getLocalDateInputValue = (date: Date): string =>
   `${date.getFullYear()}-${padDatePart(date.getMonth() + 1)}-${padDatePart(date.getDate())}`;
@@ -1015,40 +894,38 @@ const getDefaultNewTaskStart = (): {
   return {
     startDate: getLocalDateInputValue(start),
     timeOfDay: getLocalTimeInputValue(start),
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   };
 };
 
 const buildInitialNewTaskDraft = (
   currentUserEmail?: string | null,
-  columnId?: TaskStatusBucket | null,
+  columnId?: TaskStatusBucket | null
 ): NewTaskDraft => {
   const defaultStart = getDefaultNewTaskStart();
-  const normalizedRequesterEmail = currentUserEmail?.trim().toLowerCase() || "";
+  const normalizedRequesterEmail = currentUserEmail?.trim().toLowerCase() || '';
   return {
-    name: "",
-    description: "",
+    name: '',
+    description: '',
     requestedByEmail: normalizedRequesterEmail,
-    allowedNotificationRecipientEmails: normalizedRequesterEmail
-      ? [normalizedRequesterEmail]
-      : [],
+    allowedNotificationRecipientEmails: normalizedRequesterEmail ? [normalizedRequesterEmail] : [],
     categoriesText: getDefaultNewTaskCategoriesText(columnId),
-    parentTaskId: "",
-    blockedByTaskIdsText: "",
-    triggerMode: "once",
+    parentTaskId: '',
+    blockedByTaskIdsText: '',
+    triggerMode: 'once',
     startDate: defaultStart.startDate,
     timeOfDay: defaultStart.timeOfDay,
     timezone: defaultStart.timezone,
-    frequency: "daily",
-    cronExpression: "",
-    emailMailbox: "",
-    emailFrom: "",
-    emailTo: "",
-    emailSubjectIncludes: "",
-    webhookEventType: "",
-    securityProfileId: "",
-    allowedToolsText: "",
-    allowedWebsitesText: "",
+    frequency: 'daily',
+    cronExpression: '',
+    emailMailbox: '',
+    emailFrom: '',
+    emailTo: '',
+    emailSubjectIncludes: '',
+    webhookEventType: '',
+    securityProfileId: '',
+    allowedToolsText: '',
+    allowedWebsitesText: '',
   };
 };
 
@@ -1056,45 +933,45 @@ const parseNewTaskListText = (value: string): string[] =>
   Array.from(
     new Set(
       value
-        .split(",")
-        .map((item) => item.trim())
-        .filter(Boolean),
-    ),
+        .split(',')
+        .map(item => item.trim())
+        .filter(Boolean)
+    )
   );
 
 const buildNewTaskTrigger = (draft: NewTaskDraft): TaskTrigger[] => {
   const startDate = draft.startDate || getDefaultNewTaskStart().startDate;
   const timeOfDay = draft.timeOfDay || getDefaultNewTaskStart().timeOfDay;
   const timezone = draft.timezone.trim() || getDefaultNewTaskStart().timezone;
-  if (draft.triggerMode === "email") {
+  if (draft.triggerMode === 'email') {
     return [
       {
-        type: "email",
-        mailbox: draft.emailMailbox.trim() || "default",
+        type: 'email',
+        mailbox: draft.emailMailbox.trim() || 'default',
         from: draft.emailFrom.trim() || undefined,
         to: draft.emailTo.trim() || undefined,
         subjectIncludes: draft.emailSubjectIncludes.trim() || undefined,
-        allowPolicy: "matched",
+        allowPolicy: 'matched',
       } as unknown as TaskTrigger,
     ];
   }
-  if (draft.triggerMode === "webhook") {
+  if (draft.triggerMode === 'webhook') {
     return [
       {
-        type: "webhook",
-        eventType: draft.webhookEventType.trim() || "task.triggered",
+        type: 'webhook',
+        eventType: draft.webhookEventType.trim() || 'task.triggered',
       } as TaskTrigger,
     ];
   }
   return [
     {
-      type: "time",
-      frequency: draft.triggerMode === "recurring" ? draft.frequency : "once",
+      type: 'time',
+      frequency: draft.triggerMode === 'recurring' ? draft.frequency : 'once',
       startDate,
       timeOfDay,
       timezone,
-      ...(draft.triggerMode === "recurring" &&
-      draft.frequency === "custom" &&
+      ...(draft.triggerMode === 'recurring' &&
+      draft.frequency === 'custom' &&
       draft.cronExpression.trim()
         ? { cronExpression: draft.cronExpression.trim() }
         : {}),
@@ -1104,74 +981,66 @@ const buildNewTaskTrigger = (draft: NewTaskDraft): TaskTrigger[] => {
 };
 
 const buildNewTaskAttachmentSummary = (
-  attachments: NewTaskAttachmentManifestItem[] | undefined,
+  attachments: NewTaskAttachmentManifestItem[] | undefined
 ): string => {
   if (!attachments || attachments.length === 0) {
-    return "";
+    return '';
   }
-  const lines = attachments.map((attachment) => {
-    const sizeLabel = Number.isFinite(attachment.size)
-      ? `, ${attachment.size} bytes`
-      : "";
+  const lines = attachments.map(attachment => {
+    const sizeLabel = Number.isFinite(attachment.size) ? `, ${attachment.size} bytes` : '';
     return `- ${attachment.name} (${attachment.mimeType || attachment.kind}${sizeLabel})`;
   });
-  return ["Attached context files:", ...lines].join("\n");
+  return ['Attached context files:', ...lines].join('\n');
 };
 
 const buildNewTaskMessage = (draft: NewTaskDraft): string =>
   [
     draft.description.trim() || draft.name.trim(),
-    "",
+    '',
     `Task title: ${draft.name.trim()}`,
-    draft.categoriesText.trim()
-      ? `Task tags: ${draft.categoriesText.trim()}`
-      : "",
+    draft.categoriesText.trim() ? `Task tags: ${draft.categoriesText.trim()}` : '',
     buildNewTaskAttachmentSummary(draft.attachments),
     'Use this task title, description, tags, and attachment manifest as the canonical chat/task identity. Treat attached images as scoped visual context for the task and inspect them before acting. Keep the chat title one-to-one with the task title unless you improve a vague title into a specific Linear/Jira-style outcome name that names the exact feature, symptom, artifact, or operational result. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
-    "Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.",
+    'Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.',
   ]
     .filter(Boolean)
-    .join("\n");
+    .join('\n');
 
 const readAttachmentDataUrl = (file: File): Promise<string> =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () =>
-      reject(reader.error ?? new Error("Failed to read task image."));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read task image.'));
     reader.onload = () =>
-      typeof reader.result === "string"
+      typeof reader.result === 'string'
         ? resolve(reader.result)
-        : reject(new Error("Failed to encode task image."));
+        : reject(new Error('Failed to encode task image.'));
     reader.readAsDataURL(file);
   });
 
 const buildNewTaskAttachmentManifestItem = async (
-  attachment: PendingAttachmentState,
+  attachment: PendingAttachmentState
 ): Promise<NewTaskAttachmentManifestItem> => {
-  const mimeType =
-    attachment.mimeType || attachment.file.type || "application/octet-stream";
-  const kind = mimeType.startsWith("image/") ? "image" : "file";
-  if (kind === "image" && !isTaskImageMimeType(mimeType)) {
-    throw new Error("Task images must be PNG, JPEG, WebP, or GIF files.");
+  const mimeType = attachment.mimeType || attachment.file.type || 'application/octet-stream';
+  const kind = mimeType.startsWith('image/') ? 'image' : 'file';
+  if (kind === 'image' && !isTaskImageMimeType(mimeType)) {
+    throw new Error('Task images must be PNG, JPEG, WebP, or GIF files.');
   }
-  if (kind === "image" && attachment.file.size > MAX_TASK_IMAGE_BYTES) {
-    throw new Error("Task images must be 5 MiB or smaller.");
+  if (kind === 'image' && attachment.file.size > MAX_TASK_IMAGE_BYTES) {
+    throw new Error('Task images must be 5 MiB or smaller.');
   }
   return {
-    name: attachment.name || attachment.file.name || "attachment",
+    name: attachment.name || attachment.file.name || 'attachment',
     mimeType,
     size: attachment.size ?? attachment.file.size,
     kind,
     ...(attachment.previewUrl ? { localUri: attachment.previewUrl } : {}),
-    ...(kind === "image"
-      ? { dataUrl: await readAttachmentDataUrl(attachment.file) }
-      : {}),
+    ...(kind === 'image' ? { dataUrl: await readAttachmentDataUrl(attachment.file) } : {}),
   };
 };
 
 const buildNewTaskSequence = (
   draft: NewTaskDraft,
-  agentId: string | undefined,
+  agentId: string | undefined
 ): TaskSequenceGraph => {
   const allowedToolIds = parseNewTaskListText(draft.allowedToolsText);
   const allowedWebsites = parseNewTaskListText(draft.allowedWebsitesText);
@@ -1195,19 +1064,19 @@ const buildNewTaskSequence = (
   return {
     tool: {
       id: `create-chat-${Date.now()}`,
-      type: "call-tool",
-      label: "Create chat",
-      description: "Send the task request to an agent",
+      type: 'call-tool',
+      label: 'Create chat',
+      description: 'Send the task request to an agent',
       config: {
-        toolId: "p1_chat",
-        agentId: agentId?.trim() || "root-agent",
+        toolId: 'p1_chat',
+        agentId: agentId?.trim() || 'root-agent',
         arguments: {
-          action: "send_message",
+          action: 'send_message',
           message: buildNewTaskMessage(draft),
           ...(draft.attachments && draft.attachments.length > 0
             ? { attachments: draft.attachments }
             : {}),
-          create_session_id: "{{workflow.runId}}",
+          create_session_id: '{{workflow.runId}}',
         },
         metadata,
       },
@@ -1230,13 +1099,9 @@ type NewTaskDialogProps = {
 };
 
 const NEW_TASK_INPUT_CLASS =
-  "h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:text-neutral-400";
+  'h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:text-neutral-400';
 
-const NewTaskFieldLabel = ({
-  children,
-}: {
-  children: React.ReactNode;
-}): React.ReactElement => (
+const NewTaskFieldLabel = ({ children }: { children: React.ReactNode }): React.ReactElement => (
   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
     {children}
   </span>
@@ -1256,35 +1121,31 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
   onSubmit,
 }: NewTaskDialogProps) {
   const [draft, setDraft] = React.useState<NewTaskDraft>(() =>
-    buildInitialNewTaskDraft(currentUserEmail, defaultColumnId),
+    buildInitialNewTaskDraft(currentUserEmail, defaultColumnId)
   );
-  const pendingAttachments = useAttachmentStore((state) =>
-    normalizePendingAttachments(
-      state.attachments[NEW_TASK_ATTACHMENT_SESSION_ID],
-    ),
+  const pendingAttachments = useAttachmentStore(state =>
+    normalizePendingAttachments(state.attachments[NEW_TASK_ATTACHMENT_SESSION_ID])
   );
 
   React.useEffect(() => {
     if (open) {
       setDraft(buildInitialNewTaskDraft(currentUserEmail, defaultColumnId));
-      useAttachmentStore
-        .getState()
-        .clearPendingAttachment(NEW_TASK_ATTACHMENT_SESSION_ID);
+      useAttachmentStore.getState().clearPendingAttachment(NEW_TASK_ATTACHMENT_SESSION_ID);
     }
   }, [currentUserEmail, defaultColumnId, open]);
 
   React.useEffect(() => {
-    if (!open || typeof window === "undefined") {
+    if (!open || typeof window === 'undefined') {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !creating) {
+      if (event.key === 'Escape' && !creating) {
         onClose();
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [creating, onClose, open]);
 
@@ -1295,27 +1156,24 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
   const taskName = draft.name.trim();
   const taskDescription = draft.description.trim();
   const defaultColumnLabel = getNewTaskColumnLabel(defaultColumnId);
-  const imageAttachmentCount = pendingAttachments.filter((attachment) =>
-    (attachment.mimeType || attachment.file.type || "").startsWith("image/"),
+  const imageAttachmentCount = pendingAttachments.filter(attachment =>
+    (attachment.mimeType || attachment.file.type || '').startsWith('image/')
   ).length;
   const imageLimitExceeded = imageAttachmentCount > MAX_TASK_IMAGE_ATTACHMENTS;
   const canCreateTask =
     !imageLimitExceeded &&
     taskName.length > 0 &&
     (taskDescription.length > 0 || pendingAttachments.length > 0);
-  const timeTriggerActive =
-    draft.triggerMode === "once" || draft.triggerMode === "recurring";
+  const timeTriggerActive = draft.triggerMode === 'once' || draft.triggerMode === 'recurring';
   const requesterEmail = draft.requestedByEmail.trim().toLowerCase();
   const additionalRecipientOptions = notificationRecipientOptions.filter(
-    (option) => option.userEmail !== requesterEmail,
+    option => option.userEmail !== requesterEmail
   );
 
   const toggleNotificationRecipient = (email: string) => {
     const normalizedEmail = email.trim().toLowerCase();
-    setDraft((current) => {
-      const next = new Set(
-        normalizeEmailList(current.allowedNotificationRecipientEmails),
-      );
+    setDraft(current => {
+      const next = new Set(normalizeEmailList(current.allowedNotificationRecipientEmails));
       if (next.has(normalizedEmail)) {
         next.delete(normalizedEmail);
       } else {
@@ -1339,9 +1197,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
     }
     const attachments =
       pendingAttachments.length > 0
-        ? await Promise.all(
-            pendingAttachments.map(buildNewTaskAttachmentManifestItem),
-          )
+        ? await Promise.all(pendingAttachments.map(buildNewTaskAttachmentManifestItem))
         : undefined;
     await onSubmit({
       ...draft,
@@ -1366,9 +1222,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
       allowedToolsText: draft.allowedToolsText.trim(),
       allowedWebsitesText: draft.allowedWebsitesText.trim(),
     });
-    useAttachmentStore
-      .getState()
-      .clearPendingAttachment(NEW_TASK_ATTACHMENT_SESSION_ID);
+    useAttachmentStore.getState().clearPendingAttachment(NEW_TASK_ATTACHMENT_SESSION_ID);
   };
 
   return (
@@ -1388,8 +1242,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
               New task
             </h2>
             <p className="mt-1 text-xs leading-4 text-neutral-500 sm:text-sm sm:leading-5">
-              Compose a task-backed chat for {agentName} in {workspaceName}.
-              Target: {defaultColumnLabel}.
+              Compose a task-backed chat for {agentName} in {workspaceName}. Target:{' '}
+              {defaultColumnLabel}.
             </p>
           </div>
           <button
@@ -1410,8 +1264,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                 <input
                   autoFocus
                   value={draft.name}
-                  onChange={(event) =>
-                    setDraft((current) => ({
+                  onChange={event =>
+                    setDraft(current => ({
                       ...current,
                       name: event.target.value,
                     }))
@@ -1425,13 +1279,9 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                 <NewTaskFieldLabel>Notifications</NewTaskFieldLabel>
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                   <div>
-                    <span className="block text-xs font-medium text-neutral-500">
-                      Requester
-                    </span>
+                    <span className="block text-xs font-medium text-neutral-500">Requester</span>
                     <div className="mt-1 rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm font-medium text-neutral-900">
-                      {requesterEmail ||
-                        currentUserEmail?.trim() ||
-                        "Sign in required"}
+                      {requesterEmail || currentUserEmail?.trim() || 'Sign in required'}
                     </div>
                     <p className="mt-1 text-xs text-neutral-500">
                       The requester is always included in task notifications.
@@ -1449,15 +1299,13 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                         </div>
                       ) : additionalRecipientOptions.length === 0 ? (
                         <p className="px-1 py-2 text-xs text-neutral-500">
-                          No additional scoped members available for this
-                          workspace.
+                          No additional scoped members available for this workspace.
                         </p>
                       ) : (
-                        additionalRecipientOptions.map((option) => {
-                          const checked =
-                            draft.allowedNotificationRecipientEmails.includes(
-                              option.userEmail,
-                            );
+                        additionalRecipientOptions.map(option => {
+                          const checked = draft.allowedNotificationRecipientEmails.includes(
+                            option.userEmail
+                          );
                           return (
                             <label
                               key={option.userId}
@@ -1467,9 +1315,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                                 type="checkbox"
                                 checked={checked}
                                 disabled={creating}
-                                onChange={() =>
-                                  toggleNotificationRecipient(option.userEmail)
-                                }
+                                onChange={() => toggleNotificationRecipient(option.userEmail)}
                                 className="mt-0.5 h-4 w-4 rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900"
                               />
                               <span className="min-w-0">
@@ -1478,7 +1324,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                                 </span>
                                 {option.roles.length > 0 ? (
                                   <span className="block truncate text-xs text-neutral-500">
-                                    {option.roles.join(", ")}
+                                    {option.roles.join(', ')}
                                   </span>
                                 ) : null}
                               </span>
@@ -1506,8 +1352,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     showUnsafeWarning={false}
                     followUpMessage={draft.description}
                     placeholder="Describe the task in detail. Include acceptance criteria, context, links, and what the agent should verify."
-                    onMessageChange={(value) =>
-                      setDraft((current) => ({
+                    onMessageChange={value =>
+                      setDraft(current => ({
                         ...current,
                         description: value,
                       }))
@@ -1528,13 +1374,9 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     allowSketchCapture={false}
                   />
                   {imageLimitExceeded ? (
-                    <p
-                      className="pb-2 text-xs font-medium text-red-600"
-                      role="alert"
-                    >
-                      Tasks support at most {MAX_TASK_IMAGE_ATTACHMENTS} images.
-                      Remove {imageAttachmentCount - MAX_TASK_IMAGE_ATTACHMENTS}{" "}
-                      to continue.
+                    <p className="pb-2 text-xs font-medium text-red-600" role="alert">
+                      Tasks support at most {MAX_TASK_IMAGE_ATTACHMENTS} images. Remove{' '}
+                      {imageAttachmentCount - MAX_TASK_IMAGE_ATTACHMENTS} to continue.
                     </p>
                   ) : null}
                 </div>
@@ -1547,7 +1389,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     <NewTaskFieldLabel>Trigger</NewTaskFieldLabel>
                   </legend>
                   <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-                    {NEW_TASK_TRIGGER_OPTIONS.map((option) => {
+                    {NEW_TASK_TRIGGER_OPTIONS.map(option => {
                       const selected = draft.triggerMode === option.id;
                       const Icon = option.icon;
                       return (
@@ -1555,7 +1397,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                           key={option.id}
                           type="button"
                           onClick={() =>
-                            setDraft((current) => ({
+                            setDraft(current => ({
                               ...current,
                               triggerMode: option.id,
                             }))
@@ -1563,8 +1405,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                           disabled={creating}
                           className={`min-h-[4.25rem] rounded-lg border px-2.5 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[5rem] sm:px-3 ${
                             selected
-                              ? "border-neutral-950 bg-neutral-950 text-white shadow-sm"
-                              : "border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50"
+                              ? 'border-neutral-950 bg-neutral-950 text-white shadow-sm'
+                              : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
                           }`}
                         >
                           <span className="mb-2 inline-flex h-8 w-8 items-center justify-center rounded-lg bg-current/10">
@@ -1575,7 +1417,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                           </span>
                           <span
                             className={`mt-0.5 block text-xs leading-4 ${
-                              selected ? "text-white/70" : "text-neutral-500"
+                              selected ? 'text-white/70' : 'text-neutral-500'
                             }`}
                           >
                             {option.description}
@@ -1596,8 +1438,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                       <input
                         type="date"
                         value={draft.startDate}
-                        onChange={(event) =>
-                          setDraft((current) => ({
+                        onChange={event =>
+                          setDraft(current => ({
                             ...current,
                             startDate: event.target.value,
                           }))
@@ -1611,8 +1453,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                       <input
                         type="time"
                         value={draft.timeOfDay}
-                        onChange={(event) =>
-                          setDraft((current) => ({
+                        onChange={event =>
+                          setDraft(current => ({
                             ...current,
                             timeOfDay: event.target.value,
                           }))
@@ -1627,8 +1469,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                       <span className="sr-only">Timezone</span>
                       <input
                         value={draft.timezone}
-                        onChange={(event) =>
-                          setDraft((current) => ({
+                        onChange={event =>
+                          setDraft(current => ({
                             ...current,
                             timezone: event.target.value,
                           }))
@@ -1641,19 +1483,19 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                   ) : null}
                 </div>
               </div>
-              {draft.triggerMode === "recurring" ? (
+              {draft.triggerMode === 'recurring' ? (
                 <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                   <fieldset className="block">
                     <legend className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                       Frequency
                     </legend>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                      {NEW_TASK_FREQUENCY_OPTIONS.map((option) => (
+                      {NEW_TASK_FREQUENCY_OPTIONS.map(option => (
                         <button
                           key={option.id}
                           type="button"
                           onClick={() =>
-                            setDraft((current) => ({
+                            setDraft(current => ({
                               ...current,
                               frequency: option.id,
                             }))
@@ -1661,8 +1503,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                           disabled={creating}
                           className={`h-10 rounded-lg border px-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
                             draft.frequency === option.id
-                              ? "border-neutral-950 bg-neutral-950 text-white shadow-sm"
-                              : "border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50"
+                              ? 'border-neutral-950 bg-neutral-950 text-white shadow-sm'
+                              : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
                           }`}
                         >
                           {option.label}
@@ -1676,20 +1518,20 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     </span>
                     <input
                       value={draft.cronExpression}
-                      onChange={(event) =>
-                        setDraft((current) => ({
+                      onChange={event =>
+                        setDraft(current => ({
                           ...current,
                           cronExpression: event.target.value,
                         }))
                       }
                       placeholder="Optional for custom schedules"
                       className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                      disabled={creating || draft.frequency !== "custom"}
+                      disabled={creating || draft.frequency !== 'custom'}
                     />
                   </label>
                 </div>
               ) : null}
-              {draft.triggerMode === "email" ? (
+              {draft.triggerMode === 'email' ? (
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <label className="block">
                     <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
@@ -1697,8 +1539,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     </span>
                     <input
                       value={draft.emailMailbox}
-                      onChange={(event) =>
-                        setDraft((current) => ({
+                      onChange={event =>
+                        setDraft(current => ({
                           ...current,
                           emailMailbox: event.target.value,
                         }))
@@ -1714,8 +1556,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     </span>
                     <input
                       value={draft.emailSubjectIncludes}
-                      onChange={(event) =>
-                        setDraft((current) => ({
+                      onChange={event =>
+                        setDraft(current => ({
                           ...current,
                           emailSubjectIncludes: event.target.value,
                         }))
@@ -1731,8 +1573,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     </span>
                     <input
                       value={draft.emailFrom}
-                      onChange={(event) =>
-                        setDraft((current) => ({
+                      onChange={event =>
+                        setDraft(current => ({
                           ...current,
                           emailFrom: event.target.value,
                         }))
@@ -1748,8 +1590,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     </span>
                     <input
                       value={draft.emailTo}
-                      onChange={(event) =>
-                        setDraft((current) => ({
+                      onChange={event =>
+                        setDraft(current => ({
                           ...current,
                           emailTo: event.target.value,
                         }))
@@ -1761,15 +1603,15 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                   </label>
                 </div>
               ) : null}
-              {draft.triggerMode === "webhook" ? (
+              {draft.triggerMode === 'webhook' ? (
                 <label className="mt-3 block">
                   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                     Event type
                   </span>
                   <input
                     value={draft.webhookEventType}
-                    onChange={(event) =>
-                      setDraft((current) => ({
+                    onChange={event =>
+                      setDraft(current => ({
                         ...current,
                         webhookEventType: event.target.value,
                       }))
@@ -1789,8 +1631,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                   </span>
                   <input
                     value={draft.categoriesText}
-                    onChange={(event) =>
-                      setDraft((current) => ({
+                    onChange={event =>
+                      setDraft(current => ({
                         ...current,
                         categoriesText: event.target.value,
                       }))
@@ -1806,8 +1648,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                   </span>
                   <select
                     value={draft.parentTaskId}
-                    onChange={(event) =>
-                      setDraft((current) => ({
+                    onChange={event =>
+                      setDraft(current => ({
                         ...current,
                         parentTaskId: event.target.value,
                       }))
@@ -1816,7 +1658,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     disabled={creating}
                   >
                     <option value="">No project</option>
-                    {projects.map((project) => (
+                    {projects.map(project => (
                       <option key={project.id} value={project.id}>
                         {project.name}
                       </option>
@@ -1830,8 +1672,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                 </span>
                 <input
                   value={draft.blockedByTaskIdsText}
-                  onChange={(event) =>
-                    setDraft((current) => ({
+                  onChange={event =>
+                    setDraft(current => ({
                       ...current,
                       blockedByTaskIdsText: event.target.value,
                     }))
@@ -1853,8 +1695,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                   </span>
                   <input
                     value={draft.securityProfileId}
-                    onChange={(event) =>
-                      setDraft((current) => ({
+                    onChange={event =>
+                      setDraft(current => ({
                         ...current,
                         securityProfileId: event.target.value,
                       }))
@@ -1870,8 +1712,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                   </span>
                   <input
                     value={draft.allowedToolsText}
-                    onChange={(event) =>
-                      setDraft((current) => ({
+                    onChange={event =>
+                      setDraft(current => ({
                         ...current,
                         allowedToolsText: event.target.value,
                       }))
@@ -1887,8 +1729,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                   </span>
                   <input
                     value={draft.allowedWebsitesText}
-                    onChange={(event) =>
-                      setDraft((current) => ({
+                    onChange={event =>
+                      setDraft(current => ({
                         ...current,
                         allowedWebsitesText: event.target.value,
                       }))
@@ -1929,36 +1771,32 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
   );
 });
 
-type TaskSettingsPriority = "" | "p0" | "p1" | "p2";
+type TaskSettingsPriority = '' | 'p0' | 'p1' | 'p2';
 
 type TaskSettingsDraft = {
   name: string;
   description: string;
   status: TaskStatusBucket;
   priority: TaskSettingsPriority;
-  complexity: "low" | "medium" | "high";
+  complexity: 'low' | 'medium' | 'high';
   categoriesText: string;
   parentTaskId: string;
   blockedByTaskIdsText: string;
 };
 
-const getTaskSettingsRecord = (
-  summary: P1ChatConversationSummary,
-): Record<string, unknown> => {
+const getTaskSettingsRecord = (summary: P1ChatConversationSummary): Record<string, unknown> => {
   const context = getSummaryContext(summary);
-  return context?.task && typeof context.task === "object"
+  return context?.task && typeof context.task === 'object'
     ? (context.task as Record<string, unknown>)
     : {};
 };
 
-const getTaskTriggerRows = (
-  trigger: Record<string, unknown>,
-): Array<[string, string]> => {
+const getTaskTriggerRows = (trigger: Record<string, unknown>): Array<[string, string]> => {
   const value = (key: string): string | undefined => {
     const entry = trigger[key];
-    if (typeof entry === "string") return entry.trim() || undefined;
-    if (typeof entry === "boolean") return entry ? "Yes" : "No";
-    if (Array.isArray(entry)) return entry.map(String).join(", ") || undefined;
+    if (typeof entry === 'string') return entry.trim() || undefined;
+    if (typeof entry === 'boolean') return entry ? 'Yes' : 'No';
+    if (Array.isArray(entry)) return entry.map(String).join(', ') || undefined;
     return undefined;
   };
   const fields: Array<[string, string]> = [];
@@ -1966,34 +1804,30 @@ const getTaskTriggerRows = (
     const entry = value(key);
     if (entry) fields.push([label, entry]);
   };
-  if (trigger.type === "email") {
-    add("Provider", "provider");
-    add("Mailbox", "mailbox");
-    add("Recipient", "to");
-    add("Sender", "from");
-    add("Allowed senders", "allowedFromEmailPatterns");
-    add("Allowed recipients", "allowedToEmailPatterns");
-    add("Access policy", "allowPolicy");
-    add("Subject contains", "subjectIncludes");
-  } else if (trigger.type === "time") {
-    add("Frequency", "frequency");
-    add("Start date", "startDate");
-    add("Time", "timeOfDay");
-    add("Time zone", "timezone");
-    add("Days of week", "daysOfWeek");
-    add("Cron expression", "cronExpression");
-    add("Run after missed time", "runOnNextAvailability");
-  } else if (trigger.type === "webhook") {
-    add("Event type", "eventType");
+  if (trigger.type === 'email') {
+    add('Provider', 'provider');
+    add('Mailbox', 'mailbox');
+    add('Recipient', 'to');
+    add('Sender', 'from');
+    add('Allowed senders', 'allowedFromEmailPatterns');
+    add('Allowed recipients', 'allowedToEmailPatterns');
+    add('Access policy', 'allowPolicy');
+    add('Subject contains', 'subjectIncludes');
+  } else if (trigger.type === 'time') {
+    add('Frequency', 'frequency');
+    add('Start date', 'startDate');
+    add('Time', 'timeOfDay');
+    add('Time zone', 'timezone');
+    add('Days of week', 'daysOfWeek');
+    add('Cron expression', 'cronExpression');
+    add('Run after missed time', 'runOnNextAvailability');
+  } else if (trigger.type === 'webhook') {
+    add('Event type', 'eventType');
   } else {
     for (const [key, entry] of Object.entries(trigger)) {
       if (/secret|token|password|credential|key/i.test(key)) continue;
-      if (key === "type") continue;
-      if (
-        typeof entry === "string" ||
-        typeof entry === "boolean" ||
-        Array.isArray(entry)
-      ) {
+      if (key === 'type') continue;
+      if (typeof entry === 'string' || typeof entry === 'boolean' || Array.isArray(entry)) {
         add(key, key);
       }
     }
@@ -2001,26 +1835,17 @@ const getTaskTriggerRows = (
   return fields;
 };
 
-const buildInitialTaskSettingsDraft = (
-  summary: P1ChatConversationSummary,
-): TaskSettingsDraft => {
+const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): TaskSettingsDraft => {
   const context = getSummaryContext(summary);
   const task = getTaskSettingsRecord(summary);
-  const priorityValue =
-    readTrimmedString(task.priority) ?? readTrimmedString(context?.priority);
+  const priorityValue = readTrimmedString(task.priority) ?? readTrimmedString(context?.priority);
   const priority: TaskSettingsPriority =
-    priorityValue === "p0" || priorityValue === "p1" || priorityValue === "p2"
-      ? priorityValue
-      : "";
-  const categories = normalizeTaskCategoryList(
-    task.categories ?? context?.categories,
-  );
+    priorityValue === 'p0' || priorityValue === 'p1' || priorityValue === 'p2' ? priorityValue : '';
+  const categories = normalizeTaskCategoryList(task.categories ?? context?.categories);
   const description =
     sanitizeTaskPresentationText(readTrimmedString(task.description)) ||
-    sanitizeTaskPresentationText(
-      readTrimmedString(context?.recentPreviewFirstMessage),
-    ) ||
-    "";
+    sanitizeTaskPresentationText(readTrimmedString(context?.recentPreviewFirstMessage)) ||
+    '';
   return {
     name:
       sanitizeTaskPresentationText(readTrimmedString(task.name)) ||
@@ -2030,15 +1855,11 @@ const buildInitialTaskSettingsDraft = (
     status: getTaskStatusBucket(summary),
     priority,
     complexity:
-      task.complexity === "low" || task.complexity === "high"
-        ? task.complexity
-        : "medium",
-    categoriesText: categories.join(", "),
+      task.complexity === 'low' || task.complexity === 'high' ? task.complexity : 'medium',
+    categoriesText: categories.join(', '),
     parentTaskId:
-      readTrimmedString(task.parentTaskId) ??
-      readTrimmedString(context?.parentTaskId) ??
-      "",
-    blockedByTaskIdsText: getTaskDependencyIds(summary).join(", "),
+      readTrimmedString(task.parentTaskId) ?? readTrimmedString(context?.parentTaskId) ?? '',
+    blockedByTaskIdsText: getTaskDependencyIds(summary).join(', '),
   };
 };
 
@@ -2046,7 +1867,7 @@ type TaskSettingsDialogProps = {
   summary: P1ChatConversationSummary | null;
   projects: UITask[];
   issueKey?: string;
-  busyAction: "save" | "cancel" | "duplicate" | null;
+  busyAction: 'save' | 'cancel' | 'duplicate' | null;
   onClose: () => void;
   onSave: (draft: TaskSettingsDraft) => Promise<void>;
   onCancelTask: () => Promise<void>;
@@ -2068,16 +1889,16 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
     setDraft(summary ? buildInitialTaskSettingsDraft(summary) : null);
   }, [summary]);
   React.useEffect(() => {
-    if (!summary || typeof window === "undefined") {
+    if (!summary || typeof window === 'undefined') {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busyAction) {
+      if (event.key === 'Escape' && !busyAction) {
         onClose();
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, [busyAction, onClose, summary]);
   if (!summary || !draft) {
     return null;
@@ -2089,7 +1910,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   const triggers = Array.isArray(taskRecord.trigger)
     ? taskRecord.trigger.filter(
         (entry): entry is Record<string, unknown> =>
-          Boolean(entry) && typeof entry === "object" && !Array.isArray(entry),
+          Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry)
       )
     : [];
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -2123,8 +1944,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
               Task settings
             </h2>
             <p className="mt-1 text-xs font-medium text-neutral-500 sm:text-sm">
-              Configure {taskLabel}. Changes are saved to the task definition
-              and its audit history.
+              Configure {taskLabel}. Changes are saved to the task definition and its audit history.
             </p>
           </div>
           <button
@@ -2142,28 +1962,19 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
             <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
               <NewTaskFieldLabel>Triggers</NewTaskFieldLabel>
               {triggers.length === 0 ? (
-                <p className="mt-2 text-sm text-neutral-600">
-                  No automatic trigger.
-                </p>
+                <p className="mt-2 text-sm text-neutral-600">No automatic trigger.</p>
               ) : (
                 <div className="mt-2 space-y-3">
                   {triggers.map((trigger, index) => (
-                    <div
-                      key={index}
-                      className="rounded-lg border border-neutral-200 p-3"
-                    >
+                    <div key={index} className="rounded-lg border border-neutral-200 p-3">
                       <p className="text-sm font-semibold capitalize text-neutral-950">
-                        {readTrimmedString(trigger.type) || "Other"} trigger
+                        {readTrimmedString(trigger.type) || 'Other'} trigger
                       </p>
                       <dl className="mt-2 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
                         {getTaskTriggerRows(trigger).map(([label, value]) => (
                           <div key={label}>
-                            <dt className="text-xs font-medium text-neutral-500">
-                              {label}
-                            </dt>
-                            <dd className="break-words text-neutral-900">
-                              {value}
-                            </dd>
+                            <dt className="text-xs font-medium text-neutral-500">{label}</dt>
+                            <dd className="break-words text-neutral-900">{value}</dd>
                           </div>
                         ))}
                       </dl>
@@ -2179,11 +1990,9 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                   <input
                     autoFocus
                     value={draft.name}
-                    onChange={(event) =>
-                      setDraft((current) =>
-                        current
-                          ? { ...current, name: event.target.value }
-                          : current,
+                    onChange={event =>
+                      setDraft(current =>
+                        current ? { ...current, name: event.target.value } : current
                       )
                     }
                     className="h-12 w-full rounded-lg border border-neutral-200 bg-white px-3 text-lg font-semibold text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
@@ -2194,11 +2003,9 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                   <NewTaskFieldLabel>Description</NewTaskFieldLabel>
                   <textarea
                     value={draft.description}
-                    onChange={(event) =>
-                      setDraft((current) =>
-                        current
-                          ? { ...current, description: event.target.value }
-                          : current,
+                    onChange={event =>
+                      setDraft(current =>
+                        current ? { ...current, description: event.target.value } : current
                       )
                     }
                     rows={5}
@@ -2214,25 +2021,25 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                 <NewTaskFieldLabel>Status</NewTaskFieldLabel>
                 <select
                   value={draft.status}
-                  onChange={(event) =>
-                    setDraft((current) =>
+                  onChange={event =>
+                    setDraft(current =>
                       current
                         ? {
                             ...current,
                             status: event.target.value as TaskStatusBucket,
                           }
-                        : current,
+                        : current
                     )
                   }
                   className={NEW_TASK_INPUT_CLASS}
                   disabled={isBusy}
                 >
-                  {TASK_STATUS_COLUMN_OPTIONS.map((option) => (
+                  {TASK_STATUS_COLUMN_OPTIONS.map(option => (
                     <option key={option.id} value={option.id}>
-                      {taskRecord.isSystemTask && option.id === "paused"
-                        ? "Paused"
-                        : taskRecord.isSystemTask && option.id === "active"
-                          ? "Active"
+                      {taskRecord.isSystemTask && option.id === 'paused'
+                        ? 'Paused'
+                        : taskRecord.isSystemTask && option.id === 'active'
+                          ? 'Active'
                           : option.label}
                     </option>
                   ))}
@@ -2244,15 +2051,14 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     <NewTaskFieldLabel>Priority</NewTaskFieldLabel>
                     <select
                       value={draft.priority}
-                      onChange={(event) =>
-                        setDraft((current) =>
+                      onChange={event =>
+                        setDraft(current =>
                           current
                             ? {
                                 ...current,
-                                priority: event.target
-                                  .value as TaskSettingsPriority,
+                                priority: event.target.value as TaskSettingsPriority,
                               }
-                            : current,
+                            : current
                         )
                       }
                       className={NEW_TASK_INPUT_CLASS}
@@ -2264,41 +2070,32 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                       <option value="p2">P2 — Normal follow-up</option>
                     </select>
                   </label>
-                  {typeof getTaskSettingsRecord(summary).complexity ===
-                    "string" && (
+                  {typeof getTaskSettingsRecord(summary).complexity === 'string' && (
                     <label className="block sm:col-span-2">
                       <NewTaskFieldLabel>Complexity</NewTaskFieldLabel>
                       <select
                         value={draft.complexity}
-                        onChange={(event) =>
-                          setDraft((current) =>
+                        onChange={event =>
+                          setDraft(current =>
                             current
                               ? {
                                   ...current,
-                                  complexity: event.target
-                                    .value as TaskSettingsDraft["complexity"],
+                                  complexity: event.target.value as TaskSettingsDraft['complexity'],
                                 }
-                              : current,
+                              : current
                           )
                         }
                         className={NEW_TASK_INPUT_CLASS}
                         disabled={isBusy}
                       >
-                        <option value="low">
-                          Low — Straightforward work (default)
-                        </option>
-                        <option value="medium">
-                          Medium — Complicated reasoning
-                        </option>
-                        <option value="high">
-                          High — Frontier research and novel concepts
-                        </option>
+                        <option value="low">Low — Straightforward work (default)</option>
+                        <option value="medium">Medium — Complicated reasoning</option>
+                        <option value="high">High — Frontier research and novel concepts</option>
                       </select>
                       <p className="mt-1 text-xs text-slate-400">
-                        Low covers routine features and summaries across
-                        websites. Medium covers difficult bugs and proofs. High
-                        is for original research. Split large projects into
-                        smaller tasks at every level.
+                        Low covers routine features and summaries across websites. Medium covers
+                        difficult bugs and proofs. High is for original research. Split large
+                        projects into smaller tasks at every level.
                       </p>
                     </label>
                   )}
@@ -2306,11 +2103,9 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     <NewTaskFieldLabel>Categories</NewTaskFieldLabel>
                     <input
                       value={draft.categoriesText}
-                      onChange={(event) =>
-                        setDraft((current) =>
-                          current
-                            ? { ...current, categoriesText: event.target.value }
-                            : current,
+                      onChange={event =>
+                        setDraft(current =>
+                          current ? { ...current, categoriesText: event.target.value } : current
                         )
                       }
                       placeholder="Comma-separated categories"
@@ -2322,11 +2117,9 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     <NewTaskFieldLabel>Project</NewTaskFieldLabel>
                     <select
                       value={draft.parentTaskId}
-                      onChange={(event) =>
-                        setDraft((current) =>
-                          current
-                            ? { ...current, parentTaskId: event.target.value }
-                            : current,
+                      onChange={event =>
+                        setDraft(current =>
+                          current ? { ...current, parentTaskId: event.target.value } : current
                         )
                       }
                       className={NEW_TASK_INPUT_CLASS}
@@ -2334,14 +2127,12 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     >
                       <option value="">No project</option>
                       {draft.parentTaskId &&
-                      !projects.some(
-                        (project) => project.id === draft.parentTaskId,
-                      ) ? (
+                      !projects.some(project => project.id === draft.parentTaskId) ? (
                         <option value={draft.parentTaskId}>
                           Existing project ({draft.parentTaskId})
                         </option>
                       ) : null}
-                      {projects.map((project) => (
+                      {projects.map(project => (
                         <option key={project.id} value={project.id}>
                           {project.name}
                         </option>
@@ -2352,14 +2143,14 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     <NewTaskFieldLabel>Blocked by</NewTaskFieldLabel>
                     <input
                       value={draft.blockedByTaskIdsText}
-                      onChange={(event) =>
-                        setDraft((current) =>
+                      onChange={event =>
+                        setDraft(current =>
                           current
                             ? {
                                 ...current,
                                 blockedByTaskIdsText: event.target.value,
                               }
-                            : current,
+                            : current
                         )
                       }
                       placeholder="Comma-separated task or ticket IDs"
@@ -2374,8 +2165,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
               <section className="rounded-lg border border-red-200 bg-red-50/70 p-4">
                 <NewTaskFieldLabel>Resolve task</NewTaskFieldLabel>
                 <p className="text-sm leading-5 text-neutral-600">
-                  Keep audit history while ending this task with an explicit
-                  resolution.
+                  Keep audit history while ending this task with an explicit resolution.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
@@ -2384,7 +2174,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     disabled={isBusy}
                     className="inline-flex h-9 items-center justify-center rounded-lg border border-neutral-300 bg-white px-3 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50"
                   >
-                    {busyAction === "duplicate" ? (
+                    {busyAction === 'duplicate' ? (
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                     ) : null}
                     Mark as duplicate
@@ -2395,7 +2185,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     disabled={isBusy}
                     className="inline-flex h-9 items-center justify-center rounded-lg border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
                   >
-                    {busyAction === "cancel" ? (
+                    {busyAction === 'cancel' ? (
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                     ) : null}
                     Cancel task
@@ -2418,10 +2208,8 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
               disabled={isBusy || !draft.name.trim()}
               className="inline-flex h-10 items-center justify-center rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
             >
-              {busyAction === "save" ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : null}
-              {isSystemTask ? "Save status" : "Save changes"}
+              {busyAction === 'save' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              {isSystemTask ? 'Save status' : 'Save changes'}
             </button>
           </div>
         </form>
@@ -2431,52 +2219,36 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
 });
 
 export const TasksPage = React.memo(function TasksPage() {
-  const tasksView = useTasksSurfaceStore((state) => state.view);
-  const organizeByProjects = useTasksSurfaceStore(
-    (state) => state.organizeByProjects,
-  );
-  const setOrganizeByProjects = useTasksSurfaceStore(
-    (state) => state.setOrganizeByProjects,
-  );
-  const setTasksView = useTasksSurfaceStore((state) => state.setView);
-  const focusedTaskId = useTasksSurfaceStore((state) => state.focusedTaskId);
-  const setFocusedTaskId = useTasksSurfaceStore(
-    (state) => state.setFocusedTaskId,
-  );
-  const hydrateTasksViewFromLocation = useTasksSurfaceStore(
-    (state) => state.hydrateFromLocation,
-  );
-  const setCurrentView = usePageStore((state) => state.setCurrentView);
-  const pendingTaskNavigation = usePageStore(
-    (state) => state.pendingTaskNavigation,
-  );
-  const consumeTaskNavigation = usePageStore(
-    (state) => state.consumeTaskNavigation,
-  );
-  const remoteHeaderDevices = useRemoteBootstrapStore(
-    (state) => state.remoteHeaderDevices,
-  );
+  const tasksView = useTasksSurfaceStore(state => state.view);
+  const organizeByProjects = useTasksSurfaceStore(state => state.organizeByProjects);
+  const setOrganizeByProjects = useTasksSurfaceStore(state => state.setOrganizeByProjects);
+  const setTasksView = useTasksSurfaceStore(state => state.setView);
+  const focusedTaskId = useTasksSurfaceStore(state => state.focusedTaskId);
+  const setFocusedTaskId = useTasksSurfaceStore(state => state.setFocusedTaskId);
+  const hydrateTasksViewFromLocation = useTasksSurfaceStore(state => state.hydrateFromLocation);
+  const setCurrentView = usePageStore(state => state.setCurrentView);
+  const pendingTaskNavigation = usePageStore(state => state.pendingTaskNavigation);
+  const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
+  const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
-    (state) => state.onRefreshRemoteHeaderDevices,
+    state => state.onRefreshRemoteHeaderDevices
   );
   const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
-    (state) => state.onSelectRemoteHeaderDevice,
+    state => state.onSelectRemoteHeaderDevice
   );
   const onDeleteRemoteHeaderDevice = useRemoteBootstrapStore(
-    (state) => state.onDeleteRemoteHeaderDevice,
+    state => state.onDeleteRemoteHeaderDevice
   );
   const onSelectRemoteHeaderWorkspace = useRemoteBootstrapStore(
-    (state) => state.onSelectRemoteHeaderWorkspace,
+    state => state.onSelectRemoteHeaderWorkspace
   );
   const onSelectRemoteHeaderDeviceWorkspace = useRemoteBootstrapStore(
-    (state) => state.onSelectRemoteHeaderDeviceWorkspace,
+    state => state.onSelectRemoteHeaderDeviceWorkspace
   );
-  const pushRemoteRoute = useRemoteRouteStore((state) => state.pushRoute);
-  const taskSummaries = useSessionHistoryStore((state) => state.summaries);
-  const sessionTasksLoading = useSessionHistoryStore((state) => state.loading);
-  const loadRecentConversations = useSessionHistoryStore(
-    (state) => state.loadRecentConversations,
-  );
+  const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
+  const taskSummaries = useSessionHistoryStore(state => state.summaries);
+  const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
+  const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const {
     selectedWorkspace,
     refreshWorkspaces,
@@ -2492,33 +2264,26 @@ export const TasksPage = React.memo(function TasksPage() {
   } = useRemoteWorkspaceSelection();
   const employeeDirectory = useTaskEmployeeDirectory(
     {
-      deviceId: routeTaskDeviceId || "",
-      workspaceId: selectedWorkspaceTaskScopeId || "",
-      agentId: routeTaskAgentId || "",
+      deviceId: routeTaskDeviceId || '',
+      workspaceId: selectedWorkspaceTaskScopeId || '',
+      agentId: routeTaskAgentId || '',
     },
-    isRemoteScopedPage,
+    isRemoteScopedPage
   );
-  const taskDeviceId =
-    employeeDirectory.collectionScope.deviceId || routeTaskDeviceId;
-  const taskAgentId =
-    employeeDirectory.collectionScope.agentId || routeTaskAgentId;
+  const taskDeviceId = employeeDirectory.collectionScope.deviceId || routeTaskDeviceId;
+  const taskAgentId = employeeDirectory.collectionScope.agentId || routeTaskAgentId;
   const employeeSelectionKey = JSON.stringify([
     taskDeviceId,
     selectedWorkspaceTaskScopeId,
     taskAgentId,
   ]);
-  const employeeSelection = useTasksSurfaceStore(
-    (state) => state.employeeSelection,
-  );
-  const setEmployeeSelection = useTasksSurfaceStore(
-    (state) => state.setEmployeeSelection,
-  );
+  const employeeSelection = useTasksSurfaceStore(state => state.employeeSelection);
+  const setEmployeeSelection = useTasksSurfaceStore(state => state.setEmployeeSelection);
   const selectedEmployeeId =
     employeeSelection?.scopeKey === employeeSelectionKey
       ? employeeSelection.employeeId
       : employeeDirectory.sourceEmployee &&
-          employeeDirectory.sourceEmployee.employeeId !==
-            employeeDirectory.owner?.employeeId
+          employeeDirectory.sourceEmployee.employeeId !== employeeDirectory.owner?.employeeId
         ? employeeDirectory.sourceEmployee.employeeId
         : null;
   React.useEffect(() => {
@@ -2541,113 +2306,82 @@ export const TasksPage = React.memo(function TasksPage() {
     setEmployeeSelection,
   ]);
   const selectedTaskEmployee = employeeDirectory.employees.find(
-    (employee) => employee.employeeId === selectedEmployeeId,
+    employee => employee.employeeId === selectedEmployeeId
   );
   const selectTaskEmployeeDevice = (deviceId: string): boolean => {
     if (isRemoteScopedPage && !employeeDirectory.ready) return true;
     if (!employeeDirectory.owner) return false;
-    const employee = employeeDirectory.employees.find(
-      (candidate) => candidate.deviceId === deviceId,
-    );
+    const employee = employeeDirectory.employees.find(candidate => candidate.deviceId === deviceId);
     if (employee)
       setEmployeeSelection({
         scopeKey: employeeSelectionKey,
         employeeId:
-          employee.employeeId === employeeDirectory.owner.employeeId
-            ? null
-            : employee.employeeId,
+          employee.employeeId === employeeDirectory.owner.employeeId ? null : employee.employeeId,
       });
     return true;
   };
   const { user } = useAuth();
   const notificationPreferences = useTaskNotificationPreferences();
-  const [taskSearch, setTaskSearch] = React.useState("");
-  const [selectedProjectId, setSelectedProjectId] = React.useState("all");
-  const [selectedTaskTag, setSelectedTaskTag] = React.useState("all");
-  const [selectedCycleStartDate, setSelectedCycleStartDate] =
-    React.useState("all");
-  const [showTasksWithoutCycle, setShowTasksWithoutCycle] =
-    React.useState(false);
+  const [taskSearch, setTaskSearch] = React.useState('');
+  const [selectedProjectId, setSelectedProjectId] = React.useState('all');
+  const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
+  const [selectedCycleStartDate, setSelectedCycleStartDate] = React.useState('all');
+  const [showTasksWithoutCycle, setShowTasksWithoutCycle] = React.useState(false);
   const [planningClock, setPlanningClock] = React.useState(() => Date.now());
   React.useEffect(() => {
-    const timer = window.setInterval(
-      () => setPlanningClock(Date.now()),
-      60_000,
-    );
+    const timer = window.setInterval(() => setPlanningClock(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
-  const [taskDateScope, setTaskDateScope] = React.useState<"all" | "week">(
-    "all",
+  const [taskDateScope, setTaskDateScope] = React.useState<'all' | 'week'>('all');
+  const [taskStatusScope, setTaskStatusScope] = React.useState<'active' | 'completed' | 'all'>(
+    'active'
   );
-  const [taskStatusScope, setTaskStatusScope] = React.useState<
-    "active" | "completed" | "all"
-  >("active");
   const [chatsOpen, setChatsOpen] = React.useState(false);
-  const openMiniChat = useWebChatDockStore((state) => state.openChat);
+  const openMiniChat = useWebChatDockStore(state => state.openChat);
   const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
-  const currentWeekStartMs = React.useMemo(
-    () => startOfWeek(new Date()).getTime(),
-    [],
-  );
+  const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
   const currentCycleStartDate = React.useMemo(() => {
     return planningCycleDate(new Date(planningClock));
   }, [planningClock]);
-  const [selectedWeekStartMs, setSelectedWeekStartMs] =
-    React.useState(currentWeekStartMs);
+  const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
   const selectedWeekEndMs = React.useMemo(
     () => addWeeks(new Date(selectedWeekStartMs), 1).getTime(),
-    [selectedWeekStartMs],
+    [selectedWeekStartMs]
   );
-  const [notificationRecipientOptions, setNotificationRecipientOptions] =
-    React.useState<TaskNotificationRecipientOption[]>([]);
-  const [notificationRecipientsLoading, setNotificationRecipientsLoading] =
-    React.useState(false);
+  const [notificationRecipientOptions, setNotificationRecipientOptions] = React.useState<
+    TaskNotificationRecipientOption[]
+  >([]);
+  const [notificationRecipientsLoading, setNotificationRecipientsLoading] = React.useState(false);
   const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
   const [taskSettingsSummary, setTaskSettingsSummary] =
     React.useState<P1ChatConversationSummary | null>(null);
   const [taskSettingsBusyAction, setTaskSettingsBusyAction] = React.useState<
-    "save" | "cancel" | "duplicate" | null
+    'save' | 'cancel' | 'duplicate' | null
   >(null);
-  const [newTaskDefaultColumnId] = React.useState<TaskStatusBucket>("draft");
+  const [newTaskDefaultColumnId] = React.useState<TaskStatusBucket>('draft');
   const [creatingTask, setCreatingTask] = React.useState(false);
   const [runningTaskId, setRunningTaskId] = React.useState<string | null>(null);
   const taskMutationScope = isRemoteScopedPage
     ? {
-        deviceId: taskDeviceId || "",
-        workspaceId: selectedWorkspaceTaskScopeId || "",
+        deviceId: taskDeviceId || '',
+        workspaceId: selectedWorkspaceTaskScopeId || '',
         agentId: taskAgentId,
       }
     : undefined;
-  const createTaskMutation = useCreateTask(
-    taskMutationScope,
-    employeeDirectory.ready,
-  );
-  const openProjectChatMutation = useOpenProjectChat(
-    taskMutationScope,
-    employeeDirectory.ready,
-  );
-  const updateTaskMutation = useUpdateTask(
-    taskMutationScope,
-    employeeDirectory.ready,
-  );
-  const cancelTaskMutation = useCancelTask(
-    taskMutationScope,
-    employeeDirectory.ready,
-  );
-  const runTaskMutation = useRunTask(
-    taskMutationScope,
-    employeeDirectory.ready,
-  );
+  const createTaskMutation = useCreateTask(taskMutationScope, employeeDirectory.ready);
+  const openProjectChatMutation = useOpenProjectChat(taskMutationScope, employeeDirectory.ready);
+  const updateTaskMutation = useUpdateTask(taskMutationScope, employeeDirectory.ready);
+  const cancelTaskMutation = useCancelTask(taskMutationScope, employeeDirectory.ready);
+  const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.ready);
   const { success: showSuccess, error: showError } = useToast();
-  const tasksAgentName =
-    employeeDirectory.owner?.name || primaryAgentName?.trim() || "Aglit AI";
-  const currentUserEmail = user?.email?.trim().toLowerCase() || "";
+  const tasksAgentName = employeeDirectory.owner?.name || primaryAgentName?.trim() || 'Aglit AI';
+  const currentUserEmail = user?.email?.trim().toLowerCase() || '';
 
   React.useEffect(() => {
     let cancelled = false;
-    const companyId = selectedWorkspace.companyId?.trim() || "";
+    const companyId = selectedWorkspace.companyId?.trim() || '';
     const setFallbackOptions = () => {
       if (cancelled) {
         return;
@@ -2658,10 +2392,10 @@ export const TasksPage = React.memo(function TasksPage() {
               {
                 userId: `self:${currentUserEmail}`,
                 userEmail: currentUserEmail,
-                roles: ["Requester"],
+                roles: ['Requester'],
               },
             ]
-          : [],
+          : []
       );
       setNotificationRecipientsLoading(false);
     };
@@ -2679,20 +2413,18 @@ export const TasksPage = React.memo(function TasksPage() {
     setNotificationRecipientsLoading(true);
     void typedApi
       .call<CompanyOverviewResponse>({
-        method: "GET",
+        method: 'GET',
         path: `/oauth/company/overview?${new URLSearchParams({
           companyId,
-          limit: "100",
+          limit: '100',
         }).toString()}`,
       })
-      .then((response) => {
+      .then(response => {
         if (cancelled) {
           return;
         }
         const scopedUsers = Array.isArray(response.users)
-          ? response.users.filter((entry) =>
-              companyUserMatchesWorkspace(entry, selectedWorkspace),
-            )
+          ? response.users.filter(entry => companyUserMatchesWorkspace(entry, selectedWorkspace))
           : [];
         const uniqueUsers = new Map<string, TaskNotificationRecipientOption>();
         for (const entry of scopedUsers) {
@@ -2710,13 +2442,13 @@ export const TasksPage = React.memo(function TasksPage() {
           uniqueUsers.set(currentUserEmail, {
             userId: `self:${currentUserEmail}`,
             userEmail: currentUserEmail,
-            roles: ["Requester"],
+            roles: ['Requester'],
           });
         }
         setNotificationRecipientOptions(
           Array.from(uniqueUsers.values()).sort((left, right) =>
-            left.userEmail.localeCompare(right.userEmail),
-          ),
+            left.userEmail.localeCompare(right.userEmail)
+          )
         );
         setNotificationRecipientsLoading(false);
       })
@@ -2736,23 +2468,17 @@ export const TasksPage = React.memo(function TasksPage() {
   ]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") {
+    if (typeof window === 'undefined') {
       return;
     }
     const updateView = () => {
       hydrateTasksViewFromLocation();
     };
-    window.addEventListener("popstate", updateView);
-    window.addEventListener(
-      "aglit:remote-route-change",
-      updateView as EventListener,
-    );
+    window.addEventListener('popstate', updateView);
+    window.addEventListener('aglit:remote-route-change', updateView as EventListener);
     return () => {
-      window.removeEventListener("popstate", updateView);
-      window.removeEventListener(
-        "aglit:remote-route-change",
-        updateView as EventListener,
-      );
+      window.removeEventListener('popstate', updateView);
+      window.removeEventListener('aglit:remote-route-change', updateView as EventListener);
     };
   }, [hydrateTasksViewFromLocation]);
 
@@ -2766,17 +2492,15 @@ export const TasksPage = React.memo(function TasksPage() {
     }
   }, [consumeTaskNavigation, pendingTaskNavigation, setFocusedTaskId]);
 
-  const fallbackHeaderDeviceId = taskDeviceId?.trim() || "task-device";
-  const headerSelectorDevices = React.useMemo<
-    RemoteHeaderDeviceOption[]
-  >(() => {
+  const fallbackHeaderDeviceId = taskDeviceId?.trim() || 'task-device';
+  const headerSelectorDevices = React.useMemo<RemoteHeaderDeviceOption[]>(() => {
     if (employeeDirectory.owner) {
-      return employeeDirectory.employees.map((employee) => {
+      return employeeDirectory.employees.map(employee => {
         const device = remoteHeaderDevices.find(
-          (candidate) => candidate.deviceId === employee.deviceId,
+          candidate => candidate.deviceId === employee.deviceId
         );
         const managedWorkspace = device?.managedWorkspaces?.find(
-          (workspace) => workspace.workspaceId === selectedWorkspaceTaskScopeId,
+          workspace => workspace.workspaceId === selectedWorkspaceTaskScopeId
         );
         return {
           ...device,
@@ -2801,13 +2525,11 @@ export const TasksPage = React.memo(function TasksPage() {
       {
         deviceId: fallbackHeaderDeviceId,
         deviceName:
-          selectedWorkspace.primaryAssistantName?.trim() ||
-          selectedWorkspace.label ||
-          "Aglit",
-        platform: "mac",
+          selectedWorkspace.primaryAssistantName?.trim() || selectedWorkspace.label || 'Aglit',
+        platform: 'mac',
         enabled: true,
         isHealthy: true,
-        registrationType: "managed",
+        registrationType: 'managed',
       },
     ];
   }, [
@@ -2827,47 +2549,45 @@ export const TasksPage = React.memo(function TasksPage() {
   const workspaceDeviceLabels = React.useMemo(
     () =>
       Object.fromEntries(
-        headerWorkspaces.map((workspace) => [
+        headerWorkspaces.map(workspace => [
           workspace.id,
           workspace.primaryAssistantName?.trim() || workspace.label,
-        ]),
+        ])
       ),
-    [headerWorkspaces],
+    [headerWorkspaces]
   );
   const workspaceDeviceDescriptions = React.useMemo(
     () =>
       Object.fromEntries(
-        headerWorkspaces.map((workspace) => [
+        headerWorkspaces.map(workspace => [
           workspace.id,
-          workspace.primaryAssistantShortDescription?.trim() || "",
-        ]),
+          workspace.primaryAssistantShortDescription?.trim() || '',
+        ])
       ),
-    [headerWorkspaces],
+    [headerWorkspaces]
   );
   const devicePreviewSrcs = React.useMemo(
     () =>
       Object.fromEntries(
         headerSelectorDevices
-          .map((device) => {
+          .map(device => {
             const previewUrl =
-              typeof device.lastDesktopFrameUrl === "string"
+              typeof device.lastDesktopFrameUrl === 'string'
                 ? device.lastDesktopFrameUrl.trim()
-                : "";
+                : '';
             return previewUrl ? [device.deviceId, previewUrl] : null;
           })
-          .filter((entry): entry is [string, string] => entry !== null),
+          .filter((entry): entry is [string, string] => entry !== null)
       ),
-    [headerSelectorDevices],
+    [headerSelectorDevices]
   );
   const taskIssuePrefix = React.useMemo(
     () => deriveWorkspaceTaskIdPrefix(selectedWorkspace),
-    [selectedWorkspace],
+    [selectedWorkspace]
   );
   const remoteScopedAgentReady =
-    !isRemoteScopedPage ||
-    Boolean(taskDeviceId && taskAgentId && selectedWorkspaceTaskScopeId);
-  const shouldLoadTasks =
-    remoteScopedAgentReady && employeeDirectory.tasksReady;
+    !isRemoteScopedPage || Boolean(taskDeviceId && taskAgentId && selectedWorkspaceTaskScopeId);
+  const shouldLoadTasks = remoteScopedAgentReady && employeeDirectory.tasksReady;
   const taskEmployeeScopes = React.useMemo(
     () =>
       isRemoteScopedPage && selectedWorkspaceTaskScopeId
@@ -2876,10 +2596,9 @@ export const TasksPage = React.memo(function TasksPage() {
               deviceId: employeeDirectory.sourceScope.deviceId,
               workspaceId: selectedWorkspaceTaskScopeId,
               agentId: employeeDirectory.sourceScope.agentId,
-              agentName:
-                employeeDirectory.sourceEmployee?.name || primaryAgentName,
+              agentName: employeeDirectory.sourceEmployee?.name || primaryAgentName,
             },
-            ...employeeDirectory.employees.map((employee) => ({
+            ...employeeDirectory.employees.map(employee => ({
               deviceId: employee.deviceId,
               workspaceId: selectedWorkspaceTaskScopeId,
               agentId: employee.agentId,
@@ -2895,7 +2614,7 @@ export const TasksPage = React.memo(function TasksPage() {
       primaryAgentName,
       isRemoteScopedPage,
       selectedWorkspaceTaskScopeId,
-    ],
+    ]
   );
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
@@ -2904,15 +2623,10 @@ export const TasksPage = React.memo(function TasksPage() {
     agentId: isRemoteScopedPage ? taskAgentId : null,
     deviceId: taskDeviceId,
     scopes: taskEmployeeScopes,
-    dateField: "activity",
+    dateField: 'activity',
   });
   const projectScopes = React.useMemo(() => {
-    if (
-      !isRemoteScopedPage ||
-      !selectedWorkspaceTaskScopeId ||
-      !taskDeviceId ||
-      !taskAgentId
-    ) {
+    if (!isRemoteScopedPage || !selectedWorkspaceTaskScopeId || !taskDeviceId || !taskAgentId) {
       return taskEmployeeScopes;
     }
     return [
@@ -2937,77 +2651,68 @@ export const TasksPage = React.memo(function TasksPage() {
     agentId: isRemoteScopedPage ? taskAgentId : null,
     deviceId: taskDeviceId,
     scopes: projectScopes,
-    kind: "project",
+    kind: 'project',
   });
   const projects = React.useMemo(() => {
     const unique = new Map<string, UITask>();
     for (const task of projectsQuery.data ?? []) {
-      if (task.kind === "project" && !unique.has(task.id))
-        unique.set(task.id, task);
+      if (task.kind === 'project' && !unique.has(task.id)) unique.set(task.id, task);
     }
-    return [...unique.values()].sort((first, second) =>
-      first.name.localeCompare(second.name),
-    );
+    return [...unique.values()].sort((first, second) => first.name.localeCompare(second.name));
   }, [projectsQuery.data]);
   const projectLabels = React.useMemo(
     () =>
       new Map<string, { name: string; color: string }>(
-        projects.map((project) => [
+        projects.map(project => [
           project.id,
           {
             name: project.name,
-            color: /^#[0-9A-Fa-f]{6}$/.test(project.projectColor ?? "")
+            color: /^#[0-9A-Fa-f]{6}$/.test(project.projectColor ?? '')
               ? project.projectColor!
-              : "#6366f1",
+              : '#6366f1',
           },
-        ]),
+        ])
       ),
-    [projects],
+    [projects]
   );
   const assigneeNames = React.useMemo(
     () =>
       new Map(
-        employeeDirectory.employees.map((employee) => [
+        employeeDirectory.employees.map(employee => [
           `${employee.deviceId}:${employee.agentId}`,
           employee.name,
-        ]),
+        ])
       ),
-    [employeeDirectory.employees],
+    [employeeDirectory.employees]
   );
-  const openAgentConfigForTarget = useAgentConfigStore(
-    (state) => state.openForTarget,
-  );
-  const agents = useAgentStore((state) => state.agents);
-  const taskStreamingRefreshKey = useSessionStreamingStore((state) => {
+  const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
+  const agents = useAgentStore(state => state.agents);
+  const taskStreamingRefreshKey = useSessionStreamingStore(state => {
     const activeEntries = Object.entries(state.activeSessions)
       .filter(([, entry]) => !taskAgentId || entry.agentId === taskAgentId)
       .map(([sessionId, entry]) =>
         [
           sessionId,
-          entry.status ?? "",
-          entry.isStreaming === true ? "streaming" : "",
-          entry.hasPendingApproval === true ? "approval" : "",
-          entry.awaitingUserMessage === true ? "waiting" : "",
-          entry.pausedAction?.id ?? "",
-        ].join(":"),
+          entry.status ?? '',
+          entry.isStreaming === true ? 'streaming' : '',
+          entry.hasPendingApproval === true ? 'approval' : '',
+          entry.awaitingUserMessage === true ? 'waiting' : '',
+          entry.pausedAction?.id ?? '',
+        ].join(':')
       );
-    const endedEntries = Object.keys(state.endedSessions).map(
-      (sessionId) => `ended:${sessionId}`,
-    );
-    return [...activeEntries, ...endedEntries].sort().join("|");
+    const endedEntries = Object.keys(state.endedSessions).map(sessionId => `ended:${sessionId}`);
+    return [...activeEntries, ...endedEntries].sort().join('|');
   });
-  const sessionHistoryMatchesCollection =
-    !isRemoteScopedPage || routeTaskDeviceId === taskDeviceId;
+  const sessionHistoryMatchesCollection = !isRemoteScopedPage || routeTaskDeviceId === taskDeviceId;
   const taskSessionHistoryLoadKeyRef = React.useRef<string | null>(null);
   const taskLoadingScopeKey = React.useMemo(() => {
-    const workspaceKey =
-      selectedWorkspaceTaskScopeId?.trim() || "default-workspace";
-    const deviceKey = taskDeviceId?.trim() || "local-device";
-    const agentKey = taskAgentId?.trim() || "root-agent";
+    const workspaceKey = selectedWorkspaceTaskScopeId?.trim() || 'default-workspace';
+    const deviceKey = taskDeviceId?.trim() || 'local-device';
+    const agentKey = taskAgentId?.trim() || 'root-agent';
     return `${workspaceKey}:${deviceKey}:${agentKey}`;
   }, [selectedWorkspaceTaskScopeId, taskAgentId, taskDeviceId]);
   useActiveSessionsStream(
-    shouldLoadTasks && sessionHistoryMatchesCollection && Boolean(taskAgentId),
+    shouldLoadTasks && sessionHistoryMatchesCollection && Boolean(taskAgentId)
   );
   React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId || !sessionHistoryMatchesCollection) {
@@ -3021,12 +2726,9 @@ export const TasksPage = React.memo(function TasksPage() {
       taskSessionHistoryLoadKeyRef.current = requestKey;
       void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
         force: taskSummaries.length === 0,
-      }).catch((error) => {
+      }).catch(error => {
         taskSessionHistoryLoadKeyRef.current = null;
-        console.warn(
-          "[TasksPage] Failed to load task chat session summaries:",
-          error,
-        );
+        console.warn('[TasksPage] Failed to load task chat session summaries:', error);
       });
     }, 0);
     return () => window.clearTimeout(timeout);
@@ -3046,19 +2748,17 @@ export const TasksPage = React.memo(function TasksPage() {
       return [];
     }
     return (tasksQuery.data ?? [])
-      .filter((task) => {
-        if (task.kind === "project") return false;
-        if (taskDateScope === "all" || task.isSystemTask) return true;
+      .filter(task => {
+        if (task.kind === 'project') return false;
+        if (taskDateScope === 'all' || task.isSystemTask) return true;
         const activityAt = Date.parse(task.lastRunAt || task.createdAt);
-        return (
-          activityAt >= selectedWeekStartMs && activityAt < selectedWeekEndMs
-        );
+        return activityAt >= selectedWeekStartMs && activityAt < selectedWeekEndMs;
       })
-      .map((task) =>
+      .map(task =>
         taskToSummary(task, {
           fallbackAgentId: taskAgentId,
           fallbackAgentName: tasksAgentName,
-        }),
+        })
       );
   }, [
     employeeDirectory.ready,
@@ -3074,81 +2774,69 @@ export const TasksPage = React.memo(function TasksPage() {
     () =>
       new Set(
         taskDefinitionSummaries
-          .map((summary) => getSummaryChatSessionId(summary))
-          .filter((sessionId): sessionId is string => Boolean(sessionId)),
+          .map(summary => getSummaryChatSessionId(summary))
+          .filter((sessionId): sessionId is string => Boolean(sessionId))
       ),
-    [taskDefinitionSummaries],
+    [taskDefinitionSummaries]
   );
   const taskDefinitionIds = React.useMemo(
     () =>
       new Set(
         taskDefinitionSummaries
-          .map((summary) => getSummaryTaskId(summary) ?? summary.id)
-          .filter((taskId): taskId is string => Boolean(taskId)),
+          .map(summary => getSummaryTaskId(summary) ?? summary.id)
+          .filter((taskId): taskId is string => Boolean(taskId))
       ),
-    [taskDefinitionSummaries],
+    [taskDefinitionSummaries]
   );
   const workspaceSessionSummaries = React.useMemo(
     () =>
-      (sessionHistoryMatchesCollection ? taskSummaries : []).filter(
-        (summary) => {
-          if (summaryMatchesWorkspace(summary, selectedWorkspace)) {
-            return true;
-          }
-          const taskId = getSummaryTaskId(summary);
-          if (taskId && taskDefinitionIds.has(taskId)) {
-            return true;
-          }
-          return taskDefinitionSessionIds.has(summary.id);
-        },
-      ),
+      (sessionHistoryMatchesCollection ? taskSummaries : []).filter(summary => {
+        if (summaryMatchesWorkspace(summary, selectedWorkspace)) {
+          return true;
+        }
+        const taskId = getSummaryTaskId(summary);
+        if (taskId && taskDefinitionIds.has(taskId)) {
+          return true;
+        }
+        return taskDefinitionSessionIds.has(summary.id);
+      }),
     [
       sessionHistoryMatchesCollection,
       selectedWorkspace,
       taskDefinitionIds,
       taskDefinitionSessionIds,
       taskSummaries,
-    ],
+    ]
   );
   const sessionSummaryByTaskId = React.useMemo(
     () => buildSessionSummaryLookupByTaskId(workspaceSessionSummaries),
-    [workspaceSessionSummaries],
+    [workspaceSessionSummaries]
   );
   const sessionSummaryById = React.useMemo(
-    () =>
-      new Map(
-        workspaceSessionSummaries.map((summary) => [summary.id, summary]),
-      ),
-    [workspaceSessionSummaries],
+    () => new Map(workspaceSessionSummaries.map(summary => [summary.id, summary])),
+    [workspaceSessionSummaries]
   );
   const combinedTaskSummaries = React.useMemo(() => {
-    const mergedTaskDefinitionSummaries = taskDefinitionSummaries.map(
-      (taskSummary) => {
-        const task = getSummaryContext(taskSummary)?.task as UITask | undefined;
-        if (task?.delegatedExecution) return taskSummary;
-        const chatSessionId = getSummaryChatSessionId(taskSummary);
-        const matchingSession =
-          (chatSessionId ? sessionSummaryById.get(chatSessionId) : undefined) ??
-          sessionSummaryByTaskId.get(taskSummary.id);
-        if (!matchingSession) {
-          return taskSummary;
-        }
-        return mergeTaskDefinitionWithSessionSummary(
-          taskSummary,
-          matchingSession,
-        );
-      },
-    );
+    const mergedTaskDefinitionSummaries = taskDefinitionSummaries.map(taskSummary => {
+      const task = getSummaryContext(taskSummary)?.task as UITask | undefined;
+      if (task?.delegatedExecution) return taskSummary;
+      const chatSessionId = getSummaryChatSessionId(taskSummary);
+      const matchingSession =
+        (chatSessionId ? sessionSummaryById.get(chatSessionId) : undefined) ??
+        sessionSummaryByTaskId.get(taskSummary.id);
+      if (!matchingSession) {
+        return taskSummary;
+      }
+      return mergeTaskDefinitionWithSessionSummary(taskSummary, matchingSession);
+    });
     return mergedTaskDefinitionSummaries.sort(compareSummariesByActivityDesc);
   }, [sessionSummaryById, sessionSummaryByTaskId, taskDefinitionSummaries]);
   const canonicalTasksById = React.useMemo(
-    () => new Map((tasksQuery.data ?? []).map((task) => [task.id, task])),
-    [tasksQuery.data],
+    () => new Map((tasksQuery.data ?? []).map(task => [task.id, task])),
+    [tasksQuery.data]
   );
   const parentTaskLabels = React.useMemo(() => {
-    const labels = new Map<string, { name: string; color?: string }>(
-      projectLabels,
-    );
+    const labels = new Map<string, { name: string; color?: string }>(projectLabels);
     for (const task of canonicalTasksById.values()) {
       if (task.workspaceId !== selectedWorkspaceTaskScopeId) continue;
       labels.set(task.id, {
@@ -3161,18 +2849,16 @@ export const TasksPage = React.memo(function TasksPage() {
   const visibleTaskSummaries = combinedTaskSummaries;
   const issueKeyBySummaryId = React.useMemo(
     () => buildTaskIssueKeyMap(visibleTaskSummaries, taskIssuePrefix),
-    [taskIssuePrefix, visibleTaskSummaries],
+    [taskIssuePrefix, visibleTaskSummaries]
   );
   const authoritativeTaskChatEntries = React.useMemo(
     () =>
-      combinedTaskSummaries.flatMap((summary) => {
+      combinedTaskSummaries.flatMap(summary => {
         const canonicalTask = canonicalTasksById.get(summary.id);
         const chatTarget = canonicalTask?.chatTarget;
         const sessionId =
           chatTarget?.sessionId ??
-          (canonicalTask?.delegatedExecution
-            ? undefined
-            : getSummaryChatSessionId(summary));
+          (canonicalTask?.delegatedExecution ? undefined : getSummaryChatSessionId(summary));
         if (!sessionId) {
           return [];
         }
@@ -3191,17 +2877,15 @@ export const TasksPage = React.memo(function TasksPage() {
                 taskId,
                 ticketId: taskLabel,
                 chatSessionId: sessionId,
-                ...(chatTarget?.workspaceId
-                  ? { workspaceId: chatTarget.workspaceId }
-                  : {}),
+                ...(chatTarget?.workspaceId ? { workspaceId: chatTarget.workspaceId } : {}),
                 ...(chatTarget ? { deviceId: chatTarget.deviceId } : {}),
-              } as P1ChatConversationSummary["sessionContext"],
+              } as P1ChatConversationSummary['sessionContext'],
             },
-            context: { source: "custom" as const },
+            context: { source: 'custom' as const },
           },
         ];
       }),
-    [canonicalTasksById, combinedTaskSummaries, issueKeyBySummaryId],
+    [canonicalTasksById, combinedTaskSummaries, issueKeyBySummaryId]
   );
   const taskStreamingRefreshLastKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
@@ -3224,10 +2908,10 @@ export const TasksPage = React.memo(function TasksPage() {
       taskStreamingRefreshLastKeyRef.current = taskStreamingRefreshKey;
       void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
         force: true,
-      }).catch((error) => {
+      }).catch(error => {
         console.warn(
-          "[TasksPage] Failed to refresh task session summaries after stream update:",
-          error,
+          '[TasksPage] Failed to refresh task session summaries after stream update:',
+          error
         );
       });
     }, 1000);
@@ -3244,10 +2928,7 @@ export const TasksPage = React.memo(function TasksPage() {
     !hasTaskRows &&
     (!remoteScopedAgentReady ||
       (!employeeDirectory.ready && !employeeDirectory.error) ||
-      (shouldLoadTasks &&
-        (tasksQuery.isLoading ||
-          tasksQuery.isFetching ||
-          sessionTasksLoading)));
+      (shouldLoadTasks && (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading)));
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);
@@ -3259,49 +2940,40 @@ export const TasksPage = React.memo(function TasksPage() {
         ? chatTarget?.sessionId
         : (chatTarget?.sessionId ??
           getSummaryChatSessionId(summary) ??
-          (taskId
-            ? sessionSummaryByTaskId.get(taskId)?.id?.trim()
-            : undefined) ??
+          (taskId ? sessionSummaryByTaskId.get(taskId)?.id?.trim() : undefined) ??
           (!context?.task ? summary.id?.trim() : undefined));
       if (!sessionId) {
         return;
       }
-      const resolvedAgentId =
-        chatTarget?.agentId || summary.agentId?.trim() || taskAgentId;
+      const resolvedAgentId = chatTarget?.agentId || summary.agentId?.trim() || taskAgentId;
       const resolvedAgentName =
         employeeDirectory.employees.find(
-          (employee) => employee.employeeId === delegatedExecution?.employeeId,
+          employee => employee.employeeId === delegatedExecution?.employeeId
         )?.name ||
         summary.agentName?.trim() ||
         tasksAgentName ||
-        "Assistant";
+        'Assistant';
       const resolvedWorkspaceId =
         chatTarget?.workspaceId ||
         readTrimmedString(context?.workspaceId) ||
         selectedWorkspaceTaskScopeId;
       const resolvedDeviceId =
-        chatTarget?.deviceId ||
-        readTrimmedString(context?.deviceId) ||
-        taskDeviceId;
+        chatTarget?.deviceId || readTrimmedString(context?.deviceId) || taskDeviceId;
       // Small and short viewports do not render the dock. Open the same scoped
       // conversation on the page instead of persisting an invisible window.
-      if (typeof window !== "undefined" && !isFloatingChatViewport(window)) {
+      if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
         navigateToRemoteScopedChatSession(sessionId, {
-          mode: "text",
+          mode: 'text',
           agentId: resolvedAgentId,
           workspaceId: resolvedWorkspaceId,
           deviceId: resolvedDeviceId,
         });
-        setCurrentView("new-chat");
+        setCurrentView('new-chat');
         return;
       }
       // Opening an existing task must not start a run.
-      if (typeof window !== "undefined") {
-        const nextTitle = resolveMiniChatTitle(
-          summary.title,
-          summary.sessionContext,
-          { taskId },
-        );
+      if (typeof window !== 'undefined') {
+        const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
         openMiniChat({
           sessionId,
           agentId: resolvedAgentId,
@@ -3316,7 +2988,7 @@ export const TasksPage = React.memo(function TasksPage() {
           taskId,
           workspaceId: resolvedWorkspaceId,
           deviceId: resolvedDeviceId,
-          returnView: "tasks",
+          returnView: 'tasks',
         });
         return;
       }
@@ -3333,64 +3005,55 @@ export const TasksPage = React.memo(function TasksPage() {
       taskAgentId,
       taskDeviceId,
       tasksAgentName,
-    ],
+    ]
   );
   const handleOpenParentTask = React.useCallback(
     (parentId: string) => {
       const parent = canonicalTasksById.get(parentId);
-      if (!parent || parent.workspaceId !== selectedWorkspaceTaskScopeId)
-        return;
+      if (!parent || parent.workspaceId !== selectedWorkspaceTaskScopeId) return;
       handleTaskClick(
         taskToSummary(parent, {
           fallbackAgentId: taskAgentId,
           fallbackAgentName: tasksAgentName,
-        }),
+        })
       );
     },
-    [
-      canonicalTasksById,
-      handleTaskClick,
-      selectedWorkspaceTaskScopeId,
-      taskAgentId,
-      tasksAgentName,
-    ],
+    [canonicalTasksById, handleTaskClick, selectedWorkspaceTaskScopeId, taskAgentId, tasksAgentName]
   );
   const handleRecentChatClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
       setChatsOpen(false);
       handleTaskClick(summary);
     },
-    [handleTaskClick],
+    [handleTaskClick]
   );
   const newChatHref = React.useMemo(() => {
     const deviceId = taskDeviceId?.trim();
     const workspaceId = selectedWorkspaceTaskScopeId?.trim();
     if (deviceId && workspaceId) {
       return buildRemoteAccessViewPath(deviceId, workspaceId, {
-        page: "new-chat",
+        page: 'new-chat',
         sessionId: null,
       });
     }
     if (deviceId) {
-      return buildRemoteBrowserRoutePath("deviceChat", {
+      return buildRemoteBrowserRoutePath('deviceChat', {
         employeeId: deviceId,
       });
     }
-    return "/";
+    return '/';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(
     (openEmptyChat = true) => {
-      pushRemoteRoute(
-        buildRemoteChatReturnRoute({
-          agentId: taskAgentId,
-          deviceId: taskDeviceId,
-          workspaceId: selectedWorkspaceTaskScopeId,
-        }),
-      );
-      setCurrentView("new-chat");
+      pushRemoteRoute(buildRemoteChatReturnRoute({
+        agentId: taskAgentId,
+        deviceId: taskDeviceId,
+        workspaceId: selectedWorkspaceTaskScopeId,
+      }));
+      setCurrentView('new-chat');
       if (
         openEmptyChat &&
-        typeof window !== "undefined" &&
+        typeof window !== 'undefined' &&
         isFloatingChatViewport(window) &&
         taskAgentId
       ) {
@@ -3401,34 +3064,30 @@ export const TasksPage = React.memo(function TasksPage() {
           .initSession({
             agentId: taskAgentId,
             ...(taskDeviceId ? { deviceId: taskDeviceId } : {}),
-            ...(selectedWorkspaceTaskScopeId
-              ? { workspaceId: selectedWorkspaceTaskScopeId }
-              : {}),
+            ...(selectedWorkspaceTaskScopeId ? { workspaceId: selectedWorkspaceTaskScopeId } : {}),
             userInitiated: true,
             focus: false,
           })
-          .then((result) => {
+          .then(result => {
             const sessionId = result.sessionId?.trim();
             if (!result.success || !sessionId) {
-              throw new Error(
-                result.error || "Failed to initialize chat session",
-              );
+              throw new Error(result.error || 'Failed to initialize chat session');
             }
             const sessionAgentId = result.agentId?.trim() || taskAgentId;
             openMiniChat({
               sessionId,
               agentId: sessionAgentId,
-              title: "",
+              title: '',
               hasExplicitTitle: false,
               participants: [{ id: sessionAgentId, name: tasksAgentName }],
               workspaceId: selectedWorkspaceTaskScopeId,
               deviceId: taskDeviceId,
-              returnView: "new-chat",
+              returnView: 'new-chat',
             });
           })
-          .catch((error) => {
-            console.error("[TasksPage] Failed to open empty mini chat:", error);
-            showError("Failed to start a new mini chat.");
+          .catch(error => {
+            console.error('[TasksPage] Failed to open empty mini chat:', error);
+            showError('Failed to start a new mini chat.');
           })
           .finally(() => {
             newMiniChatPromiseRef.current = null;
@@ -3446,7 +3105,7 @@ export const TasksPage = React.memo(function TasksPage() {
       taskAgentId,
       taskDeviceId,
       tasksAgentName,
-    ],
+    ]
   );
 
   const handleTasksChanged = React.useCallback(async () => {
@@ -3458,44 +3117,32 @@ export const TasksPage = React.memo(function TasksPage() {
           })
         : Promise.resolve({ success: true }),
     ]);
-  }, [
-    sessionHistoryMatchesCollection,
-    loadRecentConversations,
-    taskAgentId,
-    tasksQuery,
-  ]);
-  const handleOpenTaskSettings = React.useCallback(
-    (summary: P1ChatConversationSummary) => {
-      setTaskSettingsSummary(summary);
-      setTaskSettingsBusyAction(null);
-    },
-    [],
-  );
+  }, [sessionHistoryMatchesCollection, loadRecentConversations, taskAgentId, tasksQuery]);
+  const handleOpenTaskSettings = React.useCallback((summary: P1ChatConversationSummary) => {
+    setTaskSettingsSummary(summary);
+    setTaskSettingsBusyAction(null);
+  }, []);
   const handleSaveTaskSettings = React.useCallback(
     async (draft: TaskSettingsDraft) => {
       if (!taskSettingsSummary || taskSettingsBusyAction) {
         return;
       }
-      const taskId =
-        getSummaryTaskId(taskSettingsSummary) ?? taskSettingsSummary.id;
+      const taskId = getSummaryTaskId(taskSettingsSummary) ?? taskSettingsSummary.id;
       const context = getSummaryContext(taskSettingsSummary);
       const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
       const workspaceId =
-        readTrimmedString(taskRecord.workspaceId) ??
-        readTrimmedString(context?.workspaceId);
+        readTrimmedString(taskRecord.workspaceId) ?? readTrimmedString(context?.workspaceId);
       const deviceId = readTrimmedString(context?.deviceId);
-      const agentId =
-        readTrimmedString(taskRecord.__remoteAgentId) ??
-        taskSettingsSummary.agentId;
+      const agentId = readTrimmedString(taskRecord.__remoteAgentId) ?? taskSettingsSummary.agentId;
       const categories = draft.categoriesText
-        .split(",")
-        .map((value) => value.trim())
+        .split(',')
+        .map(value => value.trim())
         .filter(Boolean);
       const blockedByTaskIds = draft.blockedByTaskIdsText
-        .split(",")
-        .map((value) => value.trim())
+        .split(',')
+        .map(value => value.trim())
         .filter(Boolean);
-      setTaskSettingsBusyAction("save");
+      setTaskSettingsBusyAction('save');
       try {
         await updateTaskMutation.mutateAsync({
           taskId,
@@ -3509,7 +3156,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   categories,
                   parentTaskId: draft.parentTaskId || null,
                   blockedByTaskIds,
-                  ...(typeof taskRecord.complexity === "string"
+                  ...(typeof taskRecord.complexity === 'string'
                     ? { complexity: draft.complexity }
                     : {}),
                   ...(draft.priority ? { priority: draft.priority } : {}),
@@ -3520,13 +3167,9 @@ export const TasksPage = React.memo(function TasksPage() {
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
-        showSuccess("Task settings saved.");
+        showSuccess('Task settings saved.');
       } catch (error) {
-        showError(
-          error instanceof Error
-            ? error.message
-            : "Failed to save task settings.",
-        );
+        showError(error instanceof Error ? error.message : 'Failed to save task settings.');
       } finally {
         setTaskSettingsBusyAction(null);
       }
@@ -3538,29 +3181,23 @@ export const TasksPage = React.memo(function TasksPage() {
       taskSettingsBusyAction,
       taskSettingsSummary,
       updateTaskMutation,
-    ],
+    ]
   );
   const resolveTaskFromSettings = React.useCallback(
-    async (resolution: "cancelled" | "duplicate") => {
+    async (resolution: 'cancelled' | 'duplicate') => {
       if (!taskSettingsSummary || taskSettingsBusyAction) {
         return;
       }
-      const taskId =
-        getSummaryTaskId(taskSettingsSummary) ?? taskSettingsSummary.id;
+      const taskId = getSummaryTaskId(taskSettingsSummary) ?? taskSettingsSummary.id;
       const context = getSummaryContext(taskSettingsSummary);
       const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
       const workspaceId =
-        readTrimmedString(taskRecord.workspaceId) ??
-        readTrimmedString(context?.workspaceId);
+        readTrimmedString(taskRecord.workspaceId) ?? readTrimmedString(context?.workspaceId);
       const deviceId = readTrimmedString(context?.deviceId);
-      const agentId =
-        readTrimmedString(taskRecord.__remoteAgentId) ??
-        taskSettingsSummary.agentId;
-      setTaskSettingsBusyAction(
-        resolution === "cancelled" ? "cancel" : "duplicate",
-      );
+      const agentId = readTrimmedString(taskRecord.__remoteAgentId) ?? taskSettingsSummary.agentId;
+      setTaskSettingsBusyAction(resolution === 'cancelled' ? 'cancel' : 'duplicate');
       try {
-        if (resolution === "cancelled") {
+        if (resolution === 'cancelled') {
           await cancelTaskMutation.mutateAsync({
             taskId,
             ...(deviceId ? { deviceId } : {}),
@@ -3570,32 +3207,28 @@ export const TasksPage = React.memo(function TasksPage() {
         await updateTaskMutation.mutateAsync({
           taskId,
           updates: {
-            status: "completed",
+            status: 'completed',
             resolution,
             resolutionNote:
-              resolution === "duplicate"
-                ? "Marked as duplicate from task settings."
-                : "Cancelled from task settings.",
+              resolution === 'duplicate'
+                ? 'Marked as duplicate from task settings.'
+                : 'Cancelled from task settings.',
             ...(workspaceId ? { workspaceId } : {}),
           },
-          skipTouchId: resolution === "cancelled",
+          skipTouchId: resolution === 'cancelled',
           ...(deviceId ? { deviceId } : {}),
           ...(agentId ? { agentId } : {}),
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
-        showSuccess(
-          resolution === "duplicate"
-            ? "Task marked as duplicate."
-            : "Task cancelled.",
-        );
+        showSuccess(resolution === 'duplicate' ? 'Task marked as duplicate.' : 'Task cancelled.');
       } catch (error) {
         showError(
           error instanceof Error
             ? error.message
-            : resolution === "duplicate"
-              ? "Failed to mark task as duplicate."
-              : "Failed to cancel task.",
+            : resolution === 'duplicate'
+              ? 'Failed to mark task as duplicate.'
+              : 'Failed to cancel task.'
         );
       } finally {
         setTaskSettingsBusyAction(null);
@@ -3609,7 +3242,7 @@ export const TasksPage = React.memo(function TasksPage() {
       taskSettingsBusyAction,
       taskSettingsSummary,
       updateTaskMutation,
-    ],
+    ]
   );
   const handleRunTask = React.useCallback(
     async (summary: P1ChatConversationSummary) => {
@@ -3621,7 +3254,7 @@ export const TasksPage = React.memo(function TasksPage() {
       try {
         const runResult = await runTaskMutation.mutateAsync({
           taskId,
-          triggerSource: "manual",
+          triggerSource: 'manual',
           ...(selectedWorkspaceTaskScopeId
             ? {
                 workspaceId: selectedWorkspaceTaskScopeId,
@@ -3635,14 +3268,14 @@ export const TasksPage = React.memo(function TasksPage() {
         const sessionId = runResult.sessionId?.trim();
         if (sessionId) {
           navigateToRemoteScopedChatSession(sessionId, {
-            mode: "text",
+            mode: 'text',
             agentId: runResult.agentId || summary.agentId?.trim() || undefined,
           });
-          setCurrentView("new-chat");
+          setCurrentView('new-chat');
         }
         await handleTasksChanged();
       } catch (error) {
-        console.error("[TasksPage] Failed to run task:", error);
+        console.error('[TasksPage] Failed to run task:', error);
         showError(`Failed to launch ${summary.title || taskId}`);
       } finally {
         setRunningTaskId(null);
@@ -3655,7 +3288,7 @@ export const TasksPage = React.memo(function TasksPage() {
       selectedWorkspaceTaskScopeId,
       setCurrentView,
       showError,
-    ],
+    ]
   );
   const handleCreateTask = React.useCallback(
     async (draft: NewTaskDraft) => {
@@ -3666,29 +3299,25 @@ export const TasksPage = React.memo(function TasksPage() {
       try {
         const workspaceId = selectedWorkspaceTaskScopeId?.trim();
         const categories = parseNewTaskListText(draft.categoriesText);
-        const blockedByTaskIds = parseNewTaskListText(
-          draft.blockedByTaskIdsText,
-        );
+        const blockedByTaskIds = parseNewTaskListText(draft.blockedByTaskIdsText);
         const parentTaskId = draft.parentTaskId.trim();
         const task = await createTaskMutation.mutateAsync({
           name: draft.name,
           ...(draft.description ? { description: draft.description } : {}),
           ...(categories.length > 0 ? { categories } : {}),
-          status: "draft",
+          status: 'draft',
           trigger: buildNewTaskTrigger(draft),
           sequence: buildNewTaskSequence(draft, taskAgentId),
-          ...(draft.attachments?.some(
-            (attachment) => attachment.kind === "image",
-          )
+          ...(draft.attachments?.some(attachment => attachment.kind === 'image')
             ? {
                 images: draft.attachments
                   .filter(
-                    (attachment) =>
-                      attachment.kind === "image" &&
-                      typeof attachment.dataUrl === "string" &&
-                      isTaskImageMimeType(attachment.mimeType),
+                    attachment =>
+                      attachment.kind === 'image' &&
+                      typeof attachment.dataUrl === 'string' &&
+                      isTaskImageMimeType(attachment.mimeType)
                   )
-                  .map((attachment) => ({
+                  .map(attachment => ({
                     dataUrl: attachment.dataUrl!,
                     name: attachment.name,
                     mimeType: attachment.mimeType as TaskImageMimeType,
@@ -3708,10 +3337,10 @@ export const TasksPage = React.memo(function TasksPage() {
         setNewTaskDialogOpen(false);
         setFocusedTaskId(task.id);
         await handleTasksChanged();
-        showSuccess("Task created");
+        showSuccess('Task created');
       } catch (error) {
-        console.error("[TasksPage] Failed to create task:", error);
-        showError("Failed to create task");
+        console.error('[TasksPage] Failed to create task:', error);
+        showError('Failed to create task');
       } finally {
         setCreatingTask(false);
       }
@@ -3725,105 +3354,87 @@ export const TasksPage = React.memo(function TasksPage() {
       showError,
       showSuccess,
       taskAgentId,
-    ],
+    ]
   );
   const tasksBoardHref = React.useMemo(() => {
     const deviceId = taskDeviceId?.trim();
     const workspaceId = selectedWorkspaceTaskScopeId?.trim();
     if (deviceId && workspaceId) {
       return buildRemoteAccessViewPath(deviceId, workspaceId, {
-        page: "tasks",
+        page: 'tasks',
         sessionId: null,
       });
     }
     if (deviceId) {
-      return buildRemoteBrowserRoutePath("deviceTasks", {
+      return buildRemoteBrowserRoutePath('deviceTasks', {
         employeeId: deviceId,
       });
     }
-    return "/tasks";
+    return '/tasks';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const availableCycleStartDates = React.useMemo(
     () =>
       [
         ...new Set(
           visibleTaskSummaries
-            .flatMap((summary) => {
+            .flatMap(summary => {
               const task = getTaskSettingsRecord(summary);
               return [
                 readTrimmedString(task.cycleStartDate),
-                ...(Array.isArray(task.workedCycleStartDates)
-                  ? task.workedCycleStartDates
-                  : []),
+                ...(Array.isArray(task.workedCycleStartDates) ? task.workedCycleStartDates : []),
               ];
             })
             .filter(
-              (date): date is string =>
-                typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date),
-            ),
+              (date): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+            )
         ),
       ]
         .sort()
         .reverse(),
-    [visibleTaskSummaries],
+    [visibleTaskSummaries]
   );
   const availableTaskTags = React.useMemo(
     () =>
       [
         ...new Set(
-          visibleTaskSummaries.flatMap((summary) =>
-            normalizeTaskCategoryList(
-              getTaskSettingsRecord(summary).categories,
-            ),
-          ),
+          visibleTaskSummaries.flatMap(summary =>
+            normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories)
+          )
         ),
       ].sort((first, second) => first.localeCompare(second)),
-    [visibleTaskSummaries],
+    [visibleTaskSummaries]
   );
   const filteredTaskSummaries = React.useMemo(() => {
     const source =
-      selectedProjectId === "all"
+      selectedProjectId === 'all'
         ? visibleTaskSummaries
-        : visibleTaskSummaries.filter((summary) => {
-            return (
-              groupTasksByProject([summary], projects, true)[0]?.id ===
-              selectedProjectId
-            );
+        : visibleTaskSummaries.filter(summary => {
+            return groupTasksByProject([summary], projects, true)[0]?.id === selectedProjectId;
           });
     return source.filter(
-      (summary) =>
+      summary =>
         summaryMatchesSearch(summary, taskSearch) &&
-        (selectedTaskTag === "all" ||
-          normalizeTaskCategoryList(
-            getTaskSettingsRecord(summary).categories,
-          ).includes(selectedTaskTag)) &&
-        (selectedCycleStartDate === "all" ||
-          (selectedCycleStartDate === "backlog"
+        (selectedTaskTag === 'all' ||
+          normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
+            selectedTaskTag
+          )) &&
+        (selectedCycleStartDate === 'all' ||
+          (selectedCycleStartDate === 'backlog'
             ? !readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate)
             : (showTasksWithoutCycle &&
-                !readTrimmedString(
-                  getTaskSettingsRecord(summary).cycleStartDate,
-                )) ||
-              readTrimmedString(
-                getTaskSettingsRecord(summary).cycleStartDate,
-              ) ===
-                (selectedCycleStartDate === "current"
+                !readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate)) ||
+              readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate) ===
+                (selectedCycleStartDate === 'current'
                   ? currentCycleStartDate
                   : selectedCycleStartDate) ||
-              (Array.isArray(
-                getTaskSettingsRecord(summary).workedCycleStartDates,
-              ) &&
-                (
-                  getTaskSettingsRecord(summary)
-                    .workedCycleStartDates as string[]
-                ).includes(
-                  selectedCycleStartDate === "current"
+              (Array.isArray(getTaskSettingsRecord(summary).workedCycleStartDates) &&
+                (getTaskSettingsRecord(summary).workedCycleStartDates as string[]).includes(
+                  selectedCycleStartDate === 'current'
                     ? currentCycleStartDate
-                    : selectedCycleStartDate,
+                    : selectedCycleStartDate
                 )))) &&
-        (taskStatusScope === "all" ||
-          (getTaskStatusBucket(summary) === "completed") ===
-            (taskStatusScope === "completed")),
+        (taskStatusScope === 'all' ||
+          (getTaskStatusBucket(summary) === 'completed') === (taskStatusScope === 'completed'))
     );
   }, [
     currentCycleStartDate,
@@ -3837,35 +3448,27 @@ export const TasksPage = React.memo(function TasksPage() {
     visibleTaskSummaries,
   ]);
   const visibleTaskColumnIds = React.useMemo(
-    () => TASK_STATUS_COLUMN_OPTIONS.map((option) => option.id),
-    [],
+    () => TASK_STATUS_COLUMN_OPTIONS.map(option => option.id),
+    []
   );
   const statusFilteredTaskSummaries = React.useMemo(() => {
     const sourceSummaries = filteredTaskSummaries;
     return [...sourceSummaries].sort(
-      tasksView === "list"
-        ? compareTaskListSummaries
-        : compareSummariesByActivityDesc,
+      tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
   }, [filteredTaskSummaries, tasksView]);
   const boardProjectGroups = React.useMemo(() => {
-    const groups = groupTasksByProject(
-      statusFilteredTaskSummaries,
-      projects,
-      organizeByProjects,
-    );
+    const groups = groupTasksByProject(statusFilteredTaskSummaries, projects, organizeByProjects);
     return groups.length ? groups : groupTasksByProject([], projects, false);
   }, [projects, organizeByProjects, statusFilteredTaskSummaries]);
   const timelineCycleStartDate =
-    selectedCycleStartDate !== "all" &&
-    selectedCycleStartDate !== "current" &&
-    selectedCycleStartDate !== "backlog"
+    selectedCycleStartDate !== 'all' &&
+    selectedCycleStartDate !== 'current' &&
+    selectedCycleStartDate !== 'backlog'
       ? selectedCycleStartDate
       : currentCycleStartDate;
   const changeTimelineWeek = (weeks: number) => {
-    setSelectedCycleStartDate(
-      shiftPlanningCycle(timelineCycleStartDate, weeks),
-    );
+    setSelectedCycleStartDate(shiftPlanningCycle(timelineCycleStartDate, weeks));
   };
   const timelineDays = React.useMemo(() => {
     const firstDay = new Date(`${timelineCycleStartDate}T12:00:00Z`);
@@ -3877,45 +3480,36 @@ export const TasksPage = React.memo(function TasksPage() {
   }, [timelineCycleStartDate]);
   const handleSelectCurrentWeek = React.useCallback(() => {
     setSelectedWeekStartMs(currentWeekStartMs);
-    setTaskDateScope("week");
+    setTaskDateScope('week');
   }, [currentWeekStartMs]);
   const handleTasksViewChange = React.useCallback(
     (nextView: TasksSurfaceView) => {
       setTasksView(nextView);
-      if (typeof window === "undefined") {
+      if (typeof window === 'undefined') {
         return;
       }
       const url = new URL(window.location.href);
-      if (nextView !== "board") {
-        url.searchParams.set("view", nextView);
+      if (nextView !== 'board') {
+        url.searchParams.set('view', nextView);
       } else {
-        url.searchParams.delete("view");
+        url.searchParams.delete('view');
       }
-      window.history.pushState(
-        window.history.state,
-        "",
-        `${url.pathname}${url.search}${url.hash}`,
-      );
+      window.history.pushState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
     },
-    [setTasksView],
+    [setTasksView]
   );
   const getHeaderWorkspacePrimaryAssistantId = React.useCallback(
     (workspaceId: string | null): string | null => {
       if (!workspaceId) {
         return null;
       }
-      const workspace = headerWorkspaces.find(
-        (candidate) => candidate.id === workspaceId,
-      );
+      const workspace = headerWorkspaces.find(candidate => candidate.id === workspaceId);
       if (!workspace || isDefaultWorkspace(workspace)) {
         return null;
       }
-      return (
-        normalizePrimaryAssistantAgentId(workspace.primaryAssistantAgentId) ??
-        null
-      );
+      return normalizePrimaryAssistantAgentId(workspace.primaryAssistantAgentId) ?? null;
     },
-    [headerWorkspaces],
+    [headerWorkspaces]
   );
   const navigateHeaderSelectorDevice = React.useCallback(
     (deviceId: string, workspaceId?: string | null) => {
@@ -3924,68 +3518,63 @@ export const TasksPage = React.memo(function TasksPage() {
         return;
       }
       const normalizedWorkspaceId =
-        typeof workspaceId === "string" && workspaceId.trim().length > 0
+        typeof workspaceId === 'string' && workspaceId.trim().length > 0
           ? workspaceId.trim()
           : selectedHeaderWorkspaceId &&
-              selectedHeaderWorkspaceId.trim().toLowerCase() !== "default"
+              selectedHeaderWorkspaceId.trim().toLowerCase() !== 'default'
             ? selectedHeaderWorkspaceId
             : null;
-      const nextPrimaryAssistantId = getHeaderWorkspacePrimaryAssistantId(
-        normalizedWorkspaceId,
-      );
+      const nextPrimaryAssistantId = getHeaderWorkspacePrimaryAssistantId(normalizedWorkspaceId);
       pushRemoteRoute({
         deviceId: normalizedDeviceId,
         workspaceId: normalizedWorkspaceId,
-        view: "tasks",
+        view: 'tasks',
         sessionId: null,
-        mode: "text",
+        mode: 'text',
         agentId: nextPrimaryAssistantId,
         sessionInitAgentId: nextPrimaryAssistantId,
       });
-      setCurrentView("tasks");
+      setCurrentView('tasks');
     },
     [
       getHeaderWorkspacePrimaryAssistantId,
       pushRemoteRoute,
       selectedHeaderWorkspaceId,
       setCurrentView,
-    ],
+    ]
   );
   const headerSelector = (
     <RemoteWorkspaceDeviceSelector
       devices={headerSelectorDevices}
       selectedDeviceId={headerSelectorSelectedDeviceId}
       onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-      onSelectDevice={(deviceId) => {
+      onSelectDevice={deviceId => {
         if (selectTaskEmployeeDevice(deviceId)) return;
         onSelectRemoteHeaderDevice?.(deviceId);
         navigateHeaderSelectorDevice(deviceId);
       }}
-      onDeleteDevice={(deviceId) => {
+      onDeleteDevice={deviceId => {
         void onDeleteRemoteHeaderDevice?.(deviceId);
       }}
       workspaces={headerWorkspaces}
       selectedWorkspaceId={selectedHeaderWorkspaceId}
       onSelectDeviceWorkspace={(deviceId, workspaceId) => {
-        if (
-          workspaceId === selectedWorkspaceTaskScopeId &&
-          selectTaskEmployeeDevice(deviceId)
-        )
+        if (workspaceId === selectedWorkspaceTaskScopeId && selectTaskEmployeeDevice(deviceId))
           return;
         if (onSelectRemoteHeaderDeviceWorkspace) {
           onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
-          setSelectedWorkspaceId(workspaceId, { selectionMode: "auto" });
+          setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
           navigateHeaderSelectorDevice(deviceId, workspaceId);
           return;
         }
         onSelectRemoteHeaderDevice?.(deviceId);
         onSelectRemoteHeaderWorkspace?.(workspaceId);
-        setSelectedWorkspaceId(workspaceId, { selectionMode: "auto" });
+        setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
         navigateHeaderSelectorDevice(deviceId, workspaceId);
       }}
-      onSelectWorkspace={(workspaceId) => {
+      onSelectWorkspace={workspaceId => {
         onSelectRemoteHeaderWorkspace?.(workspaceId);
-        setSelectedWorkspaceId(workspaceId, { selectionMode: "auto" });
+        setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
       }}
       onRefresh={refreshWorkspaces}
       refreshing={refreshing}
@@ -3993,9 +3582,9 @@ export const TasksPage = React.memo(function TasksPage() {
       workspaceDeviceLabels={workspaceDeviceLabels}
       workspaceDeviceDescriptions={workspaceDeviceDescriptions}
       devicePreviewSrcs={devicePreviewSrcs}
-      onOpenAgentSettings={(target) => {
+      onOpenAgentSettings={target => {
         const targetName = target.agentName.trim().toLowerCase();
-        const matchingAgent = agents.find((candidate) => {
+        const matchingAgent = agents.find(candidate => {
           const candidateId = normalizePrimaryAssistantAgentId(candidate.id);
           return (
             candidateId === normalizePrimaryAssistantAgentId(target.agentId) ||
@@ -4003,9 +3592,7 @@ export const TasksPage = React.memo(function TasksPage() {
           );
         });
         const workspaceAgentId =
-          normalizePrimaryAssistantAgentId(
-            matchingAgent?.id ?? target.agentId,
-          ) ?? taskAgentId;
+          normalizePrimaryAssistantAgentId(matchingAgent?.id ?? target.agentId) ?? taskAgentId;
         openAgentConfigForTarget({
           agentId: workspaceAgentId,
           agentName: target.agentName,
@@ -4014,14 +3601,8 @@ export const TasksPage = React.memo(function TasksPage() {
       }}
     />
   );
-  const handleRecentEmployeeSelect = (
-    deviceId: string,
-    workspaceId: string,
-  ) => {
-    if (
-      workspaceId === selectedWorkspaceTaskScopeId &&
-      selectTaskEmployeeDevice(deviceId)
-    ) {
+  const handleRecentEmployeeSelect = (deviceId: string, workspaceId: string) => {
+    if (workspaceId === selectedWorkspaceTaskScopeId && selectTaskEmployeeDevice(deviceId)) {
       setChatsOpen(false);
       return;
     }
@@ -4031,7 +3612,7 @@ export const TasksPage = React.memo(function TasksPage() {
       onSelectRemoteHeaderDevice?.(deviceId);
       onSelectRemoteHeaderWorkspace?.(workspaceId);
     }
-    setSelectedWorkspaceId(workspaceId, { selectionMode: "auto" });
+    setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
     navigateHeaderSelectorDevice(deviceId, workspaceId);
     setChatsOpen(false);
   };
@@ -4058,7 +3639,7 @@ export const TasksPage = React.memo(function TasksPage() {
           tasksOpen={true}
           todoCount={0}
           chatMode="new"
-          onToggleChats={() => setChatsOpen((open) => !open)}
+          onToggleChats={() => setChatsOpen(open => !open)}
           onToggleTasks={() => undefined}
           tasksHref={tasksBoardHref}
           brandHref={newChatHref}
@@ -4068,10 +3649,7 @@ export const TasksPage = React.memo(function TasksPage() {
         />
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
           {employeeDirectory.error ? (
-            <div
-              role="status"
-              className="mb-2 flex items-center gap-2 text-sm text-amber-800"
-            >
+            <div role="status" className="mb-2 flex items-center gap-2 text-sm text-amber-800">
               <span>Task employees could not be loaded.</span>
               <button
                 type="button"
@@ -4088,14 +3666,8 @@ export const TasksPage = React.memo(function TasksPage() {
               role="status"
               className="mb-2 flex items-center gap-2 text-sm text-amber-800"
             >
-              <span>
-                {scope?.agentName || "Workspace"} tasks could not be loaded.
-              </span>
-              <button
-                type="button"
-                className="underline"
-                onClick={() => void retry()}
-              >
+              <span>{scope?.agentName || 'Workspace'} tasks could not be loaded.</span>
+              <button type="button" className="underline" onClick={() => void retry()}>
                 Retry
               </button>
             </div>
@@ -4109,10 +3681,9 @@ export const TasksPage = React.memo(function TasksPage() {
                 <TaskNotificationSettings
                   settings={
                     notificationPreferences.preferences
-                      ? taskNotificationSettings.map((setting) => ({
+                      ? taskNotificationSettings.map(setting => ({
                           ...setting,
-                          enabled:
-                            notificationPreferences.preferences![setting.id],
+                          enabled: notificationPreferences.preferences![setting.id],
                         }))
                       : null
                   }
@@ -4122,17 +3693,14 @@ export const TasksPage = React.memo(function TasksPage() {
                   onOpen={() => void notificationPreferences.read()}
                   onRetry={() => void notificationPreferences.retry()}
                   onChange={(id, enabled) => {
-                    const setting = taskNotificationSettings.find(
-                      (candidate) => candidate.id === id,
-                    );
-                    if (setting)
-                      void notificationPreferences.change(setting.id, enabled);
+                    const setting = taskNotificationSettings.find(candidate => candidate.id === id);
+                    if (setting) void notificationPreferences.change(setting.id, enabled);
                   }}
                 />
               </div>
               <p className="mt-1 hidden line-clamp-2 text-[13px] font-medium leading-5 text-slate-700 sm:block sm:text-[15px] sm:leading-6">
-                Track work across this workspace. Manage recurring work,
-                scheduled work, and ad hoc work.
+                Track work across this workspace. Manage recurring work, scheduled work, and ad hoc
+                work.
               </p>
             </div>
             <div className="aglit-tasks-actions relative flex min-w-0 flex-wrap items-center gap-1.5 lg:gap-2">
@@ -4142,32 +3710,24 @@ export const TasksPage = React.memo(function TasksPage() {
                 className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-semibold text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:flex-none sm:px-3 sm:text-sm"
               >
                 <span className="min-w-0 truncate sm:hidden">
-                  {taskDateScope === "all"
-                    ? "All dates"
-                    : formatWeekRange(selectedWeekStartMs)}
+                  {taskDateScope === 'all' ? 'All dates' : formatWeekRange(selectedWeekStartMs)}
                 </span>
                 <span className="hidden lg:inline">This week</span>
               </button>
               <span className="hidden min-w-0 flex-1 truncate px-1 text-xs font-medium text-slate-500 lg:inline lg:flex-none lg:px-2 lg:text-sm">
-                {taskDateScope === "all"
-                  ? "All dates"
-                  : formatWeekRange(selectedWeekStartMs)}
+                {taskDateScope === 'all' ? 'All dates' : formatWeekRange(selectedWeekStartMs)}
               </span>
               <button
                 type="button"
-                onClick={() => setMobileTaskSearchOpen((open) => !open)}
+                onClick={() => setMobileTaskSearchOpen(open => !open)}
                 className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition lg:hidden ${
                   mobileTaskSearchOpen || taskSearch
-                    ? "border-neutral-950 bg-neutral-950 text-white"
-                    : "border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50"
+                    ? 'border-neutral-950 bg-neutral-950 text-white'
+                    : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
                 }`}
-                aria-label={
-                  mobileTaskSearchOpen ? "Close task search" : "Search tasks"
-                }
+                aria-label={mobileTaskSearchOpen ? 'Close task search' : 'Search tasks'}
                 aria-expanded={mobileTaskSearchOpen}
-                title={
-                  mobileTaskSearchOpen ? "Close task search" : "Search tasks"
-                }
+                title={mobileTaskSearchOpen ? 'Close task search' : 'Search tasks'}
               >
                 {mobileTaskSearchOpen ? (
                   <X className="h-4 w-4" aria-hidden="true" />
@@ -4176,13 +3736,10 @@ export const TasksPage = React.memo(function TasksPage() {
                 )}
               </button>
               <label className="hidden h-10 min-w-[220px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:inline-flex">
-                <Search
-                  className="h-4 w-4 text-neutral-500"
-                  aria-hidden="true"
-                />
+                <Search className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                 <input
                   value={taskSearch}
-                  onChange={(event) => setTaskSearch(event.target.value)}
+                  onChange={event => setTaskSearch(event.target.value)}
                   placeholder="Search tasks"
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-neutral-400"
                   aria-label="Search tasks"
@@ -4190,24 +3747,21 @@ export const TasksPage = React.memo(function TasksPage() {
               </label>
               <button
                 type="button"
-                onClick={() => setTaskFiltersOpen((open) => !open)}
+                onClick={() => setTaskFiltersOpen(open => !open)}
                 aria-label="Filter tasks"
                 title="Filter tasks"
                 aria-expanded={taskFiltersOpen}
                 aria-controls="task-filters"
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedProjectId !== "all" || selectedTaskTag !== "all" || selectedCycleStartDate !== "all" || taskDateScope !== "all" || taskStatusScope !== "active" ? "border-neutral-950 bg-neutral-950 text-white" : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"}`}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedProjectId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskDateScope !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
               >
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
               {mobileTaskSearchOpen ? (
                 <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:hidden">
-                  <Search
-                    className="h-4 w-4 shrink-0 text-neutral-500"
-                    aria-hidden="true"
-                  />
+                  <Search className="h-4 w-4 shrink-0 text-neutral-500" aria-hidden="true" />
                   <input
                     value={taskSearch}
-                    onChange={(event) => setTaskSearch(event.target.value)}
+                    onChange={event => setTaskSearch(event.target.value)}
                     placeholder="Search tasks"
                     className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-neutral-400"
                     aria-label="Search tasks"
@@ -4216,11 +3770,11 @@ export const TasksPage = React.memo(function TasksPage() {
                 </label>
               ) : null}
               <div
-                className={`${taskFiltersOpen ? "flex" : "hidden"} absolute right-0 top-full z-30 mt-2 max-h-[70vh] w-[min(28rem,calc(100vw-2rem))] flex-col items-stretch gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 shadow-lg`}
+                className={`${taskFiltersOpen ? 'flex' : 'hidden'} absolute right-0 top-full z-30 mt-2 max-h-[70vh] w-[min(28rem,calc(100vw-2rem))] flex-col items-stretch gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 shadow-lg`}
                 aria-label="Task filters"
                 id="task-filters"
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setTaskFiltersOpen(false);
+                onKeyDown={event => {
+                  if (event.key === 'Escape') setTaskFiltersOpen(false);
                 }}
               >
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
@@ -4228,9 +3782,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   <select
                     aria-label="Filter tasks by dates"
                     value={taskDateScope}
-                    onChange={(event) =>
-                      setTaskDateScope(event.target.value as "all" | "week")
-                    }
+                    onChange={event => setTaskDateScope(event.target.value as 'all' | 'week')}
                     className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
                   >
                     <option value="all">All dates</option>
@@ -4241,9 +3793,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   <input
                     type="checkbox"
                     checked={organizeByProjects}
-                    onChange={(event) =>
-                      setOrganizeByProjects(event.target.checked)
-                    }
+                    onChange={event => setOrganizeByProjects(event.target.checked)}
                     className="h-4 w-4 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
                   />
                   Organize by projects
@@ -4253,10 +3803,8 @@ export const TasksPage = React.memo(function TasksPage() {
                   <select
                     aria-label="Filter tasks by status"
                     value={taskStatusScope}
-                    onChange={(event) =>
-                      setTaskStatusScope(
-                        event.target.value as "active" | "completed" | "all",
-                      )
+                    onChange={event =>
+                      setTaskStatusScope(event.target.value as 'active' | 'completed' | 'all')
                     }
                     className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
                   >
@@ -4274,14 +3822,12 @@ export const TasksPage = React.memo(function TasksPage() {
                       projectsQuery.isLoading ||
                       Boolean(projectsQuery.error && projects.length === 0)
                     }
-                    onChange={(event) =>
-                      setSelectedProjectId(event.target.value)
-                    }
+                    onChange={event => setSelectedProjectId(event.target.value)}
                     className="h-9 max-w-52 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
                   >
                     <option value="all">All tasks</option>
                     <option value="unassigned">No project</option>
-                    {projects.map((project) => (
+                    {projects.map(project => (
                       <option key={project.id} value={project.id}>
                         {project.name}
                       </option>
@@ -4293,43 +3839,36 @@ export const TasksPage = React.memo(function TasksPage() {
                   <select
                     aria-label="Filter tasks by cycle"
                     value={selectedCycleStartDate}
-                    onChange={(event) =>
-                      setSelectedCycleStartDate(event.target.value)
-                    }
+                    onChange={event => setSelectedCycleStartDate(event.target.value)}
                     className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
                   >
                     <option value="all">All sprints</option>
                     <option value="backlog">Backlog</option>
                     <option value="current">Current week</option>
-                    {selectedCycleStartDate !== "all" &&
-                    selectedCycleStartDate !== "backlog" &&
-                    selectedCycleStartDate !== "current" &&
-                    (!availableCycleStartDates.includes(
-                      selectedCycleStartDate,
-                    ) ||
+                    {selectedCycleStartDate !== 'all' &&
+                    selectedCycleStartDate !== 'backlog' &&
+                    selectedCycleStartDate !== 'current' &&
+                    (!availableCycleStartDates.includes(selectedCycleStartDate) ||
                       selectedCycleStartDate === currentCycleStartDate) ? (
                       <option value={selectedCycleStartDate}>
                         Week of {selectedCycleStartDate}
                       </option>
                     ) : null}
                     {availableCycleStartDates
-                      .filter((date) => date !== currentCycleStartDate)
-                      .map((date) => (
+                      .filter(date => date !== currentCycleStartDate)
+                      .map(date => (
                         <option key={date} value={date}>
                           Week of {date}
                         </option>
                       ))}
                   </select>
                 </label>
-                {selectedCycleStartDate !== "all" &&
-                selectedCycleStartDate !== "backlog" ? (
+                {selectedCycleStartDate !== 'all' && selectedCycleStartDate !== 'backlog' ? (
                   <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
                     <input
                       type="checkbox"
                       checked={showTasksWithoutCycle}
-                      onChange={(event) =>
-                        setShowTasksWithoutCycle(event.target.checked)
-                      }
+                      onChange={event => setShowTasksWithoutCycle(event.target.checked)}
                       className="h-4 w-4 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
                     />
                     Show tasks without a cycle
@@ -4345,11 +3884,11 @@ export const TasksPage = React.memo(function TasksPage() {
                   <select
                     aria-label="Filter tasks by tag"
                     value={selectedTaskTag}
-                    onChange={(event) => setSelectedTaskTag(event.target.value)}
+                    onChange={event => setSelectedTaskTag(event.target.value)}
                     className="h-9 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
                   >
                     <option value="all">All tags</option>
-                    {availableTaskTags.map((tag) => (
+                    {availableTaskTags.map(tag => (
                       <option key={tag} value={tag}>
                         {tag}
                       </option>
@@ -4359,22 +3898,19 @@ export const TasksPage = React.memo(function TasksPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedProjectId("all");
-                    setSelectedTaskTag("all");
-                    setSelectedCycleStartDate("all");
+                    setSelectedProjectId('all');
+                    setSelectedTaskTag('all');
+                    setSelectedCycleStartDate('all');
                     setShowTasksWithoutCycle(false);
-                    setTaskDateScope("all");
-                    setTaskStatusScope("all");
+                    setTaskDateScope('all');
+                    setTaskStatusScope('all');
                   }}
                   className="rounded-lg border border-neutral-200 px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
                 >
                   Clear filters
                 </button>
                 {projectsQuery.error ? (
-                  <span
-                    role="alert"
-                    className="flex items-center gap-2 text-xs text-red-700"
-                  >
+                  <span role="alert" className="flex items-center gap-2 text-xs text-red-700">
                     Projects could not be loaded.
                     <button
                       type="button"
@@ -4386,16 +3922,14 @@ export const TasksPage = React.memo(function TasksPage() {
                   </span>
                 ) : null}
                 {projects
-                  .filter((project) => project.id === selectedProjectId)
-                  .map((project) => (
+                  .filter(project => project.id === selectedProjectId)
+                  .map(project => (
                     <ProjectColorPicker
                       key={project.id}
                       projectId={project.id}
                       projectName={project.name}
                       color={project.projectColor}
-                      disabled={
-                        !employeeDirectory.ready || updateTaskMutation.isPending
-                      }
+                      disabled={!employeeDirectory.ready || updateTaskMutation.isPending}
                       onSave={(projectId, projectColor) =>
                         updateTaskMutation.mutateAsync({
                           taskId: projectId,
@@ -4404,33 +3938,27 @@ export const TasksPage = React.memo(function TasksPage() {
                       }
                     />
                   ))}
-                {projects.some(
-                  (project) => project.id === selectedProjectId,
-                ) ? (
+                {projects.some(project => project.id === selectedProjectId) ? (
                   <button
                     type="button"
                     disabled={openProjectChatMutation.isPending}
                     onClick={() => {
-                      const project = projects.find(
-                        (entry) => entry.id === selectedProjectId,
-                      );
+                      const project = projects.find(entry => entry.id === selectedProjectId);
                       if (!project) return;
                       void openProjectChatMutation
                         .mutateAsync(project.id)
-                        .then((readyProject) => {
+                        .then(readyProject => {
                           handleTaskClick(
                             taskToSummary(readyProject, {
                               fallbackAgentId: taskAgentId,
                               fallbackAgentName: tasksAgentName,
-                            }),
+                            })
                           );
                         })
-                        .catch((error) =>
+                        .catch(error =>
                           showError(
-                            error instanceof Error
-                              ? error.message
-                              : "Project chat unavailable",
-                          ),
+                            error instanceof Error ? error.message : 'Project chat unavailable'
+                          )
                         );
                     }}
                     className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold"
@@ -4445,9 +3973,9 @@ export const TasksPage = React.memo(function TasksPage() {
               >
                 {(
                   [
-                    ["board", "Board", Grid3X3],
-                    ["list", "List", List],
-                    ["timeline", "Timeline", CalendarClock],
+                    ['board', 'Board', Grid3X3],
+                    ['list', 'List', List],
+                    ['timeline', 'Timeline', CalendarClock],
                   ] as const
                 ).map(([view, label, Icon]) => (
                   <button
@@ -4457,7 +3985,7 @@ export const TasksPage = React.memo(function TasksPage() {
                     aria-label={`${label} view`}
                     title={`${label} view`}
                     aria-pressed={tasksView === view}
-                    className={`inline-flex h-full w-9 items-center justify-center rounded-md text-xs font-semibold ${tasksView === view ? "bg-neutral-950 text-white" : "text-neutral-600 hover:bg-neutral-50"}`}
+                    className={`inline-flex h-full w-9 items-center justify-center rounded-md text-xs font-semibold ${tasksView === view ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:bg-neutral-50'}`}
                   >
                     <Icon className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -4466,18 +3994,13 @@ export const TasksPage = React.memo(function TasksPage() {
             </div>
           </div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
-            {tasksView === "board" ? (
-              <div
-                className="h-full overflow-y-auto"
-                aria-label="Project Board"
-              >
-                {boardProjectGroups.map((group) => (
+            {tasksView === 'board' ? (
+              <div className="h-full overflow-y-auto" aria-label="Project Board">
+                {boardProjectGroups.map(group => (
                   <section
                     key={group.id}
                     className="mb-6 min-w-0"
-                    aria-label={
-                      organizeByProjects ? `${group.name} tasks` : "Tasks"
-                    }
+                    aria-label={organizeByProjects ? `${group.name} tasks` : 'Tasks'}
                   >
                     {organizeByProjects && group.summaries.length > 0 ? (
                       <TaskProjectHeading
@@ -4504,7 +4027,7 @@ export const TasksPage = React.memo(function TasksPage() {
                         compactCards
                         projectLabels={projectLabels}
                         projectLabel={
-                          organizeByProjects && group.id !== "all"
+                          organizeByProjects && group.id !== 'all'
                             ? { name: group.name, color: group.color }
                             : undefined
                         }
@@ -4519,7 +4042,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   </section>
                 ))}
               </div>
-            ) : tasksView === "list" ? (
+            ) : tasksView === 'list' ? (
               <div className="h-full overflow-y-auto" aria-label="Task list">
                 <TaskGroupedListPanel
                   projects={projects}
@@ -4553,7 +4076,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 onOpenTask={handleTaskClick}
                 onOpenParentTask={handleOpenParentTask}
                 onChangeWeek={changeTimelineWeek}
-                onCurrentWeek={() => setSelectedCycleStartDate("current")}
+                onCurrentWeek={() => setSelectedCycleStartDate('current')}
               />
             )}
           </section>
@@ -4564,7 +4087,7 @@ export const TasksPage = React.memo(function TasksPage() {
         projects={projects}
         creating={creatingTask}
         agentName={tasksAgentName}
-        workspaceName={selectedWorkspace.label || "this workspace"}
+        workspaceName={selectedWorkspace.label || 'this workspace'}
         currentUserEmail={currentUserEmail}
         notificationRecipientOptions={notificationRecipientOptions}
         notificationRecipientsLoading={notificationRecipientsLoading}
@@ -4577,8 +4100,7 @@ export const TasksPage = React.memo(function TasksPage() {
         projects={projects}
         issueKey={
           taskSettingsSummary
-            ? (issueKeyBySummaryId.get(taskSettingsSummary.id) ??
-              taskSettingsSummary.id)
+            ? (issueKeyBySummaryId.get(taskSettingsSummary.id) ?? taskSettingsSummary.id)
             : undefined
         }
         busyAction={taskSettingsBusyAction}
@@ -4588,8 +4110,8 @@ export const TasksPage = React.memo(function TasksPage() {
           }
         }}
         onSave={handleSaveTaskSettings}
-        onCancelTask={() => resolveTaskFromSettings("cancelled")}
-        onMarkDuplicate={() => resolveTaskFromSettings("duplicate")}
+        onCancelTask={() => resolveTaskFromSettings('cancelled')}
+        onMarkDuplicate={() => resolveTaskFromSettings('duplicate')}
       />
     </div>
   );
