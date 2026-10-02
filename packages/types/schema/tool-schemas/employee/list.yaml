@@ -11,7 +11,7 @@ $defs:
       include_capacity:
         type: boolean
         default: false
-        description: Fetch a bounded fresh task queue, available provider slots, and CPU/memory/disk snapshot from each code-owned direct report or teammate before allocating or coordinating work. Unreachable or stale capacity is unknown, never idle. UI roster reads should omit this.
+        description: Include the authenticated current employee's local resource snapshot and a bounded signed snapshot from each authorized direct report or teammate. Self uses the same canonical measurements, without a remote request. Unreachable, null or stale capacity is unknown, never idle. Ordinary UI directory reads should omit this; do not poll the catalogue repeatedly.
       workspace_id:
         type: string
         description: Explicit authenticated workspace scope for roster reads outside a chat session. Omitting it requires the existing session workspace; it does not grant workspace access.
@@ -38,12 +38,37 @@ $defs:
         type: string
         description: Code-owned direct manager identity. Omitted for employees without a manager.
       capacity:
-        type: object
-        additionalProperties: true
-        description: Opt-in signed read-only snapshot. Includes observed_at, task queue, device metrics with measured timestamp, and provider slots; unavailable status means unknown. Does not reserve capacity.
+        $ref: '#/$defs/EmployeeRosterCapacity'
       delegated_tasks:
         type: array
         items: { type: object, additionalProperties: true }
+  EmployeeRosterCapacity:
+    type: object
+    additionalProperties: true
+    description: Opt-in read-only capacity, including self. Does not reserve capacity. Snapshot and device timestamps must be fresh (30 seconds, at most 5 seconds in the future) to present values as current. Missing, null, stale or unavailable measurements are unknown, never zero or idle.
+    properties:
+      status: { type: string, enum: [available, unavailable] }
+      observed_at: { type: string, format: date-time }
+      incomplete: { type: boolean }
+      active_count: { type: [integer, 'null'], minimum: 0 }
+      queued_count: { type: [integer, 'null'], minimum: 0 }
+      paused_count: { type: [integer, 'null'], minimum: 0 }
+      device:
+        type: object
+        additionalProperties: true
+        properties:
+          metrics_captured_at: { type: string, format: date-time }
+          cpu_percent: { type: [number, 'null'], minimum: 0, maximum: 100 }
+          memory_percent: { type: [number, 'null'], minimum: 0, maximum: 100 }
+          disk_percent: { type: [number, 'null'], minimum: 0, maximum: 100 }
+          disk_free_bytes: { type: [number, 'null'], minimum: 0 }
+          active_provider_count: { type: [integer, 'null'], minimum: 0 }
+          max_concurrent_providers: { type: [integer, 'null'], minimum: 0 }
+          available_provider_slots: { type: [integer, 'null'], minimum: 0 }
+          sockets_open: { type: [integer, 'null'], minimum: 0 }
+          sockets_max: { type: [integer, 'null'], minimum: 0 }
+          proxy_sockets_open: { type: [integer, 'null'], minimum: 0 }
+          proxy_sockets_max: { type: [integer, 'null'], minimum: 0 }
   P1EmployeeListOutput:
     type: object
     additionalProperties: false
