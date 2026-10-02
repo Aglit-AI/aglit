@@ -3,6 +3,7 @@ import {
   gmailSearchEvidenceScript,
   gmailOpenUniqueThreadScript,
   gmailThreadEvidenceScript,
+  isStableGmailSearchEvidence,
 } from '../history-evidence';
 import {
   renderAglitTaskEmail,
@@ -1199,6 +1200,8 @@ export const runToolAction = async (
 
     if (context.action !== 'draft_reply') {
       let evidence: any = { verified: false, empty: false, hasMore: false, messages: [] };
+      let previousEvidence: any;
+      let stableEvidence = false;
       for (let attempt = 0; attempt < 4; attempt += 1) {
         const observed = await executeScript(
           runtime,
@@ -1206,13 +1209,20 @@ export const runToolAction = async (
           gmailSearchEvidenceScript(query, accountIndex),
           `${reasonPrefix}: read search evidence`,
           10000
-        ).catch(() => evidence);
-        if (observed && Array.isArray(observed.messages) && typeof observed.verified === 'boolean')
+        ).catch(() => undefined);
+        if (observed && Array.isArray(observed.messages) && typeof observed.verified === 'boolean') {
           evidence = observed;
-        if (evidence?.verified) break;
+          stableEvidence = isStableGmailSearchEvidence(previousEvidence, evidence);
+          previousEvidence = evidence;
+        } else {
+          previousEvidence = undefined;
+          stableEvidence = false;
+        }
+        if (stableEvidence) break;
         if (attempt < 3) await runtime.sleep(400);
       }
-      if (!evidence?.verified) {
+      if (!stableEvidence) {
+        evidence = { ...evidence, verified: false, empty: false, messages: [] };
         return buildSuccessResult(context, APP_ID, target, {
           ...result,
           needsUserAction: true,
