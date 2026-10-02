@@ -10502,12 +10502,15 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       for (const unused of ['.pnpm-install-store', 'source.tar', 'source/docs', 'source/test-coverage-reports']) {
         fs.rmSync(path.join(stageRoot, unused), { recursive: true, force: true });
       }
-      const retainCompleted = (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') && retained < keepCount;
+      const sourceRoot = path.join(stageRoot, 'source');
+      const retainCompleted =
+        (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
+        fs.existsSync(path.join(sourceRoot, 'node_modules')) &&
+        retained < keepCount;
       if (retainCompleted) {
         retained += 1;
         continue;
       }
-      const sourceRoot = path.join(stageRoot, 'source');
       if (fs.existsSync(sourceRoot)) {
         fs.rmSync(sourceRoot, { recursive: true, force: true });
         removed += 1;
