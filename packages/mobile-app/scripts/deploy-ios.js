@@ -3113,11 +3113,11 @@ async function main() {
 
     // 3. Upload to App Store (unless build-only)
     if (!buildOnly) {
+      // Local archive, export/signing and security scanning are complete.
+      // Upload and Apple processing must not occupy the shared CPU build slot.
+      requestHeavyDeployLeaseRelease('local heavy work complete');
       if (!submitOnly) {
         uploadToAppStore(ipaPath);
-      }
-      if (submitToTestFlight || submitForReview) {
-        requestHeavyDeployLeaseRelease();
       }
       if (submitToTestFlight) {
         await submitBuildToTestFlight({
