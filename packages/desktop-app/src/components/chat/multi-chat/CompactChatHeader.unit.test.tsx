@@ -120,22 +120,41 @@ describe('CompactChatHeader', () => {
     expect(text).not.toContain('Task TASK-43');
   });
 
-  it('retains unread styling on expanded and minimized chat headers', () => {
-    const chat: MiniChatDescriptor = {
-      sessionId: 'expanded',
-      agentId: 'mike',
-      title: 'Review result',
-      participants: [{ id: 'mike', name: 'Mike' }],
-    };
-    const { container, rerender } = render(
-      <CompactChatHeader chat={chat} attention="reply" onMinimize={() => undefined} />
-    );
-    expect(container.querySelector('header')?.className).toContain('bg-neutral-950');
-    rerender(<CompactChatHeader chat={chat} attention="reply" onRestore={() => undefined} />);
-    expect(container.querySelector('header')?.className).toContain('bg-neutral-950');
-    rerender(<CompactChatHeader chat={chat} attention={null} />);
-    expect(container.querySelector('header')?.className).toContain('bg-white');
-  });
+  it.each(['reply', 'approval', 'input'] as const)(
+    'limits %s attention styling to minimized chats, including after restore',
+    attention => {
+      mockPersistedTaskMetadata = {
+        title: 'Review result',
+        ticketLabel: 'TASK-43',
+        requestedByEmail: '',
+        project: { id: 'project', name: 'Sprint', color: '#10b981', isSelf: false },
+      };
+      const chat: MiniChatDescriptor = {
+        sessionId: 'expanded',
+        agentId: 'mike',
+        title: 'Review result',
+        participants: [{ id: 'mike', name: 'Mike' }],
+      };
+      const { container, getByRole, rerender } = render(
+        <CompactChatHeader chat={chat} attention={attention} onMinimize={() => undefined} />
+      );
+      expect(container.querySelector('header')?.className).toContain('bg-white');
+      expect(getByRole('button', { name: 'Minimize Review result' }).className).toContain(
+        'text-neutral-600'
+      );
+      expect(container.querySelector('.lucide-folder-kanban')?.getAttribute('style')).toContain(
+        'rgb(16, 185, 129)'
+      );
+      rerender(<CompactChatHeader chat={chat} attention={attention} onRestore={() => undefined} />);
+      expect(container.querySelector('header')?.className).toContain('bg-neutral-950');
+      rerender(
+        <CompactChatHeader chat={chat} attention={attention} onMinimize={() => undefined} />
+      );
+      expect(container.querySelector('header')?.className).toContain('bg-white');
+      rerender(<CompactChatHeader chat={chat} attention={null} onRestore={() => undefined} />);
+      expect(container.querySelector('header')?.className).toContain('bg-white');
+    }
+  );
 
   it('fills legacy session identity from the authoritative task record', () => {
     mockPersistedTaskMetadata = {

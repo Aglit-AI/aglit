@@ -1,3 +1,4 @@
+import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 /* eslint-disable max-lines */
 import React from 'react';
 
@@ -3044,12 +3045,11 @@ export const TasksPage = React.memo(function TasksPage() {
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(
     (openEmptyChat = true) => {
-      pushRemoteRoute({
-        view: 'new-chat',
-        sessionId: null,
-        mode: 'text',
-        agentId: null,
-      });
+      pushRemoteRoute(buildRemoteChatReturnRoute({
+        agentId: taskAgentId,
+        deviceId: taskDeviceId,
+        workspaceId: selectedWorkspaceTaskScopeId,
+      }));
       setCurrentView('new-chat');
       if (
         openEmptyChat &&

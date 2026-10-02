@@ -2054,6 +2054,11 @@ h6 {
   --aglit-new-chat-panel-gap: 0px;
 }
 
+/* Rounded white chat panels must not reveal the computer's black backing. */
+.aglit-new-chat-desktop-frame.is-chat-only {
+  background: #fff !important;
+}
+
 .aglit-new-chat-conversation-surface,
 .aglit-new-chat-conversation-surface .aglit-remote-chat-light-theme,
 .aglit-new-chat-conversation-surface .aglit-remote-chat-layout,

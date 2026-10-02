@@ -5,6 +5,7 @@ import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { resolveMessageSenderLabel } from '../text/messageAuthor';
 import { isQueueSubmissionLatchStale, useChatInputQueue } from './useChatInputQueue';
 
 jest.mock('../../../api/runtime-api', () => ({
@@ -53,6 +54,50 @@ describe('useChatInputQueue', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
+  });
+
+  it('attributes only caller-owned local voice echoes while preserving unattributed events', async () => {
+    const sessionId = 'voice-local-echo';
+    const messages: SessionMessage[] = [];
+    const conversation = { id: sessionId, agentId: 'agle', messages, toolExecutions: [] };
+    const appendMessage = jest.fn((_id: string, message: SessionMessage) => messages.push(message));
+    jest.mocked(useSessionConversationStore.getState).mockReturnValue({
+      getConversation: () => conversation,
+      appendMessage,
+      markMessageAsSent: jest.fn(),
+    } as never);
+    let appendQueuedMessageLocally: ReturnType<
+      typeof useChatInputQueue
+    >['appendQueuedMessageLocally'];
+    const Harness = () => {
+      ({ appendQueuedMessageLocally } = useChatInputQueue({
+        currentSession: conversation,
+        sessionId,
+        sessionIdRef: { current: sessionId },
+        lastQueuedMessageRef: { current: {} },
+        pendingClientMessagesRef: { current: {} },
+        queuedMessageStartRef: { current: {} },
+        appendMessageToSessionEvents: jest.fn(),
+        markSessionActive: jest.fn(),
+      }));
+      return null;
+    };
+    await act(async () => root.render(<Harness />));
+    await act(async () => {
+      appendQueuedMessageLocally('hello there', sessionId, { currentUser: true });
+      appendQueuedMessageLocally('a server coordination event', sessionId);
+    });
+    expect(messages).toHaveLength(2);
+    expect(resolveMessageSenderLabel({ message: messages[0], isAssistantMessage: false })).toBe(
+      'You'
+    );
+    expect(resolveMessageSenderLabel({ message: messages[1], isAssistantMessage: false })).toBe(
+      'Unknown sender'
+    );
+    expect(messages[0].clientMessageId).toMatch(/^local-optimistic-/);
+    const hydrated = { ...messages[0], metadata: undefined };
+    // A client ID without provenance must never impersonate its task requester.
+    expect(resolveMessageSenderLabel({ message: hydrated, isAssistantMessage: false })).toBe('Unknown sender');
   });
 
   it('recovers only queue latches that outlive the delivery timeout grace period', () => {
