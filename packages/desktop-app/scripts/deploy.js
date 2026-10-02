@@ -10419,6 +10419,7 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
     const lockPath = `${stageRoot}.lock`;
     try {
       fs.mkdirSync(lockPath);
+      fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
     } catch (error) {
       if (error.code === 'EEXIST') continue;
       throw error;
@@ -10467,7 +10468,10 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
   for (const { stageRoot, manifest } of stages) {
     if (isCommittedSourceCacheInUse(stageRoot)) { skippedLocked += 1; continue; }
     const lockPath = `${stageRoot}.lock`;
-    try { fs.mkdirSync(lockPath); } catch (error) {
+    try {
+      fs.mkdirSync(lockPath);
+      fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
+    } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       skippedLocked += 1;
       continue;
