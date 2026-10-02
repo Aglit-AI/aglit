@@ -903,7 +903,8 @@ test('publishes the persisted allowlisted event to the authorized recipient even
   expect(publish).toHaveBeenCalledTimes(1);
   const event = JSON.parse(publish.mock.calls[0][1].body);
   const audit = await createTestApp().request('/me/push/notifications', {}, env);
-  expect((await audit.json()).notifications[0]).toEqual(event);
+  const auditBody = (await audit.json()) as { notifications: unknown[] };
+  expect(auditBody.notifications[0]).toEqual(event);
   expect(event.attention).toMatchObject({ deviceId: 'device' });
   expect(JSON.stringify(event)).not.toContain('must-not-leak');
 });
@@ -924,5 +925,6 @@ test('keeps non-attention notifications in the audit without paying for stream s
   expect(response.status).toBe(200);
   expect(get).not.toHaveBeenCalled();
   const audit = await createTestApp().request('/me/push/notifications', {}, env);
-  expect((await audit.json()).notifications).toHaveLength(1);
+  const auditBody = (await audit.json()) as { notifications: unknown[] };
+  expect(auditBody.notifications).toHaveLength(1);
 });
