@@ -108,6 +108,7 @@ import {
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+import { publishRemoteChatSessionId } from '../utils/publishRemoteChatSessionId';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import {
   conflictsWithConcreteRemoteChatSession,
@@ -4638,16 +4639,7 @@ export function RemoteChatPage({
           return;
         }
 
-        let didClear = false;
-        setSessionIdParam(prev => {
-          const hadSession = typeof prev === 'string' && prev.trim().length > 0;
-          if (hadSession) {
-            didClear = true;
-          }
-          return null;
-        });
-
-        sessionIdParamRef.current = null;
+        const didClear = publishRemoteChatSessionId(sessionIdParamRef, setSessionIdParam, null);
         if (!didClear) {
           return;
         }
@@ -4685,21 +4677,13 @@ export function RemoteChatPage({
       }
 
       hasObservedChatSessionIdRef.current = true;
-      let didUpdate = false;
-      setSessionIdParam(prev => {
-        const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
-        if (normalizedPrev !== trimmed) {
-          didUpdate = true;
-        }
-        return trimmed;
-      });
+      const didUpdate = publishRemoteChatSessionId(sessionIdParamRef, setSessionIdParam, trimmed);
 
       // Note: Do NOT update forkSessionId here. forkSessionId is only for forking FROM
       // an existing session. Setting it to the current session ID would cause every
       // follow-up message to create a new session (because handleStream checks if
       // existingSessionId === forkedFromSessionId and creates a new session if true).
 
-      sessionIdParamRef.current = trimmed;
       void launchPendingScenario(trimmed);
 
       if (!didUpdate) {
