@@ -575,14 +575,18 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('session_id is required for queue_message action.');
     }
     const requestedAgentId = this.resolveAgentId(args.agent_id, context);
-    // The application composer injects __userInitiated after native tool input
-    // validation. It is absent from the model-facing schema and cannot be supplied
-    // by a provider. Preserve that authenticated human follow-up transport.
+    // The authenticated request boundary moves the composer/STT flag into trusted
+    // execution metadata and strips it from tool arguments. Use the same provenance
+    // for the self-reply guard and delivery policy.
+    const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
+    const userInitiated =
+      executionMetadata?.userInitiated === true ||
+      (args as QueueMessageInput & { __userInitiated?: boolean }).__userInitiated === true;
     if (
       context?.id &&
       sessionId === context.sessionId &&
       requestedAgentId === context.agentId &&
-      (args as QueueMessageInput & { __userInitiated?: boolean }).__userInitiated !== true &&
+      !userInitiated &&
       !getTaskContinuationAuthor(context)
     ) {
       return this.createErrorResult(
@@ -634,10 +638,6 @@ export class ChatTool extends ChatInvocationTool {
       context
     );
     const continuationAuthor = getTaskContinuationAuthor(context);
-    const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
-    const userInitiated =
-      executionMetadata?.userInitiated === true ||
-      (args as QueueMessageInput & { __userInitiated?: boolean }).__userInitiated === true;
     // The UI hides the p1_chat transport execution itself, but a user-authored
     // follow-up must remain visible. Keep explicit hidden messages private while
     // separating tool-call presentation from the queued user turn's visibility.

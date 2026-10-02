@@ -3523,6 +3523,40 @@ describe('ChatTool', () => {
       expect(clearUserCancelledFlag).toHaveBeenCalledWith('test-session-123');
     });
 
+    it('delivers an authenticated STT transcript after internal argument flags are stripped', async () => {
+      const result = await chatTool.execute(
+        {
+          action: 'queue_message',
+          session_id: 'test-session-123',
+          agent_id: 'test-agent',
+          message: 'The purple lighthouse has seven windows.',
+        },
+        {
+          id: 'native-voice-transcript',
+          agentId: 'test-agent',
+          sessionId: 'test-session-123',
+          hiddenFromConversation: true,
+          metadata: {
+            userInitiated: true,
+            hiddenFromConversation: true,
+            remoteAuth: { userEmail: 'app-review@aglit.ai' },
+          },
+        }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'test-session-123',
+        expect.stringContaining('The purple lighthouse has seven windows.'),
+        expect.objectContaining({
+          displayMessage: 'The purple lighthouse has seven windows.',
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+        })
+      );
+      expect(mockLogUserMessage).toHaveBeenCalled();
+    });
+
     it('waits for a terminal provider owner before resuming a composer follow-up', async () => {
       const {
         invokeSession,
