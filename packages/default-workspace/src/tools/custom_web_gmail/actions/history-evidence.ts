@@ -15,7 +15,8 @@ export function gmailSearchEvidenceScript(query: string, accountIndex: number): 
     // Gmail deep links can load search results while leaving its editable search box empty.
     // A different nonempty query still invalidates the evidence.
     const inputQuery = document.querySelector('input[name="q"]')?.value;
-    const inputMatches = inputQuery === query || inputQuery === '';
+    const inputMatches = typeof inputQuery === 'string' &&
+      (inputQuery.trim() === query.trim() || inputQuery.trim() === '');
     const loading = Boolean(main?.querySelector('[aria-busy="true"], [role="progressbar"]'));
     const noMatches = /no conversations found|no messages matched/i.test(main?.innerText || '');
     const messages = rows.slice(0, 10).map(row => ({

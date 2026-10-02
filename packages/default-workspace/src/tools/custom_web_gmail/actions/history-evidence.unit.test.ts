@@ -107,6 +107,11 @@ test('deep-linked results with an empty editor require two stable loaded reads',
   assert.equal(fixture({ count: 0, input: '' }).run(gmailSearchEvidenceScript(query, 0)).verified, false);
 });
 
+test('Gmail editor separator whitespace does not invalidate the matching loaded query', () => {
+  assert.equal(fixture({ input: query + ' ' }).run(gmailSearchEvidenceScript(query, 0)).verified, true);
+  assert.equal(fixture({ input: query + ' other' }).run(gmailSearchEvidenceScript(query, 0)).verified, false);
+});
+
 test('thread opening refuses ambiguous and changed selections', () => {
   for (const options of [{ count: 2 }, { subject: 'Changed' }]) {
     const view = fixture(options);
