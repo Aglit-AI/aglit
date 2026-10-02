@@ -4426,6 +4426,13 @@ html.aglit-mobile-webview-embed
     border-radius: inherit !important;
   }
 
+  /* The stream stays mounted but hidden behind the mobile conversation.
+     Match the drawer backing so its rounded white corners cannot expose black. */
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream.is-chat-open:not(.is-mobile-stream-expanded) {
+    background: #fff !important;
+  }
+
   html.aglit-mobile-webview-embed .aglit-new-chat-composer {
     border-radius: 14px !important;
     border-color: rgba(255, 255, 255, 0.72) !important;
