@@ -1280,3 +1280,53 @@ describe('ChatOrchestratorService Codex provider args', () => {
     expect(userApprovedArgs).not.toContain('--dangerously-bypass-approvals-and-sandbox');
   });
 });
+
+describe('provider output to mounted session subscribers', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+  afterEach(cleanupTestStreams);
+
+  it('delivers a resumed provider reply to an already mounted idle chat exactly once', () => {
+    const sessionId = 'test-orchestrator-live-voice';
+    const streamId = `${TEST_STREAM_PREFIX}live-voice`;
+    const receive = jest.fn();
+    const primary = jest.fn();
+    orchestrator.addSessionEventSubscriber(sessionId, receive);
+    try {
+      orchestrator.registerProviderInvocation(streamId, {
+        agentId: 'root-agent', sessionId, startTime: Date.now(), writeEvent: primary,
+      }, { persist: false });
+      const first = { type: 'message_added', message: { role: 'assistant', content: 'first reply' } };
+      expect(orchestrator.broadcastToSubscribers(streamId, first)).toBe(true);
+      expect(receive).toHaveBeenCalledWith(first);
+      expect(primary).not.toHaveBeenCalled();
+
+      // The same mounted SSE callback can also attach to the active stream.
+      orchestrator.addSubscriber(streamId, receive);
+      const second = { type: 'message_added', message: { role: 'assistant', content: 'second reply' } };
+      orchestrator.broadcastToSubscribers(streamId, second);
+      expect(receive).toHaveBeenCalledTimes(2);
+      expect(receive).toHaveBeenLastCalledWith(second);
+    } finally {
+      orchestrator.removeSessionEventSubscriber(sessionId, receive);
+    }
+  });
+
+  it('routes by the registered invocation and never by a payload claiming another session', () => {
+    const streamId = `${TEST_STREAM_PREFIX}live-voice-scope`;
+    const receive = jest.fn();
+    orchestrator.addSessionEventSubscriber('test-orchestrator-other-session', receive);
+    try {
+      orchestrator.registerProviderInvocation(streamId, {
+        agentId: 'root-agent', sessionId: 'test-orchestrator-owner-session', startTime: Date.now(),
+      }, { persist: false });
+      const claimed = { type: 'message_added', sessionId: 'test-orchestrator-other-session' };
+      expect(orchestrator.broadcastToSubscribers(streamId, claimed)).toBe(false);
+      expect(orchestrator.broadcastToSubscribers('missing-invocation', claimed)).toBe(false);
+      expect(receive).not.toHaveBeenCalled();
+    } finally {
+      orchestrator.removeSessionEventSubscriber('test-orchestrator-other-session', receive);
+    }
+  });
+});

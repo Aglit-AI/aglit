@@ -6773,6 +6773,18 @@ ${toolsList}
       )}...`
     );
     if (!hiddenFromConversation) {
+      emitEventToSession(sessionId, {
+        type: 'message_added',
+        sessionId,
+        agentId,
+        message: {
+          ...persistedMessage,
+          metadata: {
+            ...persistedMessage.metadata,
+            timelineSequence: persistedMessage.sequence,
+          },
+        },
+      });
       void this.taskService
         .applyChatSessionTaskLifecycleEvent(sessionId, 'user_message', message.content)
         .catch(error => {
