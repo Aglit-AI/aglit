@@ -307,3 +307,66 @@ describe('resolveCollapsedPreviewExpansionTarget', () => {
     ).toBe(stream);
   });
 });
+
+describe('resolveCollapsedPreviewExpansionTarget', () => {
+  const browser = {
+    streamId: 'browser-1',
+    appId: 'com.google.Chrome',
+    tabId: '42',
+    sessionId: 'chat-1',
+    status: 'running',
+  } as any;
+  const desktop = {
+    streamId: 'desktop-1',
+    appId: 'desktop',
+    sessionId: 'chat-1',
+    status: 'running',
+  } as any;
+
+  it('selects the actual desktop on compact screens and keeps browser selection on wide screens', () => {
+    expect(
+      resolveCollapsedPreviewExpansionTarget({
+        stream: browser,
+        desktopStream: desktop,
+        isCompactViewport: true,
+      })
+    ).toBe(desktop);
+    expect(
+      resolveCollapsedPreviewExpansionTarget({
+        stream: browser,
+        desktopStream: desktop,
+        isCompactViewport: false,
+      })
+    ).toBe(browser);
+    expect(browser.tabId).toBe('42');
+  });
+
+  it.each([
+    null,
+    { ...desktop, status: 'ended' },
+    { ...desktop, sessionId: 'other-chat' },
+    browser,
+  ])(
+    'requests a fresh desktop instead of substituting an unavailable or unrelated capture',
+    desktopStream => {
+      expect(
+        resolveCollapsedPreviewExpansionTarget({
+          stream: browser,
+          desktopStream,
+          isCompactViewport: true,
+        })
+      ).toBeNull();
+    }
+  );
+
+  it.each(['terminal', 'file', 'desktop'])('preserves the %s action on compact screens', appId => {
+    const stream = { ...browser, appId };
+    expect(
+      resolveCollapsedPreviewExpansionTarget({
+        stream,
+        desktopStream: desktop,
+        isCompactViewport: true,
+      })
+    ).toBe(stream);
+  });
+});
