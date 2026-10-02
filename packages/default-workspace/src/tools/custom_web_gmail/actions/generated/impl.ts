@@ -955,6 +955,11 @@ export const runToolAction = async (
 
       return buildSuccessResult(context, APP_ID, target, {
         ...proofStep.result,
+        // The API accepted this message. Recovery must inspect that delivery, never send again.
+        continuationHint:
+          'The email has already been sent. Verify its Gmail message/thread IDs in Sent; do not resend.',
+        browserFallbackHint:
+          'Read the existing Sent search or message only. Do not click Send, create another draft, or repeat send_email.',
         ...(proofAuth
           ? {
               needsUserAction: true,
