@@ -14,6 +14,10 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const {
+  assertGeneratedOutputsExcludedFromGit,
+  knownDeployDeveloperCaches,
+} = require('./utils/generated-output-git-guard.cjs');
+const {
   extensionRevisionCount,
   stageManagedExtension,
 } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
@@ -620,7 +624,24 @@ function markNeverIndex(dir, { create = true } = {}) {
   }
 }
 
+function checkGeneratedOutputGitSafety() {
+  const generatedRoots = [REPO_ROOT, DESKTOP_APP_DIR].includes(DEPLOY_WORKSPACE_DIR)
+    ? [DEPLOY_STATE_DIR, DEPLOY_LOG_DIR, DEPLOY_LOCK_DIR, getReleaseDir()]
+    : [DEPLOY_WORKSPACE_DIR];
+  const snapshotChecks = [
+    ...assertGeneratedOutputsExcludedFromGit(generatedRoots),
+    ...assertGeneratedOutputsExcludedFromGit(knownDeployDeveloperCaches(os.homedir()), {
+      category: 'developer-cache',
+    }),
+  ];
+  for (const { output, gitRoot } of snapshotChecks) {
+    log(`Generated deploy output is excluded from Git snapshots: ${output} (Git root ${gitRoot}).`);
+  }
+  return snapshotChecks;
+}
+
 function prepareDeployWorkspaceDirs() {
+  checkGeneratedOutputGitSafety();
   markNeverIndex(DEPLOY_WORKSPACE_DIR);
   markNeverIndex(DEPLOY_LOCK_DIR);
   markNeverIndex(DEPLOY_STATE_DIR);
@@ -4619,11 +4640,19 @@ function buildManagedFastPathArtifacts({
   // imports are absent. Electron bundles the source entry, so materialize those imports
   // from canonical schemas even when the workspace package build graph is unchanged.
   const generatedTypeSources = [
-    'desktop-api-types.ts', 'public-api-types.ts', 'runtime-api-types.ts',
-    'tool-builder-input.ts', 'tool-ids.ts', 'tool-schemas.ts', 'docs-examples.ts',
+    'desktop-api-types.ts',
+    'public-api-types.ts',
+    'runtime-api-types.ts',
+    'tool-builder-input.ts',
+    'tool-ids.ts',
+    'tool-schemas.ts',
+    'docs-examples.ts',
   ];
-  if (generatedTypeSources.some(filename =>
-    !fs.existsSync(path.join(REPO_ROOT, 'packages/types/src/generated', filename)))) {
+  if (
+    generatedTypeSources.some(
+      filename => !fs.existsSync(path.join(REPO_ROOT, 'packages/types/src/generated', filename))
+    )
+  ) {
     run('pnpm --filter @aglit-ai/types run generate:interfaces', { env, cwd: REPO_ROOT });
   }
 
@@ -10285,8 +10314,10 @@ function isCommittedSourceCacheResumable({
   if (
     !manifest ||
     manifest.schemaVersion !== COMMITTED_SOURCE_CACHE_SCHEMA_VERSION ||
-    !(manifest.status === 'preparing' ||
-      (manifest.status === 'failed' && manifest.dependenciesStatus === 'completed')) ||
+    !(
+      manifest.status === 'preparing' ||
+      (manifest.status === 'failed' && manifest.dependenciesStatus === 'completed')
+    ) ||
     manifest.cacheProvenanceHash !== provenanceHash ||
     manifest.sourceCommit !== sourceCommit ||
     manifest.sourceTree !== sourceTree ||
@@ -10432,17 +10463,22 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
     const lockPath = `${stageRoot}.lock`;
     try {
       fs.mkdirSync(lockPath);
-      fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
+      fs.writeFileSync(
+        path.join(lockPath, 'owner.json'),
+        JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })
+      );
     } catch (error) {
       if (error.code === 'EEXIST') continue;
       throw error;
     }
     try {
-      const removalPaths = [path.join(stageRoot, 'source.tar'),
+      const removalPaths = [
+        path.join(stageRoot, 'source.tar'),
         path.join(stageRoot, '.pnpm-install-store'),
         // Cache hits predate the archive exclusions; strip their unused assets too.
         path.join(stageRoot, 'source', 'docs'),
-        path.join(stageRoot, 'source', 'test-coverage-reports')];
+        path.join(stageRoot, 'source', 'test-coverage-reports'),
+      ];
       if (!retainedSources.has(entry.name)) removalPaths.push(path.join(stageRoot, 'source'));
       for (const child of fs.readdirSync(stageRoot)) {
         if (child.startsWith('.source-prune-')) removalPaths.push(path.join(stageRoot, child));
@@ -10477,9 +10513,10 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
         mtimeMs: fs.statSync(stageRoot).mtimeMs,
       };
     })
-    .sort((left, right) =>
-      Number(right.manifest?.status === 'completed') - Number(left.manifest?.status === 'completed') ||
-      right.mtimeMs - left.mtimeMs
+    .sort(
+      (left, right) =>
+        Number(right.manifest?.status === 'completed') -
+          Number(left.manifest?.status === 'completed') || right.mtimeMs - left.mtimeMs
     );
   let retained = 0;
   let removed = 0;
@@ -10492,14 +10529,22 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
     const lockPath = `${stageRoot}.lock`;
     try {
       fs.mkdirSync(lockPath);
-      fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
+      fs.writeFileSync(
+        path.join(lockPath, 'owner.json'),
+        JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })
+      );
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       skippedLocked += 1;
       continue;
     }
     try {
-      for (const unused of ['.pnpm-install-store', 'source.tar', 'source/docs', 'source/test-coverage-reports']) {
+      for (const unused of [
+        '.pnpm-install-store',
+        'source.tar',
+        'source/docs',
+        'source/test-coverage-reports',
+      ]) {
         fs.rmSync(path.join(stageRoot, unused), { recursive: true, force: true });
       }
       const sourceRoot = path.join(stageRoot, 'source');
@@ -10527,6 +10572,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
 // Refresh these on cache hits too, so a removed/stale helper cannot survive validation.
 function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
   return [
+    'packages/desktop-app/scripts/utils/generated-output-git-guard.cjs',
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-chrome-extension-version.cjs',
     'scripts/deploy/managed-macos-deploy-retention.py',
@@ -10908,6 +10954,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 async function main() {
   const args = process.argv.slice(2);
 
+  if (args.includes('--check-generated-output-git-safety')) {
+    checkGeneratedOutputGitSafety();
+    success('Generated deploy output Git snapshot safety check passed.');
+    return;
+  }
+
   if (args.includes('--prune-committed-source-cache')) {
     const keepIndex = args.indexOf('--keep-completed-committed-source-cache');
     const keepCount = keepIndex >= 0 ? args[keepIndex + 1] : 1;
@@ -11286,10 +11338,11 @@ async function main() {
               '--no-install',
               '--require-signing',
               ...(managedUnpackedRuntimeOnly &&
-                  (reuseManagedFastPayload ||
-                    (Array.isArray(managedRolloutChangedFiles) &&
-                      isManagedUnpackedRuntimeOnlyEligible(managedRolloutChangedFiles)))
-                ? ['--runtime-delta'] : []),
+              (reuseManagedFastPayload ||
+                (Array.isArray(managedRolloutChangedFiles) &&
+                  isManagedUnpackedRuntimeOnlyEligible(managedRolloutChangedFiles)))
+                ? ['--runtime-delta']
+                : []),
               ...(managedFullBundle ? ['--require-pnpm12'] : []),
             ],
             {

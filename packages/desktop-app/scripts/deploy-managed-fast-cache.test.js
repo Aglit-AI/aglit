@@ -107,10 +107,14 @@ test('pinned tooling includes shell helpers and repairs missing cached helpers',
     'managed-demo-model-provider.py',
   ];
   names.forEach(name => fs.writeFileSync(path.join(supportDir, name), '# pinned helper\n'));
+  const guardPath = 'packages/desktop-app/scripts/utils/generated-output-git-guard.cjs';
+  fs.mkdirSync(path.dirname(path.join(root, guardPath)), { recursive: true });
+  fs.writeFileSync(path.join(root, guardPath), '// pinned guard\n');
   runGit(root, ['add', '.']);
   runGit(root, ['commit', '--quiet', '-m', 'fixture']);
   names.forEach(name => fs.writeFileSync(path.join(supportDir, name), '# uncommitted change\n'));
   const first = materializeCommittedDeploySupport({ repoRoot: root, revision: 'HEAD', sourceRoot });
+  assert.equal(fs.readFileSync(path.join(sourceRoot, guardPath), 'utf8'), '// pinned guard\n');
   names.forEach(name =>
     assert.equal(
       fs.readFileSync(path.join(sourceRoot, 'scripts/deploy', name), 'utf8'),
@@ -118,11 +122,13 @@ test('pinned tooling includes shell helpers and repairs missing cached helpers',
     )
   );
   fs.rmSync(path.join(sourceRoot, 'scripts/deploy', names[1]));
+  fs.rmSync(path.join(sourceRoot, guardPath));
   assert.deepEqual(
     materializeCommittedDeploySupport({ repoRoot: root, revision: 'HEAD', sourceRoot }),
     first
   );
   assert.ok(fs.existsSync(path.join(sourceRoot, 'scripts/deploy', names[1])));
+  assert.equal(fs.readFileSync(path.join(sourceRoot, guardPath), 'utf8'), '// pinned guard\n');
 });
 
 test(
@@ -303,24 +309,62 @@ test('failed transport retry reuses completed dependencies only with matching so
   const { isCommittedSourceCacheResumable } = require('./deploy');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-resume-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const files = ['pnpm-lock.yaml', 'packages/desktop-app/scripts/deploy.js',
-    'packages/desktop-app/scripts/write-build-info.js', 'scripts/deploy/deploy-remote-mac-app.sh'];
-  for (const file of files) { const dest = path.join(root, file); fs.mkdirSync(path.dirname(dest), {recursive:true}); fs.writeFileSync(dest, 'fixture'); }
+  const files = [
+    'pnpm-lock.yaml',
+    'packages/desktop-app/scripts/deploy.js',
+    'packages/desktop-app/scripts/write-build-info.js',
+    'scripts/deploy/deploy-remote-mac-app.sh',
+  ];
+  for (const file of files) {
+    const dest = path.join(root, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, 'fixture');
+  }
   const hash = crypto.createHash('sha256').update('fixture').digest('hex');
-  const input = { sourceRoot:root, provenanceHash:'p', sourceCommit:'c', sourceTree:'t',
-    sourceLockfileSha256:hash, orchestratorCommit:'o', orchestratorDeployScriptSha256:hash,
-    orchestratorBuildInfoScriptSha256:hash, orchestratorRemoteMacDeployScriptSha256:hash };
-  const manifest = { schemaVersion:2, status:'failed', dependenciesStatus:'completed',
-    cacheProvenanceHash:'p', sourceCommit:'c', sourceTree:'t', sourceLockfileSha256:hash,
-    orchestratorCommit:'o', toolingOverlay:{deployScript:{orchestratorSha256:hash},
-      buildInfoScript:{orchestratorSha256:hash}, remoteMacDeployScript:{orchestratorSha256:hash}} };
-  assert.equal(isCommittedSourceCacheResumable({...input, manifest}), true);
-  assert.equal(isCommittedSourceCacheResumable({...input, manifest:{...manifest, dependenciesStatus:'preparing'}}), false);
-  assert.equal(isCommittedSourceCacheResumable({...input, manifest:{...manifest, sourceCommit:'different'}}), false);
+  const input = {
+    sourceRoot: root,
+    provenanceHash: 'p',
+    sourceCommit: 'c',
+    sourceTree: 't',
+    sourceLockfileSha256: hash,
+    orchestratorCommit: 'o',
+    orchestratorDeployScriptSha256: hash,
+    orchestratorBuildInfoScriptSha256: hash,
+    orchestratorRemoteMacDeployScriptSha256: hash,
+  };
+  const manifest = {
+    schemaVersion: 2,
+    status: 'failed',
+    dependenciesStatus: 'completed',
+    cacheProvenanceHash: 'p',
+    sourceCommit: 'c',
+    sourceTree: 't',
+    sourceLockfileSha256: hash,
+    orchestratorCommit: 'o',
+    toolingOverlay: {
+      deployScript: { orchestratorSha256: hash },
+      buildInfoScript: { orchestratorSha256: hash },
+      remoteMacDeployScript: { orchestratorSha256: hash },
+    },
+  };
+  assert.equal(isCommittedSourceCacheResumable({ ...input, manifest }), true);
+  assert.equal(
+    isCommittedSourceCacheResumable({
+      ...input,
+      manifest: { ...manifest, dependenciesStatus: 'preparing' },
+    }),
+    false
+  );
+  assert.equal(
+    isCommittedSourceCacheResumable({
+      ...input,
+      manifest: { ...manifest, sourceCommit: 'different' },
+    }),
+    false
+  );
   fs.writeFileSync(path.join(root, files[0]), 'changed');
-  assert.equal(isCommittedSourceCacheResumable({...input, manifest}), false);
+  assert.equal(isCommittedSourceCacheResumable({ ...input, manifest }), false);
 });
-
 
 test('completion retention has one payload budget and strips assets from legacy cache hits', t => {
   const { pruneCommittedSourcePayloads } = require('./deploy');
@@ -331,8 +375,10 @@ test('completion retention has one payload budget and strips assets from legacy 
     for (const child of ['node_modules', 'docs', 'test-coverage-reports']) {
       fs.mkdirSync(path.join(dir, 'source', child), { recursive: true });
     }
-    fs.writeFileSync(path.join(dir, 'committed-source-manifest.json'),
-      JSON.stringify({ status, dependenciesStatus: 'completed' }));
+    fs.writeFileSync(
+      path.join(dir, 'committed-source-manifest.json'),
+      JSON.stringify({ status, dependenciesStatus: 'completed' })
+    );
     return dir;
   };
   const completed = stage('cache-completed', 'completed');
@@ -348,7 +394,6 @@ test('completion retention has one payload budget and strips assets from legacy 
   assert.equal(fs.existsSync(path.join(completed, 'source')), false);
 });
 
-
 test('disk-pressure retention ignores metadata-only tombstones and keeps usable dependencies', t => {
   const { pruneCommittedSourceCacheForDiskPressure } = require('./deploy');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-disk-retention-'));
@@ -356,8 +401,10 @@ test('disk-pressure retention ignores metadata-only tombstones and keeps usable 
   const stage = name => {
     const dir = path.join(root, name);
     fs.mkdirSync(dir);
-    fs.writeFileSync(path.join(dir, 'committed-source-manifest.json'),
-      JSON.stringify({ status: 'completed', dependenciesStatus: 'completed' }));
+    fs.writeFileSync(
+      path.join(dir, 'committed-source-manifest.json'),
+      JSON.stringify({ status: 'completed', dependenciesStatus: 'completed' })
+    );
     return dir;
   };
   const reusable = stage('cache-reusable');
@@ -368,8 +415,7 @@ test('disk-pressure retention ignores metadata-only tombstones and keeps usable 
   const locked = stage('cache-locked');
   fs.mkdirSync(path.join(locked, 'source', 'node_modules'), { recursive: true });
   fs.mkdirSync(`${locked}.lock`);
-  fs.writeFileSync(path.join(`${locked}.lock`, 'owner.json'),
-    JSON.stringify({ pid: process.pid }));
+  fs.writeFileSync(path.join(`${locked}.lock`, 'owner.json'), JSON.stringify({ pid: process.pid }));
 
   const result = pruneCommittedSourceCacheForDiskPressure(root, 1);
   assert.equal(result.retained, 1);
