@@ -93,6 +93,15 @@ describe('message author presentation', () => {
     ).toBe('Unknown sender');
   });
 
+  it('keeps a generic queued event unattributed', () => {
+    expect(
+      resolveMessageSenderLabel({
+        message: { metadata: { source: 'queued_user_message' } },
+        isAssistantMessage: false,
+      })
+    ).toBe('Unknown sender');
+  });
+
   it('labels a local optimistic text send as the current user', () => {
     expect(
       resolveMessageSenderLabel({

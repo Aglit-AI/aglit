@@ -1,3 +1,4 @@
+import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import { typedApi } from '@/api/desktop-api';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
@@ -7301,12 +7302,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
         newMiniChatPromiseRef.current = promise;
         return;
       }
-      pushRemoteRoute({
-        view: 'new-chat',
-        sessionId: null,
-        mode: 'text',
-        agentId: routeChatAgentId || agentId,
-      });
+      pushRemoteRoute({ ...buildRemoteChatReturnRoute({
+        agentId: activeChatAgentId || routeChatAgentId || agentId,
+        deviceId: effectiveRemoteDeviceId,
+        workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+      }), mode: 'text' });
       setCurrentView('new-chat');
     },
     [

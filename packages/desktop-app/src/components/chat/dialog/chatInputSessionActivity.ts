@@ -1,18 +1,22 @@
 import type { SessionMessage } from '@aglit-ai/types';
 
 import { ensureClientMessageId } from './chatDialogStateHistory';
+import { withLocalUserMessageIdentity } from './localUserMessage';
 
 export const buildRecordedUserMessage = (
   content: string,
   attachments: SessionMessage['attachments'] | null,
   requestedClientMessageId?: string
-): SessionMessage => ({
-  role: 'user',
-  content,
-  timestamp: new Date(),
-  ...(requestedClientMessageId?.trim() ? { clientMessageId: requestedClientMessageId.trim() } : {}),
-  ...(attachments?.length ? { attachments } : {}),
-});
+): SessionMessage =>
+  withLocalUserMessageIdentity({
+    role: 'user',
+    content,
+    timestamp: new Date(),
+    ...(requestedClientMessageId?.trim()
+      ? { clientMessageId: requestedClientMessageId.trim() }
+      : {}),
+    ...(attachments?.length ? { attachments } : {}),
+  });
 
 export const resolveTurnId = (
   requestedClientMessageId: string | undefined,

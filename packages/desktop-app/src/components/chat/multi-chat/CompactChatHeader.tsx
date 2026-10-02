@@ -98,11 +98,10 @@ export function CompactChatHeader({
   const hasMetaLabel = Boolean(fixedMetaLabel || requesterEmail);
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
-  const hasAttention = attention !== null;
   const showAttention = isMinimizedBar && attention !== null;
   const showActivity = isMinimizedBar && active && !showAttention;
   const buttonClassName = `inline-flex ${isMini ? 'h-6 w-6' : 'h-8 w-8'} items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
-    hasAttention
+    showAttention
       ? 'text-neutral-300 hover:bg-white/10 hover:text-white focus-visible:ring-white/40'
       : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
   }`;
@@ -113,7 +112,7 @@ export function CompactChatHeader({
       className={`flex shrink-0 items-center border-b transition-colors ${
         isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
       } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
-        hasAttention
+        showAttention
           ? 'border-neutral-950 bg-neutral-950 text-white'
           : 'border-neutral-200 bg-white'
       }`}
@@ -137,7 +136,7 @@ export function CompactChatHeader({
       <ParticipantStack
         participants={chat.participants}
         density={density}
-        inverted={hasAttention}
+        inverted={showAttention}
       />
       <div className="min-w-0 flex-1 text-left">
         {showAttention ? (
@@ -152,7 +151,7 @@ export function CompactChatHeader({
           </>
         ) : (
           <span
-            className={`flex min-w-0 items-center gap-1.5 font-semibold ${hasAttention ? 'text-white' : 'text-neutral-950'} ${
+            className={`flex min-w-0 items-center gap-1.5 font-semibold ${showAttention ? 'text-white' : 'text-neutral-950'} ${
               isMini ? 'text-sm leading-tight' : 'text-sm'
             }`}
             title={title || undefined}
@@ -163,7 +162,7 @@ export function CompactChatHeader({
         )}
         {hasMetaLabel && !isMinimizedBar ? (
           <span
-            className={`flex min-w-0 items-center font-medium ${hasAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
+            className={`flex min-w-0 items-center font-medium ${showAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
             }`}
           >

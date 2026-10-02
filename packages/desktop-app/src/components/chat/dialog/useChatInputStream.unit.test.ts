@@ -1,3 +1,4 @@
+import { resolveMessageSenderLabel } from '../text/messageAuthor';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
@@ -67,6 +68,21 @@ describe('resolveTurnId', () => {
 });
 
 describe('buildRecordedUserMessage', () => {
+  it('labels composer-owned text, voice and attachment echoes before author hydration', () => {
+    const message = buildRecordedUserMessage('hello there', null);
+    expect(resolveMessageSenderLabel({ message, isAssistantMessage: false })).toBe('You');
+    const hydrated = { ...message, metadata: undefined };
+    // A client ID without provenance must never impersonate its task requester.
+    expect(resolveMessageSenderLabel({ message: hydrated, isAssistantMessage: false })).toBe('Unknown sender');
+  });
+
+  it('preserves an explicit client identity and authenticated server attribution', () => {
+    const message = buildRecordedUserMessage('hello there', null, 'request-1');
+    expect(message.clientMessageId).toBe('request-1');
+    expect(resolveMessageSenderLabel({ message, isAssistantMessage: false })).toBe('You');
+    message.metadata = { author: { kind: 'user', id: 'verified-user', displayName: 'Allen' } };
+    expect(resolveMessageSenderLabel({ message, isAssistantMessage: false })).toBe('Allen');
+  });
   it('keeps attachment metadata on the message that receives the dispatch identity', () => {
     const attachments = [{ name: 'image.png', mimeType: 'image/png' }];
     const message = buildRecordedUserMessage('Inspect this screenshot', attachments as any);
@@ -169,10 +185,16 @@ describe('shouldQueueDurableSessionFollowUp', () => {
   });
 
   it('keeps active text sends on their existing provider path', () => {
-    expect(shouldQueueDurableSessionFollowUp({
-      sessionEnded: false, sessionStopped: false, hasSessionId: true,
-      hasAttachments: false, voiceMode: false, recordUserMessage: true,
-    })).toBe(false);
+    expect(
+      shouldQueueDurableSessionFollowUp({
+        sessionEnded: false,
+        sessionStopped: false,
+        hasSessionId: true,
+        hasAttachments: false,
+        voiceMode: false,
+        recordUserMessage: true,
+      })
+    ).toBe(false);
   });
 
   it.each([
