@@ -1812,6 +1812,12 @@ export class AgentManagementService {
       return remaining > 0 ? remaining : 1000;
     }
 
+    // Typing duration is agent-controlled. Each extension request has its own
+    // transport deadline, and the session can still cancel the active execution.
+    if (toolId === 'p1_browser' && toolArgs?.action === 'type_text') {
+      return null;
+    }
+
     // A deferred execution must always have a bounded recovery path. The provider-facing
     // response has already returned at this point, so leaving the execution registered forever
     // strands retired runtime generations and retains the tool/provider resources they own.
