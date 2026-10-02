@@ -19,7 +19,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
-import { ensureCanonicalStandupChat } from '../chat/canonical-standup-chat';
+import { ensureCanonicalStandupChat, stableStandupTitle } from '../chat/canonical-standup-chat';
 import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
 import {
   ensureSessionTimeline,
@@ -3707,7 +3707,7 @@ export class TaskService {
           ensureDirectory: true,
         }),
     });
-    return { ...task, chatSessionId: chat.sessionId };
+    return { ...task, name: stableStandupTitle(task.name), chatSessionId: chat.sessionId };
   }
 
   private async provisionManagedHourlyReportChat(task: Task): Promise<Task> {
