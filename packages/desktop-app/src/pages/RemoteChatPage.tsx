@@ -5483,15 +5483,9 @@ export function RemoteChatPage({
     setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
     setIsInitialSessionSnapshotLoading(shouldBlockOnInitialPreload);
 
-    if (useRemoteNewChatLaunchStore.getState().peekLaunch(sessionIdParam.trim())) {
-      logRemoteChatDebug('preload:deferred-for-pending-launch', {
-        sessionIdParam,
-        sessionAgentId,
-      });
-      setIsInitialSessionSnapshotLoading(false);
-      setIsInitialSessionSnapshotReady(true);
-      return;
-    }
+    // A pending send does not establish the authenticated conversation owner.
+    // Hydrate in parallel with dispatch so the new chat can mount immediately;
+    // waiting for dispatch here leaves its shell blank after the launch clears.
 
     let cancelled = false;
     const preloadConversation = async () => {
@@ -5688,6 +5682,7 @@ export function RemoteChatPage({
     isAuditMode,
     includeFullToolDataForAudit,
     remoteNewChatLaunchGateVersion,
+    pendingLaunchState,
     t,
   ]);
 
@@ -6095,7 +6090,7 @@ export function RemoteChatPage({
     return Boolean(
       normalizedSessionId && useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId)
     );
-  }, [remoteNewChatLaunchGateVersion, sessionIdParam]);
+  }, [pendingLaunchState, remoteNewChatLaunchGateVersion, sessionIdParam]);
   const isProcessingRemoteNewChatLaunch = Boolean(
     sessionIdParam &&
     (hasQueuedRemoteNewChatLaunch || processingRemoteNewChatLaunchSessionId === sessionIdParam)
