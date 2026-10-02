@@ -11271,8 +11271,9 @@ async function main() {
               '--no-install',
               '--require-signing',
               ...(managedUnpackedRuntimeOnly &&
-                  Array.isArray(managedRolloutChangedFiles) &&
-                  isManagedUnpackedRuntimeOnlyEligible(managedRolloutChangedFiles)
+                  (reuseManagedFastPayload ||
+                    (Array.isArray(managedRolloutChangedFiles) &&
+                      isManagedUnpackedRuntimeOnlyEligible(managedRolloutChangedFiles)))
                 ? ['--runtime-delta'] : []),
               ...(managedFullBundle ? ['--require-pnpm12'] : []),
             ],
