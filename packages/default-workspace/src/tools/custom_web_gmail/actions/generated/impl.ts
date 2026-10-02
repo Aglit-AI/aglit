@@ -19,7 +19,7 @@ import {
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
-import { resolveGoogleAccessToken } from '../../../shared/google-workspace-api';
+import { resolveGoogleAccessTokenWithRecovery } from '../../../shared/google-workspace-oauth-recovery';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'gmail';
@@ -740,15 +740,24 @@ export const runToolAction = async (
         });
       }
 
-      const token = await resolveGoogleAccessToken({
+      const { token, failure } = await resolveGoogleAccessTokenWithRecovery({
         input: context.input,
         requiredScopes: [GMAIL_SEND_SCOPE],
+        runtime,
+        target,
+        navOverrides,
+        reasonPrefix,
+        appId: APP_ID,
+        action: context.action,
       });
       if (!token.ok) {
         return buildFailureResult(context, APP_ID, target, token.message, {
-          reason: token.reason,
-          needsUserAction: token.needsUserAction,
-          data: token.details,
+          reason: failure?.reason ?? token.reason,
+          needsUserAction: failure?.needsUserAction ?? token.needsUserAction,
+          data:
+            failure?.data && typeof failure.data === 'object' && !Array.isArray(failure.data)
+              ? failure.data
+              : token.details,
         });
       }
 

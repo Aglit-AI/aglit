@@ -5,7 +5,12 @@ import {
   resolveGooglePassword,
   resolvePreferredGoogleEmail,
 } from './google-login-auto';
-import type { GoogleWorkspaceActionResult } from './google-workspace-api';
+import {
+  buildOauthRequiredResult,
+  resolveGoogleAccessToken,
+  type GoogleTokenResolution,
+  type GoogleWorkspaceActionResult,
+} from './google-workspace-api';
 
 type RuntimeFns = {
   runTool: (request: {
@@ -30,7 +35,6 @@ type NavigationOverrides = {
 };
 
 const DEFAULT_GOOGLE_OAUTH_BROWSER_TYPE = 'chrome';
-const LUCAS_REAL_BROWSER_PROFILE_ID = 'browser-profile-lucas-real';
 
 const resolveGoogleOauthBrowserType = (value: unknown): 'chrome' | 'safari' => {
   const normalized = toNonEmptyString(value)?.toLowerCase();
@@ -242,7 +246,6 @@ export const recoverGoogleWorkspaceOauth = async (params: {
     action: 'navigate',
     ...(params.target.tabId !== undefined ? { tabId: params.target.tabId } : {}),
     browserType: oauthBrowserType,
-    browserProfileId: LUCAS_REAL_BROWSER_PROFILE_ID,
     ...(params.navOverrides.displayNumber !== undefined
       ? { displayNumber: params.navOverrides.displayNumber }
       : {}),
@@ -399,4 +402,44 @@ export const recoverGoogleWorkspaceOauth = async (params: {
       reason: toNonEmptyString(latest.reason) || 'google_oauth_retry_failed',
     },
   };
+};
+
+/** Recover authorization before a mutation, so retries cannot duplicate the mutation. */
+export const resolveGoogleAccessTokenWithRecovery = async (params: {
+  input: Record<string, unknown>;
+  requiredScopes: string[];
+  runtime: RuntimeFns;
+  target: Target;
+  navOverrides: NavigationOverrides;
+  reasonPrefix: string;
+  appId: string;
+  action: string;
+}): Promise<{ token: GoogleTokenResolution; failure?: GoogleWorkspaceActionResult }> => {
+  let token = await resolveGoogleAccessToken(params);
+  if (token.ok || !token.needsUserAction || !OAUTH_RECOVERY_REASONS.has(token.reason)) {
+    return { token };
+  }
+  const initialResult = await buildOauthRequiredResult({
+    action: params.action,
+    appId: params.appId,
+    message: token.message,
+    requiredScopes: params.requiredScopes,
+    preferredEmail: resolvePreferredGoogleEmail(
+      params.input.userEmail ?? params.input.email ?? params.input.username ?? params.input.googleEmail,
+      'GOOGLE'
+    ),
+    details: token.details,
+  });
+  const recovery = await recoverGoogleWorkspaceOauth({
+    ...params,
+    initialResult,
+    retryApiAction: async () => {
+      token = await resolveGoogleAccessToken(params);
+      // Keep access tokens out of the recovery result and its audit metadata.
+      return token.ok
+        ? { success: true, appId: params.appId, action: params.action }
+        : { ...initialResult, reason: token.reason, error: token.message };
+    },
+  });
+  return { token, ...(!token.ok ? { failure: recovery.apiResult } : {}) };
 };
