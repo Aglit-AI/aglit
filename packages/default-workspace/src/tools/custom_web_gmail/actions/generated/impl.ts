@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import {
   renderAglitTaskEmail,
   markdownToAglitEmailText,
-} from '../../shared/generated/task-email-template.js';
+} from '../../shared/email-presentation/task-email-template.js';
 import {
   accountChooserUrl,
   browserCall,
