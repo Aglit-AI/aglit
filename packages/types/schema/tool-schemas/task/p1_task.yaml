@@ -307,6 +307,9 @@ p1_task:
           - createdAt
           - updatedAt
         properties:
+          icon:
+            type: string
+            enum: [folder, meeting, briefcase, rocket, code, chart, task]
           complexity:
             type: string
             enum: [low, medium, high]
@@ -381,6 +384,9 @@ p1_task:
                 type: string
               projectColor:
                 type: string
+              projectIcon:
+                type: string
+                enum: [folder, meeting, briefcase, rocket, code, chart, task]
           cycleStartDate:
             type: string
             format: date

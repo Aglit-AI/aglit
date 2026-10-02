@@ -9,6 +9,7 @@ import {
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
@@ -82,6 +83,7 @@ export function CompactChatHeader({
   const employeeName =
     chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() || '';
   const project = persistedTaskMetadata?.project;
+  const taskIcon = persistedTaskMetadata?.icon;
   const { openProject, pending: projectPending } = useTaskProjectChat({
     project,
     deviceId: chat.deviceId,
@@ -145,7 +147,7 @@ export function CompactChatHeader({
               {ATTENTION_LABELS[attention]}
             </span>
             <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight text-neutral-300">
-              {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
+              {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
               <span className="truncate">{title}</span>
             </span>
           </>
@@ -156,7 +158,7 @@ export function CompactChatHeader({
             }`}
             title={title || undefined}
           >
-            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
+            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
             <span className="truncate">{title}</span>
           </span>
         ) : (
@@ -166,7 +168,7 @@ export function CompactChatHeader({
               isMini ? 'text-sm leading-tight' : 'text-sm'
             }`}
           >
-            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
+            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
             <span className="truncate" title={title || undefined}>
               {title}
             </span>

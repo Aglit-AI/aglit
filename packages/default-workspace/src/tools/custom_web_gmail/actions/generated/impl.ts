@@ -1,5 +1,9 @@
 import fs from 'node:fs';
 import {
+  renderAglitTaskEmail,
+  markdownToAglitEmailText,
+} from '@aglit-ai/types/task-email-template';
+import {
   accountChooserUrl,
   browserCall,
   buildFailureResult,
@@ -558,11 +562,110 @@ const setComposeBodyHtml = async (
   }
 };
 
+export function buildGmailTemplateBodies(
+  input: Record<string, unknown>,
+  subject?: string
+): { html: string; text: string } | null {
+  if (input.email_template === undefined) return null;
+  const value = input.email_template;
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('email_template must be an object.');
+  const t = value as Record<string, unknown>;
+  const allowed = new Set([
+    'id',
+    'body_markdown',
+    'agent_name',
+    'headline',
+    'audit_url',
+    'workspace_url',
+    'reply_to_email',
+    'follow_up_suggestions',
+    'shared_demo_account',
+  ]);
+  for (const key of Object.keys(t))
+    if (!allowed.has(key)) throw new Error(`Unknown email_template field: ${key}`);
+  if (input.action !== 'send_email')
+    throw new Error('email_template is supported only for send_email.');
+  if (['body', 'bodyText', 'bodyHtml', 'bodyRuns'].some(key => input[key] !== undefined))
+    throw new Error('email_template cannot be combined with other body inputs.');
+  if (
+    t.id !== 'aglit_task_update' ||
+    typeof t.body_markdown !== 'string' ||
+    !t.body_markdown.trim()
+  )
+    throw new Error('email_template requires id aglit_task_update and nonempty body_markdown.');
+  const limits: Record<string, number> = { agent_name: 120, headline: 160, reply_to_email: 320 };
+  for (const [key, max] of Object.entries(limits))
+    if (t[key] !== undefined && (typeof t[key] !== 'string' || (t[key] as string).length > max))
+      throw new Error(`Invalid email_template ${key}.`);
+  for (const key of ['audit_url', 'workspace_url']) {
+    if (t[key] === undefined) continue;
+    if (typeof t[key] !== 'string') throw new Error(`Invalid email_template ${key}.`);
+    let url: URL;
+    try {
+      url = new URL(t[key] as string);
+    } catch {
+      throw new Error(`Invalid email_template ${key}.`);
+    }
+    if (url.protocol !== 'https:' || url.username || url.password)
+      throw new Error(`email_template ${key} must be an HTTPS URL without credentials.`);
+  }
+  if (
+    t.reply_to_email !== undefined &&
+    !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(t.reply_to_email as string)
+  )
+    throw new Error('Invalid email_template reply_to_email.');
+  if (t.shared_demo_account !== undefined && typeof t.shared_demo_account !== 'boolean')
+    throw new Error('Invalid email_template shared_demo_account.');
+  if (
+    t.follow_up_suggestions !== undefined &&
+    (!Array.isArray(t.follow_up_suggestions) ||
+      t.follow_up_suggestions.length > 4 ||
+      t.follow_up_suggestions.some(p => typeof p !== 'string' || !p.trim() || p.length > 500))
+  )
+    throw new Error('Invalid email_template follow_up_suggestions.');
+  const suggestions = t.follow_up_suggestions as string[] | undefined;
+  const text = [
+    markdownToAglitEmailText(t.body_markdown),
+    t.audit_url && `View progress: ${t.audit_url}`,
+    t.workspace_url && `View workspace: ${t.workspace_url}`,
+    suggestions?.length && `Try asking next:\n${suggestions.join('\n')}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  return {
+    text,
+    html: renderAglitTaskEmail(t.body_markdown, {
+      subject,
+      agentName: t.agent_name as string | undefined,
+      headline: t.headline as string | undefined,
+      auditUrl: t.audit_url as string | undefined,
+      auditLabel: 'View progress',
+      workspaceUrl: t.workspace_url as string | undefined,
+      replyToEmail: t.reply_to_email as string | undefined,
+      followUpSuggestions: suggestions,
+      sharedDemoAccount: t.shared_demo_account as boolean | undefined,
+    }),
+  };
+}
+
 export const runToolAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
   const runtime = { runTool, sleep, unwrapToolResult };
   let target = resolveTargetFromInput(context.input);
+  let templateBody: { html: string; text: string } | null;
+  try {
+    templateBody = buildGmailTemplateBodies(context.input, readString(context.input, ['subject']));
+  } catch (error) {
+    return buildFailureResult(
+      context,
+      APP_ID,
+      target,
+      error instanceof Error ? error.message : 'Invalid email template.',
+      { reason: 'invalid_email_template' }
+    );
+  }
   const reasonPrefix = `${context.toolId}:${context.action}`;
   const waitMs = parseWaitMs(context.input, 1_000, 10_000);
   const navOverrides = resolveNavigationOverrides(context.input);
@@ -674,8 +777,12 @@ export const runToolAction = async (
   ) {
     let composeBodyHtml = '';
     let composeBodyText = '';
-    let bodyInputMode: 'body_html' | 'body_runs' | 'body_text' | 'none' = 'none';
-    if (bodyHtmlInput) {
+    let bodyInputMode: 'email_template' | 'body_html' | 'body_runs' | 'body_text' | 'none' = 'none';
+    if (templateBody) {
+      composeBodyHtml = templateBody.html;
+      composeBodyText = templateBody.text;
+      bodyInputMode = 'email_template';
+    } else if (bodyHtmlInput) {
       composeBodyHtml = bodyHtmlInput;
       composeBodyText = bodyTextInput || htmlToPlainText(bodyHtmlInput);
       bodyInputMode = 'body_html';
@@ -691,55 +798,10 @@ export const runToolAction = async (
 
     const allFiles = Array.from(new Set(attachmentFiles));
 
-    if (context.action === 'send_email') {
-      const autoSend = context.input.autoSend === true || context.input.sendNow === true;
-      if (!autoSend) {
-        const url = buildComposeUrl(accountIndex, to, subject, undefined);
-        const result = await navigate(url, {
-          accountIndex,
-          to,
-          subject,
-          bodyPresent: Boolean(composeBodyHtml || composeBodyText),
-          attachmentCount: allFiles.length,
-        });
-        const authIntervention = await maybeAuthIntervention(
-          result,
-          toNonEmptyString(result.url) || url
-        );
-        if (authIntervention) return authIntervention;
-
-        let uploadedFiles: string[] = [];
-        let failedFiles: string[] = [];
-        if (allFiles.length > 0) {
-          const attachmentResult = await attachFilesWithVerification(
-            runtime,
-            target,
-            allFiles,
-            reasonPrefix
-          );
-          uploadedFiles = attachmentResult.uploadedFiles;
-          failedFiles = attachmentResult.failedFiles;
-        }
-
-        return buildSuccessResult(context, APP_ID, target, {
-          ...result,
-          needsUserAction: true,
-          reason: 'confirm_send',
-          debugHint:
-            'Draft prepared in Gmail UI. Review it there and send manually when you are ready.',
-          data: {
-            ...(result.data || {}),
-            executionMode: 'gmail_ui_draft',
-            draftPrepared: true,
-            bodyInputMode,
-            attachmentCount: allFiles.length,
-            uploadedFiles,
-            failedFiles,
-            autoSend: false,
-          },
-        });
-      }
-
+    if (
+      context.action === 'send_email' &&
+      (context.input.autoSend === true || context.input.sendNow === true)
+    ) {
       const { token, failure } = await resolveGoogleAccessTokenWithRecovery({
         input: context.input,
         requiredScopes: [GMAIL_SEND_SCOPE],
@@ -907,6 +969,7 @@ export const runToolAction = async (
         data: {
           ...(proofStep.result.data || {}),
           executionMode: 'gmail_api',
+          ...(templateBody ? { emailTemplate: 'aglit_task_update' } : {}),
           to,
           subject: subject || '',
           bodyPresent: Boolean(textBody || htmlBody),
@@ -986,6 +1049,19 @@ export const runToolAction = async (
       }
     }
 
+    if (templateBody && !richBodyApplied) {
+      return buildFailureResult(
+        context,
+        APP_ID,
+        target,
+        'The templated body could not be verified in the Gmail draft.',
+        {
+          reason: 'gmail_draft_body_not_applied',
+          needsUserAction: true,
+        }
+      );
+    }
+
     let uploadedFiles: string[] = [];
     let failedFiles: string[] = [];
     if (allFiles.length > 0) {
@@ -1003,6 +1079,7 @@ export const runToolAction = async (
       ...result,
       data: {
         ...(result.data || {}),
+        ...(templateBody ? { emailTemplate: 'aglit_task_update' } : {}),
         richBodyApplied,
         bodySelector,
         bodyMode,
@@ -1013,6 +1090,13 @@ export const runToolAction = async (
         autoSend: false,
         sendClicked: false,
       },
+      ...(context.action === 'send_email'
+        ? {
+            needsUserAction: true,
+            reason: 'confirm_send',
+            debugHint: 'Review the prepared Gmail draft and send when ready.',
+          }
+        : {}),
       ...(failedFiles.length > 0
         ? {
             needsUserAction: true,

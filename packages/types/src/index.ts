@@ -429,3 +429,5 @@ export { RealtimeVoiceSession, RealtimeVoiceTurnDispatcher, voiceUtf8Length } fr
 export type { RealtimeVoiceEvent, RealtimeVoiceEnvironment, RealtimeVoiceOutput, RealtimeVoicePeer, RealtimeVoiceStream, RealtimeVoiceTrackEvent, RealtimeVoiceTrack, RealtimeVoiceChannel, RealtimeVoiceDescription } from './realtime-voice-session';
 
 export { getVoiceSpeechEntries, type VoiceSpeechEntry } from './realtime-voice-speech';
+
+export * from './task-email-template';

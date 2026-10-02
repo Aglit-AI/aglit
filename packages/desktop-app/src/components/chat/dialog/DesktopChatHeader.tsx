@@ -36,6 +36,7 @@ import {
   HomeAgentSettingsDialogs,
 } from '../../home/HomeAgentSettingsDialogs';
 import { stripPastedTags } from '../PastedContentInput';
+import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { AgentMemoryDialog } from './AgentMemoryDialog';
 import { useChatSettingsStore } from './chatSettingsStore';
@@ -56,6 +57,7 @@ type DesktopChatHeaderBarProps = {
   onBack?: (() => void) | null;
   chatTitle?: string;
   project?: PersistedTaskPresentationMetadata['project'];
+  taskIcon?: PersistedTaskPresentationMetadata['icon'];
   onOpenProject?: () => void;
   projectPending?: boolean;
   chatSubtitle?: string;
@@ -98,6 +100,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onBack,
   chatTitle,
   project,
+  taskIcon,
   onOpenProject,
   projectPending = false,
   chatSubtitle,
@@ -466,7 +469,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 className={`flex min-w-0 items-center gap-1.5 leading-tight ${useCompactSizing ? 'text-xs text-slate-400/80' : 'text-xs text-slate-400'}`}
                 title={headerMetadataTitle || undefined}
               >
-                {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
+                {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
                 <span className="min-w-0 truncate">{subtitleText}</span>
                 {normalizedTaskId ? (
                   <>
@@ -730,6 +733,7 @@ export function DesktopChatHeader({
   onLogoClick,
   chatTitle,
   project,
+  taskIcon,
   onOpenProject,
   projectPending,
   chatSubtitle,
@@ -958,6 +962,7 @@ export function DesktopChatHeader({
         onBack={onBack ?? undefined}
         chatTitle={chatTitle}
         project={project}
+        taskIcon={taskIcon}
         onOpenProject={onOpenProject}
         projectPending={projectPending}
         chatSubtitle={chatSubtitle}

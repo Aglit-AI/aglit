@@ -57,6 +57,7 @@ jest.mock('../workspace/workspace-service', () => ({
   getManagedResourcesSnapshot: jest.fn(),
 }));
 
+import { AGLIT_EMAIL_BLUE_LOGO_URL } from '../../../../../types/src/html-templates';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import * as WorkspaceService from '../workspace/workspace-service';
 import { PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } from '../remote/remote-access-service';
@@ -312,7 +313,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('In-Reply-To: <message-1@example.com>');
     expect(rawMime).toContain('References: <parent@example.com> <message-1@example.com>');
     expect(rawMime).toContain(
-      'https://console.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+      AGLIT_EMAIL_BLUE_LOGO_URL
     );
     expect(rawMime).toContain('Audit');
     expect(rawMime).toContain('https://console.aglit.ai/mobile/open?target=');
@@ -352,7 +353,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('class="email-card-inner"');
     expect(
       rawMime.indexOf(
-        'https://console.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+        AGLIT_EMAIL_BLUE_LOGO_URL
       )
     ).toBeLessThan(rawMime.indexOf('class="email-content"'));
     expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(rawMime.indexOf('View Workspace'));
@@ -683,7 +684,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).not.toMatch(/^Reply-To:/m);
     expect(rawMime).not.toContain('From: "Demo Aglit" <allen@aglit.ai>');
     expect(rawMime).toContain(
-      'https://console.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+      AGLIT_EMAIL_BLUE_LOGO_URL
     );
   });
 
@@ -3246,7 +3247,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('&quot;Show me the same data as a Google Sheet&quot;');
     expect(rawMime).toContain('mailto:ops@example.com?subject=Attachment+test');
     expect(rawMime).toContain(
-      'https://console.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+      AGLIT_EMAIL_BLUE_LOGO_URL
     );
     expect(rawMime).toContain('alt="Assistant"');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);

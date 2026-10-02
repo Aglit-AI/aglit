@@ -261,6 +261,19 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.getTaskForExecution(task.id))?.complexity).toBe('high');
   });
 
+  it('persists custom header icons and clears them without changing task identity', async () => {
+    const task = await taskService.createTask({ name:'Review milestones', status:'draft', icon:'rocket' } as any);
+    expect(task.icon).toBe('rocket');
+    await taskService.updateTask(task.id,{description:'Same task'});
+    expect((await taskService.getTaskForExecution(task.id))?.icon).toBe('rocket');
+    await taskService.updateTask(task.id,{icon:'meeting'} as any);
+    expect((await taskService.getTaskForExecution(task.id))?.icon).toBe('meeting');
+    await expect(taskService.updateTask(task.id,{icon:'unknown'} as any)).rejects.toThrow('Invalid task icon');
+    expect((await taskService.getTaskForExecution(task.id))?.icon).toBe('meeting');
+    await taskService.updateTask(task.id,{icon:null} as any);
+    expect((await taskService.getTaskForExecution(task.id))?.icon).toBeUndefined();
+  });
+
   it('persists project identity and keeps child association separate from the project chat', async () => {
     const project = await taskService.createTask({
       name: 'Improve onboarding',
@@ -1244,6 +1257,39 @@ describe('TaskService email trigger runtime state', () => {
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
+  });
+
+  it('preserves bundled workspace scope for an hourly report lookup without a caller override', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-hourly-report-scope-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'manager-workspace',
+      workspaceId: 'ws_manager_report',
+      taskId: 'manager-hourly-report',
+    });
+    const taskFile = path.join(bundleRoot, 'manager-workspace', 'tasks', 'tasks.json');
+    const templates = JSON.parse(fs.readFileSync(taskFile, 'utf8'));
+    templates[0].task.reportHandoffPolicy = 'hourly_persistent_chat';
+    templates[0].task.trigger = [
+      {
+        type: 'time',
+        frequency: 'hourly',
+        startDate: '2026-10-01',
+        timeOfDay: '09:00',
+        timezone: 'America/Los_Angeles',
+      },
+    ];
+    fs.writeFileSync(taskFile, JSON.stringify(templates), 'utf8');
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    const provision = jest
+      .spyOn(taskService as any, 'provisionManagedHourlyReportChat')
+      .mockImplementation(async (task: any) => task);
+    await expect(taskService.getTaskForExecution('manager-hourly-report')).resolves.toMatchObject({
+      id: 'manager-hourly-report',
+      workspaceId: 'ws_manager_report',
+      reportHandoffPolicy: 'hourly_persistent_chat',
+    });
+    expect(provision).toHaveBeenCalledTimes(1);
+    provision.mockRestore();
   });
 
   it('does not overwrite a persisted canonical manager replica with a colliding bundled employee task', async () => {

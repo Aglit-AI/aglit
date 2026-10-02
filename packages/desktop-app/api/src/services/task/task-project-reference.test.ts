@@ -15,6 +15,13 @@ const task = (id: string, fields: Partial<Task> = {}): Task =>
   }) as Task;
 
 describe('authorized Project ancestry', () => {
+  it('carries the authorized parent Project icon into header metadata', () => {
+    const project=task('project',{kind:'project',icon:'rocket'});
+    const child=task('child',{parentTaskId:'project'});
+    const resolve=createTaskProjectResolver([project,child]);
+    expect(resolve.resolve(child)).toMatchObject({status:'project',projectId:'project',projectIcon:'rocket'});
+  });
+
   it('resolves normal task/session ancestry to a Project without rewriting original history', () => {
     const project = task('project', {
       kind: 'project',
