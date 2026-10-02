@@ -189,7 +189,6 @@ import { useChatDialogOpenHydration } from './useChatDialogOpenHydration';
 import { useChatDialogSessionContext } from './useChatDialogSessionContext';
 import { useChatDialogViewState } from './useChatDialogViewState';
 import { useChatInput } from './useChatInput';
-import { resolveChatVoiceSessionScope } from './resolveChatVoiceSessionScope';
 import { useChatInputActions, useChatInputRuntimeState } from './useChatInputActions';
 import {
   useChatAudioControls,
