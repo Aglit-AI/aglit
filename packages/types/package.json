@@ -30,6 +30,11 @@
       "types": "./dist/device-registration.d.ts",
       "import": "./dist/device-registration.js",
       "require": "./dist/device-registration.js"
+    },
+    "./task-email-template": {
+      "types": "./dist/task-email-template.d.ts",
+      "import": "./dist/task-email-template.js",
+      "require": "./dist/task-email-template.js"
     }
   },
   "scripts": {

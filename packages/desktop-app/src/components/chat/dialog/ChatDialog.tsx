@@ -7671,6 +7671,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           : undefined
       }
       chatTitle={sessionTitle}
+      taskIcon={persistedTaskMetadata?.icon}
       project={persistedTaskMetadata?.project}
       onOpenProject={openProject}
       projectPending={projectPending}

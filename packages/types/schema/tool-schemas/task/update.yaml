@@ -23,6 +23,10 @@ $defs:
       kind:
         type: string
         enum: [task, project]
+      icon:
+        type: [string, 'null']
+        enum: [folder, meeting, briefcase, rocket, code, chart, task, null]
+        description: Task/project header icon; null clears the custom choice on update.
       project_color:
         type: string
         pattern: '^#[0-9A-Fa-f]{6}$'

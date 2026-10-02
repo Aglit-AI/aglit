@@ -5975,6 +5975,10 @@ components:
           type: string
           enum: [task, project]
           description: Project tasks share task identity, chat, and lifecycle. Omitted on legacy tasks means task.
+        icon:
+          type: string
+          enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          description: Persisted task/project header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -6076,6 +6080,9 @@ components:
               type: string
             projectColor:
               type: string
+            projectIcon:
+              type: string
+              enum: [folder, meeting, briefcase, rocket, code, chart, task]
         cycleStartDate:
           type: string
           format: date
@@ -6206,6 +6213,10 @@ components:
         kind:
           type: string
           enum: [task, project]
+        icon:
+          type: string
+          enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          description: Persisted task/project header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -6292,6 +6303,11 @@ components:
         kind:
           type: string
           enum: [task, project]
+        icon:
+          type: string
+          nullable: true
+          enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          description: Persisted task/project header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'

@@ -76,6 +76,12 @@ describe('CompactChatHeader', () => {
     expect(queryByRole('button', { name: 'Open Project: Sprint' })).toBeNull();
   });
 
+  it('shows the configured meeting icon in a compact standup header', () => {
+    mockPersistedTaskMetadata={title:'Hourly Standup',ticketLabel:'TASK-45',requestedByEmail:'',icon:'meeting'};
+    const {getByLabelText}=render(<CompactChatHeader chat={{sessionId:'standup',agentId:'milly',title:'Hourly Standup',participants:[]}} />);
+    expect(getByLabelText('Meeting icon')).toBeTruthy();
+  });
+
   it('omits Project icons and links when canonical metadata is unavailable', () => {
     const { container } = render(
       <CompactChatHeader

@@ -165,6 +165,14 @@ function appendTaskServiceDebugLog(event: string, details: Record<string, unknow
   }
   scheduleTaskServiceDebugLogFlush();
 }
+function taskHeaderIcon(value: unknown): Task['icon'] {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || !['folder', 'meeting', 'briefcase', 'rocket', 'code', 'chart', 'task'].includes(value)) {
+    throw new Error('Invalid task icon');
+  }
+  return value as Task['icon'];
+}
+
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
   lastRunAt?: string;
@@ -3476,6 +3484,9 @@ export class TaskService {
             continue;
           tasksById.set(bundledTaskId, {
             ...task,
+            ...(toTrimmedString(metadata.workspaceId)
+              ? { workspaceId: toTrimmedString(metadata.workspaceId) }
+              : {}),
             id: bundledTaskId,
             createdAt: toTrimmedString(task.createdAt) ?? bundleTimestamp,
             updatedAt:
@@ -3559,6 +3570,7 @@ export class TaskService {
     }
     const now = new Date().toISOString();
     const payloadRecord = payload as Record<string, unknown>;
+    const icon = taskHeaderIcon(payloadRecord.icon);
     const workspaceId = toTrimmedString(payloadRecord.workspaceId);
     if (
       payloadRecord.kind !== undefined &&
@@ -3612,6 +3624,7 @@ export class TaskService {
         : {}),
       name: payload.name || 'Untitled Task',
       kind,
+      ...(icon ? { icon } : {}),
       ...(projectColor ? { projectColor } : {}),
       description: payload.description || '',
       categories: normalizeTaskCategories(payload.categories),
@@ -4345,6 +4358,7 @@ export class TaskService {
       ...existing,
       ...updates,
       kind,
+      icon: updateRecord.icon === undefined ? existing.icon : taskHeaderIcon(updateRecord.icon),
       projectColor: kind === 'project' ? (requestedProjectColor ?? '#6366F1') : undefined,
       // nextRunAt is allowed to be explicitly cleared with null
       nextRunAt:

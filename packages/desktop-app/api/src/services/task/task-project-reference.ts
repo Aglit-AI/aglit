@@ -71,6 +71,7 @@ export function createTaskProjectResolver(
           ...parent,
           projectId: next.id,
           projectName: next.name,
+          ...(next.icon ? { projectIcon: next.icon } : {}),
           ...(next.projectColor ? { projectColor: next.projectColor } : {}),
         };
         break;

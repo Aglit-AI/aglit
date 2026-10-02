@@ -1041,10 +1041,26 @@ export interface GmailToolInput {
   imagePaths?: string[];
   /** Single image file path to attach to the email draft. */
   imagePath?: string;
-  /** When true with send_email, click Send automatically after drafting. */
+  /** When true with send_email, send through the Gmail API and verify Sent. Requires existing authorization; template selection does not authorize sending. */
   autoSend?: boolean;
   /** Alias for autoSend. */
   sendNow?: boolean;
+  /** Optional reusable Aglit task-email template for send_email. Uses the same branded layout as email-triggered task replies. Check recent Sent messages and the relevant thread before proactive updates; suppress duplicates and unchanged summaries. Do not combine with body, bodyText, bodyHtml or bodyRuns. */
+  email_template?: {
+    id: 'aglit_task_update';
+    /** Evidence-backed project/task summary in Markdown. */
+    body_markdown: string;
+    agent_name?: string;
+    /** Existing authorized task/chat link. Never invent access tokens or claim the link grants access. */
+    audit_url?: string;
+    workspace_url?: string;
+    /** Existing configured employee reply mailbox used for follow-up suggestion links; does not change the Gmail sender or grant mailbox access. */
+    reply_to_email?: string;
+    follow_up_suggestions?: string[];
+    shared_demo_account?: boolean;
+    /** Short factual headline for the progress digest. */
+    headline?: string;
+  };
 }
 
 export interface GmailToolOutput {

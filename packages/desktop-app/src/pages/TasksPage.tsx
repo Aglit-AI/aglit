@@ -43,6 +43,7 @@ import {
   sanitizeTaskPresentationText,
 } from '../components/tasks/taskPresentation';
 import { groupTasksByProject } from '../components/tasks/taskProjectGrouping';
+import { projectMatchesUser } from '../components/tasks/projectUserFilter';
 import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
 import {
   type TaskStatusBucket,
@@ -2318,6 +2319,9 @@ export const TasksPage = React.memo(function TasksPage() {
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
   const [selectedProjectId, setSelectedProjectId] = React.useState('all');
+  const [projectUserScope, setProjectUserScope] = React.useState<'mine' | 'all'>('mine');
+  const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
+  const remoteAccountEmail = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
   const [selectedCycleStartDate, setSelectedCycleStartDate] = React.useState('all');
   const [showTasksWithoutCycle, setShowTasksWithoutCycle] = React.useState(false);
@@ -2371,7 +2375,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.ready);
   const { success: showSuccess, error: showError } = useToast();
   const tasksAgentName = employeeDirectory.owner?.name || primaryAgentName?.trim() || 'Aglit AI';
-  const currentUserEmail = user?.email?.trim().toLowerCase() || '';
+  const currentUserEmail = (user?.email || (remoteAuthenticated ? remoteAccountEmail : '') || '').trim().toLowerCase();
 
   React.useEffect(() => {
     let cancelled = false;
@@ -2647,13 +2651,19 @@ export const TasksPage = React.memo(function TasksPage() {
     scopes: projectScopes,
     kind: 'project',
   });
-  const projects = React.useMemo(() => {
+  const allProjects = React.useMemo(() => {
     const unique = new Map<string, UITask>();
     for (const task of projectsQuery.data ?? []) {
       if (task.kind === 'project' && !unique.has(task.id)) unique.set(task.id, task);
     }
     return [...unique.values()].sort((first, second) => first.name.localeCompare(second.name));
   }, [projectsQuery.data]);
+  const projects = React.useMemo(() => allProjects.filter(project =>
+    projectUserScope === 'all' || projectMatchesUser(project, currentUserEmail)
+  ), [allProjects, projectUserScope, currentUserEmail]);
+  React.useEffect(() => {
+    if (selectedProjectId !== 'all' && selectedProjectId !== 'unassigned' && !projects.some(project => project.id === selectedProjectId)) setSelectedProjectId('all');
+  }, [projects, selectedProjectId]);
   const projectLabels = React.useMemo(
     () =>
       new Map<string, { name: string; color: string }>(
@@ -3407,6 +3417,10 @@ export const TasksPage = React.memo(function TasksPage() {
           });
     return source.filter(
       summary =>
+        (projectUserScope === 'all' || (() => {
+          const groupId = groupTasksByProject([summary], allProjects, true)[0]?.id;
+          return !allProjects.some(project => project.id === groupId) || projects.some(project => project.id === groupId);
+        })()) &&
         summaryMatchesSearch(summary, taskSearch) &&
         (selectedTaskTag === 'all' ||
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
@@ -3433,6 +3447,8 @@ export const TasksPage = React.memo(function TasksPage() {
   }, [
     currentCycleStartDate,
     projects,
+    allProjects,
+    projectUserScope,
     selectedCycleStartDate,
     showTasksWithoutCycle,
     selectedProjectId,
@@ -3786,6 +3802,15 @@ export const TasksPage = React.memo(function TasksPage() {
                     <option value="active">Active</option>
                     <option value="completed">Completed</option>
                     <option value="all">All statuses</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  Projects
+                  <select aria-label="Project ownership filter" value={projectUserScope}
+                    onChange={event => setProjectUserScope(event.target.value as 'mine' | 'all')}
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900">
+                    <option value="mine">My projects</option>
+                    <option value="all">All projects</option>
                   </select>
                 </label>
                 <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
