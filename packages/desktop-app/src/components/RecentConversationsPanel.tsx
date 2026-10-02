@@ -2399,16 +2399,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           aria-label="Starred chats"
         >
           <div className="mb-1 text-[11px] font-semibold text-neutral-500">Starred chats</div>
-          <div className="max-h-48 overflow-y-auto overscroll-y-contain">
+          <div className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
             {starredSummaries.map(summary => {
               const context = starredContext(summary);
               const displayTitle = resolveRowTitle(summary) || 'Chat';
               const ref = starRefFor(summary)!;
               const href = getConversationHref?.(summary, context);
+              const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
               return (
                 <div
                   key={chatStarIdentity(ref)}
-                  className="flex items-center rounded-lg hover:bg-neutral-100"
+                  className="relative w-[74px] shrink-0"
                 >
                   {React.createElement(
                     href ? 'a' : 'button',
@@ -2417,18 +2418,19 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                         handleConversationLinkClick(event, summary, context),
                       className:
-                        'flex min-h-11 min-w-0 flex-1 flex-col justify-center px-2 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-lg',
+                        'relative block h-14 w-[74px] overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
                     },
                     <>
-                      <span className="w-full truncate font-medium text-neutral-950">
-                        {displayTitle}
-                      </span>
-                      <span className="w-full truncate text-[11px] text-neutral-500">
-                        {summary.agentName}
-                      </span>
+                      {previewFrameSrc ? (
+                        <EmployeeStreamThumbnail src={previewFrameSrc} className="h-14 w-[74px] rounded-[10px]"
+                          onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)} />
+                      ) : (
+                        <span className="flex h-full items-center justify-center text-neutral-500"><MessageCircle size={20} /></span>
+                      )}
+                      <span className="absolute bottom-1 left-1 right-1 truncate rounded bg-neutral-950/75 px-1 py-0.5 text-[9px] font-medium text-white" title={displayTitle}>{displayTitle}</span>
                     </>
                   )}
-                  {renderStar(summary, displayTitle)}
+                  <div className="flex justify-center">{renderStar(summary, displayTitle)}</div>
                 </div>
               );
             })}
