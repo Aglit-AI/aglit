@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { setAudioModeAsync } from 'expo-audio';
 
 import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
+import { activateNativeVoiceAudio } from '../voice/nativeVoiceAudioSession';
 
 type NativeVoiceSessionInput = {
   agentId: string;
@@ -11,6 +12,7 @@ type NativeVoiceSessionInput = {
   workspaceId?: string | null;
   deviceId?: string | null;
   source: string;
+  requireActive?: boolean;
 };
 
 type MobileNativeVoiceSessionOptions = {
@@ -26,12 +28,19 @@ export function useMobileNativeVoiceSession(options: MobileNativeVoiceSessionOpt
 
   const startNativeVoiceSession = useCallback(
     async (input: NativeVoiceSessionInput): Promise<void> => {
+      if (input.requireActive) {
+        await activateNativeVoiceAudio(input, {
+          setAudioMode: setAudioModeAsync,
+          module: MobileVoiceSessionModule,
+        });
+        return;
+      }
       try {
         await setAudioModeAsync({
           allowsRecording: true,
           playsInSilentMode: true,
           shouldPlayInBackground: true,
-          interruptionMode: 'doNotMix',
+          interruptionMode: 'mixWithOthers',
         });
       } catch (error) {
         console.warn('[mobile voice] Failed to configure native audio mode', error);

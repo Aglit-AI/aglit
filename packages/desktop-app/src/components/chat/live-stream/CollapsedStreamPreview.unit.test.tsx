@@ -101,8 +101,11 @@ jest.mock('./WebRTCLiveStreamWindow', () => ({
       data-stream-id={event.streamId}
     >
       <button type="button" data-testid="nested-stream-control">
-        Stream control
+        <span data-testid="nested-stream-control-label">Stream control</span>
       </button>
+      <div role="button" data-testid="nested-stream-role-control">
+        <span data-testid="nested-stream-role-control-label">Stream action</span>
+      </div>
     </div>
   ),
 }));
@@ -286,9 +289,34 @@ describe('CollapsedStreamPreview', () => {
     expect(container.querySelector('button button')).toBeNull();
     expect(container.querySelector('.stream-preview-card')?.getAttribute('role')).toBe('button');
     getByTestId('nested-stream-control').click();
+    getByTestId('nested-stream-control-label').click();
+    getByTestId('nested-stream-role-control-label').click();
     expect(onExpand).not.toHaveBeenCalled();
+    getByTestId('collapsed-webrtc-preview').click();
+    expect(onExpand).toHaveBeenCalledTimes(1);
+    onExpand.mockClear();
     (container.querySelector('.stream-preview-card') as HTMLElement).click();
     expect(onExpand).toHaveBeenCalledTimes(1);
+    await cleanup();
+  });
+
+  it('expands when the thumbnail image or its label is clicked', async () => {
+    mockLiveStreamState = {
+      streams: { 'session-1': { 'meridian-stream': buildMeridianStream() } },
+    };
+    const onExpand = jest.fn();
+    const { container, getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'meridian-stream',
+      onExpand,
+    });
+
+    getByTestId('collapsed-preview-frame').click();
+    expect(onExpand).toHaveBeenCalledTimes(1);
+    const label = container.querySelector('.stream-preview-label') as HTMLElement;
+    expect(label).not.toBeNull();
+    label.click();
+    expect(onExpand).toHaveBeenCalledTimes(2);
     await cleanup();
   });
 

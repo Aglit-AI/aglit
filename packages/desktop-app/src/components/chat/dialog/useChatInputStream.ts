@@ -1,3 +1,4 @@
+import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { useCallback } from 'react';
 
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
@@ -15,7 +16,7 @@ import {
   buildRecordedUserMessage,
   resolveTurnId,
   resolveCompletedSessionSendGates,
-  shouldQueueCompletedSessionFollowUp,
+  shouldQueueDurableSessionFollowUp,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
@@ -185,12 +186,13 @@ export const useChatInputStream = (
         updateAwaitingUserMessageState(activeSessionId);
       }
       if (
-        shouldQueueCompletedSessionFollowUp({
+        shouldQueueDurableSessionFollowUp({
           sessionEnded: isKnownEndedSession,
           sessionStopped: isKnownStoppedSession,
           hasSessionId: Boolean(activeSessionId),
           hasAttachments: Boolean(attachments?.length),
           voiceMode,
+          browserVoice: voiceMode && !isElectronDesktopContext(),
           recordUserMessage,
         })
       ) {
@@ -198,7 +200,9 @@ export const useChatInputStream = (
           sessionId: activeSessionId,
           agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
           clientMessageId: requestedClientMessageId,
-          toolReason: 'UI: Resume completed session with durable follow-up',
+          toolReason: voiceMode
+            ? 'UI: Deliver completed spoken turn to its chat'
+            : 'UI: Resume completed session with durable follow-up',
           onDeliveryFailure: reportDeliveryFailure,
         });
         if (!delivered) reportDeliveryFailure();

@@ -83,11 +83,11 @@ function StreamPreviewInteractiveCard({
 }) {
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target;
-    if (
-      target instanceof Element &&
-      target !== event.currentTarget &&
-      target.closest('button, a, input, select, textarea, [role="button"]')
-    ) {
+    const interactiveTarget =
+      target instanceof Element
+        ? target.closest('button, a, input, select, textarea, [role="button"]')
+        : null;
+    if (interactiveTarget && interactiveTarget !== event.currentTarget) {
       return;
     }
     onExpand();
