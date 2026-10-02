@@ -2268,7 +2268,14 @@ class CodexInvocationRuntime {
         );
         this.lastAssistantMessageText = finalText;
         this.finalAssistantMessageText = finalText;
-        logAssistantMessage(finalText, { timestamp, metadata: { messageId } });
+        logAssistantMessage(finalText, {
+          timestamp,
+          metadata: {
+            messageId,
+            messageType: 'message',
+            providerItemType: normalizedItemType || rawItemType || 'agent_message',
+          },
+        });
         safeWrite({
           type: 'session_finalized',
           finalMessage: finalText,
@@ -2283,6 +2290,10 @@ class CodexInvocationRuntime {
             id: messageId,
             content: finalText,
             timestamp,
+            messageType: 'message',
+            metadata: {
+              providerItemType: normalizedItemType || rawItemType || 'agent_message',
+            },
           },
         });
         return { handled: true };
