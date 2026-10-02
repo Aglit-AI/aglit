@@ -873,6 +873,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
       expect(readFile('root-agent')).toBe(true);
       expect(readFile('other-agent')).toBe(false);
     } finally {
+      service.backgroundManager.shutdown();
       service.storageManager = originalStorageManager;
       fs.rmSync(root, { recursive: true, force: true });
     }

@@ -13,6 +13,21 @@ const { isCompletedTaskRunOwnedBySession, TaskSchedulerService } =
   require('./task-scheduler-service') as typeof import('./task-scheduler-service');
 
 describe('task scheduler terminal reconciliation', () => {
+  it.each(['response_intent', 'responseIntent'])('reads %s reply intent from an audited timeline', key => {
+    const timeline = require('../chat/session-timeline-log');
+    const read = jest.spyOn(timeline, 'readRecentSessionTimelineEntries').mockReturnValue([
+      { role: 'tool', tool_name: 'p1_system', timestamp: '2026-10-01T00:01:00.000Z',
+        arguments: { action: 'respond_to_user', [key]: 'reply' }, content: 'Waiting.' },
+    ]);
+    try {
+      const state = (TaskSchedulerService.prototype as any).readTaskRunUserHandoffState.call(
+        { getTaskRunSessionIds: () => ['session'], getTaskRunSessionPaths: () => ['/test-session'] },
+        { startedAt: '2026-10-01T00:00:00.000Z' }
+      );
+      expect(state.handoff).toMatchObject({ action: 'respond_to_user', responseIntent: 'reply' });
+    } finally { read.mockRestore(); }
+  });
+
   it('accepts a queued projection only after the same session completed its handoff', () => {
     const task = { status: 'completed' as const, chatSessionId: 'employee-chat' };
     const run = { sessionId: 'employee-chat' };

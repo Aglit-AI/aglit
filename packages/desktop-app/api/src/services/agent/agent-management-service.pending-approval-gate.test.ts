@@ -34,13 +34,16 @@ import {
 } from '../chat/chat-orchestrator-service';
 
 const harnessRoots: string[] = [];
+const harnessServices: any[] = [];
 const createHarness = async () => {
   const harness = await createDesktopAppTestHarness();
   harnessRoots.push(harness.storage.userDataPath);
+  harnessServices.push(harness.agentManagementService);
   return harness;
 };
 
 afterEach(() => {
+  for (const service of harnessServices.splice(0)) service.backgroundManager.shutdown();
   jest.restoreAllMocks();
   for (const root of harnessRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
