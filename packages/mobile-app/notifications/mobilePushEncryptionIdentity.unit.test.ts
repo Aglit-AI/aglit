@@ -1,6 +1,9 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { prepareNotificationEncryptionIdentity } from './mobilePushEncryptionIdentity';
+import {
+  prepareNotificationEncryptionIdentity,
+  preparePersistentNotificationEncryptionIdentity,
+} from './mobilePushEncryptionIdentity';
 
 const derivePublicKeyBase64 = (privateKeyBase64: string): string => `public:${privateKeyBase64}`;
 
@@ -67,5 +70,54 @@ describe('prepareNotificationEncryptionIdentity', () => {
         derivePublicKeyBase64,
       })
     ).resolves.toEqual({ ready: false, reason: 'native_key_store_key_mismatch' });
+  });
+});
+
+describe('persistent notification installation identity', () => {
+  it('keeps a registered key when a remote desktop auth session rotates', async () => {
+    const registered = generateTestPair('registered');
+    const remote = generateTestPair('new-remote-session');
+    const keyStore = {
+      getEncryptionKey: jest.fn(async () => registered.privateKeyBase64),
+      storeEncryptionKey: jest.fn(async () => true),
+    };
+    await expect(
+      preparePersistentNotificationEncryptionIdentity({
+        ...remote,
+        keyStore,
+        derivePublicKeyBase64,
+      })
+    ).resolves.toEqual({ ready: true, publicKeyBase64: registered.publicKeyBase64 });
+    expect(keyStore.storeEncryptionKey).not.toHaveBeenCalled();
+  });
+
+  it('serializes concurrent first registrations without replacing the winning key', async () => {
+    let stored: string | null = null;
+    const keyStore = {
+      getEncryptionKey: jest.fn(async () => stored),
+      storeEncryptionKey: jest.fn(async (value: string) => {
+        stored = value;
+        return true;
+      }),
+    };
+    const first = generateTestPair('first');
+    const second = generateTestPair('second');
+    const results = await Promise.all([
+      preparePersistentNotificationEncryptionIdentity({
+        ...first,
+        keyStore,
+        derivePublicKeyBase64,
+      }),
+      preparePersistentNotificationEncryptionIdentity({
+        ...second,
+        keyStore,
+        derivePublicKeyBase64,
+      }),
+    ]);
+    expect(results).toEqual([
+      { ready: true, publicKeyBase64: first.publicKeyBase64 },
+      { ready: true, publicKeyBase64: first.publicKeyBase64 },
+    ]);
+    expect(keyStore.storeEncryptionKey).toHaveBeenCalledTimes(1);
   });
 });

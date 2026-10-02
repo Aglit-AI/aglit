@@ -1520,14 +1520,6 @@ function AppContent(): React.JSX.Element {
             error,
           })
         );
-        if (SharedKeychainModule) {
-          await SharedKeychainModule.storeEncryptionKey(encryptionPrivateKey).catch(error =>
-            console.warn('[mobile-web-shell] Failed to persist repaired keychain material', {
-              deviceId,
-              error,
-            })
-          );
-        }
 
         persistRemoteSessionMap({
           ...remoteSessionByDeviceRef.current,

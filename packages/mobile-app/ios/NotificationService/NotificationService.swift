@@ -49,7 +49,7 @@ class NotificationService: UNNotificationServiceExtension {
             return
         }
 
-        // Log the full userInfo for debugging
+        // Log field names only; encrypted image URLs contain bearer capabilities.
         os_log("userInfo keys: %{public}@", log: logger, type: .info, request.content.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
 
         // Try to decrypt E2E encrypted payload
@@ -85,7 +85,7 @@ class NotificationService: UNNotificationServiceExtension {
         NSLog("[NotificationService] userInfo keys: %@", bestAttemptContent.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
 
         if let imageUrlString = imageUrl, let url = URL(string: imageUrlString) {
-            NSLog("[NotificationService] Found imageUrl: %@", imageUrlString)
+            NSLog("[NotificationService] Found image capability")
             // Download and attach the image
             downloadImage(from: url) { attachment in
                 if let attachment = attachment {
@@ -398,7 +398,7 @@ class NotificationService: UNNotificationServiceExtension {
 
     /// Downloads an image from a URL and creates a notification attachment
     private func downloadImage(from url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) {
-        NSLog("[NotificationService] Starting download from: %@", url.absoluteString)
+        NSLog("[NotificationService] Starting image download")
 
         // Configure session for extension (short timeout)
         let config = URLSessionConfiguration.default
