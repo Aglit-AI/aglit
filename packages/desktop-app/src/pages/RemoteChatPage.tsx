@@ -132,6 +132,7 @@ import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sess
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
 import { resolveRemoteChatBootstrapLoading } from './remoteChatBootstrapLoading';
+import { remoteChatPreloadScopeKey } from './remoteChatPreloadScope';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -5392,7 +5393,11 @@ export function RemoteChatPage({
     }
   }, [sessionIdParam]);
 
+  const completedInitialPreloadScopeRef = useRef<string | null>(null);
   useEffect(() => {
+    if (!isAuthenticated || !sessionIdParam) {
+      completedInitialPreloadScopeRef.current = null;
+    }
     const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
     const sessionAgentId = remoteRouteDeviceId
       ? authenticatedScopeAgentId
@@ -5455,6 +5460,25 @@ export function RemoteChatPage({
       setIsInitialSessionSnapshotReady(true);
       return;
     }
+
+    const preloadScope = {
+      isAuthenticated,
+      sessionId: sessionIdParam,
+      deviceId: remoteRouteDeviceId,
+      workspaceId: authenticatedConversationWorkspaceId,
+      agentId: sessionAgentId,
+      messageLimit: isAuditMode ? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
+      toolExecutionLimit: isAuditMode ? 50 : INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+      includeFullToolData: includeFullToolDataForAudit,
+      launchVersion: remoteNewChatLaunchGateVersion,
+    };
+    const preloadScopeKey = remoteChatPreloadScopeKey(preloadScope);
+    if (preloadScopeKey && completedInitialPreloadScopeRef.current === preloadScopeKey) {
+      // Owner discovery updates the routing identity. That self-generated transition and
+      // unrelated bootstrap labels must not fetch the same initial history or reset its shell.
+      return;
+    }
+    completedInitialPreloadScopeRef.current = null;
 
     const preloadSnapshot = (previous: SessionConversation | null): SessionConversation => {
       const sameSession =
@@ -5633,6 +5657,11 @@ export function RemoteChatPage({
             .getState()
             .updateConversation(normalizedConversation.id, normalizedConversation);
           setInitialSessionSnapshot(normalizedConversation);
+          // Record completion only after the authenticated snapshot was accepted by the store.
+          completedInitialPreloadScopeRef.current = remoteChatPreloadScopeKey({
+            ...preloadScope,
+            agentId: ownerAgentId,
+          });
         } else {
           setInitialSessionSnapshot(preloadSnapshot);
         }
