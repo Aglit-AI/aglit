@@ -91,6 +91,18 @@ it('bounds events and isolates observer and payload measurement failures', () =>
   expect(JSON.parse(trace.snapshot()).events[0].code).toBe('diagnostic_measurement_failed');
   for (let i = 0; i < 100; i++) trace.mark('headers', { httpStatus: 200 });
   expect(JSON.parse(trace.snapshot()).events).toHaveLength(64);
+  const toJSON = jest.fn(() => ({ conversation: { messages: [] } }));
+  const encode = jest.spyOn(TextEncoder.prototype, 'encode');
+  const snapshot = trace.snapshot();
+  try {
+    trace.payload('resolved', { toJSON });
+    trace.body('private response');
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(encode).not.toHaveBeenCalled();
+    expect(trace.snapshot()).toBe(snapshot);
+  } finally {
+    encode.mockRestore();
+  }
   expect(() => unsubscribe()).not.toThrow();
 });
 
@@ -142,10 +154,17 @@ it('expires collection after five minutes and isolates missing encoder errors', 
   }
   const snapshot = trace.snapshot();
   const clock = jest.spyOn(performance, 'now').mockReturnValue(performance.now() + 300_001);
+  const toJSON = jest.fn(() => ({ conversation: { messages: [] } }));
+  const encode = jest.spyOn(TextEncoder.prototype, 'encode');
   try {
     trace.mark('mounted');
+    trace.payload('resolved', { toJSON });
+    trace.body('private response');
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(encode).not.toHaveBeenCalled();
     expect(trace.snapshot()).toBe(snapshot);
   } finally {
+    encode.mockRestore();
     clock.mockRestore();
   }
 });

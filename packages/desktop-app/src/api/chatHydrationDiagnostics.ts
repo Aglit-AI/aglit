@@ -112,11 +112,16 @@ export class ChatHydrationDiagnostics {
     };
   }
 
+  private admittedElapsedMs(): number | null {
+    if (this.events.length >= MAX_EVENTS) return null;
+    const elapsedMs = Math.max(0, performance.now() - this.startedAt);
+    return elapsedMs > MAX_AGE_MS ? null : elapsedMs;
+  }
+
   mark(phase: ChatHydrationPhase, counters: Counters = {}): void {
     try {
-      const elapsedMs = Math.max(0, performance.now() - this.startedAt);
-      if (elapsedMs > MAX_AGE_MS || this.events.length >= MAX_EVENTS || !phases.includes(phase))
-        return;
+      const elapsedMs = this.admittedElapsedMs();
+      if (elapsedMs === null || !phases.includes(phase)) return;
       const event: Event = { phase, elapsedMs };
       // Copy an allowlist rather than retaining caller objects, errors or response contents.
       for (const key of counterKeys) {
@@ -141,6 +146,7 @@ export class ChatHydrationDiagnostics {
 
   payload(phase: ChatHydrationPhase, payload: unknown): void {
     try {
+      if (this.admittedElapsedMs() === null) return;
       const record =
         payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
       const conversation = (record.conversation ?? record.chat) as
@@ -173,6 +179,7 @@ export class ChatHydrationDiagnostics {
 
   body(text: string): void {
     try {
+      if (this.admittedElapsedMs() === null) return;
       this.mark('body_read_complete', { bodyBytes: new TextEncoder().encode(text).length });
     } catch {
       this.mark('body_read_complete', { code: 'diagnostic_measurement_failed' });
