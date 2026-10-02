@@ -46,7 +46,7 @@ export function hasAuditedSessionHandoff(input: {
 }): boolean {
   return (
     input.clarificationRequested ||
-    (input.hasStructuredTerminalCompletion && !input.hasUnresolvedTodos)
+    input.hasStructuredTerminalCompletion
   );
 }
 

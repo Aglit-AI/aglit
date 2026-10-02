@@ -134,7 +134,6 @@ describe('cross-generation task process discovery', () => {
       },
       latestUserMessageAtMs: Date.parse('2026-10-01T00:00:00.000Z'),
     }));
-    service.readTaskRunTodosUnresolved = jest.fn(() => true);
     service.durableRuntime.get = jest.fn(async () => run);
     service.durableRuntime.setState = jest.fn(async (_runId: string, state: string) => {
       run.state = state;
@@ -3432,7 +3431,6 @@ describe('TaskSchedulerService polling interval', () => {
       action: 'request_clarification',
       timestamp: '2026-06-24T08:16:11.100Z',
     });
-    expect((service as any).readTaskRunTodosUnresolved(run)).toBe(true);
     expect((service as any).readTaskRunTodosResolved(run)).toBe(false);
   });
 
@@ -3458,11 +3456,10 @@ describe('TaskSchedulerService polling interval', () => {
     );
     const run = { id: 'run-wrapper-id', status: 'running', chatSessionId: sessionId } as any;
 
-    expect((service as any).readTaskRunTodosUnresolved(run)).toBe(true);
     expect((service as any).readTaskRunTodosResolved(run)).toBe(false);
   });
 
-  it('keeps a respond-to-user handoff active while required todos remain unresolved', async () => {
+  it('records explicit task completion without treating intermediate audit steps as a provider recovery gate', async () => {
     const service = createService();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-unresolved-handoff-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
@@ -3490,13 +3487,13 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
       task.id,
       expect.objectContaining({
-        status: 'running',
-        summary: 'Task "Verify prod UI" reached a user handoff with unresolved todos.',
+        status: 'succeeded',
+        summary: 'Task "Verify prod UI" reached respond_to_user.',
       })
     );
     expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
       nextRunAt: null,
-      status: 'active',
+      status: 'completed',
     });
   });
 
@@ -8822,12 +8819,11 @@ describe('TaskSchedulerService chat task session routing', () => {
       chatSessionId: task.chatSessionId,
       startedAt: new Date().toISOString(),
     } as any;
-    jest.spyOn(service as any, 'readTaskRunTodosUnresolved').mockReturnValue(true);
 
     await (service as any).recordUserHandoffRunningTaskRun(
       task,
       run,
-      { type: 'handoff', action: 'respond_to_user' },
+      { type: 'handoff', action: 'respond_to_user', responseIntent: 'reply' },
       new Date('2026-10-01T20:00:00.000Z')
     );
 
@@ -8857,12 +8853,16 @@ describe('TaskSchedulerService chat task session routing', () => {
       chatSessionId: 'unrelated-chat',
       startedAt: new Date().toISOString(),
     } as any;
-    jest.spyOn(service as any, 'readTaskRunTodosUnresolved').mockReturnValue(true);
+    (service as any).durableRuntime = {
+      get: jest.fn(async () => ({ id: run.id, sessionId: run.chatSessionId, state: 'running', ownerId: 'another-owner' })),
+      setState: jest.fn(async () => true),
+      appendEvent: jest.fn(),
+    };
 
     await (service as any).recordUserHandoffRunningTaskRun(
       task,
       run,
-      { type: 'handoff', action: 'respond_to_user' },
+      { type: 'handoff', action: 'respond_to_user', responseIntent: 'reply' },
       new Date('2026-10-01T20:00:00.000Z')
     );
 
@@ -8885,12 +8885,16 @@ describe('TaskSchedulerService chat task session routing', () => {
       status: 'running',
       startedAt: new Date().toISOString(),
     } as any;
-    jest.spyOn(service as any, 'readTaskRunTodosUnresolved').mockReturnValue(true);
+    (service as any).durableRuntime = {
+      get: jest.fn(async () => ({ id: run.id, sessionId: run.chatSessionId, state: 'running', ownerId: 'another-owner' })),
+      setState: jest.fn(async () => true),
+      appendEvent: jest.fn(),
+    };
 
     await (service as any).recordUserHandoffRunningTaskRun(
       task,
       run,
-      { type: 'handoff', action: 'respond_to_user' },
+      { type: 'handoff', action: 'respond_to_user', responseIntent: 'reply' },
       new Date('2026-10-01T20:00:00.000Z')
     );
 
@@ -8898,13 +8902,11 @@ describe('TaskSchedulerService chat task session routing', () => {
       task.id,
       expect.objectContaining({ status: 'running' })
     );
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
-      nextRunAt: null,
-      status: 'active',
-    });
+    expect((service as any).durableRuntime.setState).toHaveBeenCalledWith(run.id, 'paused');
+    expect(service.taskService.updateTask).not.toHaveBeenCalled();
   });
 
-  it('retains an unresolved one-time handoff for recovery', async () => {
+  it.each(['reply', 'final_message'])('pauses %s for manager follow-up without completing or recovering the task', async kind => {
     const service = createService();
     const task = {
       id: 'task-one-time-handoff',
@@ -8917,12 +8919,16 @@ describe('TaskSchedulerService chat task session routing', () => {
       status: 'running',
       startedAt: new Date().toISOString(),
     } as any;
-    jest.spyOn(service as any, 'readTaskRunTodosUnresolved').mockReturnValue(true);
+    (service as any).durableRuntime = {
+      get: jest.fn(async () => ({ id: run.id, sessionId: run.chatSessionId, state: 'running', ownerId: 'another-owner' })),
+      setState: jest.fn(async () => true),
+      appendEvent: jest.fn(),
+    };
 
     await (service as any).recordUserHandoffRunningTaskRun(
       task,
       run,
-      { type: 'handoff', action: 'respond_to_user' },
+      kind === 'reply' ? { type: 'handoff', action: 'respond_to_user', responseIntent: 'reply' } : { type: 'final_message' },
       new Date('2026-10-01T20:00:00.000Z')
     );
 
@@ -8930,10 +8936,8 @@ describe('TaskSchedulerService chat task session routing', () => {
       task.id,
       expect.objectContaining({ status: 'running' })
     );
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
-      nextRunAt: null,
-      status: 'active',
-    });
+    expect((service as any).durableRuntime.setState).toHaveBeenCalledWith(run.id, 'paused');
+    expect(service.taskService.updateTask).not.toHaveBeenCalled();
   });
 
   it('reconciles a timed-out chat node when its live provider later hands off canonically', async () => {

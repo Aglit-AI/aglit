@@ -45,8 +45,6 @@ import {
 } from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
 import {
-  buildDeferredToolExecutionRecoveryHint,
-  findDeferredToolExecutionHints,
   stampDeferredToolResultViewed,
 } from '../../deferred-tool-execution-hints';
 import {
@@ -459,8 +457,7 @@ export class SystemToolsProvider {
     this.codeTool = new CodeTool();
     this.todoTool = new TodoTool(
       this.sessionTodoService,
-      this.chatHistoryService,
-      undefined, // Completed todos remain subject to the existing manager review.
+      this.chatHistoryService, // Completed todos remain subject to the existing manager review.
       async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCancelledPushNotification(
@@ -1975,7 +1972,7 @@ export class SystemToolsProvider {
     try {
       // Validate intent before consuming messages or performing any side effect.
       const responseIntent =
-        args.response_intent === undefined ? 'complete_task' : args.response_intent;
+        args.response_intent === undefined ? 'reply' : args.response_intent;
       if (responseIntent !== 'reply' && responseIntent !== 'complete_task') {
         return this.createErrorResult('response_intent must be reply or complete_task.');
       }
@@ -2133,88 +2130,8 @@ export class SystemToolsProvider {
           ? (subscores as Record<string, unknown>)
           : null;
 
-      // A persistent coordination chat can reply with an unfinished backlog. Only
-      // task-linked sessions finalize a task; those retain their completion gate.
-      const responseTask = context?.sessionId
-        ? await this.taskService.resolveTaskBySessionId(context.sessionId)
-        : null;
-      if (completesTask && responseTask && context?.agentId && context?.sessionId) {
-        const todoCheck = await this.sessionTodoService.checkCanFinalize(
-          context.agentId,
-          context.sessionId
-        );
-
-        if (!todoCheck.canFinalize) {
-          const unresolvedItems = Array.isArray(todoCheck.summary?.unresolvedItems)
-            ? todoCheck.summary.unresolvedItems
-            : [];
-          const hasStaleAllPendingState =
-            unresolvedItems.length > 0 && unresolvedItems.every(item => item.status === 'pending');
-          const clarificationHint = hasStaleAllPendingState
-            ? 'Todo state is stale: every unresolved item is still pending. Call p1_todo view and complete each evidence-backed item with completionSummary and its exact imageAssetUri before respond_to_user; leave unfinished items pending. If an unfinished item is blocked on genuinely unavailable user input, call p1_system action="request_clarification" instead of cancelling it.'
-            : 'Hint: complete or cancel the remaining todos first. If blocked on genuinely unavailable user input, call p1_system action="request_clarification" instead of respond_to_user.';
-          let deferredToolHint: string | null = null;
-          try {
-            const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
-            deferredToolHint = buildDeferredToolExecutionRecoveryHint(
-              await findDeferredToolExecutionHints(sessionPath)
-            );
-          } catch (error) {
-            console.warn(
-              '⚠️ [SystemTools] Failed to inspect deferred tool executions before respond_to_user:',
-              error
-            );
-          }
-          return {
-            content: [
-              {
-                type: 'text',
-                text: [
-                  todoCheck.unresolvedMessage ||
-                    todoCheck.error ||
-                    'Cannot respond: unresolved todos remain.',
-                  deferredToolHint,
-                  clarificationHint,
-                ]
-                  .filter(Boolean)
-                  .join('\n\n'),
-              },
-            ],
-            isError: true,
-          };
-        }
-      }
-
-      // A manager reply completes its task. Local todos alone cannot establish
-      // completion while a delegated child is still working in another session.
-      if (context?.sessionId) {
-        const parent = completesTask ? responseTask : null;
-        if (parent) {
-          const tasks = await this.taskService.listTasks({ workspaceId: parent.workspaceId });
-          const unfinished = tasks.filter(
-            task =>
-              task.parentTaskId === parent.id &&
-              task.delegatedExecution?.role === 'manager' &&
-              task.delegatedExecution.originSessionId === context.sessionId &&
-              task.status !== 'completed' &&
-              task.delegatedExecution.reportedStatus !== 'completed'
-          );
-          if (unfinished.length > 0) {
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text:
-                    `Cannot complete this task while delegated work remains unfinished: ${unfinished.map(task => task.name).join(', ')}. ` +
-                    'Use speak for a progress update. Continue coordination or use the existing wait action, choosing when to check again. Review the employee result before responding with completion.',
-                },
-              ],
-              isError: true,
-            };
-          }
-        }
-      }
-
+      // Replies and explicit completion claims are audited records, not verifier gates.
+      // The hourly standup reconciles task status against the original execution evidence.
       let resolvedFinalMessage =
         typeof finalMessage === 'string' ? finalMessage.trim() : String(finalMessage ?? '').trim();
       if (

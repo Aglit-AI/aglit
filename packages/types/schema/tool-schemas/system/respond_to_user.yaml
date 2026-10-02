@@ -19,13 +19,13 @@ $defs:
       response_intent:
         type: string
         enum: [reply, complete_task]
-        default: complete_task
+        default: reply
         description: >-
           Use reply for a conversational answer, status update, or retrospective that
           ends this turn without completing the linked task or changing its todos or
           status. Use complete_task only when the assigned outcome is verified;
-          task completion guards still apply. Omission preserves guarded task
-          completion. After a user Stop, answer only the requested follow-up;
+          the hourly standup audits completion against the original evidence.
+          Omission delivers a reply without completing the linked task. After a user Stop, answer only the requested follow-up;
           do not resume unfinished work unless the user asks to resume it.
       proof:
         $ref: './session-proof.yaml#/$defs/SessionProofInput'
