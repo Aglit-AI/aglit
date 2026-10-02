@@ -242,6 +242,12 @@ describe('TaskService email trigger runtime state', () => {
     expect(config).toMatchObject({ taskId: task.id, workspaceId: 'new-workspace', sessionId: task.chatSessionId });
     expect(fs.existsSync(path.join(sessionPath, 'timeline', 'manifest.json'))).toBe(true);
     expect((await taskService.getTaskForExecution(task.id, 'new-workspace'))?.chatSessionId).toBe(task.chatSessionId);
+    await taskService.updateTask(task.id, { name: 'Team stand-up — Oct 1, 2026, 9:00 AM PDT' });
+    const refreshed = await taskService.getTaskForExecution(task.id, 'new-workspace');
+    expect(refreshed).toMatchObject({ name: 'Team stand-up', chatSessionId: task.chatSessionId });
+    const refreshedConfig = JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8'));
+    expect(refreshedConfig).toMatchObject({ title: 'Team stand-up', defaultStarred: true });
+    expect((await taskService.getTaskForLifecycle(task.id))?.name).toBe('Team stand-up');
   });
 
   it('persists task complexity, defaults low, and preserves it on unrelated updates', async () => {

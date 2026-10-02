@@ -1384,6 +1384,7 @@ export class TaskTool extends BaseTool {
       name: String(name),
       kind: args.kind ?? 'task',
       ...(args.icon != null ? { icon: args.icon } : {}),
+      ...(args.reportHandoffPolicy ? { reportHandoffPolicy: args.reportHandoffPolicy } : {}),
       ...(args.kind === 'project' ? { projectColor: args.project_color ?? '#6366F1' } : {}),
       description: description ? String(description) : undefined,
       // Creating independent work does not bind it to the caller's provider session.
@@ -1921,6 +1922,8 @@ export class TaskTool extends BaseTool {
     if (cleanUpdates.name !== undefined) updateRequest.name = String(cleanUpdates.name);
     if (cleanUpdates.kind !== undefined) updateRequest.kind = cleanUpdates.kind;
     if (cleanUpdates.icon !== undefined) updateRequest.icon = cleanUpdates.icon;
+    if (cleanUpdates.reportHandoffPolicy !== undefined)
+      updateRequest.reportHandoffPolicy = cleanUpdates.reportHandoffPolicy;
     if (cleanUpdates.project_color !== undefined)
       updateRequest.projectColor = cleanUpdates.project_color;
     if (cleanUpdates.cycle_start_date !== undefined)

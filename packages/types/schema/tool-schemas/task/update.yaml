@@ -17,6 +17,10 @@ $defs:
         type: string
         enum: [low, medium, high]
         description: 'Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned workspace or agent default. An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level.'
+      reportHandoffPolicy:
+        type: string
+        enum: [hourly_persistent_chat]
+        description: Opt into one persistent, default-starred report chat for an hourly workspace task. Requires an hourly time trigger and p1_chat send_message entry point; preserves the existing chat and unfinished team tasks.
       name:
         type: string
         description: 'Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user.'

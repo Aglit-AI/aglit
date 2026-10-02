@@ -60,6 +60,21 @@ import { TaskTool } from './task-tool';
 import * as callerChatHistory from '../../../../chat/chat-history-service';
 
 describe('TaskTool', () => {
+  it('opts an authorized existing hourly task into its persistent report chat without replacing its sequence', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'workspace-report', defaultWorkspaceId: 'workspace-report' });
+    const existingTask = { id: 'hourly-task', name: 'Team Standup', status: 'active', workspaceId: 'workspace-report',
+      chatSessionId: 'existing-chat', sequence: { tool: { id: 'report', type: 'call-tool', config: {
+        toolId: 'p1_chat', agentId: 'manager', arguments: { action: 'send_message', message: 'Review outcomes.' },
+      } } } };
+    const taskService = { getTaskForExecution: jest.fn().mockResolvedValue(existingTask), getTask: jest.fn().mockResolvedValue(existingTask), updateTask: jest.fn().mockImplementation(async (_id, updates) => ({ ...existingTask, ...updates })) };
+    const tool = new TaskTool(taskService as any, {} as any, { sendTaskUpdatedPushNotification: jest.fn().mockResolvedValue(undefined) } as any);
+    const result = await tool.execute({ action: 'update', taskId: existingTask.id, reportHandoffPolicy: 'hourly_persistent_chat' }, { agentId: 'manager' } as any);
+    if (result.isError) throw new Error(JSON.stringify(result));
+    expect(result.isError).toBe(false);
+    expect(taskService.updateTask).toHaveBeenCalledWith(existingTask.id, { reportHandoffPolicy: 'hourly_persistent_chat' }, undefined);
+    expect(existingTask.chatSessionId).toBe('existing-chat');
+  });
+
   it('resolves Project references before filtered pagination without exposing foreign ancestry', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: 'managed-workspace',

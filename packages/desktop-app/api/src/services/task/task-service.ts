@@ -3299,14 +3299,17 @@ export class TaskService {
         });
         return null;
       }
-      if (admission.migrated || objectiveSynchronized !== local) {
+      const ready = await this.provisionHourlyReportChat(admission.task);
+      if (admission.migrated || objectiveSynchronized !== local ||
+          ready.name !== admission.task.name || ready.chatSessionId !== admission.task.chatSessionId) {
         await this.storageManager.put(
           TASK_DATABASE,
           this.getTaskKey(canonicalTaskId),
-          admission.task
+          ready
         );
+        this.clearTaskListCache();
       }
-      return normalizeTask(admission.task);
+      return normalizeTask(ready);
     }
     return null;
   }
