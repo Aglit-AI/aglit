@@ -1,4 +1,5 @@
 import { FOCUSED_CODING_SKILL } from './skills/focused-coding';
+import { ENGINEERING_DELIVERY_SKILLS } from './skills/engineering-delivery';
 import { EMPLOYEE_DEVICE_RECOVERY_SKILL } from './skills/employee-device-recovery';
 import { AGLIT_MODEL_CONFIG } from './model-config';
 import { DEMO_REQUEST_TOOL } from './tools/demo-request-tool';
@@ -141,6 +142,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     ],
     // Unassigned workspace skills are inherited by every employee in the workspace.
     skills: [
+      ...ENGINEERING_DELIVERY_SKILLS,
       FOCUSED_CODING_SKILL,
       EMPLOYEE_DEVICE_RECOVERY_SKILL,
       SPREADSHEET_REPORT_SKILL,
