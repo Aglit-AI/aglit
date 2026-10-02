@@ -97,7 +97,7 @@ import {
 } from './remote-access-device-types';
 
 // Import Cloudflare Workers types
-import type { KVNamespace } from '@cloudflare/workers-types';
+import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 
 const isLocalDevHost = (hostname: string): boolean =>
   hostname === 'localhost' ||
@@ -141,6 +141,7 @@ type Variables = {
 };
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+  USER_CHAT_STARS?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
@@ -226,7 +227,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
 }
 
 // Create Hono app with type safety
-export type WorkerContext = Context<{ Bindings: Env; Variables: Variables }>;
+export type WorkerEnvironment = { Bindings: Env; Variables: Variables };
+export type WorkerContext = Context<WorkerEnvironment>;
 
 // Hono's non-strict router lets explicitly authorized routes serve both their
 // canonical form and a trailing-slash variant. The deny-by-default middleware
@@ -7383,3 +7385,35 @@ export const createAuthenticatedPublicApiWorkerDependencies = (): {
 } => ({
   requireAuth,
 });
+
+/** Reuse the device-list's authenticated subject and membership boundary. */
+export const authorizeChatStarScope = async (
+  context: Context,
+  choice: { workspaceId: string; deviceId: string }
+): Promise<boolean> => {
+  const c = context as WorkerContext;
+  const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+  if (!user?.id) return false;
+  const acting = await resolveCurrentDeviceActingContext(c, user);
+  const managed = listManagedRegistryDevicesForUser(acting.subject).find(
+    device => device.deviceId === choice.deviceId
+  );
+  if (managed?.managedWorkspaces?.some(
+    workspace => workspace.workspaceId === choice.workspaceId || workspace.slug === choice.workspaceId
+  )) return true;
+  const personalRaw = await c.env.USER_TUNNELS.get(acting.subject.id, 'text');
+  if (personalRaw) {
+    let personal: UserTunnelRecord | null = null;
+    try { personal = JSON.parse(personalRaw) as UserTunnelRecord; } catch { /* Fail closed for malformed registration. */ }
+    const device = personal ? getEnabledDevices(personal).find(entry => entry.deviceId === choice.deviceId) : undefined;
+    if (device?.managedWorkspaces?.some(workspace =>
+      workspace.workspaceId === choice.workspaceId || workspace.slug === choice.workspaceId
+    )) return true;
+  }
+  const workspace = GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG.get(choice.workspaceId);
+  if (!workspace) return false;
+  const scoped = await listScopedSharedDevicesForMemberships(c.env, acting.memberships);
+  return scoped.some(device => device.deviceId === choice.deviceId && (
+    (device.scopeType === 'company' && device.scopeId === workspace.companyId)
+  ));
+};

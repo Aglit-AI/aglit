@@ -85,6 +85,12 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'];
   };
+  '/users/me/chat-stars': {
+    input: {} | components['schemas']['PublicApiChatStarChoice'];
+    output: {
+  "choices": components['schemas']['PublicApiChatStarChoice'][];
+} | components['schemas']['PublicApiChatStarChoice'];
+  };
   '/users/me/delete-account': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -572,6 +578,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/users/me',
     method: 'GET',
     methods: ["DELETE","GET","PUT"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/chat-stars': {
+    pathTemplate: '/users/me/chat-stars',
+    method: 'GET',
+    methods: ["GET","PUT"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
