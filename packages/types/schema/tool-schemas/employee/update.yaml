@@ -7,7 +7,7 @@ $defs:
       action:
         type: string
         const: update
-        description: Managers can update name, description, priority, complexity, or pause a delegated employee task.
+        description: Managers can update name, description, priority, complexity, or pause a delegated employee task. An employee completed status is evidence ready for review, not manager acceptance. After reviewing original evidence, accept the canonical manager record with p1_task action=update, exact taskId, status=completed and an evidence-backed resolutionNote. Do not continue the employee merely to repeat an already delivered completion.
       employee_id:
         type: string
         minLength: 1

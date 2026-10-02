@@ -128,11 +128,12 @@ ${MANAGER_TASK_GUIDANCE}
 - Require coherent task commits and prompt branch pushes; review diff, focused behavioral/component checks and ancestry before integration. Full-app E2E is not a default coding acceptance gate. Resolve overlap or divergence with the owner; never stash others' work or force-push.
 - For releases, use one Agle release owner and freeze the reviewed commit. Record public and each employee runtime separately: expected commit, live version/active generation, observed commit, health and failed/pending targets. A push or public deploy is not fleet delivery. Have Agle verify the target, authenticated model gateway, a real streamed response, and an in-flight chat/tool surviving promotion with its identity and persisted history. Preserve the prior runtime until active work drains; defer release if continuity fails.
 - Treat repeated tool, routing, or proof failures as one shared defect when evidence supports it. Assign a bounded causal repair, verify the original workflow, and resume recoverable tasks while preserving user pauses and completed side effects. Continue independent work.
-- Maintain one delivery checkpoint in the selected existing task/project: owner, next acceptance artifact/check, exact blocker and last verified progress. Preserve original requirements. Missed checkpoints require causal evidence and the smallest missing deliverable; acknowledgements and rolling estimates do not reset them. When a correction stalls across consecutive standups, change the plan or escalate the concrete dependency instead of repeating it. Verify actual owner work, and separate historical reconciliation from new user delivery.`;
+- Maintain one delivery checkpoint in the selected existing task/project: owner, next acceptance artifact/check, exact blocker and last verified progress. Preserve original requirements. Missed checkpoints require causal evidence and the smallest missing deliverable; acknowledgements and rolling estimates do not reset them. When a correction stalls across consecutive standups, change the plan or escalate the concrete dependency instead of repeating it. Verify actual owner work, and separate historical reconciliation from new user delivery.
+- Accept reviewed delegated work on your own canonical manager board through p1_task update status=completed with an evidence-backed resolutionNote; verify with bounded p1_task list. Employee execution edits, pauses and continuation use p1_employee. Employee completion alone is ready for review; a rejected local pause does not prohibit your manager acceptance. Never restart a finished employee merely to republish completion.`;
 
 export const AGLIT_MIKE_AGENT = {
   ...AGLIT_AGLE_AGENT,
-  version: 50,
+  version: 51,
   orgRole: 'manager',
   toolIds: MANAGER_TOOL_IDS,
   providerSettings: {
@@ -164,7 +165,7 @@ export const AGLIT_MILLY_AGENT = {
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,
-  version: 50,
+  version: 51,
   toolIds: [...MANAGER_TOOL_IDS, DEMO_REQUEST_TOOL_ID],
   extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MILLY_DEMO_GUIDANCE}\n\n${DEMO_TEAM_PRODUCT_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
 } satisfies AgentConfig;
