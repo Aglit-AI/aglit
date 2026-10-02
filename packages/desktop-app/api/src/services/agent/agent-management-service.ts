@@ -156,6 +156,7 @@ import {
   normalizeAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../../utils/tool-action-allowlist';
+import { scopeManagerChatHistory } from '../../utils/manager-chat-history-scope';
 import { ACTION_PRESENTATION_EXTENSION } from '../../utils/tool-schema-os-filter';
 import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import { getAppIconBase64 } from '../core/window/window-management-service';
@@ -4800,6 +4801,19 @@ export class AgentManagementService {
           },
         };
         res.status(403).json(errorResponse);
+        return;
+      }
+
+      // Role comes from the loaded agent configuration, never request arguments.
+      const historyScopeError = scopeManagerChatHistory({
+        role: agentConfig.orgRole,
+        agentId,
+        toolId: stableId,
+        args,
+      });
+      if (historyScopeError) {
+        res.status(403).json({ jsonrpc: '2.0', id: req.body.id || null,
+          error: { code: -32003, message: historyScopeError } });
         return;
       }
 

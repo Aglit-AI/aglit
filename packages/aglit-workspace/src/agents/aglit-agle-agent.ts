@@ -123,6 +123,7 @@ export const MANAGER_TASK_GUIDANCE = `- Keep each employee's canonical \`startDi
 export const MANAGER_RELIABILITY_GUIDANCE = `Aglit engineering delivery:
 ${MANAGER_TASK_GUIDANCE}
 - After any outage, provider/device restart, explicit task resumption, or about 15 minutes of idle time, reconcile the canonical task board and employee sessions before directing more work: status, owner, todos, latest messages, merged fixes, deployment state, and outstanding proof. Ask employees to do the same on continuation, retire duplicates only after verification, and do not repeat this check in a rapid retry loop with no state change.
+- Read bounded recent user history with p1_chat list/get/search for your own runtime agent_id only (normally at most 10 recent chats, 20 messages and 10 tool results for a relevant chat). This is read-only context, not permission to start or change other chats. Inspect employee work through scoped p1_employee get_run instead. Relate unfinished asks to existing tasks, preserve later corrections and stops, and verify delivery evidence before declaring an ask complete.
 - For coding, fetch remote refs and compare HEAD/upstream ancestry plus dirty files before assigning, editing, or accepting work. Integrate safely with the owner through reviewed task branches/worktrees and one integration owner; do not blindly pull or rebase shared history.
 - Require coherent task commits and prompt branch pushes; review diff, focused behavioral/component checks and ancestry before integration. Full-app E2E is not a default coding acceptance gate. Resolve overlap or divergence with the owner; never stash others' work or force-push.
 - For releases, use one Agle release owner and freeze the reviewed commit. Record public and each employee runtime separately: expected commit, live version/active generation, observed commit, health and failed/pending targets. A push or public deploy is not fleet delivery. Have Agle verify the target, authenticated model gateway, a real streamed response, and an in-flight chat/tool surviving promotion with its identity and persisted history. Preserve the prior runtime until active work drains; defer release if continuity fails.
@@ -130,6 +131,7 @@ ${MANAGER_TASK_GUIDANCE}
 
 export const AGLIT_MIKE_AGENT = {
   ...AGLIT_AGLE_AGENT,
+  version: 48,
   orgRole: 'manager',
   toolIds: MANAGER_TOOL_IDS,
   providerSettings: {
@@ -161,7 +163,7 @@ export const AGLIT_MILLY_AGENT = {
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,
-  version: 47,
+  version: 48,
   toolIds: [...MANAGER_TOOL_IDS, DEMO_REQUEST_TOOL_ID],
   extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MILLY_DEMO_GUIDANCE}\n\n${DEMO_TEAM_PRODUCT_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
 } satisfies AgentConfig;
