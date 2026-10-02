@@ -10395,61 +10395,34 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   for (const { entry } of reusableStages.slice(0, COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP)) {
     retainedSources.add(entry.name);
   }
-  const detachedRemovalPaths = [];
+  let removed = 0;
   for (const { entry, stageRoot } of stages) {
-    // Public and desktop rollouts can build concurrently. The per-stage lock stays
-    // held throughout install/build/deploy, so never detach another active source.
-    if (fs.existsSync(`${stageRoot}.lock`)) {
-      continue;
+    // Claim the same lock as installers before touching payloads. A check alone
+    // races another deploy acquiring the stage between the check and deletion.
+    const lockPath = `${stageRoot}.lock`;
+    try {
+      fs.mkdirSync(lockPath);
+    } catch (error) {
+      if (error.code === 'EEXIST') continue;
+      throw error;
     }
-    if (!retainedSources.has(entry.name)) {
-      const sourceRoot = path.join(stageRoot, 'source');
-      if (fs.existsSync(sourceRoot)) {
-        const detachedSourceRoot = path.join(
-          stageRoot,
-          `.source-prune-${process.pid}-${Date.now()}`
-        );
-        try {
-          fs.renameSync(sourceRoot, detachedSourceRoot);
-          detachedRemovalPaths.push(detachedSourceRoot);
-        } catch (error) {
-          warn(`Unable to detach stale committed-source payload ${sourceRoot}: ${error.message}`);
-        }
+    try {
+      const removalPaths = [path.join(stageRoot, 'source.tar'),
+        path.join(stageRoot, '.pnpm-install-store')];
+      if (!retainedSources.has(entry.name)) removalPaths.push(path.join(stageRoot, 'source'));
+      for (const child of fs.readdirSync(stageRoot)) {
+        if (child.startsWith('.source-prune-')) removalPaths.push(path.join(stageRoot, child));
       }
-    }
-    for (const child of fs.readdirSync(stageRoot, { withFileTypes: true })) {
-      if (child.name.startsWith('.source-prune-')) {
-        detachedRemovalPaths.push(path.join(stageRoot, child.name));
+      for (const target of removalPaths) {
+        if (!fs.existsSync(target)) continue;
+        fs.rmSync(target, { recursive: true, force: true });
+        removed += 1;
       }
-    }
-    const sourceTarPath = path.join(stageRoot, 'source.tar');
-    if (fs.existsSync(sourceTarPath)) {
-      detachedRemovalPaths.push(sourceTarPath);
+    } finally {
+      fs.rmSync(lockPath, { recursive: true, force: true });
     }
   }
-  if (detachedRemovalPaths.length === 0) {
-    return;
-  }
-  const uniqueRemovalPaths = [...new Set(detachedRemovalPaths)];
-  const removalScript = `
-const fs = require('node:fs');
-const paths = JSON.parse(process.argv[1]);
-Promise.all(paths.map(target => fs.promises.rm(target, { recursive: true, force: true })))
-  .then(() => process.exit(0))
-  .catch(() => process.exit(1));
-`;
-  const removalArgs = [process.execPath, '-e', removalScript, JSON.stringify(uniqueRemovalPaths)];
-  const command = process.platform === 'win32' ? removalArgs.shift() : 'nice';
-  const args = process.platform === 'win32' ? removalArgs : ['-n', '20', ...removalArgs];
-  const cleanup = spawn(command, args, {
-    detached: true,
-    stdio: 'ignore',
-    env: deployCommandEnv(process.env),
-  });
-  cleanup.unref();
-  log(
-    `Detached ${uniqueRemovalPaths.length} stale committed-source payload(s) for low-priority cleanup.`
-  );
+  if (removed) log(`Removed ${removed} stale committed-source payload(s) before continuing.`);
 }
 
 function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completedEntriesToKeep = 1) {
@@ -10479,7 +10452,8 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       skippedLocked += 1;
       continue;
     }
-    const retainCompleted = manifest?.status === 'completed' && retained < keepCount;
+    fs.rmSync(path.join(stageRoot, '.pnpm-install-store'), { recursive: true, force: true });
+    const retainCompleted = (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') && retained < keepCount;
     if (retainCompleted) {
       retained += 1;
       continue;
@@ -10528,6 +10502,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   ).trim();
   const sourceBranch = getCurrentBranch();
   const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
+  pruneCommittedSourcePayloads(committedSourceRoot, null);
   const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
   const latestCompletedSourceCommit = findLatestCompletedCommittedSourceCommit(
     committedSourceRoot,
