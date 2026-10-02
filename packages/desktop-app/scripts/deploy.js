@@ -10466,7 +10466,10 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
   let removed = 0;
   let skippedLocked = 0;
   for (const { stageRoot, manifest } of stages) {
-    if (isCommittedSourceCacheInUse(stageRoot)) { skippedLocked += 1; continue; }
+    if (isCommittedSourceCacheInUse(stageRoot)) {
+      skippedLocked += 1;
+      continue;
+    }
     const lockPath = `${stageRoot}.lock`;
     try {
       fs.mkdirSync(lockPath);
