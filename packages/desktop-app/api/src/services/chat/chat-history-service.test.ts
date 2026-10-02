@@ -1707,6 +1707,38 @@ describe('ChatHistoryService', () => {
     }
   });
 
+  it('publishes a persisted spoken user turn live and keeps hidden coordination private', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-spoken-live-'));
+    const service = await createService(tmpRoot);
+    const orchestrator = await import('./chat-orchestrator-service');
+    const emit = jest.spyOn(orchestrator, 'emitEventToSession').mockReturnValue(true);
+    try {
+      const author = { kind: 'user', id: 'voice-user', displayName: 'Voice user' };
+      await service.logUserMessage('voice-chat', 'employee', {
+        content: 'The copper lantern has eight doors.',
+        timestamp: new Date('2026-10-02T16:51:36Z'),
+        metadata: { source: 'queued_user_message', author, clientMessageId: 'spoken-turn-1' },
+      });
+      const conversation = await service.getConversationById('voice-chat', 'employee');
+      expect(conversation?.messages[0].content).toBe('The copper lantern has eight doors.');
+      expect(emit).toHaveBeenCalledWith('voice-chat', expect.objectContaining({
+        type: 'message_added',
+        message: expect.objectContaining({
+          role: 'user', content: conversation?.messages[0].content,
+          metadata: expect.objectContaining({ author, clientMessageId: 'spoken-turn-1', timelineSequence: expect.any(Number) }),
+        }),
+      }));
+      await service.logUserMessage('voice-chat', 'employee', {
+        content: 'Private coordination.', timestamp: new Date(),
+        metadata: { source: 'agent_coordination' },
+      });
+      expect(emit).toHaveBeenCalledTimes(1);
+    } finally {
+      emit.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('includes resume_user_message in LLM context by default', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';

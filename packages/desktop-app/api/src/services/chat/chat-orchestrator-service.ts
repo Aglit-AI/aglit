@@ -4718,12 +4718,20 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
     lastToolEventSignature.delete(streamId);
   }
 
-  if (!entry?.subscribers || entry.subscribers.size === 0) {
+  if (!entry) {
     return false;
   }
 
+  // A mounted chat owns a session subscription across provider turns. An idle
+  // connection may not have attached to this replacement invocation's stream yet.
+  // Deliver to both sets once, using the registered owner rather than event claims.
+  const subscribers = new Set([
+    ...(entry.subscribers ?? []),
+    ...(entry.sessionId ? (sessionEventSubscribers.get(entry.sessionId) ?? []) : []),
+  ]);
+  subscribers.delete(entry.writeEvent as SessionEventSubscriber);
   let emitted = false;
-  for (const subscriber of entry.subscribers) {
+  for (const subscriber of subscribers) {
     try {
       subscriber(event);
       emitted = true;
