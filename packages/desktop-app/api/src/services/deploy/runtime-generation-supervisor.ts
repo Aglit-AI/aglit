@@ -754,7 +754,7 @@ const buildManagedGenerationLaunchCommand = (
   };
 };
 
-const parseProcessList = async (): Promise<
+const readProcessList = async (): Promise<
   Array<{ pid: number; ppid: number; command: string }>
 > => {
   if (process.platform === 'win32') {
@@ -790,11 +790,23 @@ const parseProcessList = async (): Promise<
     }));
   }
   const psPath = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
-  const result = spawnSync(psPath, ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' });
-  if (result.status !== 0) {
-    return [];
-  }
-  return String(result.stdout || '')
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile(
+      psPath,
+      ['-axo', 'pid=,ppid=,command='],
+      { encoding: 'utf8', timeout: 10000, maxBuffer: 16 * 1024 * 1024 },
+      (error, output) => {
+        if (error) {
+          reject(new Error('Cannot inspect process ownership; preserving running generations'));
+        } else if (!output.trim()) {
+          reject(new Error('Process inventory is empty; preserving running generations'));
+        } else {
+          resolve(output);
+        }
+      }
+    );
+  });
+  const records = stdout
     .split(/\r?\n/)
     .map(line => {
       const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
@@ -809,6 +821,22 @@ const parseProcessList = async (): Promise<
         : null;
     })
     .filter((entry): entry is { pid: number; ppid: number; command: string } => Boolean(entry));
+  if (records.length === 0) {
+    throw new Error('Process inventory is invalid; preserving running generations');
+  }
+  return records;
+};
+
+// Share only outstanding work: ownership must be fresh on the next drain/routing check.
+// Failures reject every waiter and are never cached as an empty inventory.
+let processListInFlight: ReturnType<typeof readProcessList> | undefined;
+const parseProcessList = (): ReturnType<typeof readProcessList> => {
+  if (!processListInFlight) {
+    processListInFlight = readProcessList().finally(() => {
+      processListInFlight = undefined;
+    });
+  }
+  return processListInFlight;
 };
 
 export { isProviderCliCommand };
@@ -5796,11 +5824,20 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           )
           .sort((left, right) => (right.drainingSince ?? 0) - (left.drainingSince ?? 0));
         for (const generation of drainingGenerations) {
-          const ownsSession = await countLiveProviderSessionsOwnedByGeneration(
-            generation,
-            routeIds,
-            { unreadableRegistryIsActive: false }
-          ).catch(() => 0);
+          let ownsSession: number;
+          try {
+            ownsSession = await countLiveProviderSessionsOwnedByGeneration(generation, routeIds, {
+              unreadableRegistryIsActive: false,
+            });
+          } catch (error) {
+            // Unknown ownership must not route provider-local work to another runtime.
+            // Use the existing unavailable response rather than guessing or replaying work.
+            console.warn(
+              '[DeploySupervisor] Scoped routing deferred: provider ownership is unknown',
+              error
+            );
+            return null;
+          }
           if (ownsSession > 0) return generation;
         }
       }
@@ -6888,9 +6925,18 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // Killing only Electron closes those pipes even without signaling the native PID.
       // New requests already follow the promoted pointer; retain the old owner only until
       // its live native turns (including approval waits) have finished.
-      const liveProviderSessionCount = force
-        ? null
-        : await countLiveProviderSessionsOwnedByGeneration(generation);
+      let liveProviderSessionCount: number | null;
+      try {
+        liveProviderSessionCount = force
+          ? null
+          : await countLiveProviderSessionsOwnedByGeneration(generation);
+      } catch (error) {
+        console.warn(
+          `[DeploySupervisor] Deferring retirement of ${generation.id}: provider ownership is unknown`,
+          error
+        );
+        continue;
+      }
       if (liveProviderSessionCount !== null && liveProviderSessionCount > 0) {
         continue;
       }
