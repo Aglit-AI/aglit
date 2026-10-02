@@ -80,7 +80,7 @@ test('allows generated outputs outside Git repositories', t => {
   assert.deepEqual(assertGeneratedOutputsExcludedFromGit([path.join(root, 'deploy')]), []);
 });
 
-test('includes existing developer caches used by releases while avoiding source and user data', t => {
+test('includes prospective developer caches used by releases while avoiding source and user data', t => {
   const { root } = fixture(t);
   for (const relative of [
     '.gradle/caches',
@@ -93,15 +93,49 @@ test('includes existing developer caches used by releases while avoiding source 
   const caches = knownDeployDeveloperCaches(root, 'darwin');
   assert.deepEqual(
     caches,
-    ['.npm/_cacache', '.gradle/caches', 'Library/Developer/Xcode/DerivedData'].map(relative =>
-      path.join(root, relative)
-    )
+    [
+      '.npm/_cacache',
+      '.gradle/caches',
+      'Library/pnpm/store',
+      'Library/Caches/CocoaPods',
+      'Library/Developer/Xcode/DerivedData',
+    ].map(relative => path.join(root, relative))
   );
   assert.throws(() => assertGeneratedOutputsExcludedFromGit(caches), /not ignored/);
   fs.appendFileSync(
     path.join(root, '.git', 'info', 'exclude'),
     '\n/.gradle/caches/\n/.npm/_cacache/\n/Library/\n'
   );
-  assert.equal(assertGeneratedOutputsExcludedFromGit(caches).length, 3);
+  assert.equal(assertGeneratedOutputsExcludedFromGit(caches).length, 5);
   assert.equal(fs.existsSync(path.join(root, 'Documents')), true);
+});
+
+test('blocks absent unignored caches before a fresh build can recreate them and gives cache-specific recovery', t => {
+  const { root, output } = fixture(t);
+  fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '\n/.aglit-ai/\n');
+  assert.equal(assertGeneratedOutputsExcludedFromGit([output]).length, 1);
+  const caches = knownDeployDeveloperCaches(root, 'darwin');
+  assert.equal(caches.length, 5);
+  for (const cache of caches) {
+    assert.equal(fs.existsSync(cache), false);
+    assert.throws(
+      () => assertGeneratedOutputsExcludedFromGit([cache], { category: 'developer-cache' }),
+      error => {
+        assert.match(error.message, /not ignored/);
+        assert.ok(error.message.includes(cache));
+        assert.match(error.message, /tool's cache setting/);
+        assert.doesNotMatch(error.message, /AGLIT_DEPLOY_WORK_DIR/);
+        return true;
+      }
+    );
+    assert.equal(fs.existsSync(cache), false);
+  }
+  fs.appendFileSync(
+    path.join(root, '.git', 'info', 'exclude'),
+    '\n/.gradle/caches/\n/.npm/_cacache/\n/Library/\n'
+  );
+  assert.equal(
+    assertGeneratedOutputsExcludedFromGit(caches, { category: 'developer-cache' }).length,
+    5
+  );
 });

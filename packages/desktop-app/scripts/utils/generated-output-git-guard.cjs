@@ -11,14 +11,12 @@ function knownDeployDeveloperCaches(home, platform = process.platform) {
       'Library/Developer/Xcode/DerivedData'
     );
   }
-  return relativePaths
-    .map(relative => path.join(home, relative))
-    .filter(output => fs.existsSync(output));
+  return relativePaths.map(relative => path.join(home, relative));
 }
 
 // Spotlight exclusions do not protect generated payloads from Git safety snapshots.
 // Inspect only the named output prefixes; never stage files or rewrite user ignores.
-function assertGeneratedOutputsExcludedFromGit(outputPaths) {
+function assertGeneratedOutputsExcludedFromGit(outputPaths, { category = 'deploy-output' } = {}) {
   const env = { ...process.env };
   for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) {
     delete env[key];
@@ -79,10 +77,14 @@ function assertGeneratedOutputsExcludedFromGit(outputPaths) {
       const reason = tracked.stdout
         ? 'contains already-tracked generated files; ignore rules cannot exclude tracked files'
         : 'is not ignored by the enclosing Git repository';
+      const recovery =
+        category === 'developer-cache'
+          ? "Relocate this developer cache using its tool's cache setting, or have the repository owner approve exact cache-path exclusions/tracking changes. "
+          : 'Use AGLIT_DEPLOY_WORK_DIR outside that Git repository, or have its owner approve appropriate ignore/tracking changes. ';
       throw new Error(
         `Generated deploy output ${output} ${reason} (${root}). ` +
           'Git safety snapshots can duplicate this cache into Git objects and exhaust disk space. ' +
-          'Use AGLIT_DEPLOY_WORK_DIR outside that Git repository, or have its owner approve appropriate ignore/tracking changes. ' +
+          recovery +
           'No Git configuration or tracked files were changed.'
       );
     }

@@ -628,10 +628,12 @@ function checkGeneratedOutputGitSafety() {
   const generatedRoots = [REPO_ROOT, DESKTOP_APP_DIR].includes(DEPLOY_WORKSPACE_DIR)
     ? [DEPLOY_STATE_DIR, DEPLOY_LOG_DIR, DEPLOY_LOCK_DIR, getReleaseDir()]
     : [DEPLOY_WORKSPACE_DIR];
-  const snapshotChecks = assertGeneratedOutputsExcludedFromGit([
-    ...generatedRoots,
-    ...knownDeployDeveloperCaches(os.homedir()),
-  ]);
+  const snapshotChecks = [
+    ...assertGeneratedOutputsExcludedFromGit(generatedRoots),
+    ...assertGeneratedOutputsExcludedFromGit(knownDeployDeveloperCaches(os.homedir()), {
+      category: 'developer-cache',
+    }),
+  ];
   for (const { output, gitRoot } of snapshotChecks) {
     log(`Generated deploy output is excluded from Git snapshots: ${output} (Git root ${gitRoot}).`);
   }
