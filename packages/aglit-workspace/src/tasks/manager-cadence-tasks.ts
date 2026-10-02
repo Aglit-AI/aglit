@@ -29,7 +29,7 @@ const MANAGERS: readonly ManagerCadence[] = [
   },
 ];
 
-const HOURLY_STANDUP = `Run the authorized team's Hourly Standup in this existing chat. Review changes since the previous report using canonical tasks, original employee sessions, intermediate steps, tool results, artifacts, and focused validation. Keep this check bounded and skip unchanged rapid retries.
+const HOURLY_STANDUP = `Run the authorized team's Hourly Standup in this existing chat. Keep the chat title stable as the manager's Team Standup; put occurrence dates and times in the report body, never the title. Review changes since the previous report using canonical tasks, original employee sessions, intermediate steps, tool results, artifacts, and focused validation. Keep this check bounded and skip unchanged rapid retries.
 
 Reconcile task status through supported authorized APIs. A finished provider turn or a reply is not task completion. Mark completed outcomes only when the original evidence satisfies the requested criteria; distinguish implementation, validation, integration, and deployment. Correct stale status and record each change with task, prior/new status, reason, and evidence. Preserve history, owners, completed steps, user pauses, pending approvals, and retired work. When mutation is unavailable, ask the existing owner to update the same task.
 
@@ -63,7 +63,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
     runMode: 'scheduled',
     installOnManager: { teamId: manager.teamId, agentId: manager.agentId },
     task: {
-      name: 'Hourly Standup',
+      name: `${manager.managerName}'s Team Standup`,
       icon: 'meeting',
       description: `${manager.managerName} reviews tasks with the team each hour, checks progress and blockers, and cleans up completed or stale work and Project associations.`,
       status: 'active',

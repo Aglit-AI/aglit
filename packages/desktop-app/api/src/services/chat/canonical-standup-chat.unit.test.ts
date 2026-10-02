@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  ensureCanonicalStandupChat,
+  ensureCanonicalStandupChat, stableStandupTitle,
   readCanonicalStandupSessionNames,
 } from './canonical-standup-chat';
 import {
@@ -125,4 +125,24 @@ describe('canonical stand-up pre-initialization', () => {
     expect(await readCanonicalStandupSessionNames(root)).toEqual([]);
     expect(readRecentSessionTimelineEntries(result.sessionPath, {})).toEqual([]);
   });
+});
+
+it("keeps standup occurrence dates out of titles", () => {
+  expect(stableStandupTitle("Mike’s Team Stand-up — Oct 1, 2026, 11:00 AM PDT")).toBe("Mike’s Team Stand-up");
+  expect(stableStandupTitle("Milly’s Team Standup")).toBe("Milly’s Team Standup");
+});
+
+it('removes an old timestamp while keeping the same canonical chat', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-standup-title-'));
+  try {
+    const resolveSessionPath = (id: string) => path.join(root, id);
+    const input = {taskId:'task', workspaceId:'workspace', deviceId:'device', agentId:'manager', title:"Mike's Team Standup", canonicalSessionId:'existing', resolveSessionPath};
+    fs.mkdirSync(resolveSessionPath('existing'));
+    fs.writeFileSync(path.join(resolveSessionPath('existing'),'session-config.json'), JSON.stringify({title:"Mike's Team Stand-up — Oct 1, 2026, 11:00 AM PDT",titleSource:'user'}));
+    const result = await ensureCanonicalStandupChat(input);
+    expect(result.sessionId).toBe('existing');
+    const config = JSON.parse(fs.readFileSync(path.join(result.sessionPath,'session-config.json'),'utf8'));
+    expect(config.title).toBe("Mike's Team Stand-up");
+    expect(config.defaultStarred).toBe(true);
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
 });

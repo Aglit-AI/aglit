@@ -29,6 +29,10 @@ const assertIdentity = (value: string, name: string): void => {
   }
 };
 
+export function stableStandupTitle(title: string): string {
+  return title.trim().replace(/(stand[ -]?up)\s*[—–]\s+.*$/i, '$1') || 'Team Standup';
+}
+
 /** Internal provisioning only. Creates persisted config/timeline, never a provider or tool run. */
 export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInput): Promise<{
   sessionId: string;
@@ -89,7 +93,7 @@ export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInpu
     path.join(sessionPath, 'session-config.json'),
     {
       ...identity,
-      title: input.title.trim() || 'Team Stand-up',
+      title: stableStandupTitle(input.title),
       titleSource: 'task',
       defaultStarred: true,
     },
@@ -101,7 +105,8 @@ export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInpu
       }
       // A designation is not a per-user preference. The public preference's explicit
       // false always wins; also preserve any existing config-level opt-out.
-      return { ...identity, defaultStarred: current.defaultStarred !== false };
+      const userTitle = current.titleSource === 'user' && typeof current.title === 'string';
+      return { ...identity, title: stableStandupTitle(userTitle ? current.title as string : input.title), titleSource: userTitle ? 'user' : 'task', defaultStarred: current.defaultStarred !== false };
     }
   );
   ensureSessionTimeline(sessionPath);
