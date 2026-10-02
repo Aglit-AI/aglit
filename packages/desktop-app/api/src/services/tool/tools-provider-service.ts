@@ -43,11 +43,6 @@ import {
   resolveTaskProgressCheckpoint,
 } from '../task/task-progress-update-contract';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
-import {
-  appendTodoProgressHint,
-  shouldAttachCompletionHints,
-  toolResultHasUnresolvedTodos,
-} from './todo-progress-hint';
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'about',
   'after',
@@ -949,13 +944,6 @@ export class ToolsProviderService {
           finalResult._meta.x_aglit_ai_hint.trim().length > 0
             ? finalResult._meta.x_aglit_ai_hint.trim()
             : undefined;
-        const completionHint = shouldAttachCompletionHints({
-          toolId,
-          action,
-          hasUnresolvedTodos: toolId === 'p1_todo' && toolResultHasUnresolvedTodos(finalResult),
-        })
-          ? appendTodoProgressHint(existingHint)
-          : existingHint;
         let workspaceHint: string | null = null;
         if (
           providerToolCall &&
@@ -980,7 +968,7 @@ export class ToolsProviderService {
         }
         const todoProgressHint = [
           workspaceHint,
-          completionHint,
+          existingHint,
           taskProgressCheckpoint ? buildTaskProgressHint(taskProgressCheckpoint) : null,
         ]
           .filter((hint): hint is string => Boolean(hint))

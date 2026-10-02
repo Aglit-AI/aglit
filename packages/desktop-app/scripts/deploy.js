@@ -10413,12 +10413,13 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   }
   let removed = 0;
   for (const { entry, stageRoot } of stages) {
-    if (isCommittedSourceCacheInUse(stageRoot)) continue;
     // Claim the same lock as installers before touching payloads. A check alone
     // races another deploy acquiring the stage between the check and deletion.
+    if (isCommittedSourceCacheInUse(stageRoot)) continue;
     const lockPath = `${stageRoot}.lock`;
     try {
       fs.mkdirSync(lockPath);
+      fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
     } catch (error) {
       if (error.code === 'EEXIST') continue;
       throw error;
@@ -10470,7 +10471,10 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       continue;
     }
     const lockPath = `${stageRoot}.lock`;
-    try { fs.mkdirSync(lockPath); } catch (error) {
+    try {
+      fs.mkdirSync(lockPath);
+      fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
+    } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       skippedLocked += 1;
       continue;
