@@ -58,7 +58,7 @@ $defs:
       capacity:
         $ref: ./computer_load.yaml#/$defs/P1EmployeeCapacitySnapshot
         description:
-          Opt-in signed read-only snapshot. Missing, stale or unavailable measurements mean unknown, never idle. Does
+          Opt-in signed read-only snapshot, including self. Snapshot and device timestamps must be fresh (30 seconds, at most 5 seconds in the future). Missing, stale or unavailable measurements mean unknown, never idle. Does
           not reserve capacity.
       delegated_tasks:
         type: array
