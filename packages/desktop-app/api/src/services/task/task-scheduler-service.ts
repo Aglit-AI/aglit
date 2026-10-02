@@ -2635,8 +2635,7 @@ export class TaskSchedulerService {
         persistedRun.status === 'pending' &&
         run.sessionId &&
         taskAgentId &&
-        readSessionTerminalReason(run.sessionId, taskAgentId) === 'completed' &&
-        !this.readTaskRunTodosUnresolved(persistedRun)
+        readSessionTerminalReason(run.sessionId, taskAgentId) === 'completed'
       )
     );
     if (completedByOwningSession && persistedRun) {
@@ -7383,7 +7382,7 @@ export class TaskSchedulerService {
               timestamp: event.timestamp,
               timestampMs: eventTimestampMs,
               ...(action === 'respond_to_user' &&
-                (args.response_intent === 'reply' || args.responseIntent === 'reply')
+                (args.response_intent !== 'complete_task' && args.responseIntent !== 'complete_task')
                 ? { responseIntent: 'reply' as const }
                 : {}),
             });
@@ -7461,7 +7460,7 @@ export class TaskSchedulerService {
         new Date()
       );
       if (handoffResult === 'pending') {
-        return terminalReason.type === 'handoff' && terminalReason.responseIntent === 'reply';
+        return terminalReason.type === 'final_message' || terminalReason.responseIntent === 'reply';
       }
       if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
         // Clarification is an awaiting-user state, not successful completion. Keep the same
@@ -7571,45 +7570,6 @@ export class TaskSchedulerService {
     return false;
   }
 
-  private readTaskRunTodosUnresolved(run: TaskRunDetail): boolean {
-    for (const sessionId of this.getTaskRunSessionIds(run)) {
-      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
-        const todoPath = path.join(sessionPath, 'todo-list.json');
-        let parsed: { items?: unknown; todos?: unknown } | unknown[];
-        try {
-          parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as
-            | { items?: unknown; todos?: unknown }
-            | unknown[];
-        } catch {
-          continue;
-        }
-        const items = Array.isArray(parsed)
-          ? parsed
-          : Array.isArray(parsed.items)
-            ? parsed.items
-            : Array.isArray(parsed.todos)
-              ? parsed.todos
-              : [];
-        const todoItems = items.filter(item => {
-          if (!item || typeof item !== 'object') {
-            return false;
-          }
-          const type = (item as Record<string, unknown>).type;
-          return type === undefined || type === 'todo';
-        });
-        if (todoItems.length === 0) {
-          continue;
-        }
-        const hasUnresolved = todoItems.some(
-          item => !isTodoResolvedForTaskCompletion(item as Record<string, unknown>)
-        );
-        if (hasUnresolved) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
 
   private readTaskRunFinalMessageCompletion(run: TaskRunDetail): boolean {
     const actionSnapshot = isRecord(run.actionSnapshot) ? run.actionSnapshot : null;
@@ -7622,9 +7582,6 @@ export class TaskSchedulerService {
       ...(nodes ? Object.values(nodes).map(node => (isRecord(node) ? node.result : null)) : []),
       ...(results ? Object.values(results) : []),
     ];
-    if (this.readTaskRunTodosUnresolved(run)) {
-      return false;
-    }
     return candidates.some(result => {
       if (!isRecord(result)) {
         return false;
@@ -7752,7 +7709,16 @@ export class TaskSchedulerService {
         });
         return 'paused';
       }
-      if (terminalReason.type === 'handoff' && terminalReason.responseIntent === 'reply') {
+      const timeTrigger = getTimeTrigger(task.trigger);
+      const recurringReportHandoff =
+        Boolean(task.chatSessionId) &&
+        timeTrigger?.frequency === 'hourly' &&
+        task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+        task.chatSessionId === reconciledRun.chatSessionId;
+      if (!recurringReportHandoff && (
+        terminalReason.type === 'final_message' ||
+        (terminalReason.type === 'handoff' && terminalReason.responseIntent === 'reply')
+      )) {
         const durableRun = await this.durableRuntime.get(reconciledRun.id);
         if (!durableRun) {
           throw new Error(
@@ -7770,7 +7736,7 @@ export class TaskSchedulerService {
           await this.durableRuntime.appendEvent({
             runId: durableRun.id,
             type: 'run.paused_for_input',
-            idempotencyKey: `${durableRun.id}:paused-for-reply:${terminalReason.timestamp ?? 'handoff'}`,
+            idempotencyKey: `${durableRun.id}:paused-for-reply:${terminalReason.type === 'handoff' ? terminalReason.timestamp ?? 'handoff' : 'final-message'}`,
             payload: {
               taskId: task.id,
               sessionId: durableRun.sessionId,
@@ -7783,33 +7749,6 @@ export class TaskSchedulerService {
           ...runningRun,
           status: 'running',
           summary: `Task "${task.name || task.id}" replied without completing the task.`,
-        });
-        return 'pending';
-      }
-      const timeTrigger = getTimeTrigger(task.trigger);
-      // This explicit task contract lets an audited report finish one occurrence while
-      // leaving feature-work todos open in its canonical chat. Ordinary tasks still wait.
-      const recurringReportHandoff =
-        terminalReason.type === 'handoff' &&
-        terminalReason.action === 'respond_to_user' &&
-        timeTrigger !== null &&
-        timeTrigger.frequency === 'hourly' &&
-        task.reportHandoffPolicy === 'hourly_persistent_chat' &&
-        Boolean(task.chatSessionId) &&
-        task.chatSessionId === reconciledRun.chatSessionId;
-      if (this.readTaskRunTodosUnresolved(reconciledRun) && !recurringReportHandoff) {
-        // A blocked respond_to_user is not task completion. Keep the durable run open so provider
-        // recovery can resume this exact session and finish its todos without creating another run
-        // or injecting a synthetic "continue" message.
-        const { finishedAt: _discardedFinishedAt, ...runningRun } = reconciledRun;
-        await this.taskService.recordTaskRun(task.id, {
-          ...runningRun,
-          status: 'running',
-          summary: `Task "${task.name || task.id}" reached a user handoff with unresolved todos.`,
-        });
-        await this.taskService.updateTask(task.id, {
-          nextRunAt: null,
-          status: 'active',
         });
         return 'pending';
       }
@@ -8356,22 +8295,6 @@ export class TaskSchedulerService {
       actionSnapshot,
       logs: workflowContext.logs,
     };
-
-    const hasUnresolvedRunTodos = this.readTaskRunTodosUnresolved(recordedRun);
-    if (runStatus === 'succeeded' && hasUnresolvedRunTodos) {
-      runStatus = 'failed';
-      failureReason = 'Task run ended before all todos were completed or cancelled.';
-      recordedRun.status = 'failed';
-      recordedRun.errorDetails = failureReason;
-      recordedRun.summary = `Workflow stopped after ${executedCount} node${
-        executedCount === 1 ? '' : 's'
-      } because task todos are still unresolved.`;
-      try {
-        await this.taskService.recordTaskRun(task.id, recordedRun);
-      } catch (error) {
-        console.error('❌ [TaskScheduler] Failed to rewrite unresolved todo task run:', error);
-      }
-    }
 
     const timeTrigger = getTimeTrigger(task.trigger);
     const shouldRetryFailedOnceTask =

@@ -269,3 +269,54 @@ test('managed artifact signatures include custom-tool source and its type genera
   fs.writeFileSync(generatorPath, 'export const revision = 2;\n');
   assert.notEqual(signature(), toolChanged);
 });
+
+test('source retention removes interrupted stores and preserves locked stages and reusable dependencies', t => {
+  const { pruneCommittedSourcePayloads } = require('./deploy');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-retention-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stage = (name, manifest) => {
+    const dir = path.join(root, name);
+    fs.mkdirSync(path.join(dir, 'source', 'node_modules'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.pnpm-install-store'));
+    fs.writeFileSync(path.join(dir, 'committed-source-manifest.json'), JSON.stringify(manifest));
+    fs.writeFileSync(path.join(dir, 'source.tar'), 'archive');
+    return dir;
+  };
+  const stale = stage('cache-stale', { status: 'failed' });
+  const reusable = stage('cache-reusable', { status: 'failed', dependenciesStatus: 'completed' });
+  const active = stage('cache-active', { status: 'building' });
+  fs.mkdirSync(`${active}.lock`);
+  pruneCommittedSourcePayloads(root, null);
+  assert.equal(fs.existsSync(path.join(stale, 'source')), false);
+  assert.equal(fs.existsSync(path.join(stale, '.pnpm-install-store')), false);
+  assert.equal(fs.existsSync(path.join(reusable, 'source', 'node_modules')), true);
+  assert.equal(fs.existsSync(path.join(reusable, '.pnpm-install-store')), false);
+  assert.equal(fs.existsSync(path.join(active, '.pnpm-install-store')), true);
+  assert.equal(fs.existsSync(path.join(active, 'source.tar')), true);
+  assert.equal(fs.existsSync(`${reusable}.lock`), false);
+  pruneCommittedSourcePayloads(root, null);
+  assert.equal(fs.existsSync(path.join(reusable, 'source', 'node_modules')), true);
+});
+
+test('failed transport retry reuses completed dependencies only with matching source provenance', t => {
+  const crypto = require('node:crypto');
+  const { isCommittedSourceCacheResumable } = require('./deploy');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-resume-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const files = ['pnpm-lock.yaml', 'packages/desktop-app/scripts/deploy.js',
+    'packages/desktop-app/scripts/write-build-info.js', 'scripts/deploy/deploy-remote-mac-app.sh'];
+  for (const file of files) { const dest = path.join(root, file); fs.mkdirSync(path.dirname(dest), {recursive:true}); fs.writeFileSync(dest, 'fixture'); }
+  const hash = crypto.createHash('sha256').update('fixture').digest('hex');
+  const input = { sourceRoot:root, provenanceHash:'p', sourceCommit:'c', sourceTree:'t',
+    sourceLockfileSha256:hash, orchestratorCommit:'o', orchestratorDeployScriptSha256:hash,
+    orchestratorBuildInfoScriptSha256:hash, orchestratorRemoteMacDeployScriptSha256:hash };
+  const manifest = { schemaVersion:2, status:'failed', dependenciesStatus:'completed',
+    cacheProvenanceHash:'p', sourceCommit:'c', sourceTree:'t', sourceLockfileSha256:hash,
+    orchestratorCommit:'o', toolingOverlay:{deployScript:{orchestratorSha256:hash},
+      buildInfoScript:{orchestratorSha256:hash}, remoteMacDeployScript:{orchestratorSha256:hash}} };
+  assert.equal(isCommittedSourceCacheResumable({...input, manifest}), true);
+  assert.equal(isCommittedSourceCacheResumable({...input, manifest:{...manifest, dependenciesStatus:'preparing'}}), false);
+  assert.equal(isCommittedSourceCacheResumable({...input, manifest:{...manifest, sourceCommit:'different'}}), false);
+  fs.writeFileSync(path.join(root, files[0]), 'changed');
+  assert.equal(isCommittedSourceCacheResumable({...input, manifest}), false);
+});
