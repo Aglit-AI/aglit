@@ -47,15 +47,16 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
     runMode: 'scheduled',
     installOnManager: { teamId: manager.teamId, agentId: manager.agentId },
     task: {
-      name: 'Hourly Standup',
+      name: 'Team Standup',
       icon: 'meeting',
-      description: `${manager.managerName} reviews tasks with the team each hour, checks progress and blockers, and cleans up completed or stale work and Project associations.`,
+      description: `${manager.managerName} reviews tasks with the team every 30 minutes, checks progress and blockers, and advances reviewed changes through eligible merge and release gates.`,
       status: 'active',
       categories: [],
       trigger: [
         {
           type: 'time',
-          frequency: 'hourly',
+          frequency: 'custom',
+          cronExpression: '*/30 * * * *',
           startDate: '2026-09-30',
           timeOfDay: '09:00',
           timezone: manager.timezone,
@@ -68,7 +69,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
           type: 'call-tool',
           label: 'Run standup',
           description:
-            'Run the hourly standup and delivery retrospective with the configured manager.',
+            'Run the team standup and delivery retrospective with the configured manager.',
           config: {
             toolId: 'p1_chat',
             agentId: manager.agentId,
