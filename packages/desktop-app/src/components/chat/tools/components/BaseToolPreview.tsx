@@ -91,6 +91,21 @@ export const BaseResponsePreview = memo(
 );
 BaseResponsePreview.displayName = 'BaseResponsePreview';
 
+/** Compact metadata fits its content; long bodies scroll below the separate header. */
+export const CompactPreviewBody = memo(
+  ({ children, label }: { children: React.ReactNode; label: string }) => (
+    <div
+      role="region"
+      aria-label={label}
+      tabIndex={0}
+      className="max-h-36 min-w-0 space-y-1.5 overflow-y-auto break-words text-[10px] leading-[14px]"
+    >
+      {children}
+    </div>
+  )
+);
+CompactPreviewBody.displayName = 'CompactPreviewBody';
+
 interface CodeBlockProps {
   code: string;
   language?: string;
