@@ -29,7 +29,7 @@ const MANAGERS: readonly ManagerCadence[] = [
   },
 ];
 
-const HOURLY_STANDUP = `Run this authorized team's standup in the existing manager chat. Read aglit-team-standup and the versioned PR/release/visual-proof skills only for the selected outcome. Delegate implementation, validation and delivery to existing employee owners; the manager owns priorities, coordination, review and acceptance. Reconcile bounded original evidence, advance the next user deliverable, verify owner action and report remaining gates. Preserve current user corrections, cadence, pauses, denied actions and release/email holds. No overlapping standup or duplicate worker.`;
+const HOURLY_STANDUP = `Run this authorized team's standup in the existing manager chat. Check the supported skill registry for newer guidance and load changed manager skills; reuse unchanged versions. Read aglit-team-standup and the versioned PR/release/visual-proof skills only for the selected outcome. Report verified project/task accepted counts, previous/current percentages and percentage-point deltas; show zero progress and missing baselines honestly. Delegate implementation, validation and delivery to existing employee owners; the manager owns priorities, coordination, review and acceptance. Reconcile bounded original evidence, advance the next user deliverable, verify owner action and report remaining gates. Preserve current user corrections, cadence, pauses, denied actions and release/email holds. No overlapping standup or duplicate worker.`;
 
 function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
   // Preserve the existing standup identity and run history as its cadence changes.
