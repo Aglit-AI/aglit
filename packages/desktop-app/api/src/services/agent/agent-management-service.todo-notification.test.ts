@@ -18,6 +18,11 @@ if (!(globalThis as any).MessageChannel) {
 }
 
 import 'reflect-metadata';
+jest.mock('./todo-notification-summary-image', () => ({
+  renderTodoNotificationSummaryImage: jest
+    .fn()
+    .mockResolvedValue('/session-assets/agent/existing-chat/notification-images/summary.png'),
+}));
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 
@@ -66,7 +71,7 @@ describe('todo completion notification ownership', () => {
     );
   });
 
-  it('sends text only when a completion has no evidence thumbnail', async () => {
+  it('attaches a summary preview when a completion has no evidence thumbnail', async () => {
     const { agentManagementService } = await createDesktopAppTestHarness();
     const service = agentManagementService as any;
     service.getCurrentUserAccessToken = jest.fn().mockResolvedValue('authenticated-token');
@@ -87,7 +92,9 @@ describe('todo completion notification ownership', () => {
       'Done'
     );
 
-    expect(send.mock.calls[0][3].imageUrl).toBeUndefined();
+    expect(send.mock.calls[0][3].imageUrl).toBe(
+      '/session-assets/agent/existing-chat/notification-images/summary.png'
+    );
   });
 });
 
@@ -98,13 +105,11 @@ describe('nonvisual task completion notification', () => {
       const { agentManagementService } = await createDesktopAppTestHarness();
       const service = agentManagementService as any;
       service.getCurrentUserAccessToken = jest.fn().mockResolvedValue('authenticated-token');
-      service.resolveNotificationTaskContext = jest
-        .fn()
-        .mockResolvedValue({
-          taskId: 'task-1',
-          taskTicketId: 'AGLI-100',
-          taskName: 'Review patch',
-        });
+      service.resolveNotificationTaskContext = jest.fn().mockResolvedValue({
+        taskId: 'task-1',
+        taskTicketId: 'AGLI-100',
+        taskName: 'Review patch',
+      });
       service.resolveNotificationSessionOwner = jest.fn().mockReturnValue({ agentId: 'agent' });
       service.resolveNotificationRecipientEmails = jest
         .fn()

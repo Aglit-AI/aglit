@@ -49,6 +49,7 @@ import {
   updateSessionTitle,
 } from '../chat/chat-history-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
+import { renderTodoNotificationSummaryImage } from './todo-notification-summary-image';
 import {
   getSessionAgentFilePath,
   persistSessionAgentSnapshot,
@@ -10453,7 +10454,19 @@ export class AgentManagementService {
           todoId,
           todoContent,
           completionSummary,
-          imageUrl,
+          imageUrl:
+            imageUrl?.trim() ||
+            (await renderTodoNotificationSummaryImage({
+              sessionPath: resolveSessionPath(this.storageManager, { agentId, sessionId }),
+              agentId,
+              sessionId,
+              todoId,
+              todoContent,
+              completionSummary,
+            }).catch(error => {
+              console.warn('[AgentManagementService] Todo summary image failed:', error);
+              return undefined;
+            })),
           taskTicketId: taskContext.taskTicketId,
           taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
