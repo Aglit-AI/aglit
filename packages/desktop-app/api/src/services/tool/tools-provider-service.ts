@@ -1,5 +1,3 @@
-import { FileStorageManager } from '../core/file-storage-manager';
-import { buildWorkspaceToolHint } from './workspace-tool-hint';
 import { CallToolResult } from '@aglit-ai/types';
 import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-projection';
 import { inject, singleton, delay } from 'tsyringe';
@@ -37,11 +35,6 @@ import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch'
 import { isTaskPauseAction } from './first-party-providers/system/tools/task-action-authorization';
 import { assertEmployeeChatDispatch } from './employee-chat-target';
 import { SemanticMatchingService } from './semantic-matching-service';
-import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
-import {
-  buildTaskProgressHint,
-  resolveTaskProgressCheckpoint,
-} from '../task/task-progress-update-contract';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'about',
@@ -236,12 +229,8 @@ export class ToolsProviderService {
     private readonly semanticService?: SemanticMatchingService,
     @inject(delay(() => SessionTodoService))
     private readonly sessionTodoService?: SessionTodoService,
-    @inject(delay(() => DurableTaskRuntimeStore))
-    private readonly durableTaskRuntimeStore?: DurableTaskRuntimeStore,
     @inject(delay(() => StreamStateRepository))
-    private readonly streamStateRepository?: StreamStateRepository,
-    @inject(FileStorageManager)
-    private readonly workspaceHintStorage?: FileStorageManager
+    private readonly streamStateRepository?: StreamStateRepository
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -933,57 +922,7 @@ export class ToolsProviderService {
           };
         }
 
-        // Completion checks belong to completion actions, not a periodic tool-count
-        // loop that forces agents to reread unchanged todos during investigation.
-        const taskProgressCheckpoint = this.durableTaskRuntimeStore
-          ? await resolveTaskProgressCheckpoint(this.durableTaskRuntimeStore, enrichedContext)
-          : null;
-        const action = typeof args?.action === 'string' ? args.action.trim() : undefined;
-        const existingHint =
-          typeof finalResult._meta?.x_aglit_ai_hint === 'string' &&
-          finalResult._meta.x_aglit_ai_hint.trim().length > 0
-            ? finalResult._meta.x_aglit_ai_hint.trim()
-            : undefined;
-        let workspaceHint: string | null = null;
-        if (
-          providerToolCall &&
-          taskProgressCheckpoint &&
-          this.workspaceHintStorage &&
-          this.durableTaskRuntimeStore &&
-          enrichedContext &&
-          action
-        ) {
-          try {
-            workspaceHint = await buildWorkspaceToolHint(
-              this.workspaceHintStorage,
-              this.durableTaskRuntimeStore,
-              enrichedContext,
-              taskProgressCheckpoint,
-              toolId,
-              action
-            );
-          } catch {
-            // Optional guidance must never turn a successful tool execution into a failure.
-          }
-        }
-        const todoProgressHint = [
-          workspaceHint,
-          existingHint,
-          taskProgressCheckpoint ? buildTaskProgressHint(taskProgressCheckpoint) : null,
-        ]
-          .filter((hint): hint is string => Boolean(hint))
-          .join('\n\n');
-        if (todoProgressHint !== (finalResult._meta?.x_aglit_ai_hint as string | undefined)) {
-          finalResult = {
-            ...finalResult,
-            _meta: todoProgressHint
-              ? {
-                  ...finalResult._meta,
-                  x_aglit_ai_hint: todoProgressHint,
-                }
-              : finalResult._meta,
-          };
-        }
+
       }
 
       // Tool implementations may retain the model-supplied reason for approvals and internal
