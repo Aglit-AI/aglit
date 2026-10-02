@@ -10273,7 +10273,8 @@ function isCommittedSourceCacheResumable({
   if (
     !manifest ||
     manifest.schemaVersion !== COMMITTED_SOURCE_CACHE_SCHEMA_VERSION ||
-    manifest.status !== 'preparing' ||
+    !(manifest.status === 'preparing' ||
+      (manifest.status === 'failed' && manifest.dependenciesStatus === 'completed')) ||
     manifest.cacheProvenanceHash !== provenanceHash ||
     manifest.sourceCommit !== sourceCommit ||
     manifest.sourceTree !== sourceTree ||
@@ -10448,22 +10449,28 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
   let removed = 0;
   let skippedLocked = 0;
   for (const { stageRoot, manifest } of stages) {
-    if (fs.existsSync(`${stageRoot}.lock`)) {
+    const lockPath = `${stageRoot}.lock`;
+    try { fs.mkdirSync(lockPath); } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
       skippedLocked += 1;
       continue;
     }
-    fs.rmSync(path.join(stageRoot, '.pnpm-install-store'), { recursive: true, force: true });
-    const retainCompleted = (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') && retained < keepCount;
-    if (retainCompleted) {
-      retained += 1;
-      continue;
+    try {
+      fs.rmSync(path.join(stageRoot, '.pnpm-install-store'), { recursive: true, force: true });
+      const retainCompleted = (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') && retained < keepCount;
+      if (retainCompleted) {
+        retained += 1;
+        continue;
+      }
+      const sourceRoot = path.join(stageRoot, 'source');
+      if (fs.existsSync(sourceRoot)) {
+        fs.rmSync(sourceRoot, { recursive: true, force: true });
+        removed += 1;
+      }
+      fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
+    } finally {
+      fs.rmSync(lockPath, { recursive: true, force: true });
     }
-    const sourceRoot = path.join(stageRoot, 'source');
-    if (fs.existsSync(sourceRoot)) {
-      fs.rmSync(sourceRoot, { recursive: true, force: true });
-      removed += 1;
-    }
-    fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
   }
   return { removed, retained, skippedLocked };
 }
@@ -11697,6 +11704,7 @@ module.exports = {
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,
   pruneCommittedSourcePayloads,
+  isCommittedSourceCacheResumable,
   copyManagedMacUnpackedRootNodeModules,
   validateManagedMacUnpackedRootNodeModules,
   stageManagedMacSdkRuntime,
