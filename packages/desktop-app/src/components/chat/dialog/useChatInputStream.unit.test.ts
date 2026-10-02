@@ -5,7 +5,7 @@ import {
   buildRecordedUserMessage,
   resolveTurnId,
   resolveCompletedSessionSendGates,
-  shouldQueueCompletedSessionFollowUp,
+  shouldQueueDurableSessionFollowUp,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
 import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
@@ -135,13 +135,30 @@ describe('resolveCompletedSessionSendGates', () => {
   });
 });
 
-describe('shouldQueueCompletedSessionFollowUp', () => {
+describe('shouldQueueDurableSessionFollowUp', () => {
+  it.each([
+    { sessionEnded: true, sessionStopped: false },
+    { sessionEnded: false, sessionStopped: true },
+    { sessionEnded: false, sessionStopped: false },
+  ])('delivers browser spoken turns through durable follow-up (%o)', terminalState => {
+    expect(
+      shouldQueueDurableSessionFollowUp({
+        ...terminalState,
+        hasSessionId: true,
+        hasAttachments: false,
+        voiceMode: true,
+        browserVoice: true,
+        recordUserMessage: true,
+      })
+    ).toBe(true);
+  });
+
   it.each([
     { sessionEnded: true, sessionStopped: false },
     { sessionEnded: false, sessionStopped: true },
   ])('uses durable delivery after a terminal session (%o)', terminalState => {
     expect(
-      shouldQueueCompletedSessionFollowUp({
+      shouldQueueDurableSessionFollowUp({
         ...terminalState,
         hasSessionId: true,
         hasAttachments: false,
@@ -151,6 +168,13 @@ describe('shouldQueueCompletedSessionFollowUp', () => {
     ).toBe(true);
   });
 
+  it('keeps active text sends on their existing provider path', () => {
+    expect(shouldQueueDurableSessionFollowUp({
+      sessionEnded: false, sessionStopped: false, hasSessionId: true,
+      hasAttachments: false, voiceMode: false, recordUserMessage: true,
+    })).toBe(false);
+  });
+
   it.each([
     { hasSessionId: false, hasAttachments: false, voiceMode: false, recordUserMessage: true },
     { hasSessionId: true, hasAttachments: true, voiceMode: false, recordUserMessage: true },
@@ -158,7 +182,7 @@ describe('shouldQueueCompletedSessionFollowUp', () => {
     { hasSessionId: true, hasAttachments: false, voiceMode: false, recordUserMessage: false },
   ])('keeps non-text or internal sends on the provider path (%o)', sendState => {
     expect(
-      shouldQueueCompletedSessionFollowUp({
+      shouldQueueDurableSessionFollowUp({
         sessionEnded: true,
         sessionStopped: false,
         ...sendState,

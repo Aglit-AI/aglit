@@ -152,6 +152,7 @@ import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import {
   isCompactStreamWindow,
+  isSelectedStreamExpanded,
   shouldShowConversationTextOnly,
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
@@ -3506,7 +3507,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     [handleSelectLiveStreamTile]
   );
-  const embeddedLiveStreamExpanded = Boolean(expandedLiveStream);
   const initialDesktopPlaceholderStream = React.useMemo<WorkspaceConfiguredStream | null>(
     () =>
       isRemoteScopedRoute || isMobileEmbeddedNewChat
@@ -7086,11 +7086,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const revealLinkedDesktop = (event: Event) => {
       if ((event as CustomEvent<{ type?: string }>).detail?.type !== 'live_stream_expand') return;
       setParticipantDesktopOpenScope(participantDesktopScope);
-      if (compactDesktopStream) setFocusedLiveStreamId(compactDesktopStream.streamId);
+      if (compactDesktopStream) {
+        setFocusedLiveStreamId(compactDesktopStream.streamId);
+        if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
+      }
     };
     window.addEventListener(eventName, revealLinkedDesktop);
     return () => window.removeEventListener(eventName, revealLinkedDesktop);
-  }, [activeChatSessionId, participantDesktopScope, compactDesktopStream?.streamId]);
+  }, [
+    activeChatSessionId,
+    participantDesktopScope,
+    compactDesktopStream?.streamId,
+    isCompactStreamViewport,
+  ]);
   const participantDesktopOpen =
     participantDesktopOpenScope === participantDesktopScope && Boolean(compactDesktopStream);
   const participantBaseStream = participantDesktopOpen
@@ -7102,6 +7110,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     hasStreamStageSurface: Boolean(participantBaseStream || streamStagePrimaryConfiguredStream),
     isRemoteLaunchedDesktopView,
     isAuditChatRoute,
+    isCompactChat: isCompactStreamViewport,
   });
   const selectedEmployeeDesktop =
     selectedDesktopParticipant &&
@@ -7132,6 +7141,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
       desktopPlatform: selectedDesktopParticipant.platform,
     } as LiveStream;
   }, [selectedDesktopParticipant, selectedEmployeeDesktop, participantBaseStream]);
+  const embeddedLiveStreamExpanded = isSelectedStreamExpanded({
+    selectedStreamId: fullscreenLiveStreamId,
+    liveStreamId: expandedLiveStream?.streamId,
+    placeholderStreamId: compactDesktopStream?.streamId,
+  });
+  const openChatDesktopFullscreen = React.useCallback(() => {
+    setParticipantDesktopOpenScope(participantDesktopScope);
+    if (compactDesktopStream) {
+      setFocusedLiveStreamId(compactDesktopStream.streamId);
+      if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
+    }
+  }, [participantDesktopScope, compactDesktopStream?.streamId, isCompactStreamViewport]);
   const compactDesktopPreview =
     chatDesktopParticipants.participants.length > 0 ? (
       <>
@@ -7154,12 +7175,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               // A text-only chat may have no registered desktop event yet. Open the
               // existing desktop placeholder directly; the viewer starts the selected
               // device's real stream with its explicit session/device scope.
-              setParticipantDesktopOpenScope(participantDesktopScope);
-              if (compactDesktopStream) {
-                setFocusedLiveStreamId(compactDesktopStream.streamId);
-                if (isCompactStreamViewport)
-                  setFullscreenLiveStreamId(compactDesktopStream.streamId);
-              }
+              openChatDesktopFullscreen();
             }}
           />
         ))}
@@ -7934,6 +7950,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     }
                     embeddedPanel={true}
                     additionalStreamPreview={compactDesktopPreview ?? undefined}
+                    onRequestStreamSelect={openChatDesktopFullscreen}
                     chatParticipants={chatDesktopParticipants.participants.map(participant => ({
                       id: participant.agentId,
                       name: participant.displayName,

@@ -127,6 +127,7 @@ export function useMobileChatWebViewBridge(props: any) {
     onMobileSessionReplyResult,
     onMobileRemoteRouteChanged,
     clearAuthState,
+    onNativeRealtimeVoiceMessage,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
@@ -828,6 +829,13 @@ export function useMobileChatWebViewBridge(props: any) {
             true;
           `
         );
+        return;
+      }
+
+      if (parsed.type === 'nativeRealtimeVoiceStart' || parsed.type === 'nativeRealtimeVoiceStop') {
+        if (!messageIsRemoteSurface && typeof onNativeRealtimeVoiceMessage === 'function') {
+          await onNativeRealtimeVoiceMessage(parsed);
+        }
         return;
       }
 
@@ -1671,6 +1679,7 @@ export function useMobileChatWebViewBridge(props: any) {
       onMobileDesktopStreamStateChange,
       onMobileRemoteRouteChanged,
       onMobileSessionReplyResult,
+      onNativeRealtimeVoiceMessage,
       pendingSilentTwoFactorRequestRef,
       reconnectAttemptRef,
       reconnectTimeoutRef,

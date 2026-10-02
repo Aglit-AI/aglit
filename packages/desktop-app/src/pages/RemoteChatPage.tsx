@@ -1204,6 +1204,7 @@ interface RemoteChatPageProps {
   additionalStreamPreview?: React.ReactNode;
   chatParticipants?: MiniChatDescriptor['participants'];
   onEmbeddedClose?: () => void;
+  onRequestStreamSelect?: () => void;
 }
 
 export function RemoteChatPage({
@@ -1214,6 +1215,7 @@ export function RemoteChatPage({
   additionalStreamPreview,
   chatParticipants,
   onEmbeddedClose,
+  onRequestStreamSelect,
 }: RemoteChatPageProps = {}) {
   const { t } = useTypedTranslation();
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -6501,6 +6503,7 @@ export function RemoteChatPage({
             suppressHeaderBorder={embeddedPanel || isMobileEmbed}
             suppressPublicStreamPane={embeddedPanel}
             additionalStreamPreview={additionalStreamPreview}
+            onRequestStreamSelect={onRequestStreamSelect}
             onBack={embeddedPanel ? onEmbeddedClose : isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}

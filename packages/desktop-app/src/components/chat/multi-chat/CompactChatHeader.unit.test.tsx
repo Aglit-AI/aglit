@@ -79,6 +79,27 @@ describe('CompactChatHeader', () => {
     expect(container.querySelectorAll('.lucide-folder-kanban')).toHaveLength(0);
   });
 
+  it('replaces a reply projection with the authoritative task title after hydration', () => {
+    const chat: MiniChatDescriptor = {
+      sessionId: 'task-session-2568',
+      agentId: 'mike',
+      title: 'Mike replied',
+      taskId: 'task-2568',
+      participants: [{ id: 'mike', name: 'Mike' }],
+    };
+    const { getByText, queryByText, rerender } = render(<CompactChatHeader chat={chat} />);
+    expect(getByText('Mike replied')).toBeTruthy();
+    mockPersistedTaskMetadata = {
+      title: 'Current team work',
+      ticketLabel: '2568',
+      requestedByEmail: 'allen@aglit.ai',
+    };
+    rerender(<CompactChatHeader chat={chat} />);
+    expect(getByText('Current team work')).toBeTruthy();
+    expect(queryByText('Mike replied')).toBeNull();
+    expect(getByText('2568 • Mike')).toBeTruthy();
+  });
+
   it('shows the task ID before the agent and requester email', () => {
     const chat: MiniChatDescriptor = {
       sessionId: 'session-1',
@@ -99,7 +120,7 @@ describe('CompactChatHeader', () => {
     expect(text).not.toContain('Task TASK-43');
   });
 
-  it('retains unread black styling on an expanded chat until its receipt is viewed', () => {
+  it('retains unread styling on expanded and minimized chat headers', () => {
     const chat: MiniChatDescriptor = {
       sessionId: 'expanded',
       agentId: 'mike',
@@ -110,7 +131,8 @@ describe('CompactChatHeader', () => {
       <CompactChatHeader chat={chat} attention="reply" onMinimize={() => undefined} />
     );
     expect(container.querySelector('header')?.className).toContain('bg-neutral-950');
-    expect(container.querySelector('button')?.className).toContain('text-neutral-300');
+    rerender(<CompactChatHeader chat={chat} attention="reply" onRestore={() => undefined} />);
+    expect(container.querySelector('header')?.className).toContain('bg-neutral-950');
     rerender(<CompactChatHeader chat={chat} attention={null} />);
     expect(container.querySelector('header')?.className).toContain('bg-white');
   });

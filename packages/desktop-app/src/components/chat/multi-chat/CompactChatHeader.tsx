@@ -88,7 +88,8 @@ export function CompactChatHeader({
     workspaceId: chat.workspaceId,
     agentId: chat.agentId,
   });
-  const title = chat.title.trim() || employeeName || 'Assistant';
+  const title =
+    persistedTaskMetadata?.title?.trim() || chat.title.trim() || employeeName || 'Assistant';
   const ticketLabel =
     persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
   const requesterEmail =

@@ -39,12 +39,13 @@ export const resolveCompletedSessionSendGates = ({
     ? { sendInFlight: false, sessionStreaming: false, pendingApproval: false }
     : { sendInFlight, sessionStreaming, pendingApproval };
 
-export const shouldQueueCompletedSessionFollowUp = ({
+export const shouldQueueDurableSessionFollowUp = ({
   sessionEnded,
   sessionStopped = false,
   hasSessionId,
   hasAttachments,
   voiceMode,
+  browserVoice = false,
   recordUserMessage,
 }: {
   sessionEnded: boolean;
@@ -52,10 +53,11 @@ export const shouldQueueCompletedSessionFollowUp = ({
   hasSessionId: boolean;
   hasAttachments: boolean;
   voiceMode: boolean;
+  browserVoice?: boolean;
   recordUserMessage: boolean;
 }) =>
-  (sessionEnded || sessionStopped) &&
+  (sessionEnded || sessionStopped || (voiceMode && browserVoice)) &&
   hasSessionId &&
   !hasAttachments &&
-  !voiceMode &&
+  (!voiceMode || browserVoice) &&
   recordUserMessage;

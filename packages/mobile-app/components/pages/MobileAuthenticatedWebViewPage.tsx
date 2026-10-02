@@ -291,7 +291,9 @@ export function MobileAuthenticatedWebViewPage({
         style={styles.mobileWebShellWebView}
         containerStyle={styles.mobileWebShellWebView}
         injectedJavaScriptBeforeContentLoaded={`${bridgeScript}\n${safeAreaScript}`}
-        injectedJavaScript={"'true';"}
+        // Document-start injection can run before the DOM root or an auth redirect.
+        // Reapply the idempotent native bridge in the final loaded document.
+        injectedJavaScript={`${bridgeScript}\n${safeAreaScript}`}
         javaScriptEnabled
         webviewDebuggingEnabled={__DEV__}
         domStorageEnabled
