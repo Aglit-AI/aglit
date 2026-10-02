@@ -7564,7 +7564,8 @@ describe('TaskSchedulerService chat task session routing', () => {
     await Promise.resolve();
   });
 
-  it('launches a new hourly report into its provisioned empty canonical chat', async () => {
+  it.each(['canonical-report-chat', 'task-workspace-new-report-existing-chat'])(
+    'launches an hourly report into its provisioned canonical chat %s', async chatSessionId => {
     const service = createService();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-new-report-chat-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
@@ -7572,7 +7573,7 @@ describe('TaskSchedulerService chat task session routing', () => {
       id: 'workspace-new-report',
       name: 'Team stand-up',
       workspaceId: 'workspace-new',
-      chatSessionId: 'canonical-report-chat',
+      chatSessionId,
       reportHandoffPolicy: 'hourly_persistent_chat',
       trigger: [{ type: 'time', frequency: 'hourly', startDate: '2026-10-01', timeOfDay: '09:00', timezone: 'America/Los_Angeles' }],
       sequence: { tool: { id: 'report', type: 'call-tool', config: {

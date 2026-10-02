@@ -6094,6 +6094,12 @@ export class TaskSchedulerService {
 
   private getExistingTaskSessionId(task: Task): string | null {
     const record = task as Record<string, unknown>;
+    // A migrated hourly report can already have a real, persisted task-prefixed chat.
+    // Preserve that explicit binding; other tasks still discard synthetic run placeholders.
+    if (task.reportHandoffPolicy === 'hourly_persistent_chat') {
+      const sessionId = coerceOptionalString(record.chatSessionId);
+      return sessionId && sessionId !== 'hidden' ? sessionId : null;
+    }
     return (
       coerceNativeSessionId(record.chatSessionId) ??
       coerceNativeSessionId(record.latestRunChatSessionId) ??
@@ -6207,7 +6213,7 @@ export class TaskSchedulerService {
     const configuredAgentId = getConfiguredTaskAgentId(task);
     const persistentReport = persistedTask.reportHandoffPolicy === 'hourly_persistent_chat';
     const canonicalReportSessionId = persistentReport
-      ? coerceNativeSessionId(persistedTask.chatSessionId)
+      ? this.getExistingTaskSessionId(persistedTask)
       : null;
     if (persistentReport && !canonicalReportSessionId) {
       throw new Error(`Hourly report ${task.id} has no persisted canonical chat`);
