@@ -3451,6 +3451,85 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
+  it.each([
+    {
+      name: 'canonical hourly report',
+      reportHandoffPolicy: 'hourly_persistent_chat',
+      taskSessionId: 'hourly-report-session',
+      frequency: 'hourly',
+      expectedRunStatus: 'succeeded',
+    },
+    {
+      name: 'hourly report with a different chat',
+      reportHandoffPolicy: 'hourly_persistent_chat',
+      taskSessionId: 'other-report-session',
+      frequency: 'hourly',
+      expectedRunStatus: 'running',
+    },
+    {
+      name: 'ordinary hourly task',
+      reportHandoffPolicy: undefined,
+      taskSessionId: 'hourly-report-session',
+      frequency: 'hourly',
+      expectedRunStatus: 'running',
+    },
+  ])(
+    'handles unresolved todos for $name without changing other task contracts',
+    async ({ reportHandoffPolicy, taskSessionId, frequency, expectedRunStatus }) => {
+      const service = createService();
+      const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-hourly-handoff-'));
+      jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+      const sessionId = 'hourly-report-session';
+      const sessionDir = path.join(tempUserData, 'sessions', sessionId);
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'todo-list.json'),
+        JSON.stringify({
+          items: [{ id: 'todo-1', status: 'pending', content: 'Continue feature work' }],
+        })
+      );
+      const task = {
+        id: 'task-hourly-handoff',
+        name: 'Hourly report',
+        chatSessionId: taskSessionId,
+        reportHandoffPolicy,
+        trigger: [
+          {
+            type: 'time',
+            frequency,
+            startDate: '2026-07-22',
+            timeOfDay: '12:00',
+            timezone: 'UTC',
+          },
+        ],
+      } as any;
+      const run = {
+        id: 'run-hourly-handoff',
+        taskId: task.id,
+        status: 'running',
+        chatSessionId: sessionId,
+      } as any;
+
+      await (service as any).recordUserHandoffRunningTaskRun(
+        task,
+        run,
+        { type: 'handoff', action: 'respond_to_user' },
+        new Date('2026-07-22T12:00:00.000Z')
+      );
+
+      expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+        task.id,
+        expect.objectContaining({ status: expectedRunStatus })
+      );
+      expect(service.taskService.updateTask).toHaveBeenCalledWith(
+        task.id,
+        expectedRunStatus === 'succeeded'
+          ? { nextRunAt: expect.any(String), status: 'active' }
+          : { nextRunAt: null, status: 'active' }
+      );
+    }
+  );
+
   it('pauses a task awaiting clarification without falsely completing its run', async () => {
     const service = createService();
     const task = { id: 'task-needs-login', name: 'Deploy mobile app' } as any;

@@ -7851,7 +7851,16 @@ export class TaskSchedulerService {
         });
         return 'pending';
       }
-      if (this.readTaskRunTodosUnresolved(reconciledRun)) {
+      const timeTrigger = getTimeTrigger(task.trigger);
+      const recurringReportHandoff =
+        terminalReason.type === 'handoff' &&
+        terminalReason.action === 'respond_to_user' &&
+        timeTrigger !== null &&
+        timeTrigger.frequency === 'hourly' &&
+        task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+        Boolean(task.chatSessionId) &&
+        task.chatSessionId === reconciledRun.chatSessionId;
+      if (this.readTaskRunTodosUnresolved(reconciledRun) && !recurringReportHandoff) {
         // A blocked respond_to_user is not task completion. Keep the durable run open so provider
         // recovery can resume this exact session and finish its todos without creating another run
         // or injecting a synthetic "continue" message.
@@ -7878,7 +7887,6 @@ export class TaskSchedulerService {
               ? `Task "${task.name || task.id}" reached respond_to_user.`
               : `Task "${task.name || task.id}" requested clarification.`,
       });
-      const timeTrigger = getTimeTrigger(task.trigger);
       const recurring = timeTrigger && timeTrigger.frequency !== 'once';
       const retainsEmailTrigger = getEmailTriggers(task.trigger).length > 0;
       const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
