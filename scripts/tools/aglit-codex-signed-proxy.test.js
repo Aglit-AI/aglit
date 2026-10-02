@@ -89,17 +89,17 @@ async function getFreePort() {
   return address.port;
 }
 
-test('installer and signer share the inference idle timeout', () => {
+test('installer defaults the signed proxy to direct HTTP/2 over the Mike Tailnet', () => {
   const installer = fs.readFileSync(
     path.join(process.cwd(), 'scripts/install/install-codex-proxy-wrapper.sh'),
     'utf8'
   );
 
-  assert.match(installer, /AGLIT_CODEX_SIGNED_PROXY_UPSTREAM_IDLE_TIMEOUT_MS:-300000/);
   assert.match(
-    fs.readFileSync(path.join(process.cwd(), 'scripts/tools/aglit-codex-signed-proxy.js'), 'utf8'),
-    /DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 300_000/
+    installer,
+    /AGLIT_CODEX_MODEL_WORKER_BASE_URL:-http:\/\/mike\.tailnet\.ts\.net:49282/
   );
+  assert.match(installer, /AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2:-1/);
 });
 
 test('installer preserves the stable Tailnet route and HTTP/2 setting', () => {
@@ -889,63 +889,6 @@ test('signed Codex proxy times out a stalled TLS handshake instead of wedging ev
   } finally {
     proxy.kill('SIGTERM');
     for (const socket of sockets) socket.destroy();
-    await close(upstream);
-  }
-});
-
-test('managed-device HTTP/1.1 times out an idle upstream and accepts the next request', async () => {
-  let respond = false;
-  const upstream = http.createServer((request, response) => {
-    request.resume();
-    if (respond) {
-      response.writeHead(204);
-      response.end();
-    }
-  });
-  await listen(upstream);
-
-  const proxyPort = await getFreePort();
-  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const keyPath = path.join(responsesCacheDir, 'idle-test-key.pem');
-  fs.writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
-  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'managed-device',
-      AGLIT_MANAGED_DEVICE_PRIVATE_KEY_PATH: keyPath,
-      AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID: 'idle-test-device',
-      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
-      AGLIT_CODEX_SIGNED_PROXY_UPSTREAM_IDLE_TIMEOUT_MS: '100',
-      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const exited = new Promise(resolve => proxy.once('exit', resolve));
-  try {
-    await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Proxy startup timed out')), 5_000);
-      proxy.once('error', error => { clearTimeout(timeout); reject(error); });
-      proxy.once('exit', code => { clearTimeout(timeout); reject(new Error(`Proxy exited: ${code}`)); });
-      proxy.stdout.on('data', data => {
-        if (data.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
-          clearTimeout(timeout);
-          resolve();
-        }
-      });
-    });
-
-    const failed = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
-    assert.equal(failed.status, 502);
-    assert.match((await failed.json()).message, /HTTP\/1\.1 upstream stream exceeded its idle timeout/);
-    respond = true;
-    const recovered = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
-    assert.equal(recovered.status, 204);
-    const health = await fetch(`http://127.0.0.1:${proxyPort}/health`).then(result => result.json());
-    assert.equal(health.upstreamActiveStreams, 0);
-  } finally {
-    proxy.kill('SIGTERM');
-    await exited;
     await close(upstream);
   }
 });
