@@ -9,7 +9,6 @@ test("returning from Mike chat clears the session while retaining the entire own
   ).toEqual({
     view: "new-chat",
     sessionId: null,
-    mode: "text",
     agentId: "mike",
     sessionInitAgentId: "mike",
     deviceId: "mike-device",
@@ -20,7 +19,6 @@ test("returning to tasks retains the same scope and does not invent an owner", (
   expect(buildRemoteChatReturnRoute({}, "tasks")).toEqual({
     view: "tasks",
     sessionId: null,
-    mode: "text",
     agentId: null,
     sessionInitAgentId: null,
     deviceId: null,

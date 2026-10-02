@@ -2,13 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isRemoteSessionSetupRequiredReason } from '@aglit-ai/public-api-client';
 
 import {
-  clearPublicChatAuthSessionId,
-  clearRemoteSessionId,
-  clearRemoteSessionToken,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
 } from '../config/api';
+import { resetRemoteDeviceAuth } from '../utils/resetRemoteDeviceAuth';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { runtimeAPI } from '../api/runtime-api';
@@ -66,11 +64,7 @@ const buildRemoteAuthErrorMessage = (payload: RemoteSurfaceAuthPayload | null): 
   return 'Unable to verify remote access.';
 };
 
-const clearStaleRemoteSurfaceSessionState = (): void => {
-  clearRemoteSessionToken();
-  clearRemoteSessionId();
-  clearPublicChatAuthSessionId();
-};
+const clearStaleRemoteSurfaceSessionState = resetRemoteDeviceAuth;
 
 const shouldRetryRemoteAuthCheckWithoutSession = (
   payload: RemoteSurfaceAuthPayload | null

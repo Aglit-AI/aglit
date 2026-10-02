@@ -793,7 +793,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
         (typeof args?.display === 'number' ||
           (typeof args?.display === 'string' && args.display.trim().length > 0));
       const hasExplicitDesktopTarget = normalizeAppId(args?.appId) === 'desktop' &&
-        (action === 'view' || (action === 'click' && args.coordinateSystem === 'screen'));
+        (action === 'view' || action === 'key' || (action === 'click' && args.coordinateSystem === 'screen'));
       if (hasExplicitDisplayTarget || hasExplicitDesktopTarget) {
         return;
       }

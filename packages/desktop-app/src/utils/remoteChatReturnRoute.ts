@@ -11,7 +11,6 @@ export function buildRemoteChatReturnRoute(
   return {
     view,
     sessionId: null,
-    mode: "text" as const,
     agentId,
     sessionInitAgentId: agentId,
     deviceId: scope.deviceId?.trim() || null,

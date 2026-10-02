@@ -10360,6 +10360,21 @@ async function acquireCommittedSourceCacheLock(lockPath) {
   }
 }
 
+function isCommittedSourceCacheInUse(stageRoot) {
+  const lockPath = `${stageRoot}.lock`;
+  if (!fs.existsSync(lockPath)) return false;
+  try {
+    const owner = JSON.parse(fs.readFileSync(path.join(lockPath, 'owner.json'), 'utf8'));
+    const pid = Number(owner?.pid);
+    // Preserve initializing or unrecognized locks and every live process.
+    if (!isPositiveInteger(pid) || processExists(pid)) return true;
+    fs.rmSync(lockPath, { recursive: true, force: true });
+    return false;
+  } catch {
+    return fs.existsSync(lockPath);
+  }
+}
+
 function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   if (!fs.existsSync(committedSourceRoot)) {
     return;
@@ -10400,6 +10415,7 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   for (const { entry, stageRoot } of stages) {
     // Claim the same lock as installers before touching payloads. A check alone
     // races another deploy acquiring the stage between the check and deletion.
+    if (isCommittedSourceCacheInUse(stageRoot)) continue;
     const lockPath = `${stageRoot}.lock`;
     try {
       fs.mkdirSync(lockPath);
@@ -10449,6 +10465,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
   let removed = 0;
   let skippedLocked = 0;
   for (const { stageRoot, manifest } of stages) {
+    if (isCommittedSourceCacheInUse(stageRoot)) { skippedLocked += 1; continue; }
     const lockPath = `${stageRoot}.lock`;
     try { fs.mkdirSync(lockPath); } catch (error) {
       if (error.code !== 'EEXIST') throw error;
@@ -11705,6 +11722,7 @@ module.exports = {
   materializeCommittedDeploySupport,
   pruneCommittedSourcePayloads,
   isCommittedSourceCacheResumable,
+  pruneCommittedSourceCacheForDiskPressure,
   copyManagedMacUnpackedRootNodeModules,
   validateManagedMacUnpackedRootNodeModules,
   stageManagedMacSdkRuntime,

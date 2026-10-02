@@ -7302,11 +7302,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
         newMiniChatPromiseRef.current = promise;
         return;
       }
-      pushRemoteRoute(buildRemoteChatReturnRoute({
+      pushRemoteRoute({ ...buildRemoteChatReturnRoute({
         agentId: activeChatAgentId || routeChatAgentId || agentId,
         deviceId: effectiveRemoteDeviceId,
         workspaceId: effectiveRemoteWorkspaceTaskScopeId,
-      }));
+      }), mode: 'text' });
       setCurrentView('new-chat');
     },
     [

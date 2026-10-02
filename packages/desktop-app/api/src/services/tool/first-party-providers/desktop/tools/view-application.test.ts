@@ -43,6 +43,56 @@ describe('DesktopViewTool', () => {
     await expect(tool.getRequestedDisplays(3)).rejects.toThrow('Display 3 not found');
   });
 
+  it.each([false, true])('returns whole-display image resources for fresh and reused frames (reused=%s)', async reused => {
+    const { container } = require('tsyringe');
+    const resolve = jest.spyOn(container, 'resolve').mockReturnValue({
+      publishDesktopFrame: jest.fn().mockResolvedValue(undefined),
+      annotateStreamAction: jest.fn().mockResolvedValue(undefined),
+      touchStreamActivity: jest.fn(),
+    });
+    try {
+      const bounds = { x: 0, y: 0, width: 1440, height: 900 };
+      const screenshotPath = '/Users/test/Library/Application Support/Aglit AI/agents/agent/sessions/session/desktop/frame.webp';
+      const uri = '/session-assets/agent/session/desktop/frame.webp';
+      const tool = new DesktopViewTool({ getDisplays: jest.fn().mockResolvedValue([{ id: '1', primary: true, bounds }]) });
+      tool.collectLiveStreamFrames = jest.fn().mockResolvedValue(reused ? [{
+        displayId: 1, screenshotPath, bounds,
+      }] : []);
+      tool.captureDisplayScreenshot = jest.fn().mockResolvedValue({
+        filename: 'frame.webp', format: 'webp', screenshotPath, screenshotSessionAssetUri: uri,
+      });
+      const result = await tool.executeDesktopView({ fast: reused }, { agentId: 'agent', sessionId: 'session' });
+      expect(result.isError).toBe(false);
+      expect(result.content).toContainEqual(expect.objectContaining({
+        type: 'resource_link', uri,
+        _meta: expect.objectContaining({ 'x-type-subtype': 'image', appId: 'desktop', displayBounds: bounds }),
+      }));
+      expect(tool.captureDisplayScreenshot).toHaveBeenCalledTimes(reused ? 0 : 1);
+      expect(tool.collectLiveStreamFrames).toHaveBeenCalledTimes(reused ? 1 : 0);
+    } finally {
+      resolve.mockRestore();
+    }
+  });
+
+  it('requests display-sized pixels so native screenshots do not introduce letterbox padding', async () => {
+    const captureDisplayScreenshot = jest.fn().mockResolvedValue(undefined);
+    const tool = new DesktopViewTool({ desktopCapturerService: { captureDisplayScreenshot }, publishDesktopFrame: jest.fn().mockResolvedValue(undefined) });
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-display-geometry-'));
+    tool.resolveSessionDirectories = jest.fn().mockReturnValue({ sessionPath: dir });
+    tool.persistScreenshotAsset = jest.fn().mockResolvedValue(path.join(dir, 'screen.webp'));
+    tool.recordScreenshotIndexEntry = jest.fn().mockResolvedValue(undefined);
+    try {
+      await tool.captureDisplayScreenshot({ id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+        { agentId: 'agent', sessionId: 'session' });
+      expect(captureDisplayScreenshot).toHaveBeenCalledWith('1', expect.any(String), expect.objectContaining({ width: 1440, height: 900 }));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('maps global and agent-scoped screenshots to remotely renderable session asset URIs', () => {
     const tool = new DesktopViewTool({});
 
