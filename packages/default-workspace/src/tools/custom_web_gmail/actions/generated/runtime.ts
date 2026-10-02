@@ -15,6 +15,8 @@ export type GoogleWorkspaceActionResult = {
   screenshotPath?: string;
   data?: Record<string, unknown>;
   debugHint?: string;
+  continuationHint?: string;
+  browserFallbackHint?: string;
   needsUserAction?: boolean;
   reason?: string;
   error?: string;

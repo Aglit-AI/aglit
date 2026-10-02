@@ -5,6 +5,7 @@ import {
   gmailSearchEvidenceScript,
   gmailOpenUniqueThreadScript,
   gmailThreadEvidenceScript,
+  isStableGmailSearchEvidence,
 } from './history-evidence';
 
 const query = 'in:sent newer_than:7d';
@@ -93,6 +94,17 @@ test('an explicitly loaded no-results state establishes verified empty search', 
   const result = fixture({ count: 0, empty: true }).run(gmailSearchEvidenceScript(query, 0));
   assert.equal(result.verified, true);
   assert.equal(result.empty, true);
+});
+
+test('deep-linked results with an empty editor require two stable loaded reads', () => {
+  const result = fixture({ input: '' }).run(gmailSearchEvidenceScript(query, 0));
+  assert.equal(result.verified, true);
+  assert.equal(isStableGmailSearchEvidence(undefined, result), false);
+  assert.equal(isStableGmailSearchEvidence(result, result), true);
+  assert.equal(isStableGmailSearchEvidence(result, { ...result, verified: false }), false);
+  assert.equal(isStableGmailSearchEvidence(result, { ...result, query: 'other' }), false);
+  assert.equal(isStableGmailSearchEvidence(result, { ...result, messages: [] }), false);
+  assert.equal(fixture({ count: 0, input: '' }).run(gmailSearchEvidenceScript(query, 0)).verified, false);
 });
 
 test('thread opening refuses ambiguous and changed selections', () => {

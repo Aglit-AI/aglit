@@ -12,7 +12,10 @@ export function gmailSearchEvidenceScript(query: string, accountIndex: number): 
     } catch {}
     const routeMatches = location.hostname === 'mail.google.com' &&
       location.pathname.startsWith('/mail/u/' + accountIndex + '/') && routeQuery === query;
-    const inputMatches = document.querySelector('input[name="q"]')?.value === query;
+    // Gmail deep links can load search results while leaving its editable search box empty.
+    // A different nonempty query still invalidates the evidence.
+    const inputQuery = document.querySelector('input[name="q"]')?.value;
+    const inputMatches = inputQuery === query || inputQuery === '';
     const loading = Boolean(main?.querySelector('[aria-busy="true"], [role="progressbar"]'));
     const noMatches = /no conversations found|no messages matched/i.test(main?.innerText || '');
     const messages = rows.slice(0, 10).map(row => ({
@@ -28,6 +31,15 @@ export function gmailSearchEvidenceScript(query: string, accountIndex: number): 
     const verified = Boolean(routeMatches && inputMatches && !loading && (messages.length || noMatches));
     return { verified, empty: verified && messages.length === 0 && noMatches, hasMore, query, messages: verified ? messages : [] };
   })()`;
+}
+
+/** Require two consistent loaded reads before accepting a deep-linked search. */
+export function isStableGmailSearchEvidence(previous: any, current: any): boolean {
+  return Boolean(previous?.verified && current?.verified &&
+    Array.isArray(previous.messages) && Array.isArray(current.messages) &&
+    previous.query === current.query && previous.empty === current.empty &&
+    previous.hasMore === current.hasMore &&
+    JSON.stringify(previous.messages) === JSON.stringify(current.messages));
 }
 
 export function gmailOpenUniqueThreadScript(subject: string): string {
