@@ -43,6 +43,11 @@ $defs:
       totalCount:
         type: number
         description: Total count.
+      defaultSummaries:
+        type: array
+        items:
+          $ref: "#/$defs/P1ChatConversationSummary"
+        description: Authorized canonical default chats, independent of history pagination.
       lastScanTime:
         type: string
         description: Last scan time.

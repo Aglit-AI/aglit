@@ -1,4 +1,5 @@
 import { providerMessageType } from './provider-message-type';
+import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
 import {
   projectTaskAssignmentPresentation,
   readTaskAssignmentPresentation,
@@ -676,6 +677,7 @@ const truncateDisplayUserRequestText = (value: string, maxLength = 800): string 
 };
 
 type ExtractedLLMInfo = {
+  defaultStarred?: boolean;
   providerSettings: ProviderModelSettings;
   reasoningEffortOverride?: ProviderModelSettings['reasoningEffort'] | null;
   workspaceId?: string;
@@ -1441,7 +1443,20 @@ export class ChatHistoryService {
     const scanTime = Date.now() - startScan;
 
     // Sort metadata by file mtime first (fast), then reconstruct limited set
-    const orderedMetadataGroups = sessionMetadataGroups.sort((leftGroup, rightGroup) => {
+    const defaultMetadataGroups = sessionMetadataGroups.filter(group =>
+      group.some(
+        metadata => (metadata as SessionMetadata & { canonicalStandup?: boolean }).canonicalStandup
+      )
+    );
+    const recentMetadataGroups = sessionMetadataGroups.filter(
+      group =>
+        !group.every(
+          metadata =>
+            (metadata as SessionMetadata & { canonicalStandupOutsideWindow?: boolean })
+              .canonicalStandupOutsideWindow
+        )
+    );
+    const orderedMetadataGroups = recentMetadataGroups.sort((leftGroup, rightGroup) => {
       const left = this.pickPrimaryMetadataForRecentGroup(leftGroup, agentId);
       const right = this.pickPrimaryMetadataForRecentGroup(rightGroup, agentId);
       const aValue = sortBy === 'startTime' ? left.createdAt : left.lastActivity;
@@ -1553,6 +1568,36 @@ export class ChatHistoryService {
     const reconstructTime = Date.now() - startReconstruct;
     const hasMore = matchedConversationCount > normalizedOffset + conversations.length;
 
+    // Indexed defaults are independent of recency and pagination. They pass the same
+    // workspace/identity/hidden filters and never count as an extra recent page item.
+    const defaultConversations: SessionConversation[] = [];
+    for (const group of defaultMetadataGroups) {
+      try {
+        const conversation = await this.reconstructConversationGroup(
+          group,
+          agentId ?? group[0].agentId,
+          {
+            includeMessages,
+            includeToolExecutions,
+            includeFullToolData: false,
+          }
+        );
+        if (
+          !conversation ||
+          this.isHiddenSessionConversation(conversation) ||
+          (hasRemoteAuthFilter &&
+            !this.matchesRemoteAuthFilters(conversation, {
+              apiKeyFilter: normalizedRemoteAuthApiKey,
+              userEmailFilter: normalizedRemoteAuthUserEmail,
+            }))
+        )
+          continue;
+        defaultConversations.push(this.withTaskLinkedRecentTitle(conversation));
+      } catch (error) {
+        console.warn('[ChatHistory] Failed to load indexed stand-up', error);
+      }
+    }
+
     console.log(
       `⏱️  [ChatHistory] getRecentConversations: scan=${scanTime}ms, reconstruct=${reconstructTime}ms (${conversations.length} sessions, offset=${normalizedOffset}), total=${Date.now() - startTotal}ms`
     );
@@ -1571,7 +1616,8 @@ export class ChatHistoryService {
 
     return {
       conversations,
-      totalCount: hasRemoteAuthFilter ? matchedConversationCount : sessionMetadataGroups.length,
+      defaultConversations,
+      totalCount: hasRemoteAuthFilter ? matchedConversationCount : recentMetadataGroups.length,
       hasMore,
       scannedPaths: sessionMetadataGroups.flatMap(group =>
         group.map(metadata => metadata.sessionPath)
@@ -1651,6 +1697,9 @@ export class ChatHistoryService {
       conversation.sessionContext && typeof conversation.sessionContext === 'object'
         ? (conversation.sessionContext as Record<string, unknown>)
         : undefined;
+    // Provisioned stand-ups have no user/tool entries until the first scheduled run.
+    // Keep their designated persisted chat visible without changing hidden-chat rules.
+    if (sessionContext?.defaultStarred === true) return false;
     const messages = conversation.messages ?? [];
     const toolExecutions = conversation.toolExecutions ?? [];
     const totalMessages =
@@ -2210,14 +2259,31 @@ export class ChatHistoryService {
     };
 
     const parseDirectories = async (parent: string, names: string[], owner?: string) => {
+      const indexed = new Set(await readCanonicalStandupSessionNames(parent));
+      const recentNames = new Set(names);
+      names = [...new Set([...names, ...indexed])];
       const results: Array<SessionMetadata | null> = [];
       // Avoid a thousand simultaneous filesystem operations starving auth and stream setup.
       for (let start = 0; start < names.length; start += 16) {
         results.push(
           ...(await Promise.all(
-            names
-              .slice(start, start + 16)
-              .map(name => parseSessionDir(path.join(parent, name), name, owner))
+            names.slice(start, start + 16).map(async name => {
+              if (
+                !includeHidden &&
+                (name === HIDDEN_SESSION_ID || isCompletionProofVerifierSessionId(name))
+              )
+                return null;
+              const metadata = await parseSessionDir(path.join(parent, name), name, owner);
+              if (metadata && indexed.has(name)) {
+                const indexedMetadata = metadata as SessionMetadata & {
+                  canonicalStandup?: boolean;
+                  canonicalStandupOutsideWindow?: boolean;
+                };
+                indexedMetadata.canonicalStandup = true;
+                indexedMetadata.canonicalStandupOutsideWindow = !recentNames.has(name);
+              }
+              return metadata;
+            })
           ))
         );
       }
@@ -2786,6 +2852,7 @@ export class ChatHistoryService {
         ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
         ...(agentVersion ? { agentVersion } : {}),
         ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
+        ...(extractedInfo.defaultStarred ? { defaultStarred: true } : {}),
         ...(extractedInfo.taskId ? { taskId: extractedInfo.taskId } : {}),
         ...(extractedInfo.ticketId ? { ticketId: extractedInfo.ticketId } : {}),
         ...(extractedInfo.ticketNumber ? { ticketNumber: extractedInfo.ticketNumber } : {}),
@@ -3022,6 +3089,7 @@ export class ChatHistoryService {
       allToolExecutions.length === 0 &&
       !hasToolUseData &&
       !hasTerminalData &&
+      extractedInfo.defaultStarred !== true &&
       extractedInfo.hiddenUntilUserMessage !== true &&
       extractedInfo.awaitingUserMessage !== true
     ) {
@@ -3664,6 +3732,7 @@ ${toolsList}
       ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
       ...(agentVersion ? { agentVersion } : {}),
       ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
+      ...(extractedInfo.defaultStarred ? { defaultStarred: true } : {}),
       ...(taskId ? { taskId } : {}),
       ...(ticketId ? { ticketId } : {}),
       ...(ticketNumber ? { ticketNumber } : {}),
@@ -6008,6 +6077,7 @@ ${toolsList}
         : undefined;
     const hiddenUntilUserMessage = sessionConfig?.hiddenUntilUserMessage === true;
     const awaitingUserMessage = sessionConfig?.awaitingUserMessage === true;
+    const defaultStarred = sessionConfig?.defaultStarred === true;
     const prewarmStateUpdatedAtMs =
       typeof sessionConfig?.updatedAt === 'string'
         ? Date.parse(sessionConfig.updatedAt)
@@ -6071,6 +6141,7 @@ ${toolsList}
           ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
           ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
           ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+          ...(defaultStarred ? { defaultStarred } : {}),
           ...(Number.isFinite(prewarmStateUpdatedAtMs) ? { prewarmStateUpdatedAtMs } : {}),
           ...(prewarmGreeting ? { prewarmGreeting } : {}),
           ...(prewarmExamplePhrases && prewarmExamplePhrases.length > 0
@@ -6153,6 +6224,7 @@ ${toolsList}
                 ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
                 ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
                 ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+                ...(defaultStarred ? { defaultStarred } : {}),
                 ...(prewarmGreeting ? { prewarmGreeting } : {}),
                 ...(prewarmExamplePhrases && prewarmExamplePhrases.length > 0
                   ? { prewarmExamplePhrases }
@@ -6196,6 +6268,7 @@ ${toolsList}
             ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
             ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
             ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+            ...(defaultStarred ? { defaultStarred } : {}),
             ...(prewarmGreeting ? { prewarmGreeting } : {}),
             ...(prewarmExamplePhrases && prewarmExamplePhrases.length > 0
               ? { prewarmExamplePhrases }
@@ -6238,6 +6311,7 @@ ${toolsList}
       ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
       ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
       ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+      ...(defaultStarred ? { defaultStarred } : {}),
       ...(prewarmGreeting ? { prewarmGreeting } : {}),
       ...(prewarmExamplePhrases && prewarmExamplePhrases.length > 0
         ? { prewarmExamplePhrases }

@@ -1839,6 +1839,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         success: true,
         summaries,
         totalCount: result.totalCount,
+        defaultSummaries: serializeRecentConversationSummaries(result.defaultConversations ?? [], activeSessionMap),
         lastScanTime: result.lastScanTime?.toISOString(),
         hasMore: result.hasMore,
       });
