@@ -27,7 +27,7 @@ const task = (projectReference?: object): P1ChatConversationSummary =>
   }) as P1ChatConversationSummary;
 
 describe('TaskCompactMetadata', () => {
-  it('keeps category and Project surfaces neutral while coloring their icons', () => {
+  it('keeps category and Project metadata neutral without redundant category icons', () => {
     const record = task({
       status: 'project',
       projectId: 'project',
@@ -44,9 +44,10 @@ describe('TaskCompactMetadata', () => {
       expect(pill.style.backgroundColor).toBe('');
       expect(pill.style.color).toBe('');
       expect(pill.className).toContain('bg-white');
-      expect(pill.querySelector('svg')?.style.color).toBeTruthy();
     }
-    expect(project.querySelector('svg')?.style.color).toBe('rgb(244, 63, 94)');
+    expect(category.querySelector('svg')).toBeNull();
+    expect(project.querySelector('svg')).toBeTruthy();
+    expect(project.querySelector('svg')?.style.color).toBe('');
   });
   it('shows an ordinary parent and one Project pill with separate existing-chat targets', () => {
     const onOpenParentTask = jest.fn();

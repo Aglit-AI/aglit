@@ -1975,9 +1975,9 @@ export class SystemToolsProvider {
     try {
       // Validate intent before consuming messages or performing any side effect.
       const responseIntent =
-        args.responseIntent === undefined ? 'complete_task' : args.responseIntent;
+        args.response_intent === undefined ? 'complete_task' : args.response_intent;
       if (responseIntent !== 'reply' && responseIntent !== 'complete_task') {
-        return this.createErrorResult('responseIntent must be reply or complete_task.');
+        return this.createErrorResult('response_intent must be reply or complete_task.');
       }
       const completesTask = responseIntent === 'complete_task';
       const targetAgentId = (context?.agentId || 'unknown').toString();

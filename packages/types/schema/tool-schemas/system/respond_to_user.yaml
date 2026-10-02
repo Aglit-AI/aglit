@@ -16,7 +16,7 @@ $defs:
       finalMessage:
         type: string
         description: Final message that is displayed to the user. Make sure the users request is fully addressed here and include all details the user requested.
-      responseIntent:
+      response_intent:
         type: string
         enum: [reply, complete_task]
         default: complete_task

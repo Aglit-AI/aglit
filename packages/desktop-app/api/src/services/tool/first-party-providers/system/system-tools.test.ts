@@ -2313,7 +2313,7 @@ describe('SystemToolsProvider approval gating', () => {
           'p1_system',
           {
             action: 'respond_to_user',
-            responseIntent: 'reply',
+            response_intent: 'reply',
             finalMessage: 'Live acceptance remains open.',
           },
           { id: 'reply-execution', agentId, sessionId } as any
@@ -2362,7 +2362,7 @@ describe('SystemToolsProvider approval gating', () => {
       const provider = createProviderWithStubs({ taskService: { resolveTaskBySessionId } });
       const result = await provider.executeTool(
         'p1_system',
-        { action: 'respond_to_user', responseIntent: 'skip_guards', finalMessage: 'Done.' },
+        { action: 'respond_to_user', response_intent: 'skip_guards', finalMessage: 'Done.' },
         { agentId: 'invalid-agent', sessionId: 'invalid-session' } as any
       );
       expect(result.isError).toBe(true);

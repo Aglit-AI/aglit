@@ -53,6 +53,7 @@ describe('persisted consumer approval enforcement', () => {
         setSessionAutoApproveTools(sessionId, false);
       }
     } finally {
+      service.backgroundManager.shutdown();
       jest.restoreAllMocks();
       fs.rmSync(harness.storage.userDataPath, { recursive: true, force: true });
     }
