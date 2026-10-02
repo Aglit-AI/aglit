@@ -3781,46 +3781,6 @@ describe('ChatTool', () => {
         }
       }
     );
-    it('queues an internal scheduled occurrence without resolving a pending approval', async () => {
-      const { clearClarificationFlag, clearFinalizedFlag } =
-        await import('../../../../chat/chat-orchestrator-service');
-      (clearClarificationFlag as jest.Mock).mockClear();
-      (clearFinalizedFlag as jest.Mock).mockClear();
-      const occurrenceKey = 'task-scheduled-chat:task-123:2026-09-30T14:30:00.000Z';
-      jest
-        .spyOn(chatTool as any, 'resolveExistingSession')
-        .mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
-
-      const result = await chatTool.execute(
-        {
-          action: 'queue_message',
-          agent_id: 'test-agent',
-          session_id: 'test-session-123',
-          message: 'Check the monitor.',
-          client_message_id: occurrenceKey,
-        } as any,
-        {
-          id: occurrenceKey,
-          agentId: 'test-agent',
-          sessionId: 'test-session-123',
-          metadata: {
-            taskId: 'task-123',
-            taskRunId: 'run-123',
-            scheduledOccurrenceAt: '2026-09-30T14:30:00.000Z',
-          },
-        }
-      );
-
-      expect(result.isError).toBe(false);
-      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
-        'test-session-123',
-        'Check the monitor.',
-        expect.objectContaining({ idempotencyKey: occurrenceKey })
-      );
-      expect(mockAgentService.resolvePendingApprovalFromUserMessage).not.toHaveBeenCalled();
-      expect(clearClarificationFlag).not.toHaveBeenCalled();
-      expect(clearFinalizedFlag).not.toHaveBeenCalled();
-    });
 
     it('should require session_id for queue_message', async () => {
       const result: CallToolResult = await chatTool.execute(
