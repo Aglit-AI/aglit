@@ -2236,6 +2236,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /me/push/notifications/stream:
+    get:
+      operationId: get_me_push_notifications_stream
+      summary: Stream the authenticated user's notification attention events
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: after
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: Notification attention SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+        '400':
+          description: Invalid query parameters
+        '503':
+          description: Notification stream binding unavailable
   /me/push/notifications/latest:
     get:
       operationId: get_me_push_notifications_latest
