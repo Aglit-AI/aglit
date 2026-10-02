@@ -79,6 +79,10 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { bindSessionRequestDevice, readSessionRequestBinding } from './sessionRequestScope';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { extractSessionIdFromSessionAssetPath } from '../utils/sessionAssetPath';
+import {
+  getChatHydrationDiagnostics,
+  type ChatHydrationDiagnostics,
+} from './chatHydrationDiagnostics';
 
 const { buildRemoteSessionHeaders } = publicApiClient;
 
@@ -571,6 +575,7 @@ type RuntimeRequestOptions = {
   skipRemoteContext?: boolean;
   skipRemoteEncryption?: boolean;
   remoteTunnelRetryLimit?: number;
+  hydrationDiagnostics?: ChatHydrationDiagnostics;
 };
 
 type RuntimeBuildHeadersOptions = RuntimeRequestOptions & {
@@ -1130,7 +1135,8 @@ const buildUrlForContext = (
 const parseResponsePayload = async (
   response: Response,
   publicAuthSessionId: string | null,
-  remoteSessionAesKeyBase64?: string | null
+  remoteSessionAesKeyBase64?: string | null,
+  diagnostics?: ChatHydrationDiagnostics
 ): Promise<any> => {
   const decryptRemoteEnvelope = async (envelope: EncryptedPayloadEnvelope): Promise<any> => {
     try {
@@ -1158,7 +1164,14 @@ const parseResponsePayload = async (
   };
 
   const contentType = response.headers.get('content-type') ?? '';
-  const rawText = await response.text();
+  diagnostics?.mark('body_read_started');
+  const rawText = await response.text().catch(error => {
+    diagnostics?.mark('error', {
+      code: error?.name === 'AbortError' ? 'aborted' : 'request_failed',
+    });
+    throw error;
+  });
+  diagnostics?.body(rawText);
   const trimmedText = rawText.trim();
   const shouldParseJson =
     contentType.includes('application/json') ||
@@ -1176,22 +1189,27 @@ const parseResponsePayload = async (
   let parsed: any;
   try {
     parsed = JSON.parse(rawText);
+    diagnostics?.payload('json_parse_complete', parsed);
   } catch (error) {
+    diagnostics?.mark('error', { code: 'invalid_json' });
     if (contentType.includes('application/json')) {
-      console.error('[RuntimeAPI] Failed to parse JSON response:', error, rawText);
+      console.error('[RuntimeAPI] Failed to parse JSON response');
       throw new Error('Invalid JSON response received from server');
     }
     return rawText;
   }
 
   if (isEncryptedEnvelope(parsed)) {
+    diagnostics?.mark('decrypt_started');
     try {
       const decrypted = await decryptRemoteEnvelope(parsed as EncryptedPayloadEnvelope);
+      diagnostics?.payload('decrypt_complete', decrypted);
       return decrypted;
     } catch (decryptError) {
       if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
         try {
           const decrypted = await decryptSymmetricBody(publicAuthSessionId, parsed);
+          diagnostics?.payload('decrypt_complete', decrypted);
           return decrypted;
         } catch (symmetricDecryptError) {
           console.warn(
@@ -1213,18 +1231,22 @@ const parseResponsePayload = async (
         console.warn('[RuntimeAPI] Failed to decrypt response:', decryptError);
       }
       const error = new Error('Failed to decrypt encrypted response');
+      diagnostics?.mark('error', { code: 'decrypt_failed' });
       (error as any).code = 'encrypted_response_decrypt_failed';
       throw error;
     }
   }
 
   if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
+    diagnostics?.mark('decrypt_started');
     try {
       const decrypted = await decryptSymmetricBody(publicAuthSessionId, parsed);
+      diagnostics?.payload('decrypt_complete', decrypted);
       return decrypted;
     } catch (decryptError) {
       console.warn('[RuntimeAPI] Failed to decrypt public chat response:', decryptError);
       const error = new Error('Failed to decrypt public chat response');
+      diagnostics?.mark('error', { code: 'decrypt_failed' });
       (error as any).code = 'public_encrypted_response_decrypt_failed';
       throw error;
     }
@@ -2184,6 +2206,7 @@ const makeRequest = async <T>(
   }
 
   // Capture the desktop's direct URL from the proxy origin header (for WebSocket connections)
+  options?.hydrationDiagnostics?.mark('headers', { httpStatus: response.status });
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
   if (proxiedOrigin) {
     setDesktopDirectUrl(proxiedOrigin);
@@ -2220,7 +2243,8 @@ const makeRequest = async <T>(
     parsedBody = await parseResponsePayload(
       response,
       requestPublicAuthSessionId,
-      remoteSessionAesKeyBase64
+      remoteSessionAesKeyBase64,
+      options?.hydrationDiagnostics
     );
   } catch (parseError) {
     const parseErrorCode =
@@ -3200,14 +3224,33 @@ export class RuntimeAPI {
       });
     }
 
+    const diagnostics = getChatHydrationDiagnostics({
+      sessionId: targetSessionId,
+      agentId: normalizedAgentId,
+      workspaceId: normalizedWorkspaceId,
+      deviceId: deviceId?.trim(),
+    });
+    diagnostics?.mark('request_started');
     return coalesceChatRead(`${this.context}:${scopedPath}`, () =>
       makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
+        hydrationDiagnostics: diagnostics ?? undefined,
         // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
         // caches can otherwise replay a successful but old transcript long after new messages
         // were committed, which makes the chat appear to jump back in time after refresh.
         cache: 'no-store',
       })
+    ).then(
+      result => {
+        diagnostics?.payload('resolved', result);
+        return result;
+      },
+      error => {
+        diagnostics?.mark('error', {
+          code: error?.name === 'AbortError' ? 'aborted' : 'request_failed',
+        });
+        throw error;
+      }
     );
   }
 

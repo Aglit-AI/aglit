@@ -9,6 +9,7 @@ import {
 } from '@aglit-ai/crypto/remote-session-crypto';
 import { buildRemoteSessionHeaders } from '@aglit-ai/crypto/remote-session';
 import { getRemotePublicApiAuthHeaders, getRemoteUserEmail } from '../config/api-auth-storage';
+import type { ChatHydrationDiagnostics } from './chatHydrationDiagnostics';
 
 type Scope = { deviceId: string };
 type Session = {
@@ -31,9 +32,34 @@ function publicHeaders(): Record<string, string> {
   return headers;
 }
 
-async function responsePayload(response: Response): Promise<any> {
+async function responsePayload(
+  response: Response,
+  diagnostics?: ChatHydrationDiagnostics
+): Promise<any> {
   if (response.status === 204) return undefined;
-  const body = await response.json().catch(() => null);
+  diagnostics?.mark('body_read_started');
+  // Keep the existing response.json behavior when diagnostic collection is disabled.
+  const body = diagnostics
+    ? await response
+        .text()
+        .then(text => {
+          diagnostics.body(text);
+          try {
+            const parsed = JSON.parse(text);
+            diagnostics.payload('json_parse_complete', parsed);
+            return parsed;
+          } catch {
+            diagnostics.mark('error', { code: 'invalid_json' });
+            return null;
+          }
+        })
+        .catch(error => {
+          diagnostics.mark('error', {
+            code: error?.name === 'AbortError' ? 'aborted' : 'request_failed',
+          });
+          return null;
+        })
+    : await response.json().catch(() => null);
   if (!response.ok) {
     throw Object.assign(
       new Error(body?.message || body?.error || `Request failed (${response.status})`),
@@ -111,6 +137,7 @@ async function requestScopedRemote<T>(
     sessionId?: string;
     cache?: RequestCache;
     rawResponse?: boolean;
+    hydrationDiagnostics?: ChatHydrationDiagnostics;
   }
 ): Promise<T> {
   const account = getRemoteUserEmail();
@@ -167,6 +194,7 @@ async function requestScopedRemote<T>(
     cache: options?.cache,
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
+  options?.hydrationDiagnostics?.mark('headers', { httpStatus: response.status });
   if (response.status === 401 && sessions.get(key) === pending) sessions.delete(key);
   // SSE belongs to the same per-device encryption session as the request. Decode it
   // here so consumers never borrow the currently selected desktop's key.
@@ -220,10 +248,19 @@ async function requestScopedRemote<T>(
       !response.headers.get('content-type')?.includes('json'))
   )
     return response as T;
-  const result = await responsePayload(response);
-  const decoded = isRemoteSessionEncryptedPayload(result)
-    ? decryptRemoteSessionPayload(session.aesKey, result)
-    : result;
+  const diagnostics = options?.hydrationDiagnostics;
+  const result = await responsePayload(response, diagnostics);
+  let decoded = result;
+  if (isRemoteSessionEncryptedPayload(result)) {
+    diagnostics?.mark('decrypt_started');
+    try {
+      decoded = decryptRemoteSessionPayload(session.aesKey, result);
+      diagnostics?.payload('decrypt_complete', decoded);
+    } catch (error) {
+      diagnostics?.mark('error', { code: 'decrypt_failed' });
+      throw error;
+    }
+  }
   if (options?.rawResponse) {
     const binary = decoded?._binary && typeof decoded.data === 'string';
     const headers = new Headers();

@@ -1,4 +1,6 @@
-import { requestScopedRemoteRaw } from './scoped-remote-request';
+/** @jest-environment node */
+import { requestScopedRemoteRaw, requestScopedRemoteJson } from './scoped-remote-request';
+import { ChatHydrationDiagnostics } from './chatHydrationDiagnostics';
 
 jest.mock('../config/api-auth-storage', () => ({
   getRemotePublicApiAuthHeaders: () => ({ Authorization: 'account-auth' }),
@@ -98,6 +100,49 @@ it('authenticates and decrypts proof bytes on the explicit device and preserves 
     expect(fetcher.mock.calls[3][1].headers['X-Aglit-Runtime-Session-Id']).toBe('manager-chat');
     expect(stream.headers.get('x-aglit-encrypted')).toBe(null);
     expect(await stream.text()).toBe('data: {"type":"message","text":"Mike reply"}\n\n');
+    const diagnostic = new ChatHydrationDiagnostics({
+      deviceId: 'mike',
+      sessionId: 'manager-chat',
+      agentId: 'mike',
+      workspaceId: 'workspace',
+    });
+    const conversation = { messages: [{ content: 'private chat content' }], toolExecutions: [] };
+    fetcher.mockResolvedValueOnce(
+      new Response(JSON.stringify({ encrypted: true, decoded: { conversation } }), {
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+    const hydrated = await requestScopedRemoteJson<any>(
+      { deviceId: 'mike' },
+      '/chats/manager-chat',
+      'GET',
+      undefined,
+      {
+        hydrationDiagnostics: diagnostic,
+      }
+    );
+    expect(hydrated.conversation).toEqual(conversation);
+    expect(JSON.parse(diagnostic.snapshot()).events.map((event: any) => event.phase)).toEqual([
+      'headers',
+      'body_read_started',
+      'body_read_complete',
+      'json_parse_complete',
+      'decrypt_started',
+      'decrypt_complete',
+    ]);
+    expect(diagnostic.snapshot()).not.toContain('private chat content');
+    fetcher.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Forbidden' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+    await expect(
+      requestScopedRemoteJson({ deviceId: 'mike' }, '/chats/manager-chat', 'GET', undefined, {
+        hydrationDiagnostics: diagnostic,
+      })
+    ).rejects.toMatchObject({ status: 403 });
+    expect(fetcher).toHaveBeenCalledTimes(6);
   } finally {
     global.fetch = oldFetch;
     (global as any).window = oldWindow;

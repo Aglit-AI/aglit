@@ -11,6 +11,7 @@ import {
 
 import type { SessionConversation } from '@aglit-ai/types';
 
+import { getChatHydrationDiagnostics } from '../../../api/chatHydrationDiagnostics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import {
@@ -223,6 +224,29 @@ const MiniChat = memo(function MiniChat({
     launchInitiatedRef.current ||
     hasCachedTranscript;
 
+  const hydrationDiagnostics = useMemo(
+    () =>
+      getChatHydrationDiagnostics({
+        sessionId: chat.sessionId,
+        deviceId: chat.deviceId,
+        agentId: chat.agentId,
+        workspaceId: chat.workspaceId,
+      }),
+    [chat.sessionId, chat.deviceId, chat.agentId, chat.workspaceId]
+  );
+  useEffect(() => {
+    const article = articleRef.current;
+    if (!article || !hydrationDiagnostics) return;
+    // Read-only inspection can collect this bounded trace even when browser console capture fails.
+    const unsubscribe = hydrationDiagnostics.subscribe(snapshot => {
+      article.setAttribute('data-chat-hydration-diagnostics', snapshot);
+    });
+    return () => {
+      unsubscribe();
+      article.removeAttribute('data-chat-hydration-diagnostics');
+    };
+  }, [hydrationDiagnostics]);
+
   useEffect(() => {
     if (!virtualizeRuntime) {
       return;
@@ -328,8 +352,10 @@ const MiniChat = memo(function MiniChat({
       return;
     }
     let cancelled = false;
+    let settled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     setHydrationError(null);
+    hydrationDiagnostics?.mark('queued', { attempt: hydrationAttempt });
     void hydrationQueue
       .run(hydrationScopeKey, () =>
         getRuntimeAPI().getChat(
@@ -349,7 +375,9 @@ const MiniChat = memo(function MiniChat({
         )
       )
       .then(result => {
+        settled = true;
         if (cancelled) {
+          hydrationDiagnostics?.mark('effect_cancelled');
           return;
         }
         if (result.success === false) {
@@ -357,12 +385,21 @@ const MiniChat = memo(function MiniChat({
         }
         const hydrated = (result.conversation ?? result.chat) as SessionConversation | undefined;
         if (!hydrated) {
+          hydrationDiagnostics?.mark('error', { code: 'conversation_missing' });
           throw new Error('Chat history was not returned');
         }
         setAuthoritativeHydrationScopeKey(hydrationScopeKey);
         const store = useSessionConversationStore.getState();
+        const previous = store.conversations[chat.sessionId];
+        hydrationDiagnostics?.mark('store_update_started');
         store.updateConversation(chat.sessionId, hydrated);
         store.markConversationHydrated(chat.sessionId);
+        const stored = useSessionConversationStore.getState().conversations[chat.sessionId];
+        hydrationDiagnostics?.mark(stored ? 'store_update_complete' : 'store_rejected', {
+          storeChanged: stored !== previous ? 1 : 0,
+          storePresent: stored ? 1 : 0,
+          messageCount: stored?.messages?.length ?? 0,
+        });
         const launchStore = useRemoteNewChatLaunchStore.getState();
         const hydrationLaunch = launchStore.peekLaunch(chat.sessionId);
         if (
@@ -374,7 +411,12 @@ const MiniChat = memo(function MiniChat({
         }
       })
       .catch(error => {
-        if (cancelled) return;
+        settled = true;
+        if (cancelled) {
+          hydrationDiagnostics?.mark('effect_cancelled');
+          return;
+        }
+        hydrationDiagnostics?.mark('error', { code: 'request_failed' });
         setHydrationError(hydrationScopeKey);
         // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
         // refresh it can come from an unready runtime generation, stale auth binding, or a
@@ -398,6 +440,7 @@ const MiniChat = memo(function MiniChat({
 
     return () => {
       cancelled = true;
+      if (!settled) hydrationDiagnostics?.mark('effect_cancelled');
       if (retryTimer) {
         clearTimeout(retryTimer);
       }
@@ -416,6 +459,7 @@ const MiniChat = memo(function MiniChat({
     chat.workspaceId,
     chat.deviceId,
     hydrationQueue,
+    hydrationDiagnostics,
   ]);
 
   useEffect(() => {
@@ -524,6 +568,28 @@ const MiniChat = memo(function MiniChat({
     (isDocumentVisible
       ? isRuntimeInRange || hasPendingApproval || isSessionActive
       : keepRuntimeMountedWhileHidden);
+  useEffect(() => {
+    if (shouldMountRuntimeSurface && hasRenderableConversation) {
+      // This observes the committed runtime shell, not a usable composer/stream acceptance.
+      hydrationDiagnostics?.mark('mounted');
+    } else {
+      hydrationDiagnostics?.mark('mount_blocked', {
+        code: !isDocumentVisible
+          ? 'document_hidden'
+          : minimized
+            ? 'minimized'
+            : !shouldMountRuntimeSurface
+              ? 'outside_mount_range'
+              : 'conversation_missing',
+      });
+    }
+  }, [
+    hydrationDiagnostics,
+    shouldMountRuntimeSurface,
+    hasRenderableConversation,
+    isDocumentVisible,
+    minimized,
+  ]);
   const desktopPreviewParticipants =
     participantInventory.participants.length > 0
       ? participantInventory.participants
