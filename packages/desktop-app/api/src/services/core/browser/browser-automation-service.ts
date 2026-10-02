@@ -4728,6 +4728,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     sessionId: string,
     text: string,
     options: {
+      typingDelayMs?: number;
       pressEnter?: boolean;
       specialKeys?: string[];
       clearBehavior?: 'none' | 'selectAllDelete';
@@ -4735,6 +4736,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       abortSignal?: AbortSignal;
     } = {}
   ): Promise<any> {
+    const typingDelayMs = options.typingDelayMs ?? 0;
+    if (!Number.isFinite(typingDelayMs) || typingDelayMs < 0 || typingDelayMs > 1000) {
+      throw new Error('typingDelayMs must be a number between 0 and 1000');
+    }
     const throwIfAbortRequested = () => {
       const abortSignal = options.abortSignal;
       if (!abortSignal?.aborted) {
@@ -4889,26 +4894,33 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             throw new Error(result.error || `Failed to dispatch CDP key event (${params.type})`);
           }
         };
-        const resolvedTypingDelayMs = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
-        const keyDelayMs =
-          Number.isFinite(resolvedTypingDelayMs) && resolvedTypingDelayMs >= 0
-            ? resolvedTypingDelayMs
-            : 70;
-        const resolvedTypingJitterMs = Number(process.env.AGLIT_BROWSER_TYPING_JITTER_MS);
-        const keyDelayJitterMs =
-          Number.isFinite(resolvedTypingJitterMs) && resolvedTypingJitterMs >= 0
-            ? resolvedTypingJitterMs
-            : 50;
+        const keyDelayMs = typingDelayMs;
+        const keyDelayJitterMs = 0;
+        // Remote control surfaces need keyboard events to forward input to the guest.
+        const useInstantInsertion = keyDelayMs === 0 && activeEditablePayload.isEditable === true;
 
         try {
           const capabilities =
-            text.length <= 100
+            keyDelayMs > 0 && text.length <= 100
               ? ((await this.chromeExtensionService.getExtensionStatus()).capabilities ?? [])
               : [];
           const pacedEvents: Array<Record<string, unknown>> = [];
           const usePacedBatch = capabilities.includes('pacedKeyEvents');
           await CdpBrowserAutomationService.runCdpTypingSequence({
             text,
+            ...(useInstantInsertion ? {
+              dispatchText: async (textChunk: string) => {
+                throwIfAbortRequested();
+                const result = await this.chromeExtensionService.insertText({
+                  ...controllerMetadata,
+                  tabId: resolvedTabId,
+                  skipAvailabilityCheck: true,
+                  text: textChunk,
+                });
+                updateResolvedTabId(result.tabId);
+                if (!result.success) throw new Error(result.error || 'Native text insertion failed; input was not replayed');
+              },
+            } : {}),
             clearBeforeType: shouldClear,
             pressEnter,
             specialKeys,
@@ -4946,7 +4958,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           return {
             success: true,
             typedText: text,
-            typingMethod: usePacedBatch ? 'cdp-paced-batch' : 'cdp-dispatch',
+            typingMethod: useInstantInsertion ? 'cdp-insert-text' : usePacedBatch ? 'cdp-paced-batch' : 'cdp-dispatch',
             tabId: resolvedTabId,
           };
         } catch (error) {
