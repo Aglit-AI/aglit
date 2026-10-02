@@ -4615,6 +4615,18 @@ function buildManagedFastPathArtifacts({
   const targetChangedFiles =
     !hasStampedBuildBaseline && !useUnpackedRuntimeOnly ? null : changedFiles;
 
+  // Warm committed-source trees can reuse types/dist while ignored generated source
+  // imports are absent. Electron bundles the source entry, so materialize those imports
+  // from canonical schemas even when the workspace package build graph is unchanged.
+  const generatedTypeSources = [
+    'desktop-api-types.ts', 'public-api-types.ts', 'runtime-api-types.ts',
+    'tool-builder-input.ts', 'tool-ids.ts', 'tool-schemas.ts', 'docs-examples.ts',
+  ];
+  if (generatedTypeSources.some(filename =>
+    !fs.existsSync(path.join(REPO_ROOT, 'packages/types/src/generated', filename)))) {
+    run('pnpm --filter @aglit-ai/types run generate:interfaces', { env, cwd: REPO_ROOT });
+  }
+
   if (
     !shouldRunManagedWorkspacePackageBuilds(targetChangedFiles, {
       // The API/runtime bundle imports generated workspace package outputs too. A cold committed-
