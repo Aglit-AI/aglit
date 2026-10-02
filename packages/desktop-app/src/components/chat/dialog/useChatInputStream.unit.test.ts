@@ -72,7 +72,8 @@ describe('buildRecordedUserMessage', () => {
     const message = buildRecordedUserMessage('hello there', null);
     expect(resolveMessageSenderLabel({ message, isAssistantMessage: false })).toBe('You');
     const hydrated = { ...message, metadata: undefined };
-    expect(resolveMessageSenderLabel({ message: hydrated, isAssistantMessage: false })).toBe('You');
+    // A client ID without provenance must never impersonate its task requester.
+    expect(resolveMessageSenderLabel({ message: hydrated, isAssistantMessage: false })).toBe('Unknown sender');
   });
 
   it('preserves an explicit client identity and authenticated server attribution', () => {

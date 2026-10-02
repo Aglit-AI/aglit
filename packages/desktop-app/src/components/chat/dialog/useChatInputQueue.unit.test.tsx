@@ -96,7 +96,8 @@ describe('useChatInputQueue', () => {
     );
     expect(messages[0].clientMessageId).toMatch(/^local-optimistic-/);
     const hydrated = { ...messages[0], metadata: undefined };
-    expect(resolveMessageSenderLabel({ message: hydrated, isAssistantMessage: false })).toBe('You');
+    // A client ID without provenance must never impersonate its task requester.
+    expect(resolveMessageSenderLabel({ message: hydrated, isAssistantMessage: false })).toBe('Unknown sender');
   });
 
   it('recovers only queue latches that outlive the delivery timeout grace period', () => {
