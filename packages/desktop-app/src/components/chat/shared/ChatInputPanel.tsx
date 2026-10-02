@@ -25,6 +25,7 @@ import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSess
 import { ENABLE_QUEUE_BUTTON_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { PastedContentInput } from '../PastedContentInput';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
+import { VoiceSessionStatus } from '../voice/VoiceSessionStatus';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { AttachmentPill } from './AttachmentPill';
 import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
@@ -648,6 +649,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       onDragOver={handleComposerDragOver}
       onDrop={handleComposerDrop}
     >
+      {isVoiceActive && (
+        <VoiceSessionStatus state={voiceState} onStop={() => requestVoiceStop(sessionId)} />
+      )}
       {/* Provider selector */}
       {provider?.onProviderChange && provider.currentProvider && (
         <ProviderSelectorChips
