@@ -1,4 +1,5 @@
 import type { EventEmitter } from 'events';
+import { findOrphanedProviderReplacements, isBoundOrphanGrokProcess } from './orphan-provider-replacement';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -1728,16 +1729,28 @@ const resolvePersistedInvocationSessionPath = (record: PersistedInvocationEntry)
 
 const terminatePersistedInvocationPid = (
   pid?: number,
-  signal: NodeJS.Signals = 'SIGTERM'
-): void => {
+  signal: NodeJS.Signals = 'SIGTERM',
+  allowExactPidFallback = false
+): boolean => {
   if (!pid || pid <= 0) {
-    return;
+    return false;
   }
   const target = process.platform !== 'win32' ? -pid : pid;
   try {
     process.kill(target, signal);
-  } catch {
-    // Already gone or not killable.
+    return true;
+  } catch (error) {
+    // Legacy providers may not have their own process group. Release the exact
+    // validated PID when the group is absent, never when signalling was denied.
+    if (allowExactPidFallback && target !== pid && (error as NodeJS.ErrnoException).code === 'ESRCH') {
+      try {
+        process.kill(pid, signal);
+        return true;
+      } catch {
+        return !isProcessAlive(pid);
+      }
+    }
+    return !isProcessAlive(pid);
   }
 };
 
@@ -3268,6 +3281,38 @@ export function registerProviderInvocation(
       ? sessionAutoApproveOverrides.get(targetSessionId)
       : undefined;
 
+  if (options.persist !== false && targetSessionId && entry.agentId) {
+    // A dead app can leave its detached CLI alive across restart. The directory
+    // cache can lag the exact record, and a startup placeholder must not erase
+    // that PID before the replacement has a chance to release it.
+    const exact = readJsonObjectFile(getInvocationPath(streamId)) as PersistedInvocationEntry | null;
+    const records = readPersistedInvocationRecords();
+    if (exact) records.push(exact);
+    const releasedPids = new Set<number>();
+    for (const orphan of findOrphanedProviderReplacements({
+      records, agentId: entry.agentId, sessionId: targetSessionId,
+      provider: entry.provider ?? existing?.provider, replacementPid: entry.pid ?? existing?.pid,
+      ownerPid: process.pid, isAlive: pid => isProcessAlive(pid),
+    })) {
+      if (!releasedPids.has(orphan.pid!)) {
+        if (!isBoundOrphanGrokProcess(orphan)) {
+          throw new Error('The prior Grok process identity could not be verified; replacement was not admitted.');
+        }
+        if (!terminatePersistedInvocationPid(orphan.pid, 'SIGTERM', true)) {
+          throw new Error('The prior provider owner could not be released; replacement was not admitted.');
+        }
+        if (isProcessAlive(orphan.pid!)) {
+          throw new Error('The prior Grok process is still exiting; replacement was not admitted.');
+        }
+        releasedPids.add(orphan.pid!);
+      }
+      inheritedCodexSessionId ??= orphan.codexSessionId;
+      inheritedGrokSessionId ??= orphan.grokSessionId;
+      inheritedPendingApproval ||= orphan.hasPendingApproval === true;
+      removePersistedInvocationRecord(orphan.streamId);
+    }
+  }
+
   // Deduplicate: ensure only one resident process tree per sessionId. Unregistering alone
   // orphaned the old tree, so cold-reap it while carrying native Codex resume ownership forward.
   if (targetSessionId) {
@@ -3674,7 +3719,8 @@ export function resumePausedSession(sessionId: string, message?: string): { resu
 
 export function killProviderInvocation(
   streamId: string,
-  signal: NodeJS.Signals = 'SIGTERM'
+  signal: NodeJS.Signals = 'SIGTERM',
+  allowExactPidFallback = false
 ): boolean {
   const entry = activeProviderInvocations.get(streamId);
   if (!entry) {
