@@ -4,6 +4,7 @@
 import 'reflect-metadata';
 
 import * as fs from 'node:fs';
+import * as orphanReplacement from './orphan-provider-replacement';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
@@ -303,6 +304,93 @@ describe('chat-orchestrator duplicate provider ownership', () => {
   afterEach(() => {
     cleanupTestStreams();
     jest.restoreAllMocks();
+  });
+
+  it('releases a persisted orphan before a startup placeholder overwrites its record', () => {
+    jest.spyOn(orphanReplacement, 'isBoundOrphanGrokProcess').mockReturnValue(true);
+    const streamId = `${TEST_STREAM_PREFIX}orphan-placeholder`;
+    const file = path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`);
+    fs.writeFileSync(file, JSON.stringify({
+      streamId, agentId: 'root-agent', sessionId: 'orphan-chat', startTime: 1,
+      provider: 'grok', pid: 700_001, ownerProcessPid: 700_002,
+      grokSessionId: 'original-native-thread', status: 'active', hasPendingApproval: true,
+    }));
+    let released = false;
+    const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 'SIGTERM') released = true;
+      if (pid === 700_001 && signal === 0 && released) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      if (pid === 700_002) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      return true as any;
+    });
+    orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent', sessionId: 'orphan-chat', startTime: Date.now(), provider: 'grok',
+    });
+    expect(kill).toHaveBeenCalledWith(-700_001, 'SIGTERM');
+    expect(orchestrator.getProviderInvocationEntry(streamId)).toMatchObject({
+      grokSessionId: 'original-native-thread', hasPendingApproval: true,
+    });
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).pid).toBeUndefined();
+    orchestrator.unregisterProviderInvocation(streamId);
+  });
+
+  it('falls back to the exact orphan PID when a legacy process group is absent', () => {
+    jest.spyOn(orphanReplacement, 'isBoundOrphanGrokProcess').mockReturnValue(true);
+    const streamId = `${TEST_STREAM_PREFIX}orphan-no-group`;
+    fs.writeFileSync(path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`), JSON.stringify({
+      streamId, agentId: 'root-agent', sessionId: 'legacy-orphan-chat', startTime: 1,
+      provider: 'grok', pid: 700_003, ownerProcessPid: 700_004, status: 'active',
+    }));
+    let released = false;
+    const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === 700_003 && signal === 'SIGTERM') released = true;
+      if (pid === 700_003 && signal === 0 && released) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      if (pid === 700_004 || (pid === -700_003 && signal === 'SIGTERM')) {
+        throw Object.assign(new Error('absent'), { code: 'ESRCH' });
+      }
+      return true as any;
+    });
+    orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent', sessionId: 'legacy-orphan-chat', startTime: Date.now(), provider: 'grok',
+    });
+    expect(kill).toHaveBeenCalledWith(700_003, 'SIGTERM');
+    orchestrator.unregisterProviderInvocation(streamId);
+  });
+
+  it('refuses an unverified or reused orphan PID without overwriting its owner record', () => {
+    jest.spyOn(orphanReplacement, 'isBoundOrphanGrokProcess').mockReturnValue(false);
+    const streamId = `${TEST_STREAM_PREFIX}orphan-reused`;
+    const file = path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`);
+    const old = { streamId, agentId: 'root-agent', sessionId: 'reused-chat', startTime: 1,
+      provider: 'grok', pid: 700_005, ownerProcessPid: 700_006, status: 'active' };
+    fs.writeFileSync(file, JSON.stringify(old));
+    const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === 700_006) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      return true as any;
+    });
+    expect(() => orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent', sessionId: 'reused-chat', startTime: Date.now(), provider: 'grok',
+    })).toThrow('identity could not be verified');
+    expect(kill.mock.calls.some(([, signal]) => signal === 'SIGTERM')).toBe(false);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(old);
+  });
+
+  it.each(['exiting', 'denied'])('preserves an orphan record while its process is %s', mode => {
+    jest.spyOn(orphanReplacement, 'isBoundOrphanGrokProcess').mockReturnValue(true);
+    const streamId = `${TEST_STREAM_PREFIX}orphan-${mode}`;
+    const file = path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`);
+    const old = { streamId, agentId: 'root-agent', sessionId: `${mode}-chat`, startTime: 1,
+      provider: 'grok', pid: 700_007, ownerProcessPid: 700_008, status: 'active' };
+    fs.writeFileSync(file, JSON.stringify(old));
+    const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === 700_008) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      if (signal === 'SIGTERM' && mode === 'denied') throw Object.assign(new Error('denied'), { code: 'EPERM' });
+      return true as any;
+    });
+    expect(() => orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent', sessionId: `${mode}-chat`, startTime: Date.now(), provider: 'grok',
+    })).toThrow(mode === 'exiting' ? 'still exiting' : 'could not be released');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(old);
+    if (mode === 'denied') expect(kill).not.toHaveBeenCalledWith(700_007, 'SIGTERM');
   });
 
   it('gracefully releases the displaced tree and preserves native Codex resume ownership', () => {
