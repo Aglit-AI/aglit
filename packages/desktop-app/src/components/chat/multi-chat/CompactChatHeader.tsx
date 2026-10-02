@@ -149,9 +149,9 @@ export function CompactChatHeader({
               <span className="truncate">{title}</span>
             </span>
           </>
-        ) : (
+        ) : isMinimizedBar ? (
           <span
-            className={`flex min-w-0 items-center gap-1.5 font-semibold ${showAttention ? 'text-white' : 'text-neutral-950'} ${
+            className={`flex min-w-0 items-center gap-1.5 font-semibold text-neutral-950 ${
               isMini ? 'text-sm leading-tight' : 'text-sm'
             }`}
             title={title || undefined}
@@ -159,6 +159,18 @@ export function CompactChatHeader({
             {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
             <span className="truncate">{title}</span>
           </span>
+        ) : (
+          <MiniChatSettingsPopover
+            chat={chat}
+            buttonClassName={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+              isMini ? 'text-sm leading-tight' : 'text-sm'
+            }`}
+          >
+            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
+            <span className="truncate" title={title || undefined}>
+              {title}
+            </span>
+          </MiniChatSettingsPopover>
         )}
         {hasMetaLabel && !isMinimizedBar ? (
           <span
@@ -190,14 +202,6 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
-      {isMinimizedBar ? null : (
-        <MiniChatSettingsPopover
-          chat={chat}
-          isMini={isMini}
-          buttonClassName={buttonClassName}
-          iconClassName={iconClassName}
-        />
-      )}
       {onExpand ? (
         <button
           type="button"
