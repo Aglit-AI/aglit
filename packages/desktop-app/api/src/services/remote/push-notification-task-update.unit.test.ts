@@ -175,3 +175,31 @@ test.each(['task', 'session'])(
     expect((calls[0][1] as any).imageUrl).toBeUndefined();
   }
 );
+
+test.each([true, false])(
+  'deduplicates retries while preserving distinct recurring results: recurring=%j',
+  async isRecurring => {
+    const { service } = createService();
+    const send = jest.fn().mockResolvedValue([{ success: true }]);
+    (service as any).sendToUser = send;
+    for (const finalMessage of [
+      'Reviewed the pending repair.',
+      'Reviewed the pending repair.',
+      'Verified the repair is deployed.',
+    ]) {
+      await service.sendSessionCompletedNotification(
+        'token',
+        'aglit-mike-agent',
+        'same-standup-chat',
+        {
+          taskName: 'Standup',
+          taskTicketId: 'AGLI-100',
+          isRecurring,
+          finalMessage,
+          allowedNotificationRecipientEmails: ['owner@example.com'],
+        }
+      );
+    }
+    expect(send).toHaveBeenCalledTimes(isRecurring ? 2 : 1);
+  }
+);

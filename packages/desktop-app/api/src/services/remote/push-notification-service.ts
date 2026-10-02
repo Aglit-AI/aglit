@@ -2299,13 +2299,16 @@ export class PushNotificationService {
     const followUpData = Object.fromEntries(
       followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
     ) as { followUp1?: string; followUp2?: string; followUp3?: string };
+    const completionContentHash = crypto
+      .createHash('sha256')
+      .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
+      .digest('hex');
+    // Recurring runs reuse their chat. Suppress retries of the same handoff,
+    // while allowing a later run's distinct result to reach the user.
     const completionDedupeValue =
       !isSpeak && taskIdentity
-        ? `task:${sessionId}:${taskPublicId ?? taskIdentity}`
-        : `chat:${sessionId}:${crypto
-            .createHash('sha256')
-            .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
-            .digest('hex')}`;
+        ? `task:${sessionId}:${taskPublicId ?? taskIdentity}${options?.isRecurring ? `:${completionContentHash}` : ''}`
+        : `chat:${sessionId}:${completionContentHash}`;
     const completionDedupe = await this.reserveNotificationDedupe(
       isSpeak ? 'session-speak' : 'session-completed',
       completionDedupeValue,
