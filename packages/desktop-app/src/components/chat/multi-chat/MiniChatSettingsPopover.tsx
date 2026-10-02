@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import {
   DEFAULT_AGLIT_MODEL,
@@ -22,7 +22,6 @@ import {
   Image as ImageIcon,
   LockKeyhole,
   Plus,
-  Settings,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -44,9 +43,8 @@ import { openStreamAuditTarget } from './streamAuditNavigation';
 
 type Props = {
   chat: MiniChatDescriptor;
-  isMini: boolean;
+  children: ReactNode;
   buttonClassName: string;
-  iconClassName: string;
 };
 type Tab = 'participants' | 'task' | 'audit' | 'models' | 'permissions' | 'approvals';
 type AgentConfig = {
@@ -144,12 +142,7 @@ function ActionHistory({
   );
 }
 
-export function MiniChatSettingsPopover({
-  chat,
-  isMini: _isMini,
-  buttonClassName,
-  iconClassName,
-}: Props) {
+export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Props) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const conversation = useSessionConversationStore(state => state.conversations[chat.sessionId]);
   const streamMap = useLiveStreamStore(state => state.streams[chat.sessionId]);
@@ -351,8 +344,10 @@ export function MiniChatSettingsPopover({
         className={buttonClassName}
         aria-label="Chat settings"
         aria-expanded={open}
+        aria-haspopup="dialog"
+        title="Chat settings"
       >
-        <Settings className={iconClassName} />
+        {children}
       </button>
       <Dialog
         isOpen={open}
