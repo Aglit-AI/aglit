@@ -3045,11 +3045,11 @@ export const TasksPage = React.memo(function TasksPage() {
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(
     (openEmptyChat = true) => {
-      pushRemoteRoute(buildRemoteChatReturnRoute({
+      pushRemoteRoute({ ...buildRemoteChatReturnRoute({
         agentId: taskAgentId,
         deviceId: taskDeviceId,
         workspaceId: selectedWorkspaceTaskScopeId,
-      }));
+      }), mode: 'text' });
       setCurrentView('new-chat');
       if (
         openEmptyChat &&
