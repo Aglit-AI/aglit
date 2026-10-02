@@ -18,6 +18,8 @@ export type InvitationConversation = InvitationConversationScope & {
   invitationId: string;
   attempt: string;
   sessionId: string;
+  /** Durable dispatch ownership; never expires or clears on an uncertain runtime result. */
+  dispatchClaimId?: string;
 } & ({ state: 'reserved' } | { state: 'ready'; taskId: string; ticketId: string });
 /** Internal state inputs only. These are deliberately absent from TeamOperation/public actions. */
 export type InvitationConversationOperation = {
@@ -27,8 +29,11 @@ export type InvitationConversationOperation = {
   scope: InvitationConversationScope;
 } & (
   | { action: 'reserve' }
+  | { action: 'claim_dispatch'; sessionId: string; claimId: string }
+  | { action: 'release_undispatched'; sessionId: string; claimId: string }
   | { action: 'complete'; sessionId: string; taskId: string; ticketId: string }
 );
+export type InvitationConversationResult = InvitationConversation & { dispatchClaimed?: boolean };
 export type TeamMember = {
   email: string;
   role: 'team_admin' | 'member';
@@ -297,7 +302,7 @@ function readyConversation(member: TeamMember, team: TeamDefinition) {
   )
     throw new TeamPolicyError('Mismatched canonical conversation');
   // Attempt identifiers are private coordination metadata, not recipient-facing access material.
-  const { attempt: _attempt, ...descriptor } = conversation;
+  const { attempt: _attempt, dispatchClaimId: _claim, ...descriptor } = conversation;
   return structuredClone(descriptor);
 }
 /** Caller must supply authenticated server context; IDs in this input never establish authority. */
@@ -305,12 +310,14 @@ export function applyInvitationConversationOperation(
   policy: TeamPolicy,
   team: TeamDefinition,
   op: InvitationConversationOperation
-): InvitationConversation {
+): InvitationConversationResult {
   assertTeamScope(policy, team);
   const keys =
     op.action === 'complete'
       ? ['action', 'email', 'invitationId', 'attempt', 'scope', 'sessionId', 'taskId', 'ticketId']
-      : ['action', 'email', 'invitationId', 'attempt', 'scope'];
+      : op.action === 'claim_dispatch' || op.action === 'release_undispatched'
+        ? ['action', 'email', 'invitationId', 'attempt', 'scope', 'sessionId', 'claimId']
+        : ['action', 'email', 'invitationId', 'attempt', 'scope'];
   if (Object.keys(op).some(key => !keys.includes(key)) || !validIdentity(op.email))
     throw new TeamPolicyError('Invalid or unknown internal inputs', 400);
   const actor = policy.members.find(member => member.email === normalizedEmail(op.email));
@@ -340,7 +347,7 @@ export function applyInvitationConversationOperation(
   const member = policy.members.find(entry => entry.email === scope.recipientEmail);
   if (!member || member.status === 'revoked' || member.invitationId !== op.invitationId)
     throw new TeamPolicyError('Mismatched invitation generation', 409);
-  if (op.action !== 'reserve' && op.action !== 'complete')
+  if (!['reserve', 'complete', 'claim_dispatch', 'release_undispatched'].includes(op.action))
     throw new TeamPolicyError('Unknown internal action', 400);
   const existing = member.conversation;
   if (
@@ -365,7 +372,23 @@ export function applyInvitationConversationOperation(
       };
     return structuredClone(member.conversation!);
   }
+  if (op.action === 'claim_dispatch' || op.action === 'release_undispatched') {
+    if (!existing || existing.sessionId !== op.sessionId || !validIdentity(op.claimId))
+      throw new TeamPolicyError('Mismatched dispatch claim', 409);
+    if (op.action === 'claim_dispatch') {
+      const dispatchClaimed = existing.state === 'reserved' && !existing.dispatchClaimId;
+      if (dispatchClaimed) existing.dispatchClaimId = op.claimId;
+      return { ...structuredClone(existing), dispatchClaimed };
+    } else {
+      // Trusted caller must prove executeChat was never invoked; runtime errors do not qualify.
+      if (existing.state !== 'reserved' || existing.dispatchClaimId !== op.claimId)
+        throw new TeamPolicyError('Mismatched dispatch claim', 409);
+      delete existing.dispatchClaimId;
+    }
+    return structuredClone(existing);
+  }
   if (
+    op.action !== 'complete' ||
     !existing ||
     existing.sessionId !== op.sessionId ||
     !validIdentity(op.taskId) ||
@@ -388,6 +411,8 @@ export class TeamAccessState {
     team: TeamDefinition,
     operation: InvitationConversationOperation
   ) {
+    // Cloudflare Durable Object storage transactions atomically retry conflicting writes.
+    // Claim selection is committed with the policy; there is no process-local lock or TTL.
     return this.ctx.storage.transaction(async transaction => {
       const policy = await transaction.get<TeamPolicy>('policy');
       if (!policy) throw new TeamPolicyError('Invitation policy not initialized', 409);

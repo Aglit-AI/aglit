@@ -380,6 +380,35 @@ describe('consistent accepted team access', () => {
     expect(new Set(reservations.map(entry => entry.sessionId)).size).toBe(1);
     const restored = new TeamAccessState({ storage } as unknown as DurableObjectState);
     expect(await restored.updateInvitationConversation(team, reserve)).toEqual(reservations[0]);
+    const claims = await Promise.all(
+      ['claim-one', 'claim-two', 'claim-three'].map(claimId =>
+        new TeamAccessState({
+          storage,
+        } as unknown as DurableObjectState).updateInvitationConversation(team, {
+          ...reserve,
+          action: 'claim_dispatch',
+          sessionId: reservations[0].sessionId,
+          claimId,
+        })
+      )
+    );
+    expect(claims.filter(result => result.dispatchClaimed === true)).toHaveLength(1);
+    expect(new Set(claims.map(result => result.dispatchClaimId)).size).toBe(1);
+    const replay = await restored.updateInvitationConversation(team, {
+      ...reserve,
+      action: 'claim_dispatch',
+      sessionId: reservations[0].sessionId,
+      claimId: claims[0].dispatchClaimId!,
+    });
+    expect(replay.dispatchClaimed).toBe(false);
+    await expect(
+      restored.updateInvitationConversation(team, {
+        ...reserve,
+        action: 'release_undispatched',
+        sessionId: reservations[0].sessionId,
+        claimId: 'not-owner',
+      })
+    ).rejects.toThrow('dispatch claim');
     const complete = {
       ...reserve,
       action: 'complete' as const,

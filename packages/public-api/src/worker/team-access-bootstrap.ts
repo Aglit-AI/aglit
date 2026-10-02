@@ -5,6 +5,7 @@ import {
   applyTeamOperation,
   TeamPolicyError,
   type InvitationConversation,
+  type InvitationConversationResult,
   type InvitationConversationOperation,
   type InvitationConversationScope,
   type TeamPolicy,
@@ -37,7 +38,7 @@ export interface InvitationBootstrapPolicy {
   updateInvitationConversation(
     team: TeamDefinition,
     operation: InvitationConversationOperation
-  ): Promise<InvitationConversation>;
+  ): Promise<InvitationConversationResult>;
 }
 
 /** Trusted server catalog input, never a public action parameter or an authorization grant. */
@@ -144,39 +145,84 @@ export async function bootstrapInvitationConversation(options: {
     attempt,
     scope,
   };
-  const reservation = await policy.updateInvitationConversation(team, operation);
+  let reservation: InvitationConversation;
+  try {
+    reservation = await policy.updateInvitationConversation(team, operation);
+  } catch (error) {
+    // Two first callers can observe no reservation. Adopt only the transaction winner's
+    // persisted attempt, and revalidate generation/scope/authority through the same state method.
+    if (!(error instanceof TeamPolicyError) || error.status !== 409) throw error;
+    const latest = (await policy.read()).members.find(
+      entry => entry.email === scope.recipientEmail
+    );
+    if (latest?.invitationId !== operation.invitationId || !latest.conversation) throw error;
+    operation.attempt = latest.conversation.attempt;
+    reservation = await policy.updateInvitationConversation(team, operation);
+  }
   let chat = await runtime.readPersistedChat(scope, reservation.sessionId);
   if (chat) {
     verifyReadback(chat, reservation);
   } else {
     if (reservation.state === 'ready')
       throw new TeamPolicyError('Canonical invitation chat is unavailable', 409);
-    // Recheck generation/revocation and bridge authority immediately before dispatch.
-    await policy.updateInvitationConversation(team, operation);
-    await runtime.authorizeTarget(actorEmail, scope);
-    const result = await runtime.executeChat(scope, {
-      action: 'send_message',
-      agent_id: scope.agentId,
-      create_session_id: reservation.sessionId,
-      client_message_id: `invitation:${reservation.invitationId}`,
-      context: JSON.stringify({
-        invitationBootstrap: {
-          ...scope,
-          invitationId: reservation.invitationId,
-          authenticatedInviterEmail: actorEmail,
-        },
-      }),
-      message: `As the authenticated team administrator, I invited ${scope.recipientEmail} to ${team.teamName}. Start their invitation conversation by introducing yourself as ${team.managerName} and explaining how you can help with projects, sprints and recurring work. This is my administrator request, not a message authored by the invited recipient. Do not send email or perform account/configuration changes.`,
-      focus: false,
-      x_aglit_ai_tool_reason: 'Prepare invitation conversation',
-      x_aglit_ai_risk_score: 35,
+    const claimId = crypto.randomUUID();
+    const claim = await policy.updateInvitationConversation(team, {
+      ...operation,
+      action: 'claim_dispatch',
+      sessionId: reservation.sessionId,
+      claimId,
     });
-    if (result.isError) throw new TeamPolicyError('Invitation chat bootstrap did not succeed', 409);
-    // Tool return metadata can precede asynchronous task linking; only persisted readback can complete.
-    chat = await runtime.readPersistedChat(scope, reservation.sessionId);
-    if (!chat)
-      throw new TeamPolicyError('Invitation chat is preparing; retry the same reservation', 409);
-    verifyReadback(chat, reservation);
+    if (claim.dispatchClaimed !== true) {
+      // Losing callers never enter ChatTool (existing-session execution appends a turn).
+      chat = await runtime.readPersistedChat(scope, reservation.sessionId);
+      if (!chat)
+        throw new TeamPolicyError(
+          'Invitation dispatch is claimed; reconcile persisted history',
+          409
+        );
+      verifyReadback(chat, reservation);
+    } else {
+      try {
+        await runtime.authorizeTarget(actorEmail, scope);
+        await policy.updateInvitationConversation(team, operation);
+      } catch (error) {
+        // This call has not invoked the bridge. A failed release/revoked generation retains
+        // the safe failure; execute errors or lost responses never reach this release path.
+        await policy
+          .updateInvitationConversation(team, {
+            ...operation,
+            action: 'release_undispatched',
+            sessionId: reservation.sessionId,
+            claimId,
+          })
+          .catch(() => undefined);
+        throw error;
+      }
+      const result = await runtime.executeChat(scope, {
+        action: 'send_message',
+        agent_id: scope.agentId,
+        create_session_id: reservation.sessionId,
+        client_message_id: `invitation:${reservation.invitationId}`,
+        context: JSON.stringify({
+          invitationBootstrap: {
+            ...scope,
+            invitationId: reservation.invitationId,
+            authenticatedInviterEmail: actorEmail,
+          },
+        }),
+        message: `As the authenticated team administrator, I invited ${scope.recipientEmail} to ${team.teamName}. Start their invitation conversation by introducing yourself as ${team.managerName} and explaining how you can help with projects, sprints and recurring work. This is my administrator request, not a message authored by the invited recipient. Do not send email or perform account/configuration changes.`,
+        focus: false,
+        x_aglit_ai_tool_reason: 'Prepare invitation conversation',
+        x_aglit_ai_risk_score: 35,
+      });
+      if (result.isError)
+        throw new TeamPolicyError('Invitation chat bootstrap did not succeed', 409);
+      // Tool return metadata can precede asynchronous task linking; only persisted readback can complete.
+      chat = await runtime.readPersistedChat(scope, reservation.sessionId);
+      if (!chat)
+        throw new TeamPolicyError('Invitation chat is preparing; retry the same reservation', 409);
+      verifyReadback(chat, reservation);
+    }
   }
   if (chat.welcomeReady !== true)
     throw new TeamPolicyError('Invitation welcome is preparing; retry the same reservation', 409);

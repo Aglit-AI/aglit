@@ -241,7 +241,7 @@ describe('invitation glue with canonical chat contract', () => {
     expect(await h.run()).toMatchObject({ state: 'ready', sessionId });
     expect(h.calls).toHaveLength(1);
   });
-  it('retries a failed dispatch using the same reserved identity', async () => {
+  it('retains the claim after a runtime error even when no history is yet visible', async () => {
     const h = setup();
     const execute = h.runtime.executeChat;
     h.runtime.executeChat = async () => ({ content: [], isError: true });
@@ -251,8 +251,86 @@ describe('invitation glue with canonical chat contract', () => {
     )!.conversation!;
     expect(reserved.state).toBe('reserved');
     h.runtime.executeChat = execute;
-    expect(await h.run()).toMatchObject({ state: 'ready', sessionId: reserved.sessionId });
+    await expect(h.run()).rejects.toThrow('dispatch is claimed');
+    expect(h.calls).toHaveLength(0);
+    expect(reserved.dispatchClaimId).toBeDefined();
+  });
+  it('allows only one simultaneous initial dispatch while history is absent', async () => {
+    const h = setup();
+    let release!: () => void;
+    let entered!: () => void;
+    const enteredPromise = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const execute = h.runtime.executeChat;
+    let dispatches = 0;
+    h.runtime.executeChat = async (target, input) => {
+      dispatches++;
+      entered();
+      await gate;
+      return execute(target, input);
+    };
+    const visits = [h.run(), h.run(), h.run()].map(promise =>
+      promise.then(
+        value => ({ value }),
+        error => ({ error })
+      )
+    );
+    await enteredPromise;
+    await expect(h.run()).rejects.toThrow('dispatch is claimed');
+    expect(dispatches).toBe(1);
+    release();
+    const results = await Promise.all(visits);
+    expect(results.filter(result => 'value' in result)).toHaveLength(1);
+    expect(dispatches).toBe(1);
+    const ready = await h.run();
+    expect(ready.sessionId).toBe(h.getPersisted().sessionId);
     expect(h.calls).toHaveLength(1);
+  });
+  it('never reclaims an uncertain response with no persisted history', async () => {
+    const h = setup();
+    let dispatches = 0;
+    h.runtime.executeChat = async () => {
+      dispatches++;
+      throw new Error('transport uncertain');
+    };
+    await expect(h.run()).rejects.toThrow('transport uncertain');
+    const reserved = structuredClone(h.state.members[1].conversation!);
+    for (let visit = 0; visit < 3; visit++)
+      await expect(h.run()).rejects.toThrow('dispatch is claimed');
+    expect(dispatches).toBe(1);
+    expect(h.state.members[1].conversation).toEqual(reserved);
+  });
+  it('releases only a proven failure before bridge execution and retries the same identity', async () => {
+    const h = setup();
+    let authorizations = 0;
+    h.runtime.authorizeTarget = async () => {
+      if (++authorizations === 2) throw new Error('pre-dispatch denied');
+    };
+    await expect(h.run()).rejects.toThrow('pre-dispatch denied');
+    expect(h.calls).toHaveLength(0);
+    const reservation = structuredClone(h.state.members[1].conversation!);
+    expect(reservation.dispatchClaimId).toBeUndefined();
+    expect(await h.run()).toMatchObject({ state: 'ready', sessionId: reservation.sessionId });
+    expect(h.calls).toHaveLength(1);
+  });
+  it('fails closed when revoked after claiming but before bridge execution', async () => {
+    const h = setup();
+    let authorizations = 0;
+    h.runtime.authorizeTarget = async () => {
+      if (++authorizations === 2)
+        applyTeamOperation(h.state, team, {
+          action: 'revoke',
+          email: actorEmail,
+          value: scope.recipientEmail,
+        });
+    };
+    await expect(h.run()).rejects.toThrow('generation');
+    expect(h.calls).toHaveLength(0);
+    expect(h.state.members[1].conversation).toBeUndefined();
   });
   it('fails closed for cross-tenant, wrong task and unrelated initial-message readback', async () => {
     const h = setup();
