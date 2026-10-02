@@ -347,3 +347,36 @@ test('completion retention has one payload budget and strips assets from legacy 
   assert.equal(fs.existsSync(path.join(latest, 'source', 'node_modules')), true);
   assert.equal(fs.existsSync(path.join(completed, 'source')), false);
 });
+
+
+test('disk-pressure retention ignores metadata-only tombstones and keeps usable dependencies', t => {
+  const { pruneCommittedSourceCacheForDiskPressure } = require('./deploy');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-disk-retention-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stage = name => {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'committed-source-manifest.json'),
+      JSON.stringify({ status: 'completed', dependenciesStatus: 'completed' }));
+    return dir;
+  };
+  const reusable = stage('cache-reusable');
+  fs.mkdirSync(path.join(reusable, 'source', 'node_modules'), { recursive: true });
+  const tombstone = stage('cache-newer-tombstone');
+  const future = new Date(Date.now() + 60000);
+  fs.utimesSync(tombstone, future, future);
+  const locked = stage('cache-locked');
+  fs.mkdirSync(path.join(locked, 'source', 'node_modules'), { recursive: true });
+  fs.mkdirSync(`${locked}.lock`);
+  fs.writeFileSync(path.join(`${locked}.lock`, 'owner.json'),
+    JSON.stringify({ pid: process.pid }));
+
+  const result = pruneCommittedSourceCacheForDiskPressure(root, 1);
+  assert.equal(result.retained, 1);
+  assert.equal(result.skippedLocked, 1);
+  assert.equal(fs.existsSync(path.join(reusable, 'source', 'node_modules')), true);
+  assert.equal(fs.existsSync(path.join(locked, 'source', 'node_modules')), true);
+  assert.equal(fs.existsSync(path.join(tombstone, 'source')), false);
+  pruneCommittedSourceCacheForDiskPressure(root, 1);
+  assert.equal(fs.existsSync(path.join(reusable, 'source', 'node_modules')), true);
+});
