@@ -107,13 +107,65 @@ export function TaskTriggerSettingsCard({
     },
   });
 
-  return query.data ? <TaskTriggerSettingsView task={query.data} /> : null;
+  return query.data ? (
+    <TaskTriggerSettingsView
+      key={JSON.stringify([
+        identity.key,
+        taskId,
+        sessionId,
+        agentId,
+        deviceId,
+        workspaceId,
+        query.data.triggers,
+      ])}
+      task={query.data}
+      onDisable={async () => {
+        const result = await executeTool({
+          toolName: 'p1_task',
+          args: { action: 'update', taskId, trigger: [] },
+          agentId,
+          sessionId,
+          ...(deviceId ? { deviceId } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
+          x_aglit_ai_tool_reason: 'UI: Disable task triggers',
+          x_aglit_ai_risk_score: 10,
+        });
+        if (!result.success || asRecord(result.data).success === false) {
+          throw new Error(result.error || 'Unable to disable task triggers');
+        }
+        void query.refetch();
+      }}
+    />
+  ) : null;
 }
 
-export function TaskTriggerSettingsView({ task }: { task: TaskTriggerCardData }) {
+export function TaskTriggerSettingsView({
+  task,
+  onDisable,
+}: {
+  task: TaskTriggerCardData;
+  onDisable?: () => Promise<void>;
+}) {
   const [open, setOpen] = useState(false);
+  const [disabling, setDisabling] = useState(false);
+  const [disabled, setDisabled] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const disableTriggers = async () => {
+    if (!onDisable || disabling) return;
+    setDisabling(true);
+    setError(null);
+    try {
+      await onDisable();
+      setDisabled(true);
+      setOpen(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to disable task triggers');
+    } finally {
+      setDisabling(false);
+    }
+  };
   const activeTriggers = getActiveTaskTriggers(task.triggers, task.status, task.nextRunAt);
-  if (activeTriggers.length === 0) return null;
+  if (disabled || activeTriggers.length === 0) return null;
 
   const summary =
     activeTriggers.length === 1
@@ -195,6 +247,27 @@ export function TaskTriggerSettingsView({ task }: { task: TaskTriggerCardData })
                     </p>
                   )}
                 </div>
+                {onDisable ? (
+                  <div className="mt-4 border-t border-neutral-200 pt-3">
+                    <p className="mb-3 text-xs text-neutral-600">
+                      Disable all triggers to stop future automatic runs. The task and scheduled
+                      message will be kept.
+                    </p>
+                    {error ? (
+                      <p role="alert" className="mb-3 text-xs text-red-700">
+                        {error}
+                      </p>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={disabling}
+                      onClick={() => void disableTriggers()}
+                      className="rounded-lg bg-neutral-950 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                    >
+                      {disabling ? 'Disabling…' : 'Disable triggers'}
+                    </button>
+                  </div>
+                ) : null}
               </section>
             </div>,
             document.body
