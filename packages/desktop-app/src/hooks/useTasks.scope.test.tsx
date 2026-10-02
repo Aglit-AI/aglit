@@ -217,6 +217,45 @@ describe('authenticated task cache boundaries', () => {
     unmount();
     expect(release).toHaveBeenCalledTimes(1);
   });
+  it('refreshes after an invalidation arrives during the initial list fetch', async () => {
+    let change!: () => void;
+    let finishInitial!: (value: unknown) => void;
+    (subscribeTaskChanges as jest.Mock).mockImplementation((_identity, _scope, callback) => {
+      change = callback;
+      return jest.fn();
+    });
+    mockExecute
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finishInitial = resolve;
+          })
+      )
+      .mockResolvedValue({ success: true, data: { tasks: [task('after')] } });
+    const { result } = renderHook(() => useTasks({ live: true, scopes: [managerScope] }), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(mockExecute).toHaveBeenCalledTimes(1));
+    act(() => change());
+    await waitFor(() =>
+      expect(clients[clients.length - 1].getQueryCache().getAll()[0].state.isInvalidated).toBe(true)
+    );
+    expect(mockExecute).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishInitial({ success: true, data: { tasks: [task('before')] } });
+    });
+    await waitFor(() => expect(result.current.data[0]?.id).toBe('after'));
+    expect(mockExecute).toHaveBeenCalledTimes(2);
+    for (const [request] of mockExecute.mock.calls) {
+      expect(request).toEqual(
+        expect.objectContaining({
+          deviceId: managerScope.deviceId,
+          workspaceId: managerScope.workspaceId,
+          args: expect.objectContaining({ action: 'list' }),
+        })
+      );
+    }
+  });
   it('publishes a successful employee while a second employee fails and retries only that scope', async () => {
     mockRemote = true;
     mockExecute.mockImplementation(async ({ deviceId }) =>

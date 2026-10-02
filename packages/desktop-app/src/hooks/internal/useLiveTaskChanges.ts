@@ -23,7 +23,9 @@ export function useLiveTaskChanges(
         timer = undefined;
         if (!active || running) return;
         running = true;
-        dirty = false;
+        // Joining an initial or independent fetch cannot make its snapshot
+        // include this event. Preserve one refresh after that fetch settles.
+        dirty = queryClient.isFetching({ queryKey: scope.queryKey, exact: true }) > 0;
         try {
           await queryClient.invalidateQueries(
             { queryKey: scope.queryKey, exact: true },
