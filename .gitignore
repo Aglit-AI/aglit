@@ -131,6 +131,9 @@ downloads/
 eggs/
 .eggs/
 lib/
+# Mobile lib contains application source, not generated libraries.
+!packages/mobile-app/lib/
+!packages/mobile-app/lib/**
 lib64/
 parts/
 sdist/
