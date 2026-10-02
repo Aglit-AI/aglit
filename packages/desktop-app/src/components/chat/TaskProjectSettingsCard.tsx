@@ -132,10 +132,12 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
 
   const handleIconChange = async (icon: string) => {
     if (!mutationScopeReady || task.delegated || task.managed || saving) return;
+    const selectedIcon = TASK_HEADER_ICONS.find(choice => choice.value === icon)?.value ?? null;
+    if (icon && !selectedIcon) return;
     setError('');
     setSaving(true);
     try {
-      await updateTask.mutateAsync({ taskId, updates: { icon: icon || null } });
+      await updateTask.mutateAsync({ taskId, updates: { icon: selectedIcon } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to update header icon');
     } finally {
