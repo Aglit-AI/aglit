@@ -3703,6 +3703,19 @@ export class RuntimeAPI {
     return buildUrlForContext(this.context, path);
   }
 
+  getTaskChangesStreamUrl(scope?: { deviceId: string; workspaceId: string }): string {
+    let path = appendQueryParamIfMissing(
+      this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM),
+      'tasksOnly',
+      'true'
+    );
+    if (scope) {
+      path = withRemoteDeviceContext(path, scope);
+      path = appendQueryParamIfMissing(path, 'workspaceId', scope.workspaceId);
+    }
+    return buildUrlForContext(this.context, path, { skipRemoteContext: Boolean(scope) });
+  }
+
   /**
    * Get the URL for session events SSE stream.
    * Used by sessionEventsManager to subscribe to individual session events.
@@ -4497,6 +4510,10 @@ export const runtimeAPI = {
   // Convenience methods that delegate to the singleton
   getActiveSessionsStreamUrl(agentId?: string | null): string {
     return getRuntimeAPI().getActiveSessionsStreamUrl(agentId ?? null);
+  },
+
+  getTaskChangesStreamUrl(scope?: { deviceId: string; workspaceId: string }): string {
+    return getRuntimeAPI().getTaskChangesStreamUrl(scope);
   },
 
   getSessionEventsStreamUrl(

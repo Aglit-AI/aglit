@@ -2886,8 +2886,6 @@ export const TasksPage = React.memo(function TasksPage() {
       }),
     [canonicalTasksById, combinedTaskSummaries, issueKeyBySummaryId]
   );
-  const tasksQueryRef = React.useRef(tasksQuery);
-  tasksQueryRef.current = tasksQuery;
   const taskStreamingRefreshLastKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (
@@ -2915,7 +2913,6 @@ export const TasksPage = React.memo(function TasksPage() {
           error
         );
       });
-      void tasksQueryRef.current.refetch();
     }, 1000);
     return () => window.clearTimeout(timeout);
   }, [

@@ -24,6 +24,35 @@ describe('SqliteStorageBackend', () => {
     roots.clear();
   });
 
+  it('shares watches and delivers committed changes from a second runtime', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-watch-'));
+    const reader = createBackend(root);
+    const writer = createBackend(root);
+    const changed = jest.fn();
+    const release = await reader.subscribe('tasks', changed);
+    let resolve!: () => void;
+    const observed = new Promise<void>(r => {
+      resolve = r;
+    });
+    const secondRelease = await reader.subscribe('tasks', resolve);
+    await writer.put('tasks', 'task:one', { id: 'one' });
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        observed,
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('Cross-runtime notification missing')), 4000);
+        }),
+      ]);
+      expect(changed).toHaveBeenCalledTimes(1);
+      await expect(reader.get('tasks', 'task:one')).resolves.toEqual({ id: 'one' });
+    } finally {
+      clearTimeout(timeout);
+      release();
+      secondRelease();
+    }
+  });
+
   it('coalesces concurrent reads while returning independently mutable results', async () => {
     const backend = createBackend(fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-reads-')));
     await backend.put('settings', 'value', { enabled: true });

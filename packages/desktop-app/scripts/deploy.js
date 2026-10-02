@@ -637,7 +637,10 @@ const DEPLOY_LOCK_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-locks');
 const DEPLOY_LOCK_FAMILY = process.argv.includes('--managed-public-api-only')
   ? 'public-api'
   : 'desktop-app';
-const DEPLOY_LOCK_PATH = path.join(DEPLOY_LOCK_DIR, `${DEPLOY_LOCK_FAMILY}-deploy-${process.platform}.lock`);
+const DEPLOY_LOCK_PATH = path.join(
+  DEPLOY_LOCK_DIR,
+  `${DEPLOY_LOCK_FAMILY}-deploy-${process.platform}.lock`
+);
 const DEPLOY_STATE_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-state');
 const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
@@ -5837,7 +5840,11 @@ async function prepareManagedMacFastPayload({
       'dist-electron',
       sqliteRuntimeRelativeDir
     );
-    const sqliteRuntimeFiles = ['sqlite-storage-worker.cjs', 'sqlite-task-list-index.cjs'];
+    const sqliteRuntimeFiles = [
+      'sqlite-storage-worker.cjs',
+      'sqlite-task-list-index.cjs',
+      'sqlite-storage-revisions.cjs',
+    ];
     const hasSqliteRuntime = () =>
       sqliteRuntimeFiles.every(filename =>
         fs.existsSync(path.join(stagedSqliteRuntimeDir, filename))

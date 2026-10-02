@@ -1151,12 +1151,30 @@ export class TaskService {
   private readonly computerMetricsService: ComputerMetricsService;
   private providerQuotaRefreshPromise: Promise<void> | null = null;
   private providerQuotaRefreshStartedAtMs = 0;
+  private readonly storageSubscriptionReleases: Array<() => void> = [];
+  private disposed = false;
 
   constructor(
     @inject('StorageManager') private readonly storageManager: FileStorageManager,
     computerMetricsService?: ComputerMetricsService
   ) {
     this.computerMetricsService = computerMetricsService ?? new ComputerMetricsService();
+    if (typeof storageManager.subscribeNamespace === 'function') {
+      for (const namespace of [TASK_DATABASE, MANAGED_TASK_RUNTIME_DATABASE]) {
+        void storageManager
+          .subscribeNamespace(namespace, () => this.clearTaskListCache())
+          .then(release => {
+            if (this.disposed) release();
+            else this.storageSubscriptionReleases.push(release);
+          })
+          .catch(error => console.warn('[TaskService] Storage subscription failed:', error));
+      }
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.storageSubscriptionReleases.splice(0).forEach(release => release());
   }
 
   private buildListTasksCacheKey(options?: ListTasksOptions): string {
@@ -2857,7 +2875,7 @@ export class TaskService {
     const cacheKey = this.buildListTasksCacheKey(options);
     const cached = this.taskListCache.get(cacheKey);
     const now = Date.now();
-    if (cached && cached.tasks.length > 0 && cached.expiresAt > now) {
+    if (cached && cached.expiresAt > now) {
       return cached.tasks;
     }
     if (cached?.promise) {

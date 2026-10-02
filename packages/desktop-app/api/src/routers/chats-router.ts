@@ -1,4 +1,5 @@
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
+import { streamTaskChanges } from './task-changes-stream';
 import managedDeviceRegistrations from '../../../../public-api/src/worker/registered-device-catalog.json';
 import { resolveEmployeeDeviceInventory } from '../services/devices/registered-device-service';
 import { listChatDesktopParticipants } from '../services/devices/chat-desktop-participants';
@@ -666,6 +667,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const remoteReq = req as RemoteAccessRequest;
 
       applyRemoteSseHeaders(remoteReq, res);
+
+      if (String(req.query.tasksOnly) === 'true') {
+        await streamTaskChanges(req, res, container.resolve(FileStorageManager));
+        return;
+      }
 
       const canDeliverSession = (
         sessionId: string | undefined,

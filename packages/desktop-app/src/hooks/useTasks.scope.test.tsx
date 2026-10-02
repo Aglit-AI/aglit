@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
+import { subscribeTaskChanges } from './internal/taskChangesSubscription';
 import {
   type Task,
   type TaskActionScope,
@@ -16,6 +17,10 @@ import {
   useUpdateTask,
 } from './useTasks';
 import { executeTool } from './useToolsAPI';
+
+jest.mock('./internal/taskChangesSubscription', () => ({
+  subscribeTaskChanges: jest.fn(() => jest.fn()),
+}));
 
 jest.mock('./useToolsAPI', () => ({ executeTool: jest.fn() }));
 jest.mock('../api/runtime-api', () => ({
@@ -164,6 +169,7 @@ const invokeAll = async (actions: ReturnType<typeof useActions>) => {
 };
 
 beforeEach(() => {
+  (subscribeTaskChanges as jest.Mock).mockClear();
   mockRemote = false;
   mockIdentityState = {
     authReady: true,
@@ -187,6 +193,29 @@ describe('authenticated task cache boundaries', () => {
     status: 'active',
     trigger: [],
     sequence: {},
+  });
+  it('refreshes a live list on streamed changes and releases its subscription', async () => {
+    const release = jest.fn();
+    let change!: () => void;
+    (subscribeTaskChanges as jest.Mock).mockImplementation((_identity, _scope, callback) => {
+      change = callback;
+      return release;
+    });
+    mockExecute.mockResolvedValue({ success: true, data: { tasks: [task('before')] } });
+    const { result, unmount } = renderHook(() => useTasks({ live: true, scopes: [managerScope] }), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.data[0]?.id).toBe('before'));
+    expect(subscribeTaskChanges).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ deviceId: 'manager-device', workspaceId: 'workspace-a' }),
+      expect.any(Function)
+    );
+    mockExecute.mockResolvedValue({ success: true, data: { tasks: [task('after')] } });
+    act(() => change());
+    await waitFor(() => expect(result.current.data[0]?.id).toBe('after'));
+    unmount();
+    expect(release).toHaveBeenCalledTimes(1);
   });
   it('publishes a successful employee while a second employee fails and retries only that scope', async () => {
     mockRemote = true;
@@ -388,9 +417,10 @@ describe('Tasks mutation directory readiness', () => {
   it('cancels and resolves the employee task in its original device and agent scope', async () => {
     mockExecute.mockImplementation(async ({ args }) => ({
       success: true,
-      data: args.action === 'cancel'
-        ? { action: 'cancel', cancelled: true }
-        : { task: { id: 'employee-task', name: 'Hourly Standup', status: 'completed' } },
+      data:
+        args.action === 'cancel'
+          ? { action: 'cancel', cancelled: true }
+          : { task: { id: 'employee-task', name: 'Hourly Standup', status: 'completed' } },
     }));
     const { result } = renderHook(useActions, {
       initialProps: { scope: managerScope, ready: true },

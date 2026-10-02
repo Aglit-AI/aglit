@@ -14,6 +14,8 @@ Guides: [architecture, auth, API](docs/agent-guidance/product-and-tool-architect
 
 ## Discoverable skills
 
+- [aglit-storage-design](codex-skills/aglit-storage-design/SKILL.md): Design SQL access paths, bounded lists, committed subscriptions, and cache invalidation.
+
 Canonical skills live in codex-skills/. The tracked .agents/skills/ links expose them to Codex, including Aglit Codex sessions working in this repository. Run node scripts/codex/sync-repo-skills.mjs after adding a skill; pass --target <skills-directory> to link the same catalog into a personal skills directory. Preserve existing unrelated skills.
 
 - [aglit-custom-tools](codex-skills/aglit-custom-tools/SKILL.md): Implement or debug Aglit custom tools, including API execution, browser proof, recovery, and tool-specific invariants.
