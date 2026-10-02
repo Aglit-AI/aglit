@@ -30,7 +30,7 @@ const assertIdentity = (value: string, name: string): void => {
 };
 
 export function stableStandupTitle(title: string): string {
-  return title.trim().replace(/(stand[ -]?up)\s*[—–]\s+.*$/i, '$1') || 'Team Standup';
+  return title.trim().replace(/(stand[ -]?up)\s*[—–]\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{4}-|\d{1,2}:).*$/i, '$1') || 'Team Standup';
 }
 
 /** Internal provisioning only. Creates persisted config/timeline, never a provider or tool run. */
