@@ -12,6 +12,7 @@ import type {
   RegisteredPushDevice,
 } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
+import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
 
 export type PushNotificationManagementWorkerDependencies = {
   requireAuth: MiddlewareHandler;
@@ -209,7 +210,8 @@ const persistPushNotificationAuditRecord = async (
   pushDevices: KVNamespace,
   recipientUserId: string,
   payload: PushNotificationPayload,
-  attempts: PushNotificationAuditAttempt[]
+  attempts: PushNotificationAuditAttempt[],
+  env: NotificationEventEnv
 ) => {
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
@@ -232,6 +234,22 @@ const persistPushNotificationAuditRecord = async (
     '0'
   );
   await pushDevices.put(`${prefix}${reverseTimestamp}:${id}`, JSON.stringify(record));
+  const stream = record.attention ? notificationEventStub(env, recipientUserId) : undefined;
+  if (stream) {
+    // A stream outage must not cause the sender to repeat already-delivered OS pushes.
+    try {
+      const response = await stream.fetch('https://notification-events.internal/events', {
+        method: 'POST',
+        body: JSON.stringify(record),
+        signal: AbortSignal.timeout(
+          5_000
+        ) as unknown as import('@cloudflare/workers-types').AbortSignal,
+      });
+      if (!response.ok) throw new Error(`Notification stream publish failed (${response.status})`);
+    } catch (error) {
+      console.warn('[Push] Notification stream publish failed', error);
+    }
+  }
 
   const listed = await pushDevices.list({ prefix, limit: PUSH_NOTIFICATION_AUDIT_LIMIT + 25 });
   const expiredKeys = listed.keys.slice(PUSH_NOTIFICATION_AUDIT_LIMIT);
@@ -746,6 +764,25 @@ export const createPushNotificationManagementWorker = (
     }
   });
 
+  app.get('/me/push/notifications/stream', deps.requireAuth, async c => {
+    const userId = getAuthenticatedUser(c)?.id;
+    if (!userId) return c.json({ error: 'Unauthorized' }, 403);
+    const url = new URL(c.req.url);
+    const after = url.searchParams.get('after');
+    if (
+      [...url.searchParams.keys()].some(key => key !== 'after') ||
+      url.searchParams.getAll('after').length > 1 ||
+      (after?.length ?? 0) > 128
+    ) {
+      return c.json({ error: 'Invalid query parameters' }, 400);
+    }
+    const stub = notificationEventStub(c.env as NotificationEventEnv, userId);
+    if (!stub) return c.json({ error: 'Notification stream unavailable' }, 503);
+    const target = new URL('https://notification-events.internal/events');
+    if (after) target.searchParams.set('after', after);
+    return stub.fetch(target.toString(), { method: 'GET' }) as unknown as Promise<Response>;
+  });
+
   app.get('/me/push/notifications/latest', deps.requireAuth, async c => {
     try {
       const authenticatedUser = getAuthenticatedUser(c);
@@ -854,6 +891,7 @@ export const createPushNotificationManagementWorker = (
 
       const env = c.env as {
         PUSH_DEVICES: KVNamespace;
+        USER_NOTIFICATION_EVENTS?: NotificationEventEnv['USER_NOTIFICATION_EVENTS'];
         APNS_KEY?: string;
         APNS_KEY_ID?: string;
         APNS_TEAM_ID?: string;
@@ -908,7 +946,8 @@ export const createPushNotificationManagementWorker = (
                 env.PUSH_DEVICES,
                 recipient.userId,
                 auditPayload,
-                []
+                [],
+                env
               )
             )
           );
@@ -1261,7 +1300,8 @@ export const createPushNotificationManagementWorker = (
               env.PUSH_DEVICES,
               recipient.userId,
               auditPayload,
-              attempts
+              attempts,
+              env
             );
           }
         })

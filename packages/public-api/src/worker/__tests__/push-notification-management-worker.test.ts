@@ -56,12 +56,22 @@ describe('createPushNotificationManagementWorker', () => {
       c.set('managedDeviceAuth', { ok: true, deviceId: 'ecc0ab8810cb1ebf' });
       await next();
     });
-    const response = await app.request('/me/push/send', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ payload: {
-        type: 'task_created', title: 'Task', body: 'Created', data: { workspaceId: 'other' },
-      } }),
-    }, { PUSH_DEVICES: kv });
+    const response = await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payload: {
+            type: 'task_created',
+            title: 'Task',
+            body: 'Created',
+            data: { workspaceId: 'other' },
+          },
+        }),
+      },
+      { PUSH_DEVICES: kv }
+    );
     expect(response.status).toBe(403);
     expect(await kv.get('push-notification-audit:user-1')).toBeNull();
   });
@@ -69,17 +79,27 @@ describe('createPushNotificationManagementWorker', () => {
     const kv = createInMemoryKV();
     const testEnv = { PUSH_DEVICES: kv };
     const app = createTestApp();
-    const put = (preferences: unknown) => app.request('/me/push/preferences', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ preferences }),
-    }, testEnv);
+    const put = (preferences: unknown) =>
+      app.request(
+        '/me/push/preferences',
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ preferences }),
+        },
+        testEnv
+      );
     expect((await put({ taskCreated: false })).status).toBe(200);
     expect((await put({ notificationsFromICs: false })).status).toBe(200);
     const before = await (await app.request('/me/push/preferences', {}, testEnv)).json();
-    expect(before).toMatchObject({ preferences: {
-      taskCreated: false, notificationsFromICs: false, notificationsFromManagers: true,
-      crossAgentCommunication: true,
-    } });
+    expect(before).toMatchObject({
+      preferences: {
+        taskCreated: false,
+        notificationsFromICs: false,
+        notificationsFromManagers: true,
+        crossAgentCommunication: true,
+      },
+    });
     expect((await put({ spoofedRole: 'manager' })).status).toBe(400);
     expect((await put({ crossAgentCommunication: 'false' })).status).toBe(400);
     expect(await (await app.request('/me/push/preferences', {}, testEnv)).json()).toEqual(before);
@@ -789,4 +809,122 @@ describe('createPushNotificationManagementWorker', () => {
     const updated = await env.PUSH_DEVICES.get('push-device:user-1:device-invalid', 'json');
     expect(updated.status).toBe('expired');
   });
+});
+
+describe('authenticated notification stream', () => {
+  it('denies unauthenticated callers before accessing the event binding', async () => {
+    const get = jest.fn();
+    const app = createTestApp(undefined, async c => c.json({ error: 'Unauthorized' }, 401));
+    const response = await app.request(
+      '/me/push/notifications/stream',
+      {},
+      {
+        USER_NOTIFICATION_EVENTS: { get },
+      }
+    );
+    expect(response.status).toBe(401);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('selects only the verified user and forwards the reconnect cursor without KV access', async () => {
+    const fetch = jest.fn(
+      async (_url: string, _options: unknown) =>
+        new Response(': connected\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+    );
+    const idFromName = jest.fn((id: string) => id);
+    const get = jest.fn(() => ({ fetch }));
+    const response = await createTestApp().request(
+      '/me/push/notifications/stream?after=audit-1',
+      {},
+      {
+        USER_NOTIFICATION_EVENTS: { idFromName, get },
+      }
+    );
+    expect(response.status).toBe(200);
+    expect(idFromName).toHaveBeenCalledWith('user-1');
+    expect(fetch.mock.calls[0][0]).toBe(
+      'https://notification-events.internal/events?after=audit-1'
+    );
+    await response.text();
+  });
+
+  it('rejects claimed users and reports unavailable binding without polling fallback', async () => {
+    const get = jest.fn();
+    const app = createTestApp();
+    const invalid = await app.request(
+      '/me/push/notifications/stream?userId=user-2',
+      {},
+      {
+        USER_NOTIFICATION_EVENTS: { get },
+      }
+    );
+    expect(invalid.status).toBe(400);
+    expect(get).not.toHaveBeenCalled();
+    expect((await app.request('/me/push/notifications/stream', {}, {})).status).toBe(503);
+  });
+});
+
+test('publishes the persisted allowlisted event to the authorized recipient even without OS push devices', async () => {
+  const publish = jest.fn(
+    async (_url: string, _options: { body: string }) => new Response(null, { status: 204 })
+  );
+  const idFromName = jest.fn((id: string) => id);
+  const env = {
+    PUSH_DEVICES: createInMemoryKV(),
+    USER_NOTIFICATION_EVENTS: {
+      idFromName,
+      get: () => ({ fetch: publish }),
+    },
+  };
+  const response = await createTestApp().request(
+    '/me/push/send',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        payload: {
+          type: 'task_created',
+          title: 'Task',
+          body: 'Work',
+          data: {
+            agentId: 'agent',
+            sessionId: 'session',
+            deviceId: 'device',
+            workspaceId: 'workspace',
+            actionCredential: 'must-not-leak',
+          },
+        },
+      }),
+    },
+    env
+  );
+  expect(response.status).toBe(200);
+  expect(idFromName).toHaveBeenCalledWith('user-1');
+  expect(publish).toHaveBeenCalledTimes(1);
+  const event = JSON.parse(publish.mock.calls[0][1].body);
+  const audit = await createTestApp().request('/me/push/notifications', {}, env);
+  const auditBody = (await audit.json()) as { notifications: unknown[] };
+  expect(auditBody.notifications[0]).toEqual(event);
+  expect(event.attention).toMatchObject({ deviceId: 'device' });
+  expect(JSON.stringify(event)).not.toContain('must-not-leak');
+});
+
+test('keeps non-attention notifications in the audit without paying for stream storage', async () => {
+  const get = jest.fn();
+  const idFromName = jest.fn();
+  const env = { PUSH_DEVICES: createInMemoryKV(), USER_NOTIFICATION_EVENTS: { idFromName, get } };
+  const response = await createTestApp().request(
+    '/me/push/send',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload: { type: 'task_created', title: 'Task', body: 'Work' } }),
+    },
+    env
+  );
+  expect(response.status).toBe(200);
+  expect(get).not.toHaveBeenCalled();
+  const audit = await createTestApp().request('/me/push/notifications', {}, env);
+  const auditBody = (await audit.json()) as { notifications: unknown[] };
+  expect(auditBody.notifications).toHaveLength(1);
 });

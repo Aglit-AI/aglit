@@ -1458,6 +1458,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/notifications/stream:
+    get:
+      operationId: get_api_users_me_push_notifications_stream
+      summary: Stream the authenticated user's notification attention events
+      description: Authenticated SSE with a bounded ten-minute replay window. Reconnect using the last event ID. Connections expire after four minutes to recheck authentication. No KV polling.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: after
+          description: Last received audit event ID; unknown or expired IDs replay the retained window.
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: SSE notification events with audit ID and JSON notification audit record; comments are keepalives.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+        '400':
+          description: Invalid query parameters
+        '503':
+          description: Notification stream binding unavailable
   /api/users/me/push/notifications/latest:
     get:
       operationId: get_api_users_me_push_notifications_latest
@@ -2208,6 +2236,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /me/push/notifications/stream:
+    get:
+      operationId: get_me_push_notifications_stream
+      summary: Stream the authenticated user's notification attention events
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: after
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: Notification attention SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+        '400':
+          description: Invalid query parameters
+        '503':
+          description: Notification stream binding unavailable
   /me/push/notifications/latest:
     get:
       operationId: get_me_push_notifications_latest
