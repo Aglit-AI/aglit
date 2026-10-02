@@ -43,6 +43,8 @@ export function summarizeTaskForNavigation(task: Task): Record<string, unknown> 
     summary.description = task.description.slice(0, 1200);
     if (task.description.length > 1200) summary.descriptionTruncated = true;
   }
-  if (task.latestRunSummary) summary.latestRunSummary = task.latestRunSummary.slice(0, 600);
+  if (typeof task.latestRunSummary === 'string') {
+    summary.latestRunSummary = task.latestRunSummary.slice(0, 600);
+  }
   return summary;
 }
