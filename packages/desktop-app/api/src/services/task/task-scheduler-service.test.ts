@@ -97,6 +97,101 @@ type PrivateTaskSchedulerService = {
 };
 
 describe('cross-generation task process discovery', () => {
+  it('does not restart an audited reply handoff after its provider lease expires', async () => {
+    const service = createService() as any;
+    const run = {
+      id: 'run-awaiting-reply',
+      taskId: 'task-awaiting-reply',
+      sessionId: 'session-awaiting-reply',
+      state: 'waiting',
+      attempt: 2,
+      priority: 'p0',
+      ownerId: null,
+      providerPid: null,
+      enqueuedAt: Date.now() - 60_000,
+      updatedAt: Date.now(),
+    };
+    const task = { id: run.taskId, name: 'Await reply', status: 'active', trigger: [] };
+    const persistedRun = {
+      id: run.id,
+      status: 'running',
+      chatSessionId: run.sessionId,
+      startedAt: '2026-10-01T00:00:00.000Z',
+    };
+    service.leaseOwnerId = 'scheduler-owner';
+    service.dependencyBlockedDurableRunIds = new Set();
+    service.includeFailedDurableRecoveryCandidates = false;
+    service.listLocalRecoveryCandidates = jest.fn(async () => [run]);
+    service.rebindRecoveredDelegatedChatSession = jest.fn(async () => run);
+    service.updateDurableRecoveryProjection = jest.fn();
+    service.taskService.getTask.mockResolvedValue(task);
+    service.taskService.getTaskRun = jest.fn(async () => persistedRun);
+    service.readTaskRunUserHandoffState = jest.fn(() => ({
+      handoff: {
+        action: 'respond_to_user',
+        responseIntent: 'reply',
+        timestamp: '2026-10-01T00:01:00.000Z',
+      },
+      latestUserMessageAtMs: Date.parse('2026-10-01T00:00:00.000Z'),
+    }));
+    service.readTaskRunTodosUnresolved = jest.fn(() => true);
+    service.durableRuntime.get = jest.fn(async () => run);
+    service.durableRuntime.setState = jest.fn(async (_runId: string, state: string) => {
+      run.state = state;
+      return true;
+    });
+    service.durableRuntime.appendEvent = jest.fn(async () => ({}));
+    service.restartRecoveredTaskProvider = jest.fn();
+
+    await service.reconcileRecoveredDurableRuns();
+
+    expect(run.state).toBe('paused');
+    expect(service.durableRuntime.setState).toHaveBeenCalledWith(run.id, 'paused');
+    expect(service.restartRecoveredTaskProvider).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ id: run.id, status: 'running' })
+    );
+    expect(service.taskService.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('claims an awaiting-reply run only once for an explicit session continuation', async () => {
+    const service = createService() as any;
+    const task = { id: 'task-awaiting-reply', status: 'active' };
+    const run = {
+      id: 'run-awaiting-reply',
+      taskId: task.id,
+      sessionId: 'session-awaiting-reply',
+      state: 'paused',
+    };
+    const waitingRun = { ...run, state: 'waiting' };
+    let activeRun: Record<string, unknown> | null = null;
+    service.leaseOwnerId = 'scheduler-owner';
+    service.taskService.getTask.mockResolvedValue(task);
+    service.durableRuntime.getActiveBySessionId = jest.fn(async () => activeRun);
+    service.durableRuntime.getResumableBySessionId = jest.fn(async () => run);
+    service.resumeTaskRun = jest.fn(async () => waitingRun);
+    service.durableRuntime.claim = jest.fn(async () => {
+      activeRun = {
+        ...waitingRun,
+        state: 'starting',
+        ownerId: service.leaseOwnerId,
+        leaseExpiresAt: Date.now() + 60_000,
+        providerPid: null,
+      };
+      return activeRun;
+    });
+
+    const first = await service.resumePausedTaskRunForSession(run.sessionId);
+    const second = await service.resumePausedTaskRunForSession(run.sessionId);
+
+    expect(first).toEqual({ taskId: task.id, runId: run.id, ownerId: service.leaseOwnerId });
+    expect(second).toEqual(first);
+    expect(service.resumeTaskRun).toHaveBeenCalledTimes(1);
+    expect(service.durableRuntime.claim).toHaveBeenCalledTimes(1);
+    expect(service.taskService.updateTask).not.toHaveBeenCalled();
+  });
+
   it('never adopts an MCP sidecar as the recovered provider PID', () => {
     expect(selectRecoveredProviderPid(86642, 76341)).toBe(86642);
     expect(selectRecoveredProviderPid(null, 76341)).toBeNull();

@@ -7313,6 +7313,7 @@ export class TaskSchedulerService {
     handoff: {
       action: 'respond_to_user' | 'request_clarification';
       timestamp?: string;
+      responseIntent?: 'reply';
     } | null;
     latestUserMessageAtMs: number | null;
   } {
@@ -7322,6 +7323,7 @@ export class TaskSchedulerService {
       action: 'respond_to_user' | 'request_clarification';
       timestamp: string;
       timestampMs: number;
+      responseIntent?: 'reply';
     }> = [];
     for (const sessionId of this.getTaskRunSessionIds(run)) {
       for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
@@ -7380,6 +7382,10 @@ export class TaskSchedulerService {
               action,
               timestamp: event.timestamp,
               timestampMs: eventTimestampMs,
+              ...(action === 'respond_to_user' &&
+                (args.response_intent === 'reply' || args.responseIntent === 'reply')
+                ? { responseIntent: 'reply' as const }
+                : {}),
             });
           }
         }
@@ -7392,7 +7398,13 @@ export class TaskSchedulerService {
       .sort((left, right) => right.timestampMs - left.timestampMs)[0];
     return {
       handoff: latestHandoff
-        ? { action: latestHandoff.action, timestamp: latestHandoff.timestamp }
+        ? {
+            action: latestHandoff.action,
+            timestamp: latestHandoff.timestamp,
+            ...(latestHandoff.responseIntent
+              ? { responseIntent: latestHandoff.responseIntent }
+              : {}),
+          }
         : null,
       latestUserMessageAtMs,
     };
@@ -7401,6 +7413,7 @@ export class TaskSchedulerService {
   private readTaskRunUserHandoff(run: TaskRunDetail): {
     action: 'respond_to_user' | 'request_clarification';
     timestamp?: string;
+    responseIntent?: 'reply';
   } | null {
     return this.readTaskRunUserHandoffState(run).handoff;
   }
@@ -7448,7 +7461,7 @@ export class TaskSchedulerService {
         new Date()
       );
       if (handoffResult === 'pending') {
-        return false;
+        return terminalReason.type === 'handoff' && terminalReason.responseIntent === 'reply';
       }
       if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
         // Clarification is an awaiting-user state, not successful completion. Keep the same
@@ -7708,7 +7721,12 @@ export class TaskSchedulerService {
     task: Task,
     run: TaskRunDetail,
     terminalReason:
-      | { type: 'handoff'; action: 'respond_to_user' | 'request_clarification'; timestamp?: string }
+      | {
+          type: 'handoff';
+          action: 'respond_to_user' | 'request_clarification';
+          timestamp?: string;
+          responseIntent?: 'reply';
+        }
       | { type: 'final_message' },
     now: Date
   ): Promise<'completed' | 'paused' | 'pending'> {
@@ -7733,6 +7751,40 @@ export class TaskSchedulerService {
           status: 'paused',
         });
         return 'paused';
+      }
+      if (terminalReason.type === 'handoff' && terminalReason.responseIntent === 'reply') {
+        const durableRun = await this.durableRuntime.get(reconciledRun.id);
+        if (!durableRun) {
+          throw new Error(
+            `Cannot await reply for task run ${reconciledRun.id}: durable run is missing.`
+          );
+        }
+        if (durableRun.state !== 'paused') {
+          const paused =
+            durableRun.ownerId === this.leaseOwnerId
+              ? await this.durableRuntime.pause(durableRun.id, this.leaseOwnerId)
+              : await this.durableRuntime.setState(durableRun.id, 'paused');
+          if (!paused) {
+            throw new Error(`Cannot await reply for task run ${reconciledRun.id}: pause failed.`);
+          }
+          await this.durableRuntime.appendEvent({
+            runId: durableRun.id,
+            type: 'run.paused_for_input',
+            idempotencyKey: `${durableRun.id}:paused-for-reply:${terminalReason.timestamp ?? 'handoff'}`,
+            payload: {
+              taskId: task.id,
+              sessionId: durableRun.sessionId,
+              terminalReason: 'reply',
+            },
+          });
+        }
+        const { finishedAt: _discardedFinishedAt, ...runningRun } = reconciledRun;
+        await this.taskService.recordTaskRun(task.id, {
+          ...runningRun,
+          status: 'running',
+          summary: `Task "${task.name || task.id}" replied without completing the task.`,
+        });
+        return 'pending';
       }
       const timeTrigger = getTimeTrigger(task.trigger);
       // This explicit task contract lets an audited report finish one occurrence while
@@ -8200,7 +8252,7 @@ export class TaskSchedulerService {
     if (runStatus === 'succeeded' && isChatSendMessageTask) {
       const handoff = this.readTaskRunUserHandoff(provisionalRun);
       if (handoff) {
-        await this.recordUserHandoffRunningTaskRun(
+        const disposition = await this.recordUserHandoffRunningTaskRun(
           task,
           provisionalRun,
           { type: 'handoff', ...handoff },
@@ -8209,7 +8261,7 @@ export class TaskSchedulerService {
         // recordUserHandoffRunningTaskRun closes this exact provider turn and terminates its PID.
         // Finish the matching durable row too; returning "running" leaves a dead PID attached to
         // an active runtime row until lease recovery converts it into a misleading waiting run.
-        return 'succeeded';
+        return disposition === 'pending' ? 'running' : 'succeeded';
       }
       if (this.readTaskRunFinalMessageCompletion(provisionalRun)) {
         await this.recordUserHandoffRunningTaskRun(
