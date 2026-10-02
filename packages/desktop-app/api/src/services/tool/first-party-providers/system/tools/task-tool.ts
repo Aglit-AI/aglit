@@ -51,7 +51,7 @@ import {
   type TaskImageAttachment,
 } from '../../../../task/task-image-context';
 
-import { compactTasksForList } from '../../../../task/task-list-output';
+import { compactTasksForList, summarizeTaskForNavigation } from '../../../../task/task-list-output';
 import { createTaskProjectResolver } from '../../../../task/task-project-reference';
 import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
 import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
@@ -2869,7 +2869,9 @@ export class TaskTool extends BaseTool {
       {
         success: true,
         action: 'list',
-        tasks: compactTasksForList(materializeTasksForOutput(enriched)),
+        tasks: args.summary_only === true
+          ? materializeTasksForOutput(enriched).map(summarizeTaskForNavigation)
+          : compactTasksForList(materializeTasksForOutput(enriched)),
         total,
         hasMore,
         ...(nextCursor ? { nextCursor } : {}),
