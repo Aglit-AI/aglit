@@ -195,10 +195,6 @@ export function VoiceWaveButton({
 
   return (
     <button
-      onPointerDown={event => {
-        // Tapping Speak should not move mobile focus from the composer to the button.
-        if ('ReactNativeWebView' in window) event.preventDefault();
-      }}
       onClick={handleClick}
       disabled={disabled}
       className={`
