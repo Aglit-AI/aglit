@@ -36,7 +36,6 @@ import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
-import { TaskNotificationSettings } from '../components/tasks/TaskNotificationSettings';
 import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import {
@@ -63,10 +62,6 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useAuth } from '../hooks/useAuth';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useTaskEmployeeDirectory } from '../hooks/useTaskEmployeeDirectory';
-import {
-  taskNotificationSettings,
-  useTaskNotificationPreferences,
-} from '../hooks/useTaskNotificationPreferences';
 import {
   type TaskSequenceGraph,
   type TaskTrigger,
@@ -2321,7 +2316,6 @@ export const TasksPage = React.memo(function TasksPage() {
     return true;
   };
   const { user } = useAuth();
-  const notificationPreferences = useTaskNotificationPreferences();
   const [taskSearch, setTaskSearch] = React.useState('');
   const [selectedProjectId, setSelectedProjectId] = React.useState('all');
   const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
@@ -3678,25 +3672,6 @@ export const TasksPage = React.memo(function TasksPage() {
                 <h1 className="text-[22px] font-semibold leading-7 text-neutral-950 sm:text-[28px] sm:leading-8">
                   Tasks
                 </h1>
-                <TaskNotificationSettings
-                  settings={
-                    notificationPreferences.preferences
-                      ? taskNotificationSettings.map(setting => ({
-                          ...setting,
-                          enabled: notificationPreferences.preferences![setting.id],
-                        }))
-                      : null
-                  }
-                  loading={notificationPreferences.loading}
-                  saving={notificationPreferences.saving}
-                  error={notificationPreferences.error}
-                  onOpen={() => void notificationPreferences.read()}
-                  onRetry={() => void notificationPreferences.retry()}
-                  onChange={(id, enabled) => {
-                    const setting = taskNotificationSettings.find(candidate => candidate.id === id);
-                    if (setting) void notificationPreferences.change(setting.id, enabled);
-                  }}
-                />
               </div>
               <p className="mt-1 hidden line-clamp-2 text-[13px] font-medium leading-5 text-slate-700 sm:block sm:text-[15px] sm:leading-6">
                 Track work across this workspace. Manage recurring work, scheduled work, and ad hoc
