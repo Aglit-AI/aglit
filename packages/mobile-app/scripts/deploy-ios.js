@@ -411,7 +411,7 @@ function resolveBoundedPositiveInt(value, fallback, min, max) {
 }
 
 function resolveXcodeJobCount() {
-  const fallback = Math.max(1, Math.min(2, Math.floor(os.cpus().length / 4) || 1));
+  const fallback = 1;
   return resolveBoundedPositiveInt(
     process.env.AGLIT_XCODE_JOBS || process.env.XCODE_JOBS,
     fallback,
