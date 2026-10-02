@@ -166,7 +166,7 @@ export const AGLIT_MILLY_AGENT = {
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,
-  version: 52,
+  version: 53,
   toolIds: [...MANAGER_TOOL_IDS, DEMO_REQUEST_TOOL_ID],
   extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MILLY_DEMO_GUIDANCE}\n\n${DEMO_TEAM_PRODUCT_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
 } satisfies AgentConfig;
