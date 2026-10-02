@@ -132,7 +132,7 @@ import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sess
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
 import { resolveRemoteChatBootstrapLoading } from './remoteChatBootstrapLoading';
-import { remoteChatPreloadScopeKey } from './remoteChatPreloadScope';
+import { RemoteChatPreloadCoordinator } from './remoteChatPreloadScope';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -5393,10 +5393,10 @@ export function RemoteChatPage({
     }
   }, [sessionIdParam]);
 
-  const completedInitialPreloadScopeRef = useRef<string | null>(null);
+  const initialPreloadCoordinatorRef = useRef(new RemoteChatPreloadCoordinator());
   useEffect(() => {
     if (!isAuthenticated || !sessionIdParam) {
-      completedInitialPreloadScopeRef.current = null;
+      initialPreloadCoordinatorRef.current.reset();
     }
     const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
     const sessionAgentId = remoteRouteDeviceId
@@ -5472,13 +5472,12 @@ export function RemoteChatPage({
       includeFullToolData: includeFullToolDataForAudit,
       launchVersion: remoteNewChatLaunchGateVersion,
     };
-    const preloadScopeKey = remoteChatPreloadScopeKey(preloadScope);
-    if (preloadScopeKey && completedInitialPreloadScopeRef.current === preloadScopeKey) {
+    const preloadLease = initialPreloadCoordinatorRef.current.begin(preloadScope);
+    if (!preloadLease) {
       // Owner discovery updates the routing identity. That self-generated transition and
       // unrelated bootstrap labels must not fetch the same initial history or reset its shell.
       return;
     }
-    completedInitialPreloadScopeRef.current = null;
 
     const preloadSnapshot = (previous: SessionConversation | null): SessionConversation => {
       const sameSession =
@@ -5526,7 +5525,6 @@ export function RemoteChatPage({
       return;
     }
 
-    let cancelled = false;
     const preloadConversation = async () => {
       try {
         const runtimeApi = getRuntimeAPI();
@@ -5609,7 +5607,11 @@ export function RemoteChatPage({
               maxAttempts,
               error,
             });
-            if (cancelled || !isTransientPreloadError(error) || attempt === maxAttempts - 1) {
+            if (
+              preloadLease.isCancelled() ||
+              !isTransientPreloadError(error) ||
+              attempt === maxAttempts - 1
+            ) {
               throw error;
             }
             const retryDelayMs = Math.min(baseRetryDelayMs * 2 ** attempt, 4_000);
@@ -5617,56 +5619,54 @@ export function RemoteChatPage({
           }
         }
 
-        if (cancelled) {
-          return;
-        }
-        if (conversation) {
-          const loadedSessionId = typeof conversation.id === 'string' ? conversation.id.trim() : '';
-          if (loadedSessionId !== sessionIdParam.trim()) {
-            throw new Error(
-              `conversation_identity_mismatch: requested ${sessionIdParam}, received ${loadedSessionId || 'missing'}`
-            );
+        preloadLease.adopt(() => {
+          if (conversation) {
+            const loadedSessionId =
+              typeof conversation.id === 'string' ? conversation.id.trim() : '';
+            if (loadedSessionId !== sessionIdParam.trim()) {
+              throw new Error(
+                `conversation_identity_mismatch: requested ${sessionIdParam}, received ${loadedSessionId || 'missing'}`
+              );
+            }
+            const ownerAgentId = conversation.agentId?.trim();
+            if (
+              !ownerAgentId ||
+              (sessionAgentId && ownerAgentId !== sessionAgentId) ||
+              (conversation.sessionContext?.workspaceId &&
+                authenticatedConversationWorkspaceId &&
+                conversation.sessionContext.workspaceId !== authenticatedConversationWorkspaceId)
+            ) {
+              throw new Error('conversation_identity_mismatch: missing or changed primary agent');
+            }
+            if (remoteRouteDeviceId && authenticatedConversationWorkspaceId) {
+              setHydratedConversationIdentity({
+                sessionId: loadedSessionId,
+                agentId: ownerAgentId,
+                deviceId: remoteRouteDeviceId,
+                workspaceId: authenticatedConversationWorkspaceId,
+              });
+            }
+            const normalizedConversation = {
+              ...conversation,
+              agentName:
+                normalizeRemoteAgentDisplayName(conversation.agentName) ??
+                conversation.agentName ??
+                agent?.name ??
+                placeholderAgentId,
+            };
+            useSessionConversationStore
+              .getState()
+              .updateConversation(normalizedConversation.id, normalizedConversation);
+            setInitialSessionSnapshot(normalizedConversation);
+            // Record completion only after the authenticated snapshot was accepted by the store.
+            return ownerAgentId;
+          } else {
+            setInitialSessionSnapshot(preloadSnapshot);
+            return null;
           }
-          const ownerAgentId = conversation.agentId?.trim();
-          if (
-            !ownerAgentId ||
-            (sessionAgentId && ownerAgentId !== sessionAgentId) ||
-            (conversation.sessionContext?.workspaceId &&
-              authenticatedConversationWorkspaceId &&
-              conversation.sessionContext.workspaceId !== authenticatedConversationWorkspaceId)
-          ) {
-            throw new Error('conversation_identity_mismatch: missing or changed primary agent');
-          }
-          if (remoteRouteDeviceId && authenticatedConversationWorkspaceId) {
-            setHydratedConversationIdentity({
-              sessionId: loadedSessionId,
-              agentId: ownerAgentId,
-              deviceId: remoteRouteDeviceId,
-              workspaceId: authenticatedConversationWorkspaceId,
-            });
-          }
-          const normalizedConversation = {
-            ...conversation,
-            agentName:
-              normalizeRemoteAgentDisplayName(conversation.agentName) ??
-              conversation.agentName ??
-              agent?.name ??
-              placeholderAgentId,
-          };
-          useSessionConversationStore
-            .getState()
-            .updateConversation(normalizedConversation.id, normalizedConversation);
-          setInitialSessionSnapshot(normalizedConversation);
-          // Record completion only after the authenticated snapshot was accepted by the store.
-          completedInitialPreloadScopeRef.current = remoteChatPreloadScopeKey({
-            ...preloadScope,
-            agentId: ownerAgentId,
-          });
-        } else {
-          setInitialSessionSnapshot(preloadSnapshot);
-        }
+        });
       } catch (error) {
-        if (cancelled) {
+        if (preloadLease.isCancelled()) {
           return;
         }
         console.warn('[RemoteChatDebug] preload:failed', error);
@@ -5691,6 +5691,7 @@ export function RemoteChatPage({
           ),
         });
       } finally {
+        const cancelled = preloadLease.isCancelled();
         logRemoteChatDebug('preload:finally', {
           sessionIdParam,
           sessionAgentId,
@@ -5706,7 +5707,7 @@ export function RemoteChatPage({
     void preloadConversation();
 
     return () => {
-      cancelled = true;
+      preloadLease.cancel();
     };
   }, [
     sessionIdParam,
