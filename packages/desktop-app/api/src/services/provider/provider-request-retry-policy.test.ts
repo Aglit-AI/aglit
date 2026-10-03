@@ -1,3 +1,7 @@
+import {
+  classifyProviderPolicyRejection,
+  sanitizeProviderPolicyFailure,
+} from './provider-policy-rejection';
 /// <reference types="jest" />
 /** @jest-environment node */
 
@@ -480,5 +484,65 @@ describe('buildAglitExhaustedMessage', () => {
     expect(buildAglitExhaustedMessage('provider_quota_exceeded')).toBe(
       'Aglit could not complete the request because every available routed provider hit quota or capacity limits.'
     );
+  });
+});
+
+describe('terminal provider policy rejection', () => {
+  it.each([401, 403, 422, 429, 503])('rejects retry before processing HTTP %s', status => {
+    const details = {
+      status,
+      error: 'This content was flagged for possible cybersecurity risk.',
+      retryAfterMs: 10,
+    };
+    expect(
+      getTransientProviderRetryDirective({ details, retryAttempt: 0, maxRetries: 10 })
+    ).toEqual({
+      shouldRetry: false,
+      statusCode: null,
+      retryAfterMs: null,
+    });
+    expect(isAglitNonRetriableProviderError({ detail: details.error })).toBe(true);
+  });
+  it('keeps only allowlisted rejection metadata and opaque correlation IDs', () => {
+    const sanitized = sanitizeProviderPolicyFailure({
+      error: {
+        code: 'content_filter',
+        message: 'raw-private-prompt Bearer secret-token',
+        request_id: '12345678-1234-1234-1234-123456789abc',
+        correlationId: 'Bearer secret-token',
+      },
+      details: {
+        status: 503,
+        token: 'secret-token',
+        prompt: 'raw-private-prompt',
+        nonRetryable: false,
+      },
+    });
+    expect(sanitized?.details).toEqual({
+      policyCategory: 'policy',
+      nonRetryable: true,
+      request_id: '12345678-1234-1234-1234-123456789abc',
+    });
+    expect(JSON.stringify(sanitized)).not.toContain('secret-token');
+    expect(JSON.stringify(sanitized)).not.toContain('raw-private-prompt');
+    expect(sanitizeProviderPolicyFailure(sanitized)).toEqual(sanitized);
+  });
+  it.each([
+    'HTTP 403 forbidden',
+    'HTTP 429 quota exceeded',
+    'HTTP 503 upstream unavailable',
+    'security policy proxy transport timeout',
+    'not supported when using Codex with a ChatGPT account',
+  ])('does not infer a policy refusal from %s', message => {
+    expect(classifyProviderPolicyRejection({ error: message })).toBeNull();
+  });
+  it('does not inspect echoed prompts or unrelated metadata', () => {
+    expect(
+      classifyProviderPolicyRejection({
+        status: 503,
+        prompt: 'This content was flagged for possible cybersecurity risk.',
+        metadata: { code: 'policy_violation' },
+      })
+    ).toBeNull();
   });
 });

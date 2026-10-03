@@ -1,4 +1,9 @@
 import {
+  classifyProviderPolicyRejection,
+  sanitizeProviderPolicyFailure,
+  serializeCodexProtocolOutput,
+} from './provider-policy-rejection';
+import {
   BACKGROUND_MESSAGE_AUTHOR_HEADER,
   consumeBackgroundMessageAuthor,
 } from '../../utils/background-message-author';
@@ -640,6 +645,7 @@ export const isAglitNonRetriableProviderError = (options: {
   detail?: string | null;
   currentRouteCandidate?: Pick<AglitResolvedCandidate, 'provider' | 'transport'> | null;
 }): boolean => {
+  if (classifyProviderPolicyRejection(options)) return true;
   if (
     options.currentRouteCandidate?.provider !== 'codex' ||
     options.currentRouteCandidate?.transport !== 'public-model-proxy'
@@ -770,6 +776,7 @@ const classifyAglitRotateHttpStatus = (options: {
   errorMessage?: string | null;
   details?: Record<string, unknown> | null;
 }): number | null => {
+  if (classifyProviderPolicyRejection(options)) return null;
   if (options.providerEventType === 'provider_quota_exceeded') {
     return 429;
   }
@@ -848,6 +855,7 @@ export const getTransientProviderRetryDirective = (options: {
 }): { shouldRetry: boolean; statusCode: number | null; retryAfterMs: number | null } => {
   const maxRetries = Math.max(0, options.maxRetries ?? MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES);
   if (
+    classifyProviderPolicyRejection(options) ||
     options.assistantOutputObserved ||
     options.userCancelled ||
     options.retryAttempt >= maxRetries
@@ -1013,6 +1021,7 @@ export const shouldFailoverAglitAttempt = (options: {
   details?: Record<string, unknown> | null;
   currentRouteCandidate?: Pick<AglitResolvedCandidate, 'provider' | 'transport'> | null;
 }): boolean => {
+  if (classifyProviderPolicyRejection(options)) return false;
   if (!options.hasRemainingCandidates) {
     return false;
   }
@@ -3457,6 +3466,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let aglitModelProxyEnv: Record<string, string> | null = null;
       let aglitCodexModelProxyEnv: Record<string, string> | null = null;
       let aglitDeferredProviderEvent: Record<string, unknown> | null = null;
+      let terminalPolicyFailure: ProviderEventPayload | null = null;
       let aglitAttemptProducedAssistantOutput = false;
       let providerErrorWithSpecificMessageObserved = false;
       let providerErrorDetailHint: string | null = null;
@@ -3537,6 +3547,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       };
 
       const buildProviderErrorLogPayload = (eventType: string, event: Record<string, unknown>) => {
+        const policyFailure = sanitizeProviderPolicyFailure(event);
+        if (policyFailure) {
+          return {
+            message: '[desktop-api] provider policy rejection',
+            attributes: {
+              event_type: eventType,
+              session_id: actualSessionId,
+              agent_id: agentId,
+              stream_id: registryStreamId,
+              ...policyFailure.details,
+            },
+          };
+        }
         const provider =
           typeof event.provider === 'string' ? event.provider : effectiveProviderForAgent;
         const model = typeof event.model === 'string' ? event.model : effectiveModelForAgent;
@@ -3716,11 +3739,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let observedProviderVisibleAssistantReply = false;
 
       const safeWrite = (event: Record<string, unknown>) => {
+        if (event.type === 'provider_error' || event.type === 'provider_quota_exceeded') {
+          const policyFailure = sanitizeProviderPolicyFailure(event);
+          if (policyFailure) {
+            terminalPolicyFailure ??= policyFailure;
+            event = { ...terminalPolicyFailure, sessionId: actualSessionId, agentId };
+          }
+        }
         captureProviderErrorHintFromEvent(event);
         const eventType = typeof event?.type === 'string' ? event.type : undefined;
         if (shouldDeferAglitFailureEvent(eventType)) {
           aglitDeferredProviderEvent = event;
-          markAglitProviderFailoverInProgress(actualSessionId);
+          if (!terminalPolicyFailure) markAglitProviderFailoverInProgress(actualSessionId);
           return;
         }
         const eventData =
@@ -4142,9 +4172,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ) {
           durableTaskProviderFailureFinalized = true;
           const failureMessage =
+            terminalPolicyFailure?.message ??
             sanitizeProviderErrorDetail(
               providerErrorDetailHint ?? 'Provider invocation failed after all configured routes'
-            ) ?? 'Provider invocation failed after all configured routes';
+            ) ??
+            'Provider invocation failed after all configured routes';
           try {
             const finalized = await finalizeDurableTaskProviderFailure({
               identity: {
@@ -4162,7 +4194,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               runId: sessionConfigTaskRunId,
               sessionId: actualSessionId,
               finalized,
-              error: failureMessage,
+              ...(terminalPolicyFailure?.details ?? { error: failureMessage }),
             });
           } catch (error) {
             console.warn(
@@ -6033,6 +6065,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           errorMessage?: string | null;
           details?: Record<string, unknown> | null;
         }): boolean => {
+          if (terminalPolicyFailure) return false;
           const outageStatus =
             extractRetryableProviderHttpStatus(options.errorMessage) ??
             extractRetryableProviderHttpStatus(options.details);
@@ -6155,7 +6188,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           capacityRetryAttempt: number,
           transientProviderRetryAttempt: number = 0
         ): void => {
-          if (launchClaimReleased) return;
+          if (launchClaimReleased || terminalPolicyFailure) return;
           if (aglitRoutedAttempt && aglitRouteCandidateIndex > 0) {
             clearAglitProviderFailoverInProgress(actualSessionId);
           }
@@ -6474,6 +6507,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 detail?: string | null;
                 errorMessage?: string | null;
               }): boolean => {
+                if (terminalPolicyFailure || classifyProviderPolicyRejection(options)) return false;
                 const selectedModelAtCapacity = isSelectedModelAtCapacityError(options);
                 const processRetryLimit = getProviderProcessRetryLimit(
                   effectiveProviderForAgent,
@@ -6942,6 +6976,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (!event || typeof event !== 'object') {
                   return;
                 }
+                if (effectiveProviderForAgent === 'codex') {
+                  const failure = event.type === 'turn.failed' || event.type === 'error';
+                  const policyFailure = failure ? sanitizeProviderPolicyFailure(event) : null;
+                  if (policyFailure) terminalPolicyFailure ??= policyFailure;
+                  // Native errors may echo credentials/prompts. Frame JSON before delivery.
+                  // Adapters own final error delivery; never stream raw native errors.
+                  const output = serializeCodexProtocolOutput(event);
+                  if (output && (!terminalPolicyFailure || policyFailure)) {
+                    safeWrite({ type: 'output', data: output });
+                  }
+                }
                 detectInvalidCodexNativeResume(JSON.stringify(event));
                 const codexNativeSessionId =
                   effectiveProviderForAgent === 'codex' &&
@@ -7071,10 +7116,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (!firstOutputReceived) {
                   firstOutputReceived = true;
                 }
-                safeWrite({
-                  type: 'output',
-                  data: rawChunk,
-                });
+                if (effectiveProviderForAgent !== 'codex') {
+                  const policyFailure = sanitizeProviderPolicyFailure(strippedChunk);
+                  safeWrite({
+                    type: 'output',
+                    data: policyFailure ? JSON.stringify(policyFailure) : rawChunk,
+                  });
+                }
 
                 try {
                   adapter.handleStdoutChunk?.(
@@ -7154,7 +7202,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (chunk.trim()) {
                   verboseLog(
                     `âš ï¸ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
-                    chunk
+                    effectiveProviderForAgent === 'codex'
+                      ? '[Codex stderr received; see sanitized provider diagnostics]'
+                      : (sanitizeProviderPolicyFailure(stripped)?.details ?? chunk)
                   );
                 }
 
@@ -7197,6 +7247,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   );
                 }
 
+                const policyFailure =
+                  terminalPolicyFailure ??
+                  sanitizeProviderPolicyFailure(
+                    providerEventPayload ?? aglitDeferredProviderEvent
+                  ) ??
+                  sanitizeProviderPolicyFailure({ detail: providerErrorDetailHint });
+                if (policyFailure) {
+                  terminalPolicyFailure ??= policyFailure;
+                  providerEventPayload = terminalPolicyFailure;
+                  providerErrorDetailHint = null;
+                  stderrLineBuffer = '';
+                  assistantResponse = undefined;
+                }
+
                 // Native exit status alone cannot turn a failed provider turn into success.
                 const success =
                   code === 0 &&
@@ -7211,6 +7275,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   observedProviderClarificationRequested ||
                   wasSessionClarificationRequested(actualSessionId);
                 if (
+                  !policyFailure &&
                   invocationProvider === 'codex' &&
                   codexResumeSessionIdForAttempt &&
                   codexInvalidNativeResumeObserved &&
@@ -7268,6 +7333,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     ? (providerEventPayload.details as Record<string, unknown>)
                     : null;
                 const shouldRetryTransientGeminiCapacity =
+                  !policyFailure &&
                   effectiveProviderForAgent === 'gemini' &&
                   capacityRetryAttempt < 1 &&
                   code !== 143 &&
@@ -7415,7 +7481,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
                 if (providerEventPayload) {
                   const exhaustedAglitCandidates =
-                    aglitRoutedAttempt && !hasRemainingAglitFailoverCandidates();
+                    !classifyProviderPolicyRejection(providerEventPayload) &&
+                    aglitRoutedAttempt &&
+                    !hasRemainingAglitFailoverCandidates();
                   const attemptedAglitProviders = exhaustedAglitCandidates
                     ? Array.from(
                         new Set(
@@ -7488,6 +7556,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                         metadata: {
                           providerEventType: providerEventPayload.type,
                           messageType: 'message',
+                          ...(policyFailure?.details ?? {}),
                         },
                       });
                       appendAssistantOutput(
@@ -7503,6 +7572,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                           metadata: {
                             providerEventType: providerEventPayload.type,
                             messageType: 'message',
+                            ...(policyFailure?.details ?? {}),
                             fromProviderFinalAnswer: true,
                           },
                         },
