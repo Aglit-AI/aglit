@@ -12,7 +12,6 @@ import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { GlassSelectMenu } from '../../shared/GlassSelectMenu';
 import { stripPastedTags } from '../PastedContentInput';
 import { TaskProjectSettingsCard } from '../TaskProjectSettingsCard';
-import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 
 export interface SessionConfigSummary {
   /** Display label for the provider (e.g., "Google", "Anthropic") */
@@ -251,13 +250,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
       {linkedTaskId && currentSession?.agentId ? (
         <>
           <TaskProjectSettingsCard
-            taskId={linkedTaskId}
-            sessionId={displaySessionId}
-            agentId={currentSession.agentId}
-            deviceId={deviceId}
-            workspaceId={workspaceId}
-          />
-          <TaskTriggerSettingsCard
             taskId={linkedTaskId}
             sessionId={displaySessionId}
             agentId={currentSession.agentId}
