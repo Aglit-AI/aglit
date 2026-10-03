@@ -40,7 +40,11 @@ test('Aglit manifest composition and exported resources preserve merged PR103 be
   const file = 'packages/aglit-workspace/src/manifest.ts';
   const previous = loader(baseline)(file).AGLIT_AGLIT_PACKAGE;
   const composed = loader()(file).AGLIT_AGLIT_PACKAGE;
-  assert.deepEqual(json(composed), json(previous));
+  const added = composed.resources.skills.filter(skill => skill.id === shared.ROOT_AGENT_CONFIGURATION_SKILL.id);
+  assert.deepEqual(json(added), [json(shared.ROOT_AGENT_CONFIGURATION_SKILL)]);
+  const existing = json(composed);
+  existing.resources.skills = existing.resources.skills.filter(skill => skill.id !== shared.ROOT_AGENT_CONFIGURATION_SKILL.id);
+  assert.deepEqual(existing, json(previous));
   const resource = composed.resources.skills.find(skill => skill.id === 'employee_device_recovery');
   const procedure = resource.actions.find(action => action.id === 'resource-pressure');
   assert.equal(procedure.content.split('\n\n')[0], shared.ROOT_DEVICE_RESOURCE_GUIDANCE);
@@ -78,4 +82,36 @@ test('shared package supports native ESM and CommonJS consumers with declared wo
       { specifier: 'workspace:*', version: 'link:../root-workspace' });
   }
   assert.deepEqual(lock.importers['packages/root-workspace'], {});
+});
+
+
+test('actual workspace exporter writes the new skill and retains existing task/agent evidence', async () => {
+  const os = require('node:os');
+  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-config-export-'));
+  try {
+    const filename = path.join(root, 'packages/aglit-workspace/scripts/export-defaults.ts');
+    const source = fs.readFileSync(filename, 'utf8')
+      .replace('import.meta.url', JSON.stringify(pathToFileURL(filename).href))
+      .replace('void run();', 'module.exports = run();');
+    const compiled = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+    });
+    const manifest = loader()('packages/aglit-workspace/src/manifest.ts').AGLIT_AGLIT_PACKAGE;
+    const module = { exports: {} };
+    const localRequire = id => id === '@aglit-ai/aglit-workspace'
+      ? { AGLIT_AGLIT_PACKAGE: manifest }
+      : id.startsWith('.') ? require(path.resolve(path.dirname(filename), id)) : require(id);
+    vm.runInNewContext(compiled.outputText, {
+      module, exports: module.exports, require: localRequire,
+      process: { argv: ['node', filename, output], cwd: () => root }, console,
+    }, { filename });
+    await module.exports;
+    const read = relative => JSON.parse(fs.readFileSync(path.join(output, relative), 'utf8'));
+    assert.deepEqual(read('skills/skills.json'), json(manifest.resources.skills));
+    assert.deepEqual(read('agents/user-agents.json'), json(manifest.resources.agents));
+    assert.deepEqual(read('tasks/tasks.json'), json(manifest.resources.tasks));
+    assert.equal(read('metadata.json').counts.skills, manifest.resources.skills.length);
+  } finally {
+    fs.rmSync(output, { recursive: true, force: true });
+  }
 });

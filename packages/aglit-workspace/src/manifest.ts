@@ -1,3 +1,4 @@
+import { ROOT_AGENT_CONFIGURATION_SKILL } from '@aglit-ai/root-workspace';
 import { FOCUSED_CODING_SKILL } from './skills/focused-coding';
 import { ENGINEERING_DELIVERY_SKILLS } from './skills/engineering-delivery';
 import { BACKFILL_SKILL } from './skills/backfill';
@@ -144,6 +145,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     ],
     // Unassigned workspace skills are inherited by every employee in the workspace.
     skills: [
+      ROOT_AGENT_CONFIGURATION_SKILL,
       ...ENGINEERING_DELIVERY_SKILLS,
       BACKFILL_SKILL,
       FOCUSED_CODING_SKILL,
