@@ -14,6 +14,7 @@ export interface NativeUserMailbox {
 export interface CodexNativeInput {
   prompt: string;
   resumeSessionId?: string | null;
+  developerInstructions?: string;
   imagePath?: string;
 }
 type RpcMessage = {
@@ -87,7 +88,14 @@ export class CodexNativeConversation {
       const resumed = Boolean(this.options.input.resumeSessionId);
       const response = await this.request(
         resumed ? 'thread/resume' : 'thread/start',
-        resumed ? { threadId: this.options.input.resumeSessionId } : { experimentalRawEvents: true }
+        resumed
+          ? {
+              threadId: this.options.input.resumeSessionId,
+              ...(this.options.input.developerInstructions !== undefined
+                ? { developerInstructions: this.options.input.developerInstructions }
+                : {}),
+            }
+          : { experimentalRawEvents: true }
       );
       this.threadId = response.thread.id;
       this.options.emit({ type: 'thread.started', thread_id: this.threadId });

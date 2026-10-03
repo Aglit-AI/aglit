@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { DurablePendingUserMessageStore } from '../chat/pending-user-message-service';
+import { CodexAdapter, buildCodexDeveloperInstructions } from './adapters/codex-adapter';
 import { CodexNativeConversation } from './codex-native-invocation';
 
 const original =
@@ -22,7 +23,14 @@ describe('native user-message delivery', () => {
     conversations.splice(0).forEach(conversation => conversation.stop());
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const setup = (options: { history?: any[]; resume?: string; message?: string } = {}) => {
+  const setup = (
+    options: {
+      history?: any[];
+      resume?: string;
+      developerInstructions?: string;
+      message?: string;
+    } = {}
+  ) => {
     const store = new DurablePendingUserMessageStore(dir);
     const message = options.message ?? original;
     store.setNativeUserInput('mike', true);
@@ -32,7 +40,11 @@ describe('native user-message delivery', () => {
     const finish = jest.fn();
     const conversation = new CodexNativeConversation({
       sessionId: 'mike',
-      input: { prompt: 'Continue task', resumeSessionId: options.resume },
+      input: {
+        prompt: 'Continue task',
+        resumeSessionId: options.resume,
+        developerInstructions: options.developerInstructions,
+      },
       mailbox: store,
       emit: event => events.push(event),
       finish,
@@ -50,6 +62,56 @@ describe('native user-message delivery', () => {
     conversations.push(conversation);
     return { store, conversation, requests, events, finish, message };
   };
+
+  it.each([undefined, '', 'Role: Agle\nTask: preserve canonical task and history'])(
+    'passes complete regenerated developer instructions to the existing thread (%s)',
+    async role => {
+      const env = {
+        AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token',
+        AGLIT_MODEL: 'glm-5.3-flash-cloudflare',
+      };
+      const complete = buildCodexDeveloperInstructions(role, env);
+      const config = new CodexAdapter().buildConfig({
+        agentId: 'agle',
+        sessionId: 'canonical-task',
+        commandPath: __filename,
+        projectPath: dir,
+        developerInstructions: role,
+        env,
+      });
+      expect(complete).toBe(JSON.parse(config.match(/^developer_instructions = (.+)$/m)![1]));
+      const { conversation, requests } = setup({
+        resume: 'existing-thread',
+        developerInstructions: complete,
+      });
+      await conversation.start();
+      expect(requests.filter(request => request.method === 'thread/resume')).toHaveLength(1);
+      expect(requests.find(request => request.method === 'thread/resume').params).toEqual({
+        threadId: 'existing-thread',
+        developerInstructions: complete,
+      });
+      expect(requests.some(request => request.method === 'thread/start')).toBe(false);
+    }
+  );
+
+  it('omits a missing instruction override instead of replacing persisted instructions', async () => {
+    const { conversation, requests } = setup({ resume: 'existing-thread' });
+    await conversation.start();
+    expect(requests.find(request => request.method === 'thread/resume').params).toEqual({
+      threadId: 'existing-thread',
+    });
+    expect(requests.some(request => request.method === 'thread/start')).toBe(false);
+  });
+
+  it('keeps new thread creation on its generated-config path', async () => {
+    const { conversation, requests } = setup({ developerInstructions: 'Complete generated text' });
+    await conversation.start();
+    expect(requests.filter(request => request.method === 'thread/start')).toHaveLength(1);
+    expect(requests.find(request => request.method === 'thread/start').params).toEqual({
+      experimentalRawEvents: true,
+    });
+    expect(requests.some(request => request.method === 'thread/resume')).toBe(false);
+  });
 
   it.each([false, true])(
     'verifies the exact runtime guard before inference (modified=%s)',

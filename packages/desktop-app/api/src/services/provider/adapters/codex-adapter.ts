@@ -382,6 +382,20 @@ export const resolveCodexOpenAiCompatibleBaseUrl = (
   }
 };
 
+/** Canonical complete Aglit developer text for config and native thread resume. */
+export function buildCodexDeveloperInstructions(
+  instructions?: string,
+  env: Record<string, string | undefined> = {}
+): string {
+  return [
+    instructions?.trim(),
+    isGlmModel(env.AGLIT_MODEL ?? env.OPENAI_MODEL) ? GLM_CODEX_TOOL_INSTRUCTIONS : undefined,
+    CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
   readonly displayName = 'Codex';
@@ -1013,13 +1027,10 @@ enabled = true
     const serviceTierConfigLine = defaultSettings.serviceTier
       ? `service_tier = "${defaultSettings.serviceTier}"\n`
       : '';
-    const developerInstructions = [
-      params.developerInstructions?.trim(),
-      isGlmModel(env.AGLIT_MODEL ?? env.OPENAI_MODEL) ? GLM_CODEX_TOOL_INSTRUCTIONS : undefined,
-      CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    const developerInstructions = buildCodexDeveloperInstructions(
+      params.developerInstructions,
+      env
+    );
 
     const envEntries: [string, string | undefined][] = Object.entries(env);
     const envSection = envEntries
