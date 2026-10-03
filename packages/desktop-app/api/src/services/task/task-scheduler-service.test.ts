@@ -8253,6 +8253,183 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
+  it.each([
+    ['manual fresh run', 'manual', '{{workflow.runId}}', 'new'],
+    ['scenario fresh run', 'scenario', '{{workflow.runId}}', 'new'],
+    ['manual literal session', 'manual', '865230c7-5b34-4849-b55b-18ed6bfe9ba3', 'new'],
+    ['canonical continuation', 'manual', '{{workflow.sessionId}}', 'new'],
+    ['hourly canonical report', 'time', '{{workflow.sessionId}}', 'report'],
+    ['waiting retry', 'manual', '{{workflow.runId}}', 'waiting'],
+    ['cancelled duplicate', 'manual', '{{workflow.runId}}', 'cancelled'],
+    ['lost claim', 'manual', '{{workflow.runId}}', 'lost-claim'],
+    ['cancel before dispatch', 'manual', '{{workflow.runId}}', 'cancel-before-dispatch'],
+  ])(
+    'binds persisted-chat dispatch before its queued receipt: %s',
+    async (_label, triggerSource, createSessionId, mode) => {
+      const { isCurrentDurableTaskInvocation } =
+        require('../provider/provider-request-handler') as typeof import('../provider/provider-request-handler');
+      jest.useFakeTimers();
+      const service = createService() as any;
+      const priorSessionId = 'd89d0edc-3301-4677-bd85-cb9157f82347';
+      const tempUserData = writeDispatchedChatFixture('root-agent', priorSessionId);
+      const priorSessionPath = path.join(
+        tempUserData,
+        'agents',
+        'root-agent',
+        'sessions',
+        priorSessionId
+      );
+      fs.writeFileSync(
+        path.join(priorSessionPath, 'session-config.json'),
+        JSON.stringify({ taskId: 'fresh-binding' })
+      );
+      const oldTimeline = fs.readFileSync(
+        path.join(priorSessionPath, 'timeline', 'chunk-000000.jsonl'),
+        'utf8'
+      );
+      const task = {
+        id: 'fresh-binding',
+        name: 'Fresh binding regression',
+        chatSessionId: priorSessionId,
+        trigger: [],
+        nextRunAt: null,
+        ...(mode === 'report' ? { reportHandoffPolicy: 'hourly_persistent_chat' } : {}),
+        sequence: {
+          tool: {
+            id: 'chat',
+            type: 'call-tool',
+            config: {
+              toolId: 'p1_chat',
+              agentId: 'root-agent',
+              arguments: {
+                action: 'send_message',
+                message: 'Run the task.',
+                create_session_id: createSessionId,
+              },
+            },
+          },
+        },
+      };
+      service.taskService.getTask.mockResolvedValue(task);
+      service.taskService.getTaskForExecution.mockResolvedValue(task);
+      service.taskService.listTaskRuns.mockResolvedValue([
+        { id: 'old-run', chatSessionId: priorSessionId, status: 'cancelled' },
+      ]);
+      service.leaseOwnerId = 'binding-owner';
+      service.ensureNotCancelled =
+        TaskSchedulerService.prototype['ensureNotCancelled'].bind(service);
+      service.ensureTaskSessionRegistered = jest.fn(async () => {});
+      service.emitTaskChatReady = jest.fn(async () => {});
+      let durableRun: any;
+      let enqueueSessionId: string;
+      let claimSessionId: string;
+      let dispatchedSessionId: string | undefined;
+      let dispatchedContext: any;
+      service.taskRunEnqueue = {
+        enqueue: jest.fn(async (input: any) => {
+          enqueueSessionId = input.sessionId;
+          const deduplicated = mode === 'waiting' || mode === 'cancelled';
+          durableRun = {
+            id: deduplicated ? '518c7f79-6bfe-4163-9be3-9e4a5fc5fb5a' : input.runId,
+            taskId: task.id,
+            sessionId: deduplicated ? '518c7f79-6bfe-4163-9be3-9e4a5fc5fb5a' : input.sessionId,
+            state: mode === 'cancelled' ? 'cancelled' : 'waiting',
+            ownerId: null,
+          };
+          return { run: durableRun, deduplicated };
+        }),
+      };
+      service.durableRuntime = {
+        claim: jest.fn(async () => {
+          if (mode === 'lost-claim') return null;
+          claimSessionId = durableRun.sessionId;
+          durableRun = { ...durableRun, state: 'starting', ownerId: service.leaseOwnerId };
+          if (mode === 'cancel-before-dispatch') service.cancelRequested.add(task.id);
+          return durableRun;
+        }),
+        get: jest.fn(async () => durableRun),
+        appendEvent: jest.fn(async () => ({})),
+        finish: jest.fn(async () => true),
+        rebindProviderlessSession: jest.fn(async () => {
+          throw new Error('Late rebind must not repair this dispatch');
+        }),
+      };
+      service.toolsProviderService.executeTool.mockImplementation(
+        async (_tool: string, args: any, context: any) => {
+          if (args.action !== 'send_message') return { isError: false };
+          dispatchedSessionId = args.create_session_id ?? args.session_id;
+          dispatchedContext = context;
+          // The provider starts before the queued tool receipt returns. Exercise the same
+          // ownership predicate as the provider handler at that point, with no late repair.
+          const identity = {
+            taskId: context.metadata.taskId,
+            runId: context.metadata.taskRunId,
+            ownerId: context.metadata.taskRunOwnerId,
+          };
+          expect(isCurrentDurableTaskInvocation(durableRun, identity, dispatchedSessionId!)).toBe(
+            true
+          );
+          expect(context.metadata.workflowContext.sessionId).toBe(dispatchedSessionId);
+          expect(args.completion_mode).toBe('queued');
+          return {
+            isError: false,
+            _meta: { sessionId: dispatchedSessionId, agentId: 'root-agent' },
+          };
+        }
+      );
+      jest.spyOn(service, 'executeTask').mockImplementation(async (_task: any, context: any) => {
+        const result = await service.executeToolNode(task, task.sequence.tool, context);
+        expect(result.status).toBe('succeeded');
+        return 'pending';
+      });
+      try {
+        if (mode === 'lost-claim') {
+          await expect(service.startTaskExecution(task, { triggerSource })).rejects.toThrow(
+            'could not be claimed'
+          );
+        } else {
+          const run = await service.startTaskExecution(task, { triggerSource });
+          if (mode === 'cancel-before-dispatch') {
+            await expect(run.completion).rejects.toThrow('was cancelled');
+          } else {
+            await run.completion;
+          }
+          if (mode === 'cancelled') {
+            expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+            expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
+          } else if (mode !== 'cancel-before-dispatch') {
+            const expectedSessionId =
+              createSessionId === '{{workflow.sessionId}}'
+                ? priorSessionId
+                : createSessionId === '{{workflow.runId}}'
+                  ? run.runId
+                  : createSessionId;
+            expect(run.sessionId).toBe(expectedSessionId);
+            expect(claimSessionId!).toBe(expectedSessionId);
+            if (mode !== 'waiting') expect(enqueueSessionId!).toBe(expectedSessionId);
+            expect(dispatchedSessionId).toBe(expectedSessionId);
+            expect(dispatchedContext.metadata.taskRunOwnerId).toBe(service.leaseOwnerId);
+            expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+              task.id,
+              expect.objectContaining({ chatSessionId: expectedSessionId })
+            );
+            expect(service.durableRuntime.rebindProviderlessSession).not.toHaveBeenCalled();
+          }
+        }
+        if (['cancelled', 'lost-claim', 'cancel-before-dispatch'].includes(mode)) {
+          expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
+        }
+        expect(
+          fs.readFileSync(path.join(priorSessionPath, 'timeline', 'chunk-000000.jsonl'), 'utf8')
+        ).toBe(oldTimeline);
+      } finally {
+        fs.rmSync(tempUserData, { recursive: true, force: true });
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      }
+    }
+  );
+
   it('starts manual create-chat tasks with fresh run sessions instead of stale task chat sessions', async () => {
     const service = createService();
     const task = {

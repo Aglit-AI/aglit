@@ -6294,11 +6294,40 @@ export class TaskSchedulerService {
       configuredAgentId &&
       readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
     );
+    // Resolve explicit creation before durable admission. workflow.sessionId keeps a
+    // valid canonical chat, while workflow.runId (or a different literal) selects
+    // the requested fresh chat even when the previous task chat still exists.
+    const freshCreateSessionContext: WorkflowContext = {
+      taskId: task.id,
+      taskName: task.name,
+      runId,
+      sessionId:
+        existingTaskSessionId && existingTaskSessionPresent && !sharedTaskSession
+          ? existingTaskSessionId
+          : runId,
+      triggeredAt: startedAt.toISOString(),
+      trigger: task.trigger,
+      triggerSource,
+      event: options?.triggerEvent,
+      runtime: options?.runtime,
+      results: {},
+      nodes: {},
+      logs: [],
+    };
+    const freshResolvedArguments = isRecord(executableNode.config.arguments)
+      ? resolveToolArguments(executableNode.config.arguments, freshCreateSessionContext)
+      : null;
+    const freshConfiguredChatSessionId = isRecord(freshResolvedArguments)
+      ? coerceNativeSessionId(
+          freshResolvedArguments.create_session_id ?? freshResolvedArguments.createSessionId
+        )
+      : null;
     const shouldUseFreshRunSession =
       (!persistentReport && sharedTaskSession) ||
-      ((triggerSource === 'manual' || triggerSource === 'scenario') &&
+      (!persistentReport &&
+        (triggerSource === 'manual' || triggerSource === 'scenario') &&
         this.isCreateChatTaskWithExplicitSession(task) &&
-        !existingTaskSessionPresent);
+        (!existingTaskSessionPresent || freshConfiguredChatSessionId !== existingTaskSessionId));
     const latestRun = shouldUseFreshRunSession ? null : await this.getLatestTaskRun(task.id);
     const persistedTaskNextRunAt =
       typeof persistedTask.nextRunAt === 'string' ? Date.parse(persistedTask.nextRunAt) : NaN;
@@ -6321,29 +6350,6 @@ export class TaskSchedulerService {
       readPersistedChatDispatchEvidence(configuredAgentId, latestRunNodeSessionId).sessionPresent
     );
     const newTaskSessionId = `task-${task.id}-${runId}`;
-    const freshCreateSessionContext: WorkflowContext = {
-      taskId: task.id,
-      taskName: task.name,
-      runId,
-      sessionId: runId,
-      triggeredAt: startedAt.toISOString(),
-      trigger: task.trigger,
-      triggerSource,
-      event: options?.triggerEvent,
-      runtime: options?.runtime,
-      results: {},
-      nodes: {},
-      logs: [],
-    };
-    const freshResolvedArguments = isRecord(executableNode.config.arguments)
-      ? resolveToolArguments(executableNode.config.arguments, freshCreateSessionContext)
-      : null;
-    const freshConfiguredChatSessionId =
-      shouldUseFreshRunSession && isRecord(freshResolvedArguments)
-        ? coerceNativeSessionId(
-            freshResolvedArguments.create_session_id ?? freshResolvedArguments.createSessionId
-          )
-        : null;
     const reusableTaskSessionId =
       canonicalReportSessionId ??
       (shouldPreferLatestRunSession && !latestRunSessionIsShared ? latestRunNodeSessionId : null) ??
@@ -6377,7 +6383,7 @@ export class TaskSchedulerService {
     let taskSessionId =
       options?.runtime?.sessionId ??
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
-      freshConfiguredChatSessionId ??
+      (shouldUseFreshRunSession ? freshConfiguredChatSessionId : null) ??
       (shouldUseFreshRunSession && !sharedTaskSession ? runId : newTaskSessionId);
     if (persistentReport && taskSessionId !== canonicalReportSessionId) {
       throw new Error(`Hourly report ${task.id} cannot launch outside its canonical chat`);
