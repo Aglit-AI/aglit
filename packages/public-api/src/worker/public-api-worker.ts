@@ -26,7 +26,9 @@ import userManagementApp, {
   createPushNotificationManagementWorkerDependencies,
   ensureUserManagementAuthServices,
   requireAuth,
+  authorizeChatStarScope,
 } from './user-management-worker';
+import { createChatStarWorker } from './chat-star-worker';
 import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import { publicSubdomainManagementApp } from './subdomain-management-worker';
@@ -71,6 +73,8 @@ import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite
 import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+  USER_CHAT_STARS?: DurableObjectNamespace;
+  USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
   USER_SESSIONS: KVNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
@@ -135,6 +139,7 @@ const desktopReleaseApp = createDesktopReleaseWorker(
   createAuthenticatedPublicApiWorkerDependencies()
 );
 const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
+const chatStarApp = createChatStarWorker({ requireAuth, authorizeScope: authorizeChatStarScope });
 const userManagementRootRoutes = userManagementApp.routes;
 const userManagementApiRoutes = userManagementApp.routes;
 
@@ -732,6 +737,7 @@ app.route('/', desktopReleaseApp);
 app.route('/api/users', userManagementApp);
 app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', desktopReleaseApp);
+app.route('/api/users', chatStarApp);
 app.route('/api/companies', companyManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/push', pushNotificationApp);
@@ -751,6 +757,7 @@ validatePublicApiRouteSpecCoverage({
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
       routes: [
+        ...chatStarApp.routes,
         ...userManagementApiRoutes,
         ...pushNotificationManagementApp.routes,
         ...desktopReleaseApp.routes,
@@ -1186,6 +1193,7 @@ app.onError((err, c) => {
 });
 
 export default app;
+export { UserChatStarState } from './chat-star-state';
 
 // Cloudflare still has this Durable Object class on the live worker.
 // Keep the export so script uploads are not rejected with code 10064.
@@ -1197,3 +1205,5 @@ export class DevicePresenceDurableObject {
 
 // Private consistent state for cross-colo Realtime session authorization and handshakes.
 export { RealtimeSessionState } from './realtime-session-state';
+
+export { UserNotificationEventState } from './notification-event-state';

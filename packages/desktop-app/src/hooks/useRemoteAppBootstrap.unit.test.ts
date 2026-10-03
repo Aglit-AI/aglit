@@ -1,6 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 
+import { matchRemoteRoute } from '../config/remote-route-paths';
+import { hasExplicitRemoteDeviceRoute } from './remoteDeviceWorkspaceSelection';
+
 const source = fs.readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.tsx'), 'utf8');
 
 describe('useRemoteAppBootstrap authorization request lifecycle', () => {
@@ -107,7 +110,9 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
   });
 
   it('keeps explicit device and workspace routes authoritative during recovery', () => {
-    expect(source).toContain('const hasExplicitScopedRoute = Boolean(');
+    expect(hasExplicitRemoteDeviceRoute(matchRemoteRoute('/employees/miki-device/tasks'))).toBe(
+      true
+    );
     expect(source).toContain(
       "!hasExplicitScopedRoute &&\n            (await routeToFirstAccessibleUserDevice('missing-runtime-bootstrap-material'))"
     );
@@ -132,24 +137,6 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain('setRemoteRuntimeAuthReady(hasRetainedRuntimeAuth);');
     expect(source).toContain('setError(hasRetainedRuntimeAuth ? null : unavailableMessage);');
     expect(source).toContain('const retryableBootstrapError = transientBootstrapError ?? error;');
-  });
-
-  it('keeps the SPA shell mounted during an authorized employee scope switch', () => {
-    expect(source).toContain('(hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||');
-
-    const statusIndex = source.indexOf('const status: RemoteBootstrapStatus');
-    const switchStatusIndex = source.indexOf(
-      '(hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||',
-      statusIndex
-    );
-    const genericBootingIndex = source.indexOf(
-      'isRemoteScopeSwitching || isInitializing',
-      statusIndex
-    );
-
-    expect(statusIndex).toBeGreaterThanOrEqual(0);
-    expect(switchStatusIndex).toBeGreaterThan(statusIndex);
-    expect(genericBootingIndex).toBeGreaterThan(switchStatusIndex);
   });
 
   it('treats browser and proxy transport errors as an unavailable selected device', () => {

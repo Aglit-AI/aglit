@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import {
   DEFAULT_AGLIT_MODEL,
@@ -22,7 +22,6 @@ import {
   Image as ImageIcon,
   LockKeyhole,
   Plus,
-  Settings,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -39,13 +38,13 @@ import { Dialog } from '../../Dialog';
 import { SecureImage } from '../../shared/SecureMedia';
 import { TaskProjectSettingsCard } from '../TaskProjectSettingsCard';
 import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
+import { ChatNameEditor } from './ChatNameEditor';
 import { openStreamAuditTarget } from './streamAuditNavigation';
 
 type Props = {
   chat: MiniChatDescriptor;
-  isMini: boolean;
+  children: ReactNode;
   buttonClassName: string;
-  iconClassName: string;
 };
 type Tab = 'participants' | 'task' | 'audit' | 'models' | 'permissions' | 'approvals';
 type AgentConfig = {
@@ -143,12 +142,7 @@ function ActionHistory({
   );
 }
 
-export function MiniChatSettingsPopover({
-  chat,
-  isMini: _isMini,
-  buttonClassName,
-  iconClassName,
-}: Props) {
+export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Props) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const conversation = useSessionConversationStore(state => state.conversations[chat.sessionId]);
   const streamMap = useLiveStreamStore(state => state.streams[chat.sessionId]);
@@ -162,7 +156,10 @@ export function MiniChatSettingsPopover({
   const [config, setConfig] = useState<AgentConfig | null>(null);
   const [provider, setProvider] = useState<Provider>('codex');
   const [model, setModel] = useState(DEFAULT_AGLIT_MODEL);
-  const [autopilot, setAutopilot] = useState(false);
+  const [approvalMode, setApprovalMode] = useState<'intelligent' | 'read_only' | 'all'>(
+    'intelligent'
+  );
+  const [savedApprovalMode, setSavedApprovalMode] = useState<typeof approvalMode | null>(null);
   const inviteUrl = useMemo(() => chatUrl(chat), [chat]);
   const streams = useMemo(() => Object.values(streamMap ?? {}), [streamMap]);
   const actions = (conversation?.toolExecutions ?? []) as AuditAction[];
@@ -197,12 +194,56 @@ export function MiniChatSettingsPopover({
       const nextProvider = (next?.provider as Provider | undefined) ?? 'codex';
       setProvider(nextProvider);
       setModel(next?.model || getProviderModels(nextProvider)[0]?.id || '');
-      setAutopilot(next?.enableAutopilotByDefault === true);
     });
     return () => {
       disposed = true;
     };
   }, [chat.agentId, open]);
+
+  useEffect(() => {
+    const mode = conversation?.sessionContext?.toolApprovalMode ?? 'intelligent';
+    setApprovalMode(mode);
+    setSavedApprovalMode(conversation?.sessionContext?.toolApprovalMode ?? null);
+  }, [conversation?.sessionContext?.toolApprovalMode, chat.sessionId]);
+
+  const saveApprovalMode = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await executeTool({
+        toolName: 'p1_chat',
+        agentId: chat.agentId,
+        deviceId: chat.deviceId ?? undefined,
+        args: {
+          action: 'set_agent_mode',
+          session_id: chat.sessionId,
+          agent_id: chat.agentId,
+          auto_approve_tools: false,
+          tool_approval_mode: approvalMode,
+        },
+        x_aglit_ai_tool_reason: 'UI: Save approval method',
+        x_aglit_ai_risk_score: 40,
+      });
+      if (!result.success) throw new Error(result.error || 'Could not save approval method.');
+      const store = useSessionConversationStore.getState();
+      const current = store.conversations[chat.sessionId];
+      if (current && current.agentId === chat.agentId)
+        store.updateConversation(chat.sessionId, {
+          ...current,
+          sessionContext: {
+            ...current.sessionContext,
+            autoApproveTools: false,
+            toolApprovalMode: approvalMode,
+          },
+        });
+      setSavedApprovalMode(approvalMode);
+      setNotice('Approval method saved for this chat.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not save approval method.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const persistEmails = (participantEmails: string[]) =>
     updateChat(chat.sessionId, {
@@ -292,7 +333,7 @@ export function MiniChatSettingsPopover({
     { id: 'audit', label: 'Audit history', Icon: History },
     { id: 'models', label: 'Models', Icon: Bot },
     { id: 'permissions', label: 'Permissions', Icon: LockKeyhole },
-    { id: 'approvals', label: 'Approval policy', Icon: ShieldCheck },
+    { id: 'approvals', label: 'Approval method', Icon: ShieldCheck },
   ];
 
   return (
@@ -303,8 +344,10 @@ export function MiniChatSettingsPopover({
         className={buttonClassName}
         aria-label="Chat settings"
         aria-expanded={open}
+        aria-haspopup="dialog"
+        title="Chat settings"
       >
-        <Settings className={iconClassName} />
+        {children}
       </button>
       <Dialog
         isOpen={open}
@@ -332,6 +375,7 @@ export function MiniChatSettingsPopover({
             ))}
           </nav>
           <section className="min-w-0">
+            <ChatNameEditor chat={chat} />
             {notice ? (
               <div className="mb-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-[11px] text-neutral-700">
                 {notice}
@@ -600,33 +644,40 @@ export function MiniChatSettingsPopover({
             {tab === 'approvals' ? (
               <div className="space-y-4">
                 <header>
-                  <h3 className="text-sm font-semibold">Approval policy</h3>
+                  <h3 className="text-sm font-semibold">Approval method</h3>
                   <p className="mt-1 text-[11px] text-neutral-500">
-                    Choose how this employee handles actions that may require approval.
+                    Choose when actions in this chat ask for your approval.
                   </p>
                 </header>
                 {[
                   {
-                    value: false,
-                    title: 'Workspace policy',
-                    description: 'Use workspace rules and ask when required.',
+                    value: 'intelligent' as const,
+                    title: 'Smart approval',
+                    description: 'Ask only for risky actions.',
                   },
                   {
-                    value: true,
-                    title: 'Autopilot',
-                    description: 'Run tools without individual approval prompts.',
+                    value: 'read_only' as const,
+                    title: 'Auto-approve read-only actions',
+                    description: 'Ask for every action that is not read-only.',
+                  },
+                  {
+                    value: 'all' as const,
+                    title: 'Manually approve all actions',
+                    description: 'Ask for every action.',
                   },
                 ].map(option => (
                   <button
                     key={option.title}
                     type="button"
-                    onClick={() => setAutopilot(option.value)}
-                    className={`flex w-full gap-3 rounded-xl border p-4 text-left ${autopilot === option.value ? 'border-neutral-950 bg-neutral-50' : 'border-neutral-200'}`}
+                    onClick={() => setApprovalMode(option.value)}
+                    disabled={busy}
+                    aria-pressed={approvalMode === option.value}
+                    className={`flex w-full gap-3 rounded-xl border p-4 text-left ${approvalMode === option.value ? 'border-neutral-950 bg-neutral-50' : 'border-neutral-200'}`}
                   >
                     <span
-                      className={`mt-0.5 flex h-4 w-4 items-center justify-center rounded-full border ${autopilot === option.value ? 'border-neutral-950 bg-neutral-950 text-white' : ''}`}
+                      className={`mt-0.5 flex h-4 w-4 items-center justify-center rounded-full border ${approvalMode === option.value ? 'border-neutral-950 bg-neutral-950 text-white' : ''}`}
                     >
-                      {autopilot === option.value ? <Check className="h-2.5 w-2.5" /> : null}
+                      {approvalMode === option.value ? <Check className="h-2.5 w-2.5" /> : null}
                     </span>
                     <span>
                       <span className="block text-xs font-semibold">{option.title}</span>
@@ -638,17 +689,12 @@ export function MiniChatSettingsPopover({
                 ))}
                 <button
                   type="button"
-                  disabled={busy || autopilot === (config?.enableAutopilotByDefault === true)}
-                  onClick={() =>
-                    void saveConfig(
-                      { enableAutopilotByDefault: autopilot },
-                      'Approval policy saved.'
-                    )
-                  }
+                  disabled={busy || approvalMode === savedApprovalMode}
+                  onClick={() => void saveApprovalMode()}
                   className="flex h-10 items-center gap-2 rounded-lg bg-neutral-950 px-4 text-xs font-semibold text-white disabled:opacity-40"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  Save approval policy
+                  Save approval method
                 </button>
               </div>
             ) : null}

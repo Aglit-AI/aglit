@@ -13,6 +13,10 @@ import {
 
 jest.mock('./CustomToolResponse', () => ({ CustomToolResponse: () => null }));
 jest.mock('@xterm/xterm', () => ({ Terminal: jest.fn() }));
+// SSR exercises the real task link without loading browser navigation/runtime state.
+jest.mock('@/components/employeeChatLinkNavigation', () => ({
+  navigateEmployeeChatLink: jest.fn(),
+}));
 
 const mockBuildExecuteToolsChildren = jest.fn<() => unknown[]>(() => []);
 
@@ -70,6 +74,31 @@ describe('Task response previews', () => {
     expect(markup).toContain('AGLE-8');
     expect(markup).toContain('href="/employees/device/chats/session?workspaceId=workspace"');
     expect(markup).not.toContain('>807a5191-ac2e-401f-b813-274cc98c298b</span>');
+  });
+
+  it('keeps the complete continuation and task description in one keyboard-accessible body', () => {
+    const description = `${'Update details. '.repeat(100)}Final task detail.`;
+    const container = document.createElement('div');
+    container.innerHTML = renderResponse(
+      <CreateOrUpdateTaskResponse
+        args={{ action: 'continue', message: 'Follow-up instructions.' }}
+        result={{
+          success: true,
+          action: 'continue',
+          decision: 'continued',
+          rationale: 'Continue the existing work.',
+          task: { name: 'Existing work', description, status: 'active' },
+        }}
+      />
+    );
+
+    const body = container.querySelector('[role="region"]');
+    expect(body?.getAttribute('aria-label')).toBe('Continued Existing Task');
+    expect(body?.getAttribute('tabindex')).toBe('0');
+    expect(body?.textContent).toContain('Follow-up instructions.');
+    expect(body?.textContent).toContain('Continue the existing work.');
+    expect(body?.textContent).toContain(description);
+    expect(body?.textContent).not.toContain('Continued Existing Task');
   });
 
   it('renders execute-tools children as preview cards', () => {

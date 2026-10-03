@@ -3,10 +3,9 @@ import type { ActiveChatTarget } from '../types/mobileApp';
 export function applyMobileWebViewRuntimeFailureRecovery({
   sourceIsRemoteSurface,
   renderedChatTargetKey,
-  kind,
-  detail,
   previousRecoveryKey,
-  markReady,
+  hasHydrated,
+  markNotReady,
   notifyWebView,
   reloadWebView,
 }: {
@@ -15,24 +14,29 @@ export function applyMobileWebViewRuntimeFailureRecovery({
   kind: string;
   detail: unknown;
   previousRecoveryKey: string | null;
-  markReady: () => void;
+  hasHydrated: boolean;
+  markNotReady: () => void;
   notifyWebView: () => void;
   reloadWebView: () => void;
 }): string | null {
-  if (sourceIsRemoteSurface || !renderedChatTargetKey) {
+  // A runtime exception in an already mounted chat does not establish renderer
+  // death. Reloading it destroys microphone/playback and can repeat forever.
+  if (sourceIsRemoteSurface || !renderedChatTargetKey || hasHydrated) {
     return previousRecoveryKey;
   }
-  markReady();
-  const recoveryKey = `${renderedChatTargetKey}:${kind}:${String(detail ?? '').slice(0, 160)}`;
+  const recoveryKey = renderedChatTargetKey;
+  // One automatic bootstrap recovery per target, including alternating failures.
+  // Explicit retry, auth repair and native renderer termination stay separate.
   if (previousRecoveryKey === recoveryKey) {
     return previousRecoveryKey;
   }
+  markNotReady();
   notifyWebView();
   reloadWebView();
   return recoveryKey;
 }
 
-export const MOBILE_WEBVIEW_HYDRATION_TIMEOUT_MS = 2_500;
+export const MOBILE_WEBVIEW_HYDRATION_TIMEOUT_MS = 60_000;
 
 export function buildMobileWebViewInstanceKey({
   reloadKey,
@@ -83,4 +87,12 @@ export function resolveMobileWebViewReloadTarget({
   }
   // Never replay an old launch in a different employee scope.
   return null;
+}
+
+/** HTTP failures for images and media must not invalidate the mounted document. */
+export function isMobileWebViewDocumentHttpError(
+  requestUrl: string | null | undefined,
+  documentUrl: string | null | undefined
+): boolean {
+  return Boolean(requestUrl && documentUrl && requestUrl === documentUrl);
 }

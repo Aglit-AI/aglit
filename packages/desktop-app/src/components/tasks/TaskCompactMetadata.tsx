@@ -1,9 +1,10 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { CircleDot, FolderKanban, ListChecks } from 'lucide-react';
 
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
+import { TaskChecklistProgress } from './TaskChecklistProgress';
 import { getTaskDisplayCategories } from './taskDisplayCategories';
 
 type ProjectLabel = { name: string; color: string };
@@ -15,12 +16,10 @@ const TASK_METADATA_PILL_CLASS =
 export function TaskMetadataPill({
   children,
   title,
-  style,
   onActivate,
 }: {
   children: ReactNode;
   title: string;
-  style?: CSSProperties;
   onActivate?: () => void;
 }) {
   if (onActivate) {
@@ -29,7 +28,6 @@ export function TaskMetadataPill({
         type="button"
         className={`${TASK_METADATA_PILL_CLASS} text-left hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10`}
         title={title}
-        style={style}
         onKeyDown={event => event.stopPropagation()}
         onClick={event => {
           event.preventDefault();
@@ -42,7 +40,7 @@ export function TaskMetadataPill({
     );
   }
   return (
-    <span className={TASK_METADATA_PILL_CLASS} title={title} style={style}>
+    <span className={TASK_METADATA_PILL_CLASS} title={title}>
       {children}
     </span>
   );
@@ -97,12 +95,14 @@ export function TaskAssigneeAvatar({ name }: { name?: string }) {
 
 export function TaskCompactMetadata({
   summary,
-  project,
+  project: fallbackProject,
   requesterEmail,
   issueKey,
   parentTaskLabels,
   onOpenParentTask,
   showStatus = true,
+  conversation,
+  progressLoading = false,
 }: {
   summary: P1ChatConversationSummary;
   project?: ProjectLabel;
@@ -111,6 +111,8 @@ export function TaskCompactMetadata({
   parentTaskLabels?: Map<string, ParentTaskLabel>;
   onOpenParentTask?: (parentId: string) => void;
   showStatus?: boolean;
+  conversation?: { sessionContext?: unknown };
+  progressLoading?: boolean;
 }) {
   const context = summary.sessionContext;
   const task =
@@ -122,7 +124,33 @@ export function TaskCompactMetadata({
       ? (context.task as Record<string, unknown>)
       : null;
   const categories = getTaskDisplayCategories(task?.categories);
-  const parentId = typeof task?.parentTaskId === 'string' ? task.parentTaskId : '';
+  const reference = task?.projectReference as Record<string, unknown> | undefined;
+  const parentId =
+    typeof reference?.parentId === 'string'
+      ? reference.parentId
+      : typeof task?.parentTaskId === 'string'
+        ? task.parentTaskId
+        : '';
+  const projectId = typeof reference?.projectId === 'string' ? reference.projectId : '';
+  const project =
+    reference?.status === 'none'
+      ? undefined
+      : reference?.status === 'project' && typeof reference.projectName === 'string'
+        ? {
+            name: reference.projectName,
+            color: /^#[0-9A-Fa-f]{6}$/.test(String(reference.projectColor ?? ''))
+              ? String(reference.projectColor)
+              : '#6366f1',
+          }
+        : reference?.status === 'unavailable'
+          ? { name: 'Project unavailable', color: '#9ca3af' }
+          : fallbackProject;
+  const projectTargetId =
+    reference?.status === 'project'
+      ? projectId
+      : !reference && project && !['Project loading', 'Project unavailable'].includes(project.name)
+        ? parentId
+        : '';
   const requester =
     requesterEmail ??
     (typeof task?.requestedByEmail === 'string' ? task.requestedByEmail.trim() : '');
@@ -158,7 +186,9 @@ export function TaskCompactMetadata({
           <span className="break-words">{category}</span>
         </TaskMetadataPill>
       ))}
-      {parentId && !project && onOpenParentTask ? (
+      {parentId &&
+      (reference?.parentKind === 'task' || (!reference && !project)) &&
+      onOpenParentTask ? (
         <TaskParentCard
           parentId={parentId}
           parent={parentTaskLabels?.get(parentId)}
@@ -168,7 +198,11 @@ export function TaskCompactMetadata({
       {project ? (
         <TaskMetadataPill
           title={project.name}
-          onActivate={parentId && onOpenParentTask ? () => onOpenParentTask(parentId) : undefined}
+          onActivate={
+            projectTargetId && onOpenParentTask
+              ? () => onOpenParentTask(projectTargetId)
+              : undefined
+          }
         >
           <FolderKanban className="h-3 w-3 shrink-0" aria-hidden="true" />
           <span className="break-words">{project.name}</span>
@@ -183,6 +217,13 @@ export function TaskCompactMetadata({
           {requester}
         </span>
       ) : null}
+      <span className="w-full min-w-0">
+        <TaskChecklistProgress
+          summary={summary}
+          conversation={conversation}
+          loading={progressLoading}
+        />
+      </span>
     </div>
   );
 }

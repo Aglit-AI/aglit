@@ -190,6 +190,16 @@ export interface ToolPresentation {
   appId?: string | null;
 }
 
+/** An audited destination for a tool receipt. Presence never executes the task. */
+export interface ToolPreviewNavigation {
+  kind: 'chat';
+  path: string;
+  sessionId: string;
+  agentId: string;
+  deviceId: string;
+  workspaceId: string;
+}
+
 /**
  * Represents a pending or recently resolved action that paused the session flow
  */
@@ -290,6 +300,7 @@ export interface SessionContext {
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   /** Agent mode: auto-approve tools without user confirmation */
   autoApproveTools?: boolean;
+  toolApprovalMode?: 'intelligent' | 'read_only' | 'all';
   /** Voice mode: session uses voice/avatar mode */
   voiceMode?: boolean;
   /** Scene state for avatar mode (3D objects, background, lighting) */
@@ -859,6 +870,8 @@ export interface SessionHistoryQuery {
  */
 export interface SessionHistoryResponse {
   conversations: SessionConversation[] | ConversationSummary[];
+  /** Authorized indexed defaults, independent of recent-history pagination. */
+  defaultConversations?: SessionConversation[];
   totalCount: number;
   hasMore: boolean;
   scannedPaths: string[]; // Session directories scanned

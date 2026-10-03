@@ -104,7 +104,7 @@ function withRemoteDeviceContext(path: string, options?: { deviceId?: string | n
   }
   try {
     const target = new URL(path, window.location.origin);
-    if (deviceId && !target.searchParams.has('deviceId')) {
+    if (deviceId && (options?.deviceId?.trim() || !target.searchParams.has('deviceId'))) {
       target.searchParams.set('deviceId', deviceId);
     }
     return `${target.pathname}${target.search}${target.hash}`;
@@ -433,6 +433,7 @@ interface InitSessionParamsBase {
 export type InitSessionParams = InitSessionParamsBase & {
   agentId: string;
   workspaceId?: string;
+  deviceId?: string;
 };
 
 export interface InitSessionResponse {
@@ -1316,7 +1317,7 @@ const appendQueryParamIfMissing = (path: string, key: string, value: string): st
 
 const appendDeviceIdIfProvided = (path: string, deviceId: string | null | undefined): string => {
   const trimmed = typeof deviceId === 'string' ? deviceId.trim() : '';
-  return trimmed ? appendQueryParamIfMissing(path, 'deviceId', trimmed) : path;
+  return trimmed ? withRemoteDeviceContext(path, { deviceId: trimmed }) : path;
 };
 
 const PUBLIC_AUTH_CACHE_TTL_MS = 10_000;
@@ -3046,6 +3047,7 @@ export class RuntimeAPI {
       forkSessionId,
       context,
       workspaceId,
+      deviceId,
       userInitiated,
       remotelyInitiated,
       focus,
@@ -3069,13 +3071,14 @@ export class RuntimeAPI {
 
     const resolvedAgentId = normalizedAgentId;
     const body: Record<string, any> = { agentId: resolvedAgentId };
+    if (workspaceId?.trim()) body.workspaceId = workspaceId.trim();
     if (provider) body.provider = provider;
     if (model) body.model = model;
     if (forkSessionId) body.forkSessionId = forkSessionId;
     if (context) body.context = context;
     const path = (() => {
       if (isScopedRemoteAccessRoute) {
-        const scopedBasePath = withRemoteDeviceContext(basePath);
+        const scopedBasePath = withRemoteDeviceContext(basePath, { deviceId });
         return scopedBasePath;
       }
 
@@ -3083,9 +3086,9 @@ export class RuntimeAPI {
         if (!resolvedAgentId) {
           throw new Error('Agent ID is required for session initialization');
         }
-        return basePath;
+        return appendDeviceIdIfProvided(basePath, deviceId);
       }
-      const scopedBasePath = withRemoteDeviceContext(basePath);
+      const scopedBasePath = withRemoteDeviceContext(basePath, { deviceId });
       return scopedBasePath;
     })();
     if (typeof userInitiated === 'boolean') body.userInitiated = userInitiated;
@@ -3698,6 +3701,19 @@ export class RuntimeAPI {
     const basePath = this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM);
     const path = basePath;
     return buildUrlForContext(this.context, path);
+  }
+
+  getTaskChangesStreamUrl(scope?: { deviceId: string; workspaceId: string }): string {
+    let path = appendQueryParamIfMissing(
+      this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM),
+      'tasksOnly',
+      'true'
+    );
+    if (scope) {
+      path = withRemoteDeviceContext(path, scope);
+      path = appendQueryParamIfMissing(path, 'workspaceId', scope.workspaceId);
+    }
+    return buildUrlForContext(this.context, path, { skipRemoteContext: Boolean(scope) });
   }
 
   /**
@@ -4494,6 +4510,10 @@ export const runtimeAPI = {
   // Convenience methods that delegate to the singleton
   getActiveSessionsStreamUrl(agentId?: string | null): string {
     return getRuntimeAPI().getActiveSessionsStreamUrl(agentId ?? null);
+  },
+
+  getTaskChangesStreamUrl(scope?: { deviceId: string; workspaceId: string }): string {
+    return getRuntimeAPI().getTaskChangesStreamUrl(scope);
   },
 
   getSessionEventsStreamUrl(

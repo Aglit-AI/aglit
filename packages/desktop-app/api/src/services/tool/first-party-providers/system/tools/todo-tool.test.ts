@@ -10,6 +10,8 @@ import sharp from 'sharp';
 import { closeApprovalNotificationCaptureBrowser } from '../../../../agent/approval-notification-preview';
 import * as approvalPreview from '../../../../agent/approval-notification-preview';
 
+jest.mock('../../../../chat/chat-orchestrator-service', () => ({ emitEventToSession: jest.fn() }));
+
 jest.mock('../../../../chat/assistant-message-delivery', () => ({
   deliverAssistantTimelineMessage: jest.fn(() => ({ id: 'todo-completion-card' })),
 }));
@@ -25,11 +27,6 @@ Object.assign(globalThis, {
 import { PathManager } from '../../../../../utils/path-manager';
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
 import {
-  isFocusedPreviewCrop,
-  isTerminalProofAsset,
-  requiresFocusedPreviewCrop,
-  requiresRenderedProductProof,
-  requiresTimeVaryingVideoProof,
   TodoTool,
 } from './todo-tool';
 
@@ -96,13 +93,8 @@ describe('TodoTool', () => {
       }),
     };
     const notify = jest.fn();
-    const reviewer = jest.fn().mockResolvedValue({
-      verdict: 'pass',
-      reason: 'Visible result',
-      missingEvidence: [],
-    });
     try {
-      const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
+      const tool = new TodoTool(todoService as any, history as any, undefined, notify);
       const result = await tool.execute(
         {
           action: 'mark_done',
@@ -124,47 +116,6 @@ describe('TodoTool', () => {
     } finally {
       fs.rmSync(sessionPath, { recursive: true, force: true });
     }
-  });
-
-  it('rejects a tool execution without visual media for a visual todo', async () => {
-    const item = {
-      id: 'todo-visual',
-      content: 'Verify the mobile layout',
-      status: 'pending',
-      type: 'todo',
-      createdAt: new Date(Date.now() - 10_000),
-    };
-    const todoService = {
-      getSessionPath: jest.fn().mockReturnValue(os.tmpdir()),
-      getItem: jest.fn().mockResolvedValue(item),
-      markTodoDone: jest.fn(),
-    };
-    const history = {
-      getConversationById: jest.fn().mockResolvedValue({
-        toolExecutions: [
-          {
-            id: 'text-only-execution',
-            toolName: 'p1_terminal',
-            timestamp: new Date(),
-            isError: false,
-            result: { output: 'Tests passed' },
-            toolExecutionContext: { status: 'completed' },
-          },
-        ],
-      }),
-    };
-    const tool = new TodoTool(todoService as any, history as any);
-    const result = await tool.execute(
-      {
-        action: 'mark_done',
-        todoId: item.id,
-        completionSummary: 'Tests passed.',
-        proof: { toolExecutionId: 'text-only-execution' },
-      } as any,
-      { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
-    );
-    expect(result.isError).toBe(true);
-    expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
   it('rejects a header-only execution instead of turning it into proof', async () => {
@@ -305,12 +256,9 @@ describe('TodoTool', () => {
           ],
         }),
       };
-      const reviewer = jest
-        .fn()
-        .mockResolvedValue({ verdict: 'pass', reason: 'Observed task state' });
       const notify = jest.fn();
       try {
-        const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
+        const tool = new TodoTool(todoService as any, history as any, undefined, notify);
         const result = await tool.execute(
           {
             action: 'mark_done',
@@ -325,14 +273,7 @@ describe('TodoTool', () => {
           id: 'task-read-execution',
           toolName: 'p1_task',
         });
-        expect(capture).toHaveBeenCalledWith(
-          expect.objectContaining({
-            execution: expect.objectContaining({
-              result: { task: { name: 'Reviewed task', status: 'active' } },
-            }),
-          }),
-          expect.any(String)
-        );
+        expect(capture).not.toHaveBeenCalled();
       } finally {
         capture.mockRestore();
         fs.rmSync(sessionPath, { recursive: true, force: true });
@@ -340,7 +281,7 @@ describe('TodoTool', () => {
     }
   );
 
-  it('renders a nonvisual tool execution as the todo notification image', async () => {
+  it('retains nonvisual source evidence without rendering a notification image', async () => {
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-preview-proof-'));
     const capture = jest
       .spyOn(approvalPreview, 'captureToolPreviewImage')
@@ -386,13 +327,8 @@ describe('TodoTool', () => {
       }),
     };
     const notify = jest.fn();
-    const reviewer = jest.fn().mockResolvedValue({
-      verdict: 'pass',
-      reason: 'Successful command result',
-      missingEvidence: [],
-    });
     try {
-      const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
+      const tool = new TodoTool(todoService as any, history as any, undefined, notify);
       const result = await tool.execute(
         {
           action: 'mark_done',
@@ -405,29 +341,9 @@ describe('TodoTool', () => {
       expect(result.isError).not.toBe(true);
       const proof = todoService.markTodoDone.mock.calls[0][3];
       expect(proof.id).toBe('test-execution');
-      expect(proof.assetUri).toContain(
-        '/proofs/tool-executions/todo-todo-test-result-test-execution.png'
-      );
-      const imagePath = path.join(
-        sessionPath,
-        'proofs/tool-executions/todo-todo-test-result-test-execution.png'
-      );
-      expect((await sharp(imagePath).metadata()).width).toBe(390);
-      expect(capture).toHaveBeenCalledWith(
-        expect.objectContaining({
-          phase: 'response',
-          execution: expect.objectContaining({
-            id: 'test-execution',
-            result: { output: 'PASS focused checks' },
-          }),
-        }),
-        imagePath
-      );
-      expect(notify).toHaveBeenCalledWith(
-        expect.objectContaining({
-          imageUrl: proof.thumbnailAssetUri,
-        })
-      );
+      expect(proof.assetUri).toBeUndefined();
+      expect(capture).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ imageUrl: undefined }));
     } finally {
       capture.mockRestore();
       fs.rmSync(sessionPath, { recursive: true, force: true });
@@ -480,8 +396,8 @@ describe('TodoTool', () => {
         success: true,
         items: [{ proof }],
         summary: { total: 1 },
-        canFinalize: status !== 'pending',
       });
+      expect(result.structuredContent).not.toHaveProperty('canFinalize');
       expect(((result.content as any[])[0] as any).text).toContain(proof.framePath);
       if (status === 'cancelled')
         expect(((result.content as any[])[0] as any).text).toContain(
@@ -489,62 +405,6 @@ describe('TodoTool', () => {
         );
     }
   );
-
-  it('requires rendered product proof for fullscreen and other visible UI outcomes', () => {
-    expect(requiresRenderedProductProof('Verify committed fullscreen fix')).toBe(true);
-    expect(requiresRenderedProductProof('Run the regression unit tests')).toBe(false);
-  });
-
-  it.each([
-    'Delegate read-only browser checks',
-    'Assign mobile layout verification',
-    'Reassign the desktop UI fix',
-    'Schedule web page review',
-    'Pause browser work for a higher priority task',
-    'Verify browser extension response',
-    'Read desktop socket capacity',
-    'Validate the browser API endpoint',
-  ])('does not demand an unrelated image for coordination or operational work: %s', content => {
-    expect(requiresRenderedProductProof(content)).toBe(false);
-  });
-
-  it.each([
-    'Fix browser extension thumbnail previews',
-    'Verify the desktop tool dialog layout',
-    'Inspect the provider UI screenshot',
-    'Verify browser tool screen recording',
-    'Verify provider stream reconnects',
-  ])('preserves rendered proof for actual visible operational outcomes: %s', content => {
-    expect(requiresRenderedProductProof(content)).toBe(true);
-  });
-
-  it('requires a screen recording for flicker and other time-varying visual outcomes', () => {
-    expect(requiresTimeVaryingVideoProof('Reproduce timestamp flicker')).toBe(true);
-    expect(requiresTimeVaryingVideoProof('Record reconnect jump')).toBe(true);
-    expect(requiresTimeVaryingVideoProof('Verify committed fullscreen fix')).toBe(false);
-  });
-
-  it('recognizes canonical terminal screenshot assets', () => {
-    expect(
-      isTerminalProofAsset(
-        '/session-assets/sessions/task-1/proofs/terminal-snapshot-proof.png',
-        '/tmp/session/proofs/terminal-snapshot-proof.png'
-      )
-    ).toBe(true);
-    expect(
-      isTerminalProofAsset(
-        '/session-assets/sessions/task-1/browsers/1/screenshots/fixed-ui.png',
-        '/tmp/session/browsers/1/screenshots/fixed-ui.png'
-      )
-    ).toBe(false);
-  });
-
-  it('requires a materially focused crop for metadata and preview outcomes', () => {
-    expect(requiresFocusedPreviewCrop('Implement metadata preview fixes')).toBe(true);
-    expect(isFocusedPreviewCrop()).toBe(false);
-    expect(isFocusedPreviewCrop({ x: 0.65, y: 0.1, width: 0.3, height: 0.8 })).toBe(true);
-    expect(isFocusedPreviewCrop({ x: 0, y: 0, width: 1, height: 1 })).toBe(false);
-  });
 
   it('returns the canonical add shape for string items', async () => {
     const agentId = 'agent-test';
@@ -656,7 +516,7 @@ describe('TodoTool', () => {
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
-  it('rejects nonvisual completion without source evidence', async () => {
+  it('persists summary-only intermediate steps without scans or captures', async () => {
     jest.mocked(deliverAssistantTimelineMessage).mockClear();
     const agentId = 'agent-test';
     const sessionId = 'session-test';
@@ -702,10 +562,9 @@ describe('TodoTool', () => {
       { agentId, sessionId, id: 'exec-1' } as any
     );
 
-    expect(result.isError).toBe(true);
-    expect(String((result.content as any[])?.[0]?.text)).toMatch(/Attach concrete proof/i);
-    expect(todoService.markTodoDone).not.toHaveBeenCalled();
-    expect(deliverAssistantTimelineMessage).not.toHaveBeenCalled();
+    expect(result.isError).not.toBe(true);
+    expect(todoService.markTodoDone).toHaveBeenCalled();
+    expect(deliverAssistantTimelineMessage).toHaveBeenCalled();
     expect(chatHistoryService.getConversationById).not.toHaveBeenCalled();
   });
 
@@ -763,18 +622,26 @@ describe('TodoTool', () => {
                 ],
         }),
       };
-      const capture = jest
-        .spyOn(approvalPreview, 'captureFileTextProofImage')
-        .mockImplementation(async ({ outputPath }) => {
-          fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-          await sharp({ create: { width: 780, height: 120, channels: 3, background: '#ffffff' } })
-            .png()
-            .toFile(outputPath);
-          return true;
-        });
-      const reviewer = jest.fn();
+      const captureText = image
+        ? undefined
+        : jest
+            .spyOn(approvalPreview, 'captureFileTextProofImage')
+            .mockImplementation(async input => {
+              expect(fs.readFileSync(input.sourcePath, 'utf8')).toContain(
+                'Verified attachment retries: one message, one file.'
+              );
+              fs.mkdirSync(path.dirname(input.outputPath), { recursive: true });
+              await sharp(
+                Buffer.from(
+                  '<svg xmlns="http://www.w3.org/2000/svg" width="780" height="120"><rect width="780" height="120" fill="white"/><text x="24" y="70" font-size="20">Verified attachment retries: one message, one file.</text></svg>'
+                )
+              )
+                .png()
+                .toFile(input.outputPath);
+              return true;
+            });
       const notify = jest.fn();
-      const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
+      const tool = new TodoTool(todoService as any, history as any, undefined, notify);
       try {
         const result = await tool.execute(
           {
@@ -816,12 +683,11 @@ describe('TodoTool', () => {
             imageUrl: notify.mock.calls[0][0].imageUrl,
           });
         }
-        expect(reviewer).not.toHaveBeenCalled();
         expect(history.getConversationById).not.toHaveBeenCalled();
         fs.writeFileSync(source, 'Changed after attachment');
         expect(fs.readFileSync(localAsset)).toEqual(originalBytes);
       } finally {
-        capture.mockRestore();
+        captureText?.mockRestore();
         fs.rmSync(root, { recursive: true, force: true });
       }
     }
@@ -945,16 +811,6 @@ describe('TodoTool', () => {
         ],
       }),
     } as any;
-    const proofVerification = {
-      verdict: 'pass' as const,
-      reason: 'The inspected proof directly demonstrates the completed item.',
-      missingEvidence: [],
-      verifierSessionId: 'proof-verifier-todo-test',
-    };
-    const reviewTodoCompletionProof = jest.fn().mockImplementation(async () => {
-      lifecycle.push('reviewed');
-      return proofVerification;
-    });
     (deliverAssistantTimelineMessage as jest.Mock).mockImplementationOnce(() => {
       lifecycle.push('timeline');
       return { id: 'todo-completion-card' };
@@ -966,7 +822,6 @@ describe('TodoTool', () => {
     const tool = new TodoTool(
       todoService,
       chatHistoryService,
-      reviewTodoCompletionProof as any,
       undefined,
       notifyTodoCompleted as any
     );
@@ -986,7 +841,6 @@ describe('TodoTool', () => {
 
     expect(result.isError).toBe(false);
     expect(lifecycle).toEqual(['persisted', 'timeline', 'notified']);
-    expect(reviewTodoCompletionProof).not.toHaveBeenCalled();
     expect(notifyTodoCompleted).toHaveBeenCalledTimes(1);
     fs.rmSync(sessionPath, { recursive: true, force: true });
   });
@@ -1003,14 +857,10 @@ describe('TodoTool', () => {
       getItem: jest.fn().mockResolvedValue(pendingTodo),
       markTodoDone: jest.fn().mockRejectedValue(new Error('persistence unavailable')),
     } as any;
-    const reviewTodoCompletionProof = jest
-      .fn()
-      .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
     const notifyTodoCompleted = jest.fn();
     const tool = new TodoTool(
       todoService,
       {} as any,
-      reviewTodoCompletionProof as any,
       undefined,
       notifyTodoCompleted as any
     );
@@ -1066,14 +916,10 @@ describe('TodoTool', () => {
         cancelled: 0,
       }),
     } as any;
-    const reviewTodoCompletionProof = jest
-      .fn()
-      .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
     const notifyTodoCompleted = jest.fn();
     const tool = new TodoTool(
       todoService,
       {} as any,
-      reviewTodoCompletionProof as any,
       undefined,
       notifyTodoCompleted as any
     );
@@ -1135,14 +981,10 @@ describe('TodoTool', () => {
         cancelled: 0,
       }),
     } as any;
-    const reviewTodoCompletionProof = jest
-      .fn()
-      .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
     const notifyTodoCompleted = jest.fn().mockRejectedValue(new Error('push unavailable'));
     const tool = new TodoTool(
       todoService,
       {} as any,
-      reviewTodoCompletionProof as any,
       undefined,
       notifyTodoCompleted as any
     );
@@ -1264,7 +1106,6 @@ describe('TodoTool', () => {
           todoService,
           chatHistoryService,
           undefined,
-          undefined,
           notifyTodoCompleted as any
         );
         const result = await tool.execute(
@@ -1293,98 +1134,6 @@ describe('TodoTool', () => {
       }
     }
   );
-
-  it('rejects a still image as proof for a flicker todo', async () => {
-    const agentId = 'agent-test';
-    const sessionId = 'session-flicker-proof';
-    const todoId = 'todo-flicker';
-    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-flicker-proof-'));
-    const proofPath = path.join(sessionPath, 'proofs', 'still.png');
-    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
-    await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
-      .png()
-      .toFile(proofPath);
-    const imageAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/still.png`;
-    const todoService = {
-      getSessionPath: jest.fn().mockReturnValue(sessionPath),
-      getItem: jest.fn().mockResolvedValue({
-        id: todoId,
-        content: 'Reproduce timestamp flicker',
-        status: 'pending',
-        type: 'todo',
-      }),
-      markTodoDone: jest.fn(),
-    } as any;
-
-    try {
-      const tool = new TodoTool(todoService, completedProofHistory(imageAssetUri));
-      const result = await tool.execute(
-        {
-          action: 'mark_done',
-          todoId,
-          proof: { imageAssetUri },
-          completionSummary: 'The timestamps look stable in this screenshot.',
-        } as any,
-        { agentId, sessionId, id: 'exec-flicker-still' } as any
-      );
-
-      expect(result.isError).toBe(true);
-      expect((result.content as Array<{ text?: string }>)[0]).toEqual(
-        expect.objectContaining({
-          text: expect.stringContaining('primary proof must be a screen recording'),
-        })
-      );
-      expect(todoService.markTodoDone).not.toHaveBeenCalled();
-    } finally {
-      fs.rmSync(sessionPath, { recursive: true, force: true });
-    }
-  });
-
-  it('rejects terminal test output as proof for a fullscreen UI fix', async () => {
-    const agentId = 'aglit-agle-agent';
-    const sessionId = 'session-fullscreen-proof';
-    const todoId = 'todo-fullscreen';
-    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-fullscreen-proof-'));
-    const proofPath = path.join(sessionPath, 'proofs', 'terminal-snapshot-tests.png');
-    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
-    await sharp({ create: { width: 80, height: 40, channels: 3, background: '#ffffff' } })
-      .png()
-      .toFile(proofPath);
-    const imageAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/terminal-snapshot-tests.png`;
-    const todoService = {
-      getSessionPath: jest.fn().mockReturnValue(sessionPath),
-      getItem: jest.fn().mockResolvedValue({
-        id: todoId,
-        content: 'Verify committed fullscreen fix',
-        status: 'pending',
-        type: 'todo',
-      }),
-      markTodoDone: jest.fn(),
-    } as any;
-
-    try {
-      const tool = new TodoTool(todoService, completedProofHistory(imageAssetUri, 'p1_terminal'));
-      const result = await tool.execute(
-        {
-          action: 'mark_done',
-          todoId,
-          proof: { imageAssetUri },
-          completionSummary: 'The fullscreen regression suite passed 31/31.',
-        } as any,
-        { agentId, sessionId, id: 'exec-fullscreen' } as any
-      );
-
-      expect(result.isError).toBe(true);
-      expect((result.content as Array<{ text?: string }>)[0]).toEqual(
-        expect.objectContaining({
-          text: expect.stringContaining('terminal output or test results cannot be'),
-        })
-      );
-      expect(todoService.markTodoDone).not.toHaveBeenCalled();
-    } finally {
-      fs.rmSync(sessionPath, { recursive: true, force: true });
-    }
-  });
 
   it('uses a nested p1_iphone session asset as rich notification proof', async () => {
     const agentId = 'aglit-agle-agent';
@@ -1442,7 +1191,6 @@ describe('TodoTool', () => {
     const tool = new TodoTool(
       todoService,
       chatHistoryService,
-      undefined,
       undefined,
       notifyTodoCompleted as any
     );
@@ -1542,7 +1290,6 @@ describe('TodoTool', () => {
       todoService,
       chatHistoryService,
       undefined,
-      undefined,
       notifyTodoCompleted as any
     );
     const result = await tool.execute(
@@ -1618,7 +1365,6 @@ describe('TodoTool', () => {
     const tool = new TodoTool(
       todoService,
       chatHistoryService,
-      undefined,
       undefined,
       notifyTodoCompleted as any
     );
@@ -1698,14 +1444,10 @@ describe('TodoTool', () => {
           : [pendingTodo]
       ),
     } as any;
-    const reviewer = jest
-      .fn()
-      .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
     const notifier = jest.fn();
     const tool = new TodoTool(
       todoService,
       { getConversationById: jest.fn().mockResolvedValue({ toolExecutions }) } as any,
-      reviewer as any,
       undefined,
       notifier as any
     );
@@ -1777,7 +1519,6 @@ describe('TodoTool', () => {
         todoService,
         completedProofHistory(legacyAgentScopedUri),
         undefined,
-        undefined,
         notifyTodoCompleted as any
       );
       const result = await tool.execute(
@@ -1846,17 +1587,11 @@ describe('TodoTool', () => {
         cancelled: 0,
       }),
     } as any;
-    const proofVerification = {
-      verdict: 'pass' as const,
-      reason: 'The inspected proof directly demonstrates the completed item.',
-      missingEvidence: [],
-      verifierSessionId: 'proof-verifier-split-session',
-    };
-    const notifyTodoCompleted = jest.fn().mockResolvedValue(proofVerification);
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
     const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataPath);
 
     try {
-      const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
+      const tool = new TodoTool(todoService, {} as any);
       const result = await tool.execute(
         {
           action: 'mark_done',
@@ -1917,8 +1652,7 @@ describe('TodoTool', () => {
     try {
       const tool = new TodoTool(
         todoService,
-        completedProofHistory(proofImageAssetUri),
-        notifyTodoCompleted as any
+        completedProofHistory(proofImageAssetUri)
       );
       const result = await tool.execute(
         {
@@ -2101,7 +1835,6 @@ describe('TodoTool', () => {
     const tool = new TodoTool(
       todoService,
       chatHistoryService,
-      notifyTodoCompleted as any,
       notifyTodoCancelled as any
     );
     const result = await tool.execute(

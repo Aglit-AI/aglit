@@ -1,14 +1,30 @@
-import { render } from '@testing-library/react';
+import type { ReactNode } from 'react';
+
+import { fireEvent, render } from '@testing-library/react';
 
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
+import type { PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
 import { CompactChatHeader } from './CompactChatHeader';
 
-let mockPersistedTaskMetadata:
-  | { title: string; ticketLabel: string; requestedByEmail: string }
-  | undefined;
+let mockPersistedTaskMetadata: PersistedTaskPresentationMetadata | undefined;
+const mockOpenProject = jest.fn();
+
+jest.mock('../../../hooks/useTaskProjectChat', () => ({
+  useTaskProjectChat: () => ({ openProject: mockOpenProject, pending: false }),
+}));
 
 jest.mock('./MiniChatSettingsPopover', () => ({
-  MiniChatSettingsPopover: () => null,
+  MiniChatSettingsPopover: ({
+    children,
+    buttonClassName,
+  }: {
+    children: ReactNode;
+    buttonClassName: string;
+  }) => (
+    <button type="button" className={buttonClassName} aria-label="Chat settings">
+      {children}
+    </button>
+  ),
 }));
 
 jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
@@ -18,6 +34,88 @@ jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
 describe('CompactChatHeader', () => {
   beforeEach(() => {
     mockPersistedTaskMetadata = undefined;
+    mockOpenProject.mockClear();
+  });
+
+  it('places one colored parent Project icon before the task ID and opens that Project', () => {
+    mockPersistedTaskMetadata = {
+      title: 'Repair Tasks',
+      ticketLabel: 'TASK-43',
+      requestedByEmail: '',
+      project: { id: 'canonical-project', name: 'Sprint', color: '#10b981', isSelf: false },
+    };
+    const { container, getByRole } = render(
+      <CompactChatHeader
+        chat={{ sessionId: 'existing', agentId: 'agle', title: 'Repair Tasks', participants: [] }}
+      />
+    );
+    const button = getByRole('button', { name: 'Open Project: Sprint' });
+    expect(button.parentElement?.nextElementSibling?.textContent).toBe('TASK-43');
+    expect(container.querySelectorAll('.lucide-folder-kanban')).toHaveLength(1);
+    expect(button.querySelector('svg')?.style.color).toBe('rgb(16, 185, 129)');
+    fireEvent.click(button);
+    expect(mockOpenProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('places a Project’s own icon only before its title', () => {
+    mockPersistedTaskMetadata = {
+      title: 'Sprint',
+      ticketLabel: 'TASK-44',
+      requestedByEmail: '',
+      project: { id: 'project', name: 'Sprint', color: '#f59e0b', isSelf: true },
+    };
+    const { container, getByText, queryByRole } = render(
+      <CompactChatHeader
+        chat={{ sessionId: 'project-chat', agentId: 'agle', title: 'Sprint', participants: [] }}
+      />
+    );
+    expect(getByText('Sprint').previousElementSibling?.getAttribute('aria-label')).toBe(
+      'Project: Sprint'
+    );
+    expect(container.querySelectorAll('.lucide-folder-kanban')).toHaveLength(1);
+    expect(queryByRole('button', { name: 'Open Project: Sprint' })).toBeNull();
+  });
+
+  it('shows the configured meeting icon in a compact standup header', () => {
+    mockPersistedTaskMetadata={title:'Hourly Standup',ticketLabel:'TASK-45',requestedByEmail:'',icon:'meeting'};
+    const {getByLabelText}=render(<CompactChatHeader chat={{sessionId:'standup',agentId:'milly',title:'Hourly Standup',participants:[]}} />);
+    expect(getByLabelText('Meeting icon')).toBeTruthy();
+  });
+
+  it('omits Project icons and links when canonical metadata is unavailable', () => {
+    const { container } = render(
+      <CompactChatHeader
+        chat={{
+          sessionId: 'existing',
+          agentId: 'agle',
+          title: 'Repair Tasks',
+          taskId: 'task',
+          participants: [],
+        }}
+      />
+    );
+    expect(container.querySelectorAll('.lucide-folder-kanban')).toHaveLength(0);
+  });
+
+  it('replaces a reply projection with the authoritative task title after hydration', () => {
+    const chat: MiniChatDescriptor = {
+      sessionId: 'task-session-2568',
+      agentId: 'mike',
+      title: 'Mike replied',
+      taskId: 'task-2568',
+      participants: [{ id: 'mike', name: 'Mike' }],
+    };
+    const { getByText, queryByText, rerender } = render(<CompactChatHeader chat={chat} />);
+    expect(getByText('Mike replied')).toBeTruthy();
+    mockPersistedTaskMetadata = {
+      title: 'Current team work',
+      ticketLabel: '2568',
+      requestedByEmail: 'allen@aglit.ai',
+    };
+    rerender(<CompactChatHeader chat={chat} />);
+    expect(getByText('Current team work')).toBeTruthy();
+    expect(queryByText('Mike replied')).toBeNull();
+    expect(getByText('2568 • Mike')).toBeTruthy();
   });
 
   it('shows the task ID before the agent and requester email', () => {
@@ -40,20 +138,57 @@ describe('CompactChatHeader', () => {
     expect(text).not.toContain('Task TASK-43');
   });
 
-  it('retains unread black styling on an expanded chat until its receipt is viewed', () => {
+  it.each(['reply', 'approval', 'input'] as const)(
+    'limits %s attention styling to minimized chats, including after restore',
+    attention => {
+      mockPersistedTaskMetadata = {
+        title: 'Review result',
+        ticketLabel: 'TASK-43',
+        requestedByEmail: '',
+        project: { id: 'project', name: 'Sprint', color: '#10b981', isSelf: false },
+      };
+      const chat: MiniChatDescriptor = {
+        sessionId: 'expanded',
+        agentId: 'mike',
+        title: 'Review result',
+        participants: [{ id: 'mike', name: 'Mike' }],
+      };
+      const { container, getByRole, rerender } = render(
+        <CompactChatHeader chat={chat} attention={attention} onMinimize={() => undefined} />
+      );
+      expect(container.querySelector('header')?.className).toContain('bg-white');
+      expect(getByRole('button', { name: 'Minimize Review result' }).className).toContain(
+        'text-neutral-600'
+      );
+      expect(container.querySelector('.lucide-folder-kanban')?.getAttribute('style')).toContain(
+        'rgb(16, 185, 129)'
+      );
+      rerender(<CompactChatHeader chat={chat} attention={attention} onRestore={() => undefined} />);
+      expect(container.querySelector('header')?.className).toContain('bg-neutral-950');
+      rerender(
+        <CompactChatHeader chat={chat} attention={attention} onMinimize={() => undefined} />
+      );
+      expect(container.querySelector('header')?.className).toContain('bg-white');
+      rerender(<CompactChatHeader chat={chat} attention={null} onRestore={() => undefined} />);
+      expect(container.querySelector('header')?.className).toContain('bg-white');
+    }
+  );
+
+  it('uses the title as the settings trigger only while the chat is open', () => {
     const chat: MiniChatDescriptor = {
-      sessionId: 'expanded',
+      sessionId: 'title-settings',
       agentId: 'mike',
       title: 'Review result',
-      participants: [{ id: 'mike', name: 'Mike' }],
+      participants: [],
     };
-    const { container, rerender } = render(
-      <CompactChatHeader chat={chat} attention="reply" onMinimize={() => undefined} />
+    const { getByRole, queryByRole, rerender, container } = render(
+      <CompactChatHeader chat={chat} onMinimize={() => undefined} />
     );
-    expect(container.querySelector('header')?.className).toContain('bg-neutral-950');
-    expect(container.querySelector('button')?.className).toContain('text-neutral-300');
-    rerender(<CompactChatHeader chat={chat} attention={null} />);
-    expect(container.querySelector('header')?.className).toContain('bg-white');
+    expect(getByRole('button', { name: 'Chat settings' }).textContent).toBe('Review result');
+    expect(container.querySelector('.lucide-settings')).toBeNull();
+    rerender(<CompactChatHeader chat={chat} onRestore={() => undefined} />);
+    expect(queryByRole('button', { name: 'Chat settings' })).toBeNull();
+    expect(getByRole('button', { name: 'Restore Review result' })).toBeTruthy();
   });
 
   it('fills legacy session identity from the authoritative task record', () => {

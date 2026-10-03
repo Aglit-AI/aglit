@@ -1294,9 +1294,13 @@ function executeTaskRuntime(action, payload) {
 }
 
 const queryTaskList = require('./sqlite-task-list-index.cjs')(database);
+const storageRevisions = require('./sqlite-storage-revisions.cjs')(database, change =>
+  parentPort.postMessage({ change }), runSqliteStartup
+);
 
 function execute(message) {
   const { operation, namespace, legacyPath } = message;
+  if (operation === 'watch') return storageRevisions.watch(namespace, message.enabled === true);
   if (operation === 'task-list') return queryTaskList(message);
   if (operation === 'health') {
     return database.prepare('SELECT 1 AS ok').get().ok === 1;
@@ -1371,6 +1375,7 @@ parentPort.on('message', message => {
       } failed: ${error instanceof Error ? error.message : String(error)}`,
     });
   }
+  storageRevisions.check();
 });
 
 parentPort.postMessage({ ready: true });

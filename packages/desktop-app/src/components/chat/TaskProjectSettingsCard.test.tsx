@@ -56,6 +56,12 @@ describe('TaskProjectSettingsCard', () => {
     );
   });
 
+  it('saves a custom header icon through the scoped task update', async () => {
+    renderCard();
+    fireEvent.change(screen.getByRole('combobox',{name:'Header icon'}),{target:{value:'meeting'}});
+    await waitFor(()=>expect(mutateAsync).toHaveBeenCalledWith({taskId:'task-1',updates:{icon:'meeting'}}));
+  });
+
   it('keeps delegated task association read-only', () => {
     useTasks.mockReturnValue({
       data: [

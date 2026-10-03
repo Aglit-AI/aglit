@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
+import { disabledNotificationPreference, resolveVerifiedNotificationSource } from './notification-preference-policy';
 import type {
   APNsEnvironment,
   DeviceRegistrationRequest,
@@ -11,6 +12,7 @@ import type {
   RegisteredPushDevice,
 } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
+import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
 
 export type PushNotificationManagementWorkerDependencies = {
   requireAuth: MiddlewareHandler;
@@ -73,6 +75,9 @@ export const hashPushEncryptedAssetToken = async (token: string): Promise<string
 };
 
 type PushNotificationPreferences = {
+  notificationsFromICs: boolean;
+  notificationsFromManagers: boolean;
+  crossAgentCommunication: boolean;
   taskCreated: boolean;
   taskCompleted: boolean;
   taskUpdates: boolean;
@@ -85,6 +90,9 @@ type PushNotificationPreferences = {
 };
 
 const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
+  notificationsFromICs: true,
+  notificationsFromManagers: true,
+  crossAgentCommunication: true,
   taskCreated: true,
   taskCompleted: true,
   taskUpdates: true,
@@ -202,7 +210,8 @@ const persistPushNotificationAuditRecord = async (
   pushDevices: KVNamespace,
   recipientUserId: string,
   payload: PushNotificationPayload,
-  attempts: PushNotificationAuditAttempt[]
+  attempts: PushNotificationAuditAttempt[],
+  env: NotificationEventEnv
 ) => {
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
@@ -225,6 +234,22 @@ const persistPushNotificationAuditRecord = async (
     '0'
   );
   await pushDevices.put(`${prefix}${reverseTimestamp}:${id}`, JSON.stringify(record));
+  const stream = record.attention ? notificationEventStub(env, recipientUserId) : undefined;
+  if (stream) {
+    // A stream outage must not cause the sender to repeat already-delivered OS pushes.
+    try {
+      const response = await stream.fetch('https://notification-events.internal/events', {
+        method: 'POST',
+        body: JSON.stringify(record),
+        signal: AbortSignal.timeout(
+          5_000
+        ) as unknown as import('@cloudflare/workers-types').AbortSignal,
+      });
+      if (!response.ok) throw new Error(`Notification stream publish failed (${response.status})`);
+    } catch (error) {
+      console.warn('[Push] Notification stream publish failed', error);
+    }
+  }
 
   const listed = await pushDevices.list({ prefix, limit: PUSH_NOTIFICATION_AUDIT_LIMIT + 25 });
   const expiredKeys = listed.keys.slice(PUSH_NOTIFICATION_AUDIT_LIMIT);
@@ -739,6 +764,25 @@ export const createPushNotificationManagementWorker = (
     }
   });
 
+  app.get('/me/push/notifications/stream', deps.requireAuth, async c => {
+    const userId = getAuthenticatedUser(c)?.id;
+    if (!userId) return c.json({ error: 'Unauthorized' }, 403);
+    const url = new URL(c.req.url);
+    const after = url.searchParams.get('after');
+    if (
+      [...url.searchParams.keys()].some(key => key !== 'after') ||
+      url.searchParams.getAll('after').length > 1 ||
+      (after?.length ?? 0) > 128
+    ) {
+      return c.json({ error: 'Invalid query parameters' }, 400);
+    }
+    const stub = notificationEventStub(c.env as NotificationEventEnv, userId);
+    if (!stub) return c.json({ error: 'Notification stream unavailable' }, 503);
+    const target = new URL('https://notification-events.internal/events');
+    if (after) target.searchParams.set('after', after);
+    return stub.fetch(target.toString(), { method: 'GET' }) as unknown as Promise<Response>;
+  });
+
   app.get('/me/push/notifications/latest', deps.requireAuth, async c => {
     try {
       const authenticatedUser = getAuthenticatedUser(c);
@@ -812,9 +856,23 @@ export const createPushNotificationManagementWorker = (
     if (!userId) {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
-    const body = await c.req.json<{ preferences?: unknown }>();
-    const preferences = normalizePushNotificationPreferences(body?.preferences);
+    const body = await c.req.json<{ preferences?: unknown }>().catch(() => null);
+    if (!body || Object.keys(body).some(key => key !== 'preferences') ||
+      !body.preferences || typeof body.preferences !== 'object' || Array.isArray(body.preferences)) {
+      return c.json({ success: false, error: 'Expected a preferences object' }, 400);
+    }
+    const updates = body.preferences as Record<string, unknown>;
+    if (!Object.keys(updates).length || Object.entries(updates).some(([key, value]) =>
+      !Object.prototype.hasOwnProperty.call(DEFAULT_PUSH_NOTIFICATION_PREFERENCES, key) ||
+      typeof value !== 'boolean')) {
+      return c.json({ success: false, error: 'Unknown preference or non-boolean value' }, 400);
+    }
     const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
+    const stored = await pushDevices.get(`${PUSH_NOTIFICATION_PREFERENCES_PREFIX}${userId}`);
+    const preferences = normalizePushNotificationPreferences({
+      ...normalizePushNotificationPreferences(stored ? JSON.parse(stored) : null),
+      ...updates,
+    });
     await pushDevices.put(
       `${PUSH_NOTIFICATION_PREFERENCES_PREFIX}${userId}`,
       JSON.stringify(preferences)
@@ -833,6 +891,7 @@ export const createPushNotificationManagementWorker = (
 
       const env = c.env as {
         PUSH_DEVICES: KVNamespace;
+        USER_NOTIFICATION_EVENTS?: NotificationEventEnv['USER_NOTIFICATION_EVENTS'];
         APNS_KEY?: string;
         APNS_KEY_ID?: string;
         APNS_TEAM_ID?: string;
@@ -850,6 +909,17 @@ export const createPushNotificationManagementWorker = (
 
       if (!body.payload && (!body.perDevicePayloads || body.perDevicePayloads.length === 0)) {
         return c.json({ success: false, error: 'payload or perDevicePayloads is required' }, 400);
+      }
+
+      const verifiedDevice = (c as Context).get('managedDeviceAuth') as { ok?: boolean; deviceId?: string } | undefined;
+      const verifiedDeviceId = verifiedDevice?.ok === true ? verifiedDevice.deviceId : undefined;
+      // Validate every source scope before asset writes, audit persistence, or delivery.
+      try {
+        for (const payload of [body.payload, ...(body.perDevicePayloads ?? []).map(entry => entry.payload)]) {
+          if (payload) resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.workspaceId);
+        }
+      } catch {
+        return c.json({ success: false, error: 'Notification source workspace is not authorized' }, 403);
       }
 
       const recipientEmails = normalizeNotificationRecipientEmails(body.recipientEmails);
@@ -876,7 +946,8 @@ export const createPushNotificationManagementWorker = (
                 env.PUSH_DEVICES,
                 recipient.userId,
                 auditPayload,
-                []
+                [],
+                env
               )
             )
           );
@@ -1072,8 +1143,14 @@ export const createPushNotificationManagementWorker = (
         }
         const preferences = await getPreferences(recipientUserId);
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
-        if (!preferences[preferenceCategory]) {
-          const reason = `preference_disabled:${preferenceCategory}`;
+        const source = resolveVerifiedNotificationSource(
+          verifiedDeviceId,
+          payloadForDevice.data?.workspaceId
+        );
+        const disabled = disabledNotificationPreference(preferences, source, payloadForDevice.type) ??
+          (!preferences[preferenceCategory] ? preferenceCategory : undefined);
+        if (disabled) {
+          const reason = `preference_disabled:${disabled}`;
           results.push({
             deviceId,
             success: true,
@@ -1223,7 +1300,8 @@ export const createPushNotificationManagementWorker = (
               env.PUSH_DEVICES,
               recipient.userId,
               auditPayload,
-              attempts
+              attempts,
+              env
             );
           }
         })

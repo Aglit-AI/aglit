@@ -11,6 +11,8 @@ const GENERIC_TITLES = new Set([
 ]);
 
 const SESSION_ID_TITLE_PATTERN = /^session\s+[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
+// Notification headings describe an event, not a persisted conversation title.
+const REPLY_NOTIFICATION_TITLE_PATTERN = /^[^\r\n.!?]{1,80}\s+replied$/i;
 const UUID_TITLE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -196,8 +198,12 @@ export const buildTitleFromMessage = (message?: string | null): string => {
 };
 
 export type ConversationDisplayTitleInput = {
+  /** Fresh task metadata read in the authorized chat scope. */
+  persistedTaskTitle?: string | null;
   title?: string | null;
   sessionContext?: unknown;
+  /** Canonical hydrated messages, used only when a notification/placeholder title has no name. */
+  messages?: ReadonlyArray<{ role: string; content?: unknown }> | null;
   taskId?: string | null;
   fallback?: string | null;
 };
@@ -270,10 +276,21 @@ export const resolveConversationDisplayTitle = (
   input: ConversationDisplayTitleInput
 ): { title: string; hasExplicitTitle: boolean } => {
   const context = asRecord(input.sessionContext);
-  const rawTitle = readTrimmedString(input.title);
+  const candidateTitle = readTrimmedString(input.title);
+  const isNotificationHeading =
+    context?.titleSource !== 'explicit' &&
+    (context?.__aglitPlaceholderSnapshot === true ||
+      REPLY_NOTIFICATION_TITLE_PATTERN.test(candidateTitle));
+  const rawTitle = isNotificationHeading ? '' : candidateTitle;
   const taskLabel = readContextTaskLabel(input.sessionContext, input.taskId);
-  const taskTitle = readAuthoritativeTaskTitle(input.sessionContext);
-  const messageTitle = readMessageDerivedTitle(input.sessionContext);
+  const taskTitle =
+    readTrimmedString(input.persistedTaskTitle) || readAuthoritativeTaskTitle(input.sessionContext);
+  const firstUserMessage = input.messages?.find(message =>
+    message.role === 'user' && typeof message.content === 'string' && message.content.trim()
+  )?.content;
+  const messageTitle =
+    readMessageDerivedTitle(input.sessionContext) ||
+    buildTitleFromMessage(typeof firstUserMessage === 'string' ? firstUserMessage : '');
   const resolveTitle = (title: string): string =>
     softenConversationTitleCaps(formatTaskConversationTitle(taskLabel, title));
 

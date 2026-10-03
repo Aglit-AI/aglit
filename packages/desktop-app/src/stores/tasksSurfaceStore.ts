@@ -1,4 +1,8 @@
 import { create } from 'zustand';
+import {
+  persistTaskProjectGroupingPreference,
+  readTaskProjectGroupingPreference,
+} from './taskProjectGroupingPreference';
 
 export type TasksSurfaceView = 'list' | 'board' | 'timeline';
 
@@ -41,6 +45,8 @@ function persistEmployeeSelection(selection: TaskEmployeeSelection) {
 
 type TasksSurfaceState = {
   view: TasksSurfaceView;
+  organizeByProjects: boolean;
+  setOrganizeByProjects: (value: boolean) => void;
   focusedTaskId: string | null;
   employeeSelection: TaskEmployeeSelection | null;
   setEmployeeSelection: (selection: TaskEmployeeSelection) => void;
@@ -85,6 +91,11 @@ const readFocusedTaskIdFromLocation = (): string | null => {
 
 export const useTasksSurfaceStore = create<TasksSurfaceState>(set => ({
   view: readViewFromLocation(),
+  organizeByProjects: readTaskProjectGroupingPreference(),
+  setOrganizeByProjects: organizeByProjects => {
+    persistTaskProjectGroupingPreference(organizeByProjects);
+    set({ organizeByProjects });
+  },
   focusedTaskId: readFocusedTaskIdFromLocation(),
   employeeSelection: readEmployeeSelection(),
   setEmployeeSelection: employeeSelection => {

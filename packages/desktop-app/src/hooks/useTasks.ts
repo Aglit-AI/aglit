@@ -1,5 +1,6 @@
 import { useMemo, useRef } from 'react';
-import { taskKeys, toTimestamp } from './taskQueryHelpers';
+import { useLiveTaskChanges } from './internal/useLiveTaskChanges';
+import { taskKeys, toTimestamp, sortTasksByActivity } from './taskQueryHelpers';
 import {
   useMutation,
   useQueries,
@@ -176,26 +177,6 @@ export const dedupeTasks = (tasks: Task[]): Task[] => {
     );
   });
 };
-
-const getTaskActivityTime = (task: Task): number => {
-  const lastRunAt = toTimestamp((task as { lastRunAt?: unknown }).lastRunAt);
-  if (lastRunAt > 0) {
-    return lastRunAt;
-  }
-  return Math.max(
-    toTimestamp((task as { updatedAt?: unknown }).updatedAt),
-    toTimestamp((task as { createdAt?: unknown }).createdAt)
-  );
-};
-
-const sortTasksByActivity = (tasks: Task[]): Task[] =>
-  [...tasks].sort((a, b) => {
-    const activityDelta = getTaskActivityTime(b) - getTaskActivityTime(a);
-    if (activityDelta !== 0) {
-      return activityDelta;
-    }
-    return a.id.localeCompare(b.id);
-  });
 
 const syncTaskListCaches = (queryClient: QueryClient, task?: Task): void => {
   queryClient.invalidateQueries({ queryKey: taskKeys.listPrefix() });
@@ -395,7 +376,6 @@ export function useTasks(options?: {
     }
     return Array.from(unique.values());
   }, [options?.scopes]);
-  const LIVE_TASKS_POLL_INTERVAL_MS = 10_000;
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const remoteRuntime = getRemoteRuntime();
   const remoteWorkspaceContext = hasRemoteWorkspaceContext(remoteRuntime);
@@ -585,7 +565,7 @@ export function useTasks(options?: {
       enabled: isVisible && remoteWorkspaceAuthReady && (options?.enabled ?? true),
       retry: remoteWorkspaceContext ? false : undefined,
       staleTime: live || remoteTasksPersisted ? 0 : 60 * 1000,
-      refetchInterval: live && isVisible ? LIVE_TASKS_POLL_INTERVAL_MS : false,
+      refetchInterval: false,
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
       // right away on mount/refresh instead of starting empty/loading. Query will still
       // fetch fresh in background per staleTime/lifecycle.
@@ -598,6 +578,16 @@ export function useTasks(options?: {
     })),
     combine: combineTaskQueries,
   });
+  useLiveTaskChanges(
+    live && isVisible && remoteWorkspaceAuthReady && options?.enabled !== false,
+    identity.key,
+    scopesToLoad.map(scope => ({
+      deviceId: scope.deviceId,
+      workspaceId: scope.workspaceId,
+      queryKey: scopeQueryKey(scope),
+    })),
+    queryClient
+  );
   const scopedResult = {
     ...result,
     errors: result.errors.map(error => ({
@@ -735,6 +725,11 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
     },
     onSuccess: task => {
       syncTaskListCaches(queryClient, task);
+      if (task.kind === 'project') {
+        // Project color and identity are also shown in authorized descendant chat headers.
+        // Refresh each scoped lookup instead of copying metadata between scopes.
+        queryClient.invalidateQueries({ queryKey: ['tasks', 'display-title'] });
+      }
     },
   });
 }

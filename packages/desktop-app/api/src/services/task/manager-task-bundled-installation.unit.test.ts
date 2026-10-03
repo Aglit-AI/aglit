@@ -66,4 +66,21 @@ describe('bundled manager cadence', () => {
     process.env.AGLIT_MANAGED_DEVICE_ID = 'engineer-device';
     expect(reader.readBundledTaskForExecution('standup')).toBeNull();
   });
+  it('returns the persisted pause and chat binding over a bundled manager template', async () => {
+    const reader = service();
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = root;
+    process.env.AGLIT_MANAGED_DEVICE_ID = 'manager-device';
+    reader.storageManager = {
+      get: jest.fn(async () => ({ status: 'paused', nextRunAt: null, chatSessionId: 'original-chat' })),
+    };
+
+    const task = await reader.getTaskForLifecycle('standup');
+
+    expect(task).toMatchObject({
+      id: 'standup',
+      status: 'paused',
+      nextRunAt: null,
+      chatSessionId: 'original-chat',
+    });
+  });
 });

@@ -11,6 +11,10 @@ $defs:
         type: string
         maxLength: 6990635
         description: Base64 PNG, JPEG, WebP, or GIF supplied by the Tasks UI. The backend materializes it into a session-scoped asset before persisting the task.
+      reportHandoffPolicy:
+        type: string
+        enum: [hourly_persistent_chat]
+        description: Opt into one persistent, default-starred report chat for an hourly workspace task. Requires an hourly time trigger and p1_chat send_message entry point; preserves the existing chat and unfinished team tasks.
       name:
         type: string
         maxLength: 120
@@ -48,6 +52,10 @@ $defs:
         type: string
         enum: [task, project]
         description: Project creates a task-backed project with its own persistent chat.
+      icon:
+        type: string
+        enum: [folder, meeting, briefcase, rocket, code, chart, task]
+        description: Task/project header icon; null clears the custom choice on update.
       project_color:
         type: string
         pattern: '^#[0-9A-Fa-f]{6}$'

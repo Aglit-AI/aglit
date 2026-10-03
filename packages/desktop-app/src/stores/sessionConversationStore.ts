@@ -449,6 +449,16 @@ const isSameMessageAcrossSnapshots = (
   return existingTimestamp > 0 && existingTimestamp === incomingTimestamp;
 };
 
+const messageSpeakerSignature = (message: SessionMessage | undefined): string => {
+  const value = message?.metadata?.author;
+  if (!value || typeof value !== 'object') return '';
+  return JSON.stringify(
+    [value.kind, value.id, value.displayName, value.role].map(field =>
+      typeof field === 'string' ? field : ''
+    )
+  );
+};
+
 export const areConversationsEquivalent = (
   left: SessionConversation | null | undefined,
   right: SessionConversation | null | undefined
@@ -462,6 +472,16 @@ export const areConversationsEquivalent = (
   const leftMessages = left.messages ?? [];
   const rightMessages = right.messages ?? [];
   if (leftMessages.length !== rightMessages.length) {
+    return false;
+  }
+  // Hydration can add verified sender identity without changing text, IDs or row count.
+  // Check every row, including older messages in the middle of the cached transcript.
+  if (
+    leftMessages.some(
+      (message, index) =>
+        messageSpeakerSignature(message) !== messageSpeakerSignature(rightMessages[index])
+    )
+  ) {
     return false;
   }
   const leftTools = left.toolExecutions ?? [];
@@ -600,8 +620,13 @@ const preferMessageForDuplicate = (
     preferred.status === 'queued' && candidate.status !== 'queued'
       ? candidate.status
       : preferred.status;
+  // Snapshot identity can match before sender metadata is hydrated. Keeping the
+  // existing row for optimistic/status reconciliation must not discard its verified
+  // incoming author; sparse later events must also retain already hydrated identity.
+  const hydratedAuthor = candidate.metadata?.author ?? existing.metadata?.author;
   return {
     ...preferred,
+    ...(hydratedAuthor ? { metadata: { ...preferred.metadata, author: hydratedAuthor } } : {}),
     ...(explicitId ? { id: explicitId } : {}),
     ...(clientMessageId ? { clientMessageId } : {}),
     ...(resolvedStatus !== undefined ? { status: resolvedStatus } : {}),

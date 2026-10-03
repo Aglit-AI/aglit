@@ -21,6 +21,10 @@ $defs:
       auto_approve_tools:
         type: boolean
         description: Auto-approve tools.
+      tool_approval_mode:
+        type: string
+        enum: [intelligent, read_only, all]
+        description: Consumer approval method for this chat. Overrides legacy auto-approval.
   P1ChatSetAgentModeOutput:
     type: object
     additionalProperties: false
@@ -39,3 +43,6 @@ $defs:
       autoApproveTools:
         type: boolean
         description: Auto approve tools.
+      toolApprovalMode:
+        type: string
+        enum: [intelligent, read_only, all]

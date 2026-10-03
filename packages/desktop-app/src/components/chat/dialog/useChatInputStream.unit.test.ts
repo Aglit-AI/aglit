@@ -1,3 +1,4 @@
+import { resolveMessageSenderLabel } from '../text/messageAuthor';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
@@ -5,7 +6,7 @@ import {
   buildRecordedUserMessage,
   resolveTurnId,
   resolveCompletedSessionSendGates,
-  shouldQueueCompletedSessionFollowUp,
+  shouldQueueDurableSessionFollowUp,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
 import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
@@ -67,6 +68,21 @@ describe('resolveTurnId', () => {
 });
 
 describe('buildRecordedUserMessage', () => {
+  it('labels composer-owned text, voice and attachment echoes before author hydration', () => {
+    const message = buildRecordedUserMessage('hello there', null);
+    expect(resolveMessageSenderLabel({ message, isAssistantMessage: false })).toBe('You');
+    const hydrated = { ...message, metadata: undefined };
+    // A client ID without provenance must never impersonate its task requester.
+    expect(resolveMessageSenderLabel({ message: hydrated, isAssistantMessage: false })).toBe('Unknown sender');
+  });
+
+  it('preserves an explicit client identity and authenticated server attribution', () => {
+    const message = buildRecordedUserMessage('hello there', null, 'request-1');
+    expect(message.clientMessageId).toBe('request-1');
+    expect(resolveMessageSenderLabel({ message, isAssistantMessage: false })).toBe('You');
+    message.metadata = { author: { kind: 'user', id: 'verified-user', displayName: 'Allen' } };
+    expect(resolveMessageSenderLabel({ message, isAssistantMessage: false })).toBe('Allen');
+  });
   it('keeps attachment metadata on the message that receives the dispatch identity', () => {
     const attachments = [{ name: 'image.png', mimeType: 'image/png' }];
     const message = buildRecordedUserMessage('Inspect this screenshot', attachments as any);
@@ -135,13 +151,30 @@ describe('resolveCompletedSessionSendGates', () => {
   });
 });
 
-describe('shouldQueueCompletedSessionFollowUp', () => {
+describe('shouldQueueDurableSessionFollowUp', () => {
+  it.each([
+    { sessionEnded: true, sessionStopped: false },
+    { sessionEnded: false, sessionStopped: true },
+    { sessionEnded: false, sessionStopped: false },
+  ])('delivers browser spoken turns through durable follow-up (%o)', terminalState => {
+    expect(
+      shouldQueueDurableSessionFollowUp({
+        ...terminalState,
+        hasSessionId: true,
+        hasAttachments: false,
+        voiceMode: true,
+        browserVoice: true,
+        recordUserMessage: true,
+      })
+    ).toBe(true);
+  });
+
   it.each([
     { sessionEnded: true, sessionStopped: false },
     { sessionEnded: false, sessionStopped: true },
   ])('uses durable delivery after a terminal session (%o)', terminalState => {
     expect(
-      shouldQueueCompletedSessionFollowUp({
+      shouldQueueDurableSessionFollowUp({
         ...terminalState,
         hasSessionId: true,
         hasAttachments: false,
@@ -151,6 +184,19 @@ describe('shouldQueueCompletedSessionFollowUp', () => {
     ).toBe(true);
   });
 
+  it('keeps active text sends on their existing provider path', () => {
+    expect(
+      shouldQueueDurableSessionFollowUp({
+        sessionEnded: false,
+        sessionStopped: false,
+        hasSessionId: true,
+        hasAttachments: false,
+        voiceMode: false,
+        recordUserMessage: true,
+      })
+    ).toBe(false);
+  });
+
   it.each([
     { hasSessionId: false, hasAttachments: false, voiceMode: false, recordUserMessage: true },
     { hasSessionId: true, hasAttachments: true, voiceMode: false, recordUserMessage: true },
@@ -158,7 +204,7 @@ describe('shouldQueueCompletedSessionFollowUp', () => {
     { hasSessionId: true, hasAttachments: false, voiceMode: false, recordUserMessage: false },
   ])('keeps non-text or internal sends on the provider path (%o)', sendState => {
     expect(
-      shouldQueueCompletedSessionFollowUp({
+      shouldQueueDurableSessionFollowUp({
         sessionEnded: true,
         sessionStopped: false,
         ...sendState,

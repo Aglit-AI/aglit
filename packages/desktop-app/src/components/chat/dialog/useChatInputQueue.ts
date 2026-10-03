@@ -8,6 +8,7 @@ import { useSessionConversationStore } from '../../../stores/sessionConversation
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ensureClientMessageId } from './chatDialogStateHistory';
+import { withLocalUserMessageIdentity } from './localUserMessage';
 import {
   getPersistedQueuedMessages,
   persistQueuedMessage,
@@ -234,7 +235,7 @@ export const useChatInputQueue = (runtime: any) => {
         awaitingUserMessage: false,
         hiddenUntilUserMessage: false,
       });
-      const queuedMessage: SessionMessage = {
+      const queuedMessage: SessionMessage = withLocalUserMessageIdentity({
         role: 'user',
         content: trimmed,
         timestamp: new Date(),
@@ -243,7 +244,7 @@ export const useChatInputQueue = (runtime: any) => {
         },
         status: 'queued',
         ...(options.clientMessageId ? { clientMessageId: options.clientMessageId } : {}),
-      };
+      });
       const clientMessageId = ensureClientMessageId(queuedMessage);
       // This mounted composer owns delivery; rerenders must not replay its outbox entry.
       replayedPersistedMessageIdsRef.current.add(clientMessageId);
@@ -625,7 +626,7 @@ export const useChatInputQueue = (runtime: any) => {
   }, [currentSession?.id, queueMessageToSession, sessionId, sessionIdRef]);
 
   const appendQueuedMessageLocally = useCallback(
-    (text: string, targetSessionId: string | null) => {
+    (text: string, targetSessionId: string | null, options?: { currentUser?: boolean }) => {
       const trimmed = text.trim();
       if (!trimmed || !targetSessionId) {
         return;
@@ -676,6 +677,9 @@ export const useChatInputQueue = (runtime: any) => {
         },
         status: 'queued',
       };
+      if (options?.currentUser) {
+        Object.assign(queuedMessage, withLocalUserMessageIdentity(queuedMessage));
+      }
       const clientMessageId = ensureClientMessageId(queuedMessage);
       appendMessageToSessionEvents(targetSessionId, queuedMessage);
       storeState.appendMessage(targetSessionId, queuedMessage);

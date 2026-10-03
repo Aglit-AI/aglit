@@ -253,53 +253,151 @@ describe('native provider generation drain', () => {
   });
 });
 
-describe('Windows ownership query availability', () => {
-  it('serves HTTP while ownership inspection is pending and rejects inspection failure', async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'windows-provider-drain-'));
+describe('bounded ownership query availability', () => {
+  it.each(['win32', 'darwin'])(
+    'serves HTTP and timers while a shared %s inspection is pending, then retries failure',
+    async targetPlatform => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'windows-provider-drain-'));
+      const priorRegistry = process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR;
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      fs.writeFileSync(path.join(directory, 'session.json'), '{}');
+      process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = directory;
+      Object.defineProperty(process, 'platform', { value: targetPlatform });
+      let finishInspection:
+        | ((error: Error | null, output: string, stderr: string) => void)
+        | undefined;
+      const inspection = jest.spyOn(childProcess, 'execFile').mockImplementation(((
+        ...args: unknown[]
+      ) => {
+        finishInspection = args.at(-1) as typeof finishInspection;
+        return {};
+      }) as any);
+      const server = http.createServer((_, response) => response.end('available'));
+      let pending: Promise<number> | undefined;
+      try {
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        pending = countLiveProviderSessionsOwnedByGeneration({ pid: 1234 });
+        const rejected = expect(pending).rejects.toThrow('preserving running generations');
+        const concurrent = countLiveProviderSessionsOwnedByGeneration({ pid: 5678 });
+        const concurrentRejected = expect(concurrent).rejects.toThrow(
+          'preserving running generations'
+        );
+        expect(inspection).toHaveBeenCalledTimes(1);
+        expect(inspection.mock.calls[0][2]).toMatchObject({
+          timeout: 10000,
+          maxBuffer: 16 * 1024 * 1024,
+        });
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        const address = server.address() as { port: number };
+        const response = await new Promise<string>((resolve, reject) => {
+          http
+            .get(`http://127.0.0.1:${address.port}/`, response => {
+              let body = '';
+              response.on('data', chunk => {
+                body += chunk;
+              });
+              response.on('end', () => resolve(body));
+            })
+            .on('error', reject);
+        });
+        expect(response).toBe('available');
+        finishInspection!(new Error('inspection timed out'), '', '');
+        await rejected;
+        await concurrentRejected;
+        // A failure is not cached as an empty inventory on the next drain attempt.
+        const retry = countLiveProviderSessionsOwnedByGeneration({ pid: 1234 });
+        const retryRejected = expect(retry).rejects.toThrow('preserving running generations');
+        expect(inspection).toHaveBeenCalledTimes(2);
+        finishInspection!(new Error('inspection failed'), '', '');
+        await retryRejected;
+      } finally {
+        await new Promise<void>(resolve => server.close(() => resolve()));
+        inspection.mockRestore();
+        Object.defineProperty(process, 'platform', platform);
+        if (priorRegistry === undefined) delete process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR;
+        else process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = priorRegistry;
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it('matches exact descendants and retains generations when a later scan fails', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-scan-'));
     const priorRegistry = process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR;
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-    fs.writeFileSync(path.join(directory, 'session.json'), '{}');
     process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = directory;
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    let finishInspection:
-      | ((error: Error | null, output: string, stderr: string) => void)
-      | undefined;
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    fs.writeFileSync(
+      path.join(directory, 'stream.json'),
+      JSON.stringify({
+        sessionId: 'chat',
+        streamId: 'stream',
+        ownerProcessPid: 12345,
+        pid: process.pid,
+      })
+    );
     const inspection = jest.spyOn(childProcess, 'execFile').mockImplementation(((
-      ...args: unknown[]
+      ...args: any[]
     ) => {
-      finishInspection = args.at(-1) as typeof finishInspection;
+      const callback = args.at(-1);
+      queueMicrotask(() =>
+        callback(null, `1234 1 generation\n12345 1234 child\n${process.pid} 1 provider\n`, '')
+      );
       return {};
     }) as any);
-    const server = http.createServer((_, response) => response.end('available'));
-    let pending: Promise<number> | undefined;
     try {
-      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-      pending = countLiveProviderSessionsOwnedByGeneration({ pid: 1234 });
-      const rejected = expect(pending).rejects.toThrow('preserving running generations');
+      const counts = await Promise.all([
+        countLiveProviderSessionsOwnedByGeneration({ pid: 1234 }, ['chat']),
+        countLiveProviderSessionsOwnedByGeneration({ pid: 123 }, ['chat']),
+        countLiveProviderSessionsOwnedByGeneration({ pid: 1234 }, ['other-chat']),
+      ]);
+      expect(counts).toEqual([1, 0, 0]);
       expect(inspection).toHaveBeenCalledTimes(1);
-      const address = server.address() as { port: number };
-      const response = await new Promise<string>((resolve, reject) => {
-        http
-          .get(`http://127.0.0.1:${address.port}/`, response => {
-            let body = '';
-            response.on('data', chunk => {
-              body += chunk;
-            });
-            response.on('end', () => resolve(body));
+      inspection.mockImplementation(((...args: any[]) => {
+        queueMicrotask(() => args.at(-1)(new Error('inspection timed out'), '', ''));
+        return {};
+      }) as any);
+      const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+      supervisor.state = {
+        activeGenerationId: 'next',
+        sessionPins: {},
+        generations: {
+          old: { id: 'old', status: 'draining', pid: process.pid, startedAt: 0, drainingSince: 0 },
+          next: { id: 'next', status: 'ready', pid: process.pid },
+        },
+      };
+      supervisor.children = new Map();
+      supervisor.reapUntrackedAglitAppRoots = jest.fn().mockResolvedValue(0);
+      supervisor.reapOrphanGenerationProfiles = jest.fn().mockResolvedValue(undefined);
+      supervisor.retiringGenerationIds = new Set();
+      supervisor.persistState = jest.fn();
+      const kill = jest.spyOn(process, 'kill');
+      const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await supervisor.reapDrainedGenerationsOnce();
+        expect(supervisor.state.generations.old).toBeDefined();
+        expect(supervisor.retiringGenerationIds.size).toBe(0);
+        expect(kill).not.toHaveBeenCalled();
+        await expect(
+          supervisor.selectGeneration({
+            method: 'GET',
+            url: '/remote-access/api/chats/chat/events/stream',
+            headers: { host: '127.0.0.1:49118' },
           })
-          .on('error', reject);
-      });
-      expect(response).toBe('available');
-      finishInspection!(new Error('inspection timed out'), '', '');
-      await rejected;
-      // A failure is not cached as an empty inventory on the next drain attempt.
-      const retry = countLiveProviderSessionsOwnedByGeneration({ pid: 1234 });
-      const retryRejected = expect(retry).rejects.toThrow('preserving running generations');
-      expect(inspection).toHaveBeenCalledTimes(2);
-      finishInspection!(new Error('inspection failed'), '', '');
-      await retryRejected;
+        ).resolves.toBeNull();
+        expect(supervisor.state.activeGenerationId).toBe('next');
+        await expect(
+          supervisor.selectGeneration({
+            method: 'GET',
+            url: '/remote-access/api/chats/chat',
+            headers: { host: '127.0.0.1:49118' },
+          })
+        ).resolves.toMatchObject({ id: 'next' });
+      } finally {
+        kill.mockRestore();
+        warning.mockRestore();
+      }
     } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
       inspection.mockRestore();
       Object.defineProperty(process, 'platform', platform);
       if (priorRegistry === undefined) delete process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR;

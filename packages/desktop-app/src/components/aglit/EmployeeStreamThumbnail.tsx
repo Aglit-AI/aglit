@@ -1,10 +1,15 @@
 import { SecureImage } from '@/components/shared/SecureMedia';
 import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
+import {
+  appendEmployeePreviewRefreshParam,
+  useEmployeePreviewRefresh,
+} from '@/hooks/useEmployeePreviewRefresh';
 
 import { MonitorSmartphone } from 'lucide-react';
 
 import { StreamPreviewThumbnailFrame } from '../chat/live-stream/StreamPreviewThumbnailFrame';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../chat/shared/DesktopPlatformIcon';
+import { isDeviceLatestFrameRequest } from '../shared/deviceLatestFrame';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 
 export const normalizeDevicePreviewSrc = (
@@ -99,6 +104,8 @@ export function EmployeeStreamThumbnail({
   className = 'h-12 w-16 rounded-[10px]',
   onError,
 }: EmployeeStreamThumbnailProps) {
+  const refreshVersion = useEmployeePreviewRefresh(Boolean(src && isDeviceLatestFrameRequest(src)));
+  const refreshedSrc = src ? appendEmployeePreviewRefreshParam(src, refreshVersion) : undefined;
   return (
     <StreamPreviewThumbnailFrame
       className={`bg-neutral-100 text-neutral-800 ${className}`}
@@ -117,7 +124,7 @@ export function EmployeeStreamThumbnail({
     >
       {src ? (
         <SecureImage
-          src={src}
+          src={refreshedSrc}
           alt=""
           className="h-full w-full object-cover"
           draggable={false}
@@ -165,7 +172,6 @@ export function EmployeeDesktopPreviewPrefetch({
   workspaceId?: string | null;
 }) {
   const visible = useDocumentVisibility();
-  if (!visible) return null;
   const sources = Array.from(
     new Set(
       devices
@@ -173,10 +179,16 @@ export function EmployeeDesktopPreviewPrefetch({
         .filter((src): src is string => Boolean(src))
     )
   ).slice(0, 8);
+  const refreshVersion = useEmployeePreviewRefresh(sources.some(isDeviceLatestFrameRequest));
+  if (!visible) return null;
   return (
     <div hidden aria-hidden="true">
       {sources.map(src => (
-        <SecureImage key={src} src={src} alt="" />
+        <SecureImage
+          key={src}
+          src={appendEmployeePreviewRefreshParam(src, refreshVersion)}
+          alt=""
+        />
       ))}
     </div>
   );

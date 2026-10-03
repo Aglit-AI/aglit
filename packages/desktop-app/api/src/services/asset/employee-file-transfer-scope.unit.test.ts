@@ -195,6 +195,11 @@ it('allows teammates through the communication relationship and an exact recipie
   ).toBe(false);
 });
 it('lets an unticketed manager send without manufacturing a task run', async () => {
+  mockTasks.resolveTaskBySessionId.mockResolvedValue({
+    id: 'unrelated-manager-task',
+    workspaceId: 'workspace',
+    agentId: 'manager-agent',
+  });
   const result = await resolveEmployeeTransferSource(
     {
       employee_id: 'a',
@@ -205,6 +210,8 @@ it('lets an unticketed manager send without manufacturing a task run', async () 
     { agentId: 'manager-agent', sessionId: 'manager-chat', id: 'execution' } as any
   );
   expect(result.manifestScope.sourceRunId).toBeUndefined();
+  expect(mockTasks.resolveTaskBySessionId).not.toHaveBeenCalled();
+  expect(mockTasks.listTaskRuns).not.toHaveBeenCalled();
   expect(result.manifestScope.targetTaskId).toBe('task-a');
   expect(
     parseEmployeeFileTransferManifest({
@@ -217,13 +224,14 @@ it('lets an unticketed manager send without manufacturing a task run', async () 
 });
 it('constructs current team return scope without historical parent bindings', async () => {
   process.env.AGLIT_MANAGED_DEVICE_ID = 'a-device';
-  mockTasks.resolveTaskBySessionId.mockResolvedValue({
+  mockTasks.getTaskForExecution.mockResolvedValue({
     id: 'task-a',
     workspaceId: 'workspace',
     agentId: 'a-agent',
   });
   mockTasks.listTaskRuns.mockResolvedValue([
-    { id: 'a-run', taskId: 'task-a', chatSessionId: 'a-chat' },
+    { id: 'a-run-old', taskId: 'task-a', chatSessionId: 'a-chat', startedAt: '2026-09-30T00:00:00Z' },
+    { id: 'a-run', taskId: 'task-a', chatSessionId: 'a-chat', startedAt: '2026-10-01T00:00:00Z' },
   ]);
   const result = await resolveEmployeeTransferSource(
     {
@@ -236,6 +244,8 @@ it('constructs current team return scope without historical parent bindings', as
   );
   expect(result.manifestScope.targetTaskId).toBeUndefined();
   expect(result.manifestScope.sourceRunId).toBe('a-run');
+  expect(mockTasks.resolveTaskBySessionId).not.toHaveBeenCalled();
+  expect(mockTasks.getTaskForExecution).toHaveBeenCalledWith('task-a', 'workspace');
   expect(
     parseEmployeeFileTransferManifest({
       ...result.manifestScope,

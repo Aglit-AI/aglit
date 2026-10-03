@@ -2054,6 +2054,11 @@ h6 {
   --aglit-new-chat-panel-gap: 0px;
 }
 
+/* Rounded white chat panels must not reveal the computer's black backing. */
+.aglit-new-chat-desktop-frame.is-chat-only {
+  background: #fff !important;
+}
+
 .aglit-new-chat-conversation-surface,
 .aglit-new-chat-conversation-surface .aglit-remote-chat-light-theme,
 .aglit-new-chat-conversation-surface .aglit-remote-chat-layout,
@@ -4419,6 +4424,31 @@ html.aglit-mobile-webview-embed
     .aglit-new-chat-drawer {
     flex: 1 1 auto;
     border-radius: inherit !important;
+  }
+
+  /* The stream stays mounted but hidden behind the mobile conversation.
+     Match the drawer backing so its rounded white corners cannot expose black. */
+  html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+    .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
+      .is-stream-fullscreen
+    ) {
+    background: #fff !important;
+  }
+
+  html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+    .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
+      .is-stream-fullscreen
+    )
+    .aglit-new-chat-drawer {
+    border-radius: inherit !important;
+  }
+
+  html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+    .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
+      .is-stream-fullscreen
+    )
+    .aglit-new-chat-embedded-panel {
+    border-radius: inherit;
   }
 
   html.aglit-mobile-webview-embed .aglit-new-chat-composer {

@@ -1,3 +1,4 @@
+import { buildRemoteChatReturnRoute } from '../../../utils/remoteChatReturnRoute';
 import { usePageStore } from '../../../stores/pageStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import {
@@ -118,11 +119,7 @@ export async function leaveMiniChatSession(
     if (!(await useWebChatDockStore.getState().closeChat(chat.sessionId, chat))) return;
   }
   const returnView = resolveReturnView(chat);
-  useRemoteRouteStore.getState().pushRoute({
-    view: returnView,
-    sessionId: null,
-    agentId: chat.agentId || null,
-  });
+  useRemoteRouteStore.getState().pushRoute(buildRemoteChatReturnRoute(chat, returnView));
   usePageStore.getState().setCurrentView(returnView);
 }
 

@@ -26,7 +26,7 @@ import {
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
-import type { CallToolResult } from '@aglit-ai/types';
+import type { CallToolResult, Task } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import {
   employeeTaskCreationRequestId,
@@ -55,7 +55,7 @@ import {
   syncCanonicalManagerTaskResult,
 } from './canonical-employee-task';
 import { assertEmployeeTaskCreationIdentity } from './employee-task-result';
-import { confirmsEmployeeProjectAssociation } from './employee-project-association-result';
+import { confirmsEmployeeProjectAssociation, employeeProjectAssociationFailure } from './employee-project-association-result';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { requireOutboundEmployeeTaskReference } from './employee-task-outbound-receipt';
 import { patchSessionConfigFile } from '../chat/session-config-utils';
@@ -883,15 +883,14 @@ export async function executeEmployeeTaskOperation(
     }
   }
   if (args.action === 'update' && args.parentTaskId !== undefined) {
-    if (
-      !confirmsEmployeeProjectAssociation(result, {
-        taskId: reference.delegation.employeeTaskId,
-        workspaceId: workspace.workspaceId,
-        parentTaskId: args.parentTaskId === null ? null : String(args.parentTaskId),
-        action: recovered ? 'get' : 'update',
-      })
-    ) {
-      throw new Error('Employee did not confirm the exact Project association on its task');
+    const associationFailure = employeeProjectAssociationFailure(result, {
+      taskId: reference.delegation.employeeTaskId,
+      workspaceId: workspace.workspaceId,
+      parentTaskId: args.parentTaskId === null ? null : String(args.parentTaskId),
+      action: recovered ? 'get' : 'update',
+    });
+    if (associationFailure) {
+      throw new Error(`Employee did not confirm the exact Project association on its task (${associationFailure})`);
     }
     const projectTaskId = args.parentTaskId === null ? undefined : String(args.parentTaskId);
     await taskService.updateTask(reference.delegation.employeeTaskId, {
@@ -916,15 +915,28 @@ export async function executeEmployeeTaskOperation(
     };
   }
   reference.updatedAt = new Date().toISOString();
+  let canonicalManagerTask: Task | undefined;
   if (!peerCoordination || args.action === 'create') {
     await saveEmployeeTaskReference(storage, context.agentId, reference);
     if (!peerCoordination && !result.isError)
-      await syncCanonicalManagerTaskResult(
+      canonicalManagerTask = await syncCanonicalManagerTaskResult(
         container.resolve(TaskService),
         reference,
         context.agentId
       );
   }
+  const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId;
+  const navigation =
+    !result.isError && employeeSessionId
+      ? {
+          kind: 'chat' as const,
+          path: `/employees/${encodeURIComponent(reference.delegation.targetDeviceId)}/chats/${encodeURIComponent(employeeSessionId)}`,
+          sessionId: employeeSessionId,
+          agentId: reference.delegation.agentId,
+          deviceId: reference.delegation.targetDeviceId,
+          workspaceId: reference.delegation.workspaceId,
+        }
+      : undefined;
   return {
     ...result,
     content: [
@@ -934,7 +946,7 @@ export async function executeEmployeeTaskOperation(
       },
       ...(Array.isArray(result.content) ? result.content : []),
     ],
-    _meta: { ...result._meta, employeeTask: reference },
+    _meta: { ...result._meta, employeeTask: reference, ...(navigation ? { navigation } : {}) },
   };
 }
 

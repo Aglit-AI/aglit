@@ -59,7 +59,10 @@ beforeEach(() => {
 test('shrinking a task-originated chat returns to the chat dock', () => {
   minimizeMiniChatSession(chat);
   expect(useRemoteRouteStore.getState().pushRoute).toHaveBeenCalledWith(
-    expect.objectContaining({ view: 'new-chat', sessionId: null })
+    {
+      view: 'new-chat', sessionId: null, agentId: 'mike',
+      sessionInitAgentId: 'mike', deviceId: 'mike-device', workspaceId: 'workspace',
+    }
   );
   expect(usePageStore.getState().setCurrentView).toHaveBeenCalledWith('new-chat');
   expect(useWebChatDockStore.getState().openChat).toHaveBeenCalledWith(

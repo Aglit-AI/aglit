@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { FolderKanban } from 'lucide-react';
 
 import { useTasks, useUpdateTask } from '../../hooks/useTasks';
+import { TASK_HEADER_ICONS } from './shared/TaskHeaderIcon';
 
 type Props = {
   taskId: string;
@@ -20,6 +21,8 @@ type TaskDetails = {
   projectColor: string | null;
   delegated: boolean;
   cycleStartDate: string | null;
+  icon: string;
+  managed: boolean;
 };
 
 type Project = {
@@ -64,6 +67,10 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
         projectColor: color(taskRecord.projectColor),
         delegated: Boolean(taskRecord.delegatedExecution),
         cycleStartDate: string(taskRecord.cycleStartDate) || null,
+        icon: string(taskRecord.icon),
+        managed: Boolean(
+          taskRecord.managedSource || taskRecord.importSource || taskRecord.reportHandoffPolicy
+        ),
       }
     : undefined;
   const projects: Project[] = (projectsQuery.data ?? [])
@@ -118,6 +125,21 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
       await updateTask.mutateAsync({ taskId, updates: { parentTaskId: nextId || null } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to update task Project');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleIconChange = async (icon: string) => {
+    if (!mutationScopeReady || task.delegated || task.managed || saving) return;
+    const selectedIcon = TASK_HEADER_ICONS.find(choice => choice.value === icon)?.value ?? null;
+    if (icon && !selectedIcon) return;
+    setError('');
+    setSaving(true);
+    try {
+      await updateTask.mutateAsync({ taskId, updates: { icon: selectedIcon } });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to update header icon');
     } finally {
       setSaving(false);
     }
@@ -182,6 +204,26 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
                 : 'No Project')}
           </span>
         )}
+      </div>
+      <div className="mt-3 flex items-center justify-between border-t border-white/20 pt-3 text-xs">
+        <label htmlFor={`task-header-icon-${taskId}`} className="font-semibold">
+          Header icon
+        </label>
+        <select
+          id={`task-header-icon-${taskId}`}
+          aria-label="Header icon"
+          value={task.icon}
+          disabled={!mutationScopeReady || task.delegated || task.managed || saving}
+          onChange={event => void handleIconChange(event.target.value)}
+          className="chat-dialog-action-theme rounded-lg px-3 py-1.5 text-xs !border-white !bg-white !text-black disabled:opacity-60"
+        >
+          <option value="">Default</option>
+          {TASK_HEADER_ICONS.map(icon => (
+            <option key={icon.value} value={icon.value}>
+              {icon.label}
+            </option>
+          ))}
+        </select>
       </div>
       <div className="mt-3 flex items-center justify-between border-t border-white/20 pt-3 text-xs">
         <span className="font-semibold">Planning cycle</span>

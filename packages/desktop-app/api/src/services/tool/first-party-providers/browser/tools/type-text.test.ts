@@ -48,12 +48,23 @@ describe('BrowserTypeTextTool', () => {
     };
   };
 
+  it('rejects invalid typing delays before any browser side effects', () => {
+    const { tool, browserService } = buildTool();
+    for (const typingDelayMs of [-1, 1001, NaN, '70']) {
+      expect(() => tool.validateArgs({ text: 'hello', typingDelayMs })).toThrow('typingDelayMs');
+    }
+    expect(() => tool.validateArgs({ text: 'hello', typingDelayMs: 0 })).not.toThrow();
+    expect(() => tool.validateArgs({ text: 'hello', typingDelayMs: 70 })).not.toThrow();
+    expect(browserService.typeWithSpecialKeys).not.toHaveBeenCalled();
+  });
+
   it('focuses explicit coordinates in the target tab before background typing', async () => {
     const { tool, browserService } = buildTool();
 
     const runResult = await (tool as any).executeWithBrowser(
       {
         text: 'Background tab text',
+        typingDelayMs: 70,
         x: 120,
         y: 640,
         tabId: 644920543,
@@ -70,7 +81,7 @@ describe('BrowserTypeTextTool', () => {
     expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith(
       'session-1',
       'Background tab text',
-      expect.objectContaining({ tabId: 644920543 })
+      expect.objectContaining({ tabId: 644920543, typingDelayMs: 70 })
     );
     expect(runResult.result._meta.coordinates).toEqual({ x: 120, y: 640 });
   });
@@ -139,6 +150,7 @@ describe('BrowserTypeTextTool', () => {
       pressEnter: false,
       tabId: 644920543,
       abortSignal: undefined,
+      typingDelayMs: undefined,
     });
     expect(runResult.result._meta.textLength).toBe(exactText.length);
   });
@@ -179,6 +191,7 @@ describe('BrowserTypeTextTool', () => {
       pressEnter: true,
       tabId: 644920543,
       abortSignal: undefined,
+      typingDelayMs: undefined,
     });
   });
 

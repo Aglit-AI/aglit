@@ -236,6 +236,43 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).not.toContain('agentId=');
   });
 
+  it('creates a Tasks mini chat on its explicit collection device and workspace', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse(200, { success: true, sessionId: 'fresh-chat' })
+    );
+    window.history.replaceState({}, '', '/employees/selected-other-device/chats');
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'selected-other-agent' });
+    await api.initSession({
+      agentId: 'tasks-owner-agent',
+      deviceId: 'tasks-owner-device',
+      workspaceId: 'tasks-workspace',
+      userInitiated: true,
+      focus: false,
+    });
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('deviceId=tasks-owner-device');
+    expect(String(url)).not.toContain('deviceId=selected-other-device');
+    expect(JSON.parse(options.body)).toMatchObject({
+      agentId: 'tasks-owner-agent',
+      workspaceId: 'tasks-workspace',
+      userInitiated: true,
+      focus: false,
+    });
+  });
+
+  it('reads a windowed chat from its explicit owner despite another route device', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse(200, { success: true, conversation: { id: 'mike-chat' } })
+    );
+    window.history.replaceState({}, '', '/employees/selected-other-device/chats');
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'selected-other-agent' });
+    await api.getChat('mike-chat', 'mike-agent', undefined, 'mike-workspace', 'mike-device');
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('deviceId=mike-device');
+    expect(String(url)).not.toContain('deviceId=selected-other-device');
+    expect(String(url)).toContain('agentId=mike-agent');
+  });
+
   it('routes scoped approval decisions by device without workspace or agent URL scope', () => {
     window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 

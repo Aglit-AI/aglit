@@ -257,7 +257,6 @@ export const readPageInfo = async (
     {
       ...toTargetArgs(target),
       code: `(() => ({ url: String(location.href || ''), title: String(document.title || '') }))()`,
-      timeout: 8000,
     },
     `${reasonPrefix}: read page info`,
     20_000

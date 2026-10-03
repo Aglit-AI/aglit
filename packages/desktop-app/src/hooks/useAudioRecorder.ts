@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { runtimeAPI } from '../api/runtime-api';
 import {
-  getRemoteSessionClientId, getRemoteSessionToken, getAccessTokenFromCookie, } from '../config/api';
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getAccessTokenFromCookie,
+} from '../config/api';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 
 /**
@@ -146,6 +149,8 @@ export interface VoiceEvent {
 }
 
 interface UseAudioRecorderOptions {
+  /** Listen before a chat exists; never initialize or dispatch a session. */
+  transcriptionOnly?: boolean;
   /** Agent ID to use for LLM responses (required for voice chat) */
   agentId: string;
   /** Chat session ID - REQUIRED for voice approval and context */
@@ -282,6 +287,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     isTTSPlaying = false,
     enableIntentClassification = false,
     serverLoop = false,
+    transcriptionOnly = false,
     wakeWords,
     onTranscription,
     onPartialTranscription,
@@ -351,6 +357,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     enableIntentClassification,
     serverLoop,
     interactiveLearningEnabled,
+    transcriptionOnly,
     interactiveLearningDiarizationEnabled,
   });
   // Keep refs updated with latest values
@@ -364,6 +371,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     enableIntentClassification,
     serverLoop,
     interactiveLearningEnabled,
+    transcriptionOnly,
     interactiveLearningDiarizationEnabled,
   };
   // Track if E2E encryption is enabled for this session
@@ -459,6 +467,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         enableIntentClassification,
         serverLoop,
         wakeWords,
+        transcriptionOnly,
         introViaClient: true,
         interactiveLearningEnabled,
         diarize: interactiveLearningDiarizationEnabled,
@@ -473,6 +482,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     enableIntentClassification,
     serverLoop,
     wakeWords,
+    transcriptionOnly,
     interactiveLearningEnabled,
     interactiveLearningDiarizationEnabled,
   ]);
@@ -851,11 +861,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       }
       // Add remote session token for authentication
       // This is the 2FA-verified session token, not the raw OAuth credential
-    const sessionToken = getRemoteSessionToken();
-    if (sessionToken) {
-      baseUrl.searchParams.set('session', sessionToken);
-      baseUrl.searchParams.set('remoteSession', sessionToken);
-    }
+      const sessionToken = getRemoteSessionToken();
+      if (sessionToken) {
+        baseUrl.searchParams.set('session', sessionToken);
+        baseUrl.searchParams.set('remoteSession', sessionToken);
+      }
 
       // Add OAuth access token for mobile WebSocket auth (cookies may not be sent)
       const accessToken = getAccessTokenFromCookie();
@@ -1003,6 +1013,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           sampleRate: cfg.sampleRate,
           enableIntentClassification: cfg.enableIntentClassification,
           serverLoop: cfg.serverLoop,
+          transcriptionOnly: cfg.transcriptionOnly,
           wakeWords: cfg.wakeWords,
           introViaClient: true,
           interactiveLearningEnabled: cfg.interactiveLearningEnabled,
@@ -1010,15 +1021,21 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         })
       );
 
-      ws.onmessage = handleWebSocketMessage;
+      ws.onmessage = event => {
+        // Ignore queued events from capture that was cancelled or replaced.
+        if (wsRef.current !== ws) return;
+        handleWebSocketMessage(event);
+      };
 
       ws.onerror = () => {
+        if (wsRef.current !== ws) return;
         setError('WebSocket connection error');
         setIsWebSocketConnected(false);
         // Note: onclose will also be called after onerror, which handles state reset
       };
 
       ws.onclose = (event: CloseEvent) => {
+        if (wsRef.current !== ws) return;
         log('WebSocket closed');
         setIsWebSocketConnected(false);
 

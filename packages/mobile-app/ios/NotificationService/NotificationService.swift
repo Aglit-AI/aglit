@@ -11,6 +11,7 @@
 import UserNotifications
 import CryptoKit
 import Security
+import ImageIO
 import os.log
 
 private let logger = OSLog(subsystem: "ai.aglit.mobile.NotificationService", category: "RichNotification")
@@ -18,6 +19,37 @@ private let logger = OSLog(subsystem: "ai.aglit.mobile.NotificationService", cat
 // MARK: - Constants
 private let keychainAccessGroupSuffix = "group.ai.aglit.mobile"
 private let encryptionKeyKeychainKey = "ai.aglit.mobile.encryptionPrivateKey"
+
+// MARK: - Notification Image Format
+// Attachment hints must describe the bytes, not an encrypted URL or filename.
+// Apple supports JPEG, PNG and GIF image attachments up to 10 MB.
+func notificationAttachmentImage(_ data: Data) -> (data: Data, fileExtension: String)? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let sourceType = CGImageSourceGetType(source) else { return nil }
+    let supportedExtensions = ["public.jpeg": "jpg", "public.png": "png", "com.compuserve.gif": "gif"]
+    let maximumBytes = 10 * 1024 * 1024
+    if let fileExtension = supportedExtensions[sourceType as String], data.count <= maximumBytes {
+        return (data, fileExtension)
+    }
+    // Decode only a bounded thumbnail for unsupported formats (including WebP)
+    // or oversized images, inside the extension after any encrypted blob is opened.
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceThumbnailMaxPixelSize: 1280,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCacheImmediately: true
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        return nil
+    }
+    let output = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil) else {
+        return nil
+    }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination), output.length <= maximumBytes else { return nil }
+    return (output as Data, "png")
+}
 
 class NotificationService: UNNotificationServiceExtension {
 
@@ -49,7 +81,7 @@ class NotificationService: UNNotificationServiceExtension {
             return
         }
 
-        // Log the full userInfo for debugging
+        // Log field names only; encrypted image URLs contain bearer capabilities.
         os_log("userInfo keys: %{public}@", log: logger, type: .info, request.content.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
 
         // Try to decrypt E2E encrypted payload
@@ -85,7 +117,7 @@ class NotificationService: UNNotificationServiceExtension {
         NSLog("[NotificationService] userInfo keys: %@", bestAttemptContent.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
 
         if let imageUrlString = imageUrl, let url = URL(string: imageUrlString) {
-            NSLog("[NotificationService] Found imageUrl: %@", imageUrlString)
+            NSLog("[NotificationService] Found image capability")
             // Download and attach the image
             downloadImage(from: url) { attachment in
                 if let attachment = attachment {
@@ -347,15 +379,18 @@ class NotificationService: UNNotificationServiceExtension {
     // MARK: - Image Download
 
     private func createAttachment(from data: Data, fileExtension: String) -> UNNotificationAttachment? {
-        let ext = fileExtension.lowercased()
-        let normalizedExt = ext.isEmpty ? "jpg" : ext
+        guard let image = notificationAttachmentImage(data) else {
+            os_log("Image cannot be converted to a supported notification attachment", log: logger, type: .error)
+            return nil
+        }
+        let normalizedExt = image.fileExtension
         let tempDir = FileManager.default.temporaryDirectory
         let uniqueId = UUID().uuidString
         let destinationUrl = tempDir.appendingPathComponent("\(uniqueId).\(normalizedExt)")
 
         do {
             try? FileManager.default.removeItem(at: destinationUrl)
-            try data.write(to: destinationUrl, options: .atomic)
+            try image.data.write(to: destinationUrl, options: .atomic)
             return try UNNotificationAttachment(
                 identifier: uniqueId,
                 url: destinationUrl,
@@ -398,7 +433,7 @@ class NotificationService: UNNotificationServiceExtension {
 
     /// Downloads an image from a URL and creates a notification attachment
     private func downloadImage(from url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) {
-        NSLog("[NotificationService] Starting download from: %@", url.absoluteString)
+        NSLog("[NotificationService] Starting image download")
 
         // Configure session for extension (short timeout)
         let config = URLSessionConfiguration.default

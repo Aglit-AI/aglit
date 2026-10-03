@@ -392,6 +392,31 @@ export function resolveCollapsedPreviewClickAction(
   return 'focus-target';
 }
 
+/** Compact visual thumbnails show the computer while retaining the clicked focus target. */
+export function resolveCollapsedPreviewExpansionTarget({
+  stream,
+  desktopStream,
+  isCompactViewport,
+}: {
+  stream: LiveStream;
+  desktopStream: LiveStream | null;
+  isCompactViewport: boolean;
+}): LiveStream | null {
+  if (!isCompactViewport || resolveCollapsedPreviewClickAction(stream) !== 'focus-target') {
+    return stream;
+  }
+  // Never substitute another chat's desktop. Null tells the caller to start this chat's capture.
+  if (
+    !desktopStream ||
+    !isDesktopStream(desktopStream) ||
+    !isStreamRunning(desktopStream) ||
+    (stream.sessionId && desktopStream.sessionId && stream.sessionId !== desktopStream.sessionId)
+  ) {
+    return null;
+  }
+  return desktopStream;
+}
+
 export function shouldMountCollapsedPreviewActivityDialog({
   isCompactPublicViewport,
   isMiniChat = false,
@@ -558,16 +583,28 @@ export function getSessionFileActivityCollapsedStreams(
 
 export function getCompactPublicCollapsedStreams(
   orderedStreams: readonly LiveStream[],
-  fileActivityStreams: readonly LiveStream[]
+  fileActivityStreams: readonly LiveStream[],
+  { includeDesktop = true }: { includeDesktop?: boolean } = {}
 ): LiveStream[] {
-  const files = [...fileActivityStreams];
-  const desktop =
-    orderedStreams.find(stream => isRunningDesktopLiveStream(stream)) ??
-    orderedStreams.find(stream => isDesktopStream(stream) && canRenderInLiveStreamSurface(stream));
-  if (!desktop || files.some(stream => stream.streamId === desktop.streamId)) {
-    return files.sort(compareStreamThumbnailOrder);
-  }
-  return [desktop, ...files].sort(compareStreamThumbnailOrder);
+  const navigation = collapseTerminalStreamsToLatest(
+    orderedStreams.filter(
+      stream =>
+        !isDesktopStream(stream) &&
+        !isFileStream(stream) &&
+        !isSessionFileActivityStream(stream) &&
+        canRenderInLiveStreamSurface(stream)
+    )
+  );
+  const desktop = includeDesktop
+    ? (orderedStreams.find(stream => isRunningDesktopLiveStream(stream)) ??
+      orderedStreams.find(
+        stream => isDesktopStream(stream) && canRenderInLiveStreamSurface(stream)
+      ))
+    : null;
+  const previews = [...navigation, ...fileActivityStreams];
+  if (desktop && !previews.some(stream => stream.streamId === desktop.streamId))
+    previews.push(desktop);
+  return previews.sort(compareStreamThumbnailOrder);
 }
 
 export function shouldShowCollapsedStreamPreviews({

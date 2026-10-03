@@ -10,7 +10,11 @@ $defs:
       action:
         type: string
         const: queue_message
-        description: Action to perform.
+        description: >-
+          Queue an inbound continuation for another existing session. This does not
+          deliver an assistant reply. To answer the current user, use p1_system
+          respond_to_user with response_intent reply; never queue your answer back
+          into your own session or resume work after a user Stop.
       agent_id:
         type: string
         description: Canonical agent id owning an existing session on this device, not an employee id. Defaults to the current agent; this action does not route to another device or create a chat.

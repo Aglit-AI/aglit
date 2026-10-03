@@ -249,6 +249,27 @@ export function validateTaskDefinition(
       'task definition has no executable call-tool entry point'
     );
   }
+  if (source.reportHandoffPolicy !== undefined) {
+    const hourly = source.trigger.some(
+      trigger =>
+        isRecord(trigger) && trigger.type === 'time' && trigger.frequency === 'hourly'
+    );
+    if (
+      source.reportHandoffPolicy !== 'hourly_persistent_chat' ||
+      source.kind === 'project' ||
+      !nonEmptyString(source.workspaceId) ||
+      !hourly ||
+      toolId !== 'p1_chat' ||
+      !isRecord(config.arguments) ||
+      config.arguments.action !== 'send_message'
+    ) {
+      return reject(
+        source,
+        'invalid_task_definition',
+        'hourly persistent report policy requires an hourly workspace task with a chat message entry point'
+      );
+    }
+  }
   let effectiveToolId = toolId;
   const args = isRecord(config.arguments) ? { ...config.arguments } : {};
   // Manager tracking records used to store p1_task run + employee_id. That

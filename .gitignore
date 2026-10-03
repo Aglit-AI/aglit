@@ -131,6 +131,9 @@ downloads/
 eggs/
 .eggs/
 lib/
+# Mobile lib contains application source, not generated libraries.
+!packages/mobile-app/lib/
+!packages/mobile-app/lib/**
 lib64/
 parts/
 sdist/
@@ -344,3 +347,6 @@ deploy-*/
 # Chrome Web Store release OAuth secrets
 /.chrome-webstore-credentials
 /scripts/.chrome-webstore-credentials
+
+# Canonical email presentation materialized by action-tool sync
+/packages/default-workspace/src/tools/custom_web_gmail/shared/email-presentation/

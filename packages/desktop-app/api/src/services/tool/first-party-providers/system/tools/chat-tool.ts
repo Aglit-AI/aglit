@@ -65,6 +65,7 @@ type AwaitFinalizedMessageResult = {
   finalMessage?: string;
   lastAssistantMessage?: string;
   finalMessageSource?: string;
+  responseIntent?: 'reply' | 'complete_task';
   partials: FinalMessagePartial[];
   timedOut: boolean;
   unresolvedTodosPreventedFinalization?: boolean;
@@ -574,6 +575,24 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('session_id is required for queue_message action.');
     }
     const requestedAgentId = this.resolveAgentId(args.agent_id, context);
+    // The authenticated request boundary moves the composer/STT flag into trusted
+    // execution metadata and strips it from tool arguments. Use the same provenance
+    // for the self-reply guard and delivery policy.
+    const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
+    const userInitiated =
+      executionMetadata?.userInitiated === true ||
+      (args as QueueMessageInput & { __userInitiated?: boolean }).__userInitiated === true;
+    if (
+      context?.id &&
+      sessionId === context.sessionId &&
+      requestedAgentId === context.agentId &&
+      !userInitiated &&
+      !getTaskContinuationAuthor(context)
+    ) {
+      return this.createErrorResult(
+        'queue_message cannot deliver an assistant reply to its own session. Use p1_system respond_to_user with responseIntent reply to answer the user without completing the task.'
+      );
+    }
     const clientMessageId = (
       args as QueueMessageInput & { client_message_id?: string }
     ).client_message_id?.trim();
@@ -619,10 +638,6 @@ export class ChatTool extends ChatInvocationTool {
       context
     );
     const continuationAuthor = getTaskContinuationAuthor(context);
-    const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
-    const userInitiated =
-      executionMetadata?.userInitiated === true ||
-      (args as QueueMessageInput & { __userInitiated?: boolean }).__userInitiated === true;
     // The UI hides the p1_chat transport execution itself, but a user-authored
     // follow-up must remain visible. Keep explicit hidden messages private while
     // separating tool-call presentation from the queued user turn's visibility.
@@ -1644,10 +1659,12 @@ export class ChatTool extends ChatInvocationTool {
         responseText: summaryText,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
       });
       const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
       const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
       });
       const emailRelayFinalResponseMissing =
@@ -1670,6 +1687,7 @@ export class ChatTool extends ChatInvocationTool {
           ...(spawnedSubsession ? { spawnedSubsession } : {}),
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
+          responseIntent: finalization.responseIntent,
           emailRelayFallbackSent,
           emailRelayFinalResponseRequired,
           emailRelayFinalResponseDelivered,
@@ -1732,10 +1750,12 @@ export class ChatTool extends ChatInvocationTool {
         responseText: answer,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
       });
       const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
       const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
       });
       const emailRelayFinalResponseMissing =
@@ -1758,6 +1778,7 @@ export class ChatTool extends ChatInvocationTool {
           ...(spawnedSubsession ? { spawnedSubsession } : {}),
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
+          responseIntent: finalization.responseIntent,
           emailRelayFallbackSent,
           emailRelayFinalResponseRequired,
           emailRelayFinalResponseDelivered,
@@ -2068,10 +2089,12 @@ export class ChatTool extends ChatInvocationTool {
         responseText: summaryText,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
       });
       const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
       const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
       });
       const emailRelayFinalResponseMissing =
@@ -2092,6 +2115,7 @@ export class ChatTool extends ChatInvocationTool {
           focusError: focusResult.error,
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
+          responseIntent: finalization.responseIntent,
           emailRelayFallbackSent,
           emailRelayFinalResponseRequired,
           emailRelayFinalResponseDelivered,
@@ -2203,10 +2227,12 @@ export class ChatTool extends ChatInvocationTool {
       responseText: answer,
       finalMessage: finalization.finalMessage,
       finalMessageSource: finalization.finalMessageSource,
+      responseIntent: finalization.responseIntent,
     });
     const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
     const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
       finalMessageSource: finalization.finalMessageSource,
+      responseIntent: finalization.responseIntent,
       emailRelayFallbackSent,
     });
     const emailRelayFinalResponseMissing =
@@ -2230,6 +2256,7 @@ export class ChatTool extends ChatInvocationTool {
         focusError: focusResult.error,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
         emailRelayFinalResponseRequired,
         emailRelayFinalResponseDelivered,
@@ -2351,6 +2378,7 @@ export class ChatTool extends ChatInvocationTool {
       finalMessage?: string;
       lastAssistantMessage?: string;
       finalMessageSource?: string;
+      responseIntent?: 'reply' | 'complete_task';
       unresolvedTodosPreventedFinalization?: boolean;
       unresolvedTodosResumeHint?: string;
     };
@@ -2387,6 +2415,7 @@ export class ChatTool extends ChatInvocationTool {
 
   private isEmailRelayFinalResponseDelivered(options: {
     finalMessageSource?: string;
+    responseIntent?: 'reply' | 'complete_task';
     emailRelayFallbackSent?: boolean;
   }): boolean {
     const finalMessageSource =
@@ -2424,6 +2453,7 @@ export class ChatTool extends ChatInvocationTool {
     responseText: string;
     finalMessage?: string;
     finalMessageSource?: string;
+    responseIntent?: 'reply' | 'complete_task';
   }): Promise<boolean> {
     const responseText = options.responseText.trim();
     const finalMessage =
@@ -2585,6 +2615,7 @@ export class ChatTool extends ChatInvocationTool {
     let finalMessage: string | undefined;
     let lastAssistantMessage: string | undefined;
     let finalMessageSource: string | undefined;
+    let responseIntent: 'reply' | 'complete_task' | undefined;
     let unresolvedTodosPreventedFinalization = false;
     let unresolvedTodosMessage: string | undefined;
     let timedOut = false;
@@ -2693,10 +2724,24 @@ export class ChatTool extends ChatInvocationTool {
       }
       lastTimelineManifestFingerprint = manifestFingerprint;
       lastTimelineReadAtMs = now;
+      // A durable audited conversational handoff ends this turn regardless of
+      // unfinished work. Recover it across generations without accepting plain prose.
+      let auditedReply = false;
       let timelineAssistantMessage = this.getLatestAssistantMessage(
         options.sessionPath,
-        dispatchTimelineBaseline
+        dispatchTimelineBaseline,
+        metadata => {
+          auditedReply =
+            metadata?.fromRespondToUserTool === true && metadata.responseIntent === 'reply';
+        }
       );
+      if (auditedReply && timelineAssistantMessage) {
+        finalMessage = timelineAssistantMessage;
+        finalMessageSource = 'respond_to_user';
+        responseIntent = 'reply';
+        resolveFinal?.();
+        return true;
+      }
       if (!timelineAssistantMessage) {
         const persistedHistory = loadConversationHistory({
           agentId: options.agentId,
@@ -2851,9 +2896,23 @@ export class ChatTool extends ChatInvocationTool {
       }
 
       if (type === 'message_added') {
-        const message = (event as { message?: { role?: string; content?: string } }).message;
+        const message = (
+          event as {
+            message?: { role?: string; content?: string; metadata?: Record<string, unknown> };
+          }
+        ).message;
         if (message?.role === 'assistant' && typeof message.content === 'string') {
           lastAssistantMessage = message.content;
+          if (
+            message.metadata?.fromRespondToUserTool === true &&
+            message.metadata.responseIntent === 'reply'
+          ) {
+            finalMessage = message.content;
+            finalMessageSource = 'respond_to_user';
+            responseIntent = 'reply';
+            resolveFinal?.();
+            return;
+          }
           scheduleAssistantMessageSettleCheck();
         }
       }
@@ -2964,6 +3023,7 @@ export class ChatTool extends ChatInvocationTool {
       finalMessage,
       lastAssistantMessage,
       finalMessageSource,
+      responseIntent,
       partials,
       timedOut,
       unresolvedTodosPreventedFinalization,
@@ -3987,7 +4047,8 @@ export class ChatTool extends ChatInvocationTool {
 
   private getLatestAssistantMessage(
     sessionPath: string,
-    after?: DispatchTimelineBaseline
+    after?: DispatchTimelineBaseline,
+    onMetadata?: (metadata: Record<string, unknown> | undefined) => void
   ): string | null {
     if (!hasSessionTimelineEntries(sessionPath)) {
       return null;
@@ -4005,6 +4066,7 @@ export class ChatTool extends ChatInvocationTool {
         continue;
       }
       if (entry.role === 'assistant' && typeof entry.content === 'string' && entry.content.trim()) {
+        onMetadata?.(entry.metadata as Record<string, unknown> | undefined);
         return entry.content.trim();
       }
     }
@@ -4511,10 +4573,11 @@ export class ChatTool extends ChatInvocationTool {
 
     const sessionId = this.resolveSessionId(args.session_id, context);
     if (!sessionId) {
-      return this.createErrorResult('Session ID is required to set autopilot.');
+      return this.createErrorResult('Session ID is required to set the approval method.');
     }
 
-    const autoApprove = args.auto_approve_tools === true;
+    const toolApprovalMode = args.tool_approval_mode;
+    const autoApprove = toolApprovalMode ? false : args.auto_approve_tools === true;
 
     const resolvedSession = this.resolveExistingSession(agentId, sessionId);
     if (!resolvedSession) {
@@ -4525,21 +4588,34 @@ export class ChatTool extends ChatInvocationTool {
     const { sessionPath } = resolvedSession;
 
     try {
+      await updateSessionAgentMode(sessionPath, {
+        autoApproveTools: autoApprove,
+        ...(toolApprovalMode ? { toolApprovalMode } : {}),
+      });
       setSessionAutoApproveTools(sessionId, autoApprove);
-      await updateSessionAgentMode(sessionPath, { autoApproveTools: autoApprove });
 
-      const modeLabel = autoApprove ? 'enabled' : 'disabled';
-      console.log(`[ChatTool] Autopilot ${modeLabel} for session ${sessionId}`);
+      const modeLabel = toolApprovalMode ?? (autoApprove ? 'automatic' : 'manual');
+      console.log(`[ChatTool] Approval method ${modeLabel} for session ${sessionId}`);
 
       return {
-        content: [{ type: 'text', text: `Autopilot ${modeLabel} for session ${sessionId}.` }],
+        content: [{ type: 'text', text: `Approval method saved for this chat: ${modeLabel}.` }],
         isError: false,
-        _meta: { sessionId, autoApproveTools: autoApprove },
+        structuredContent: {
+          action: 'set_agent_mode',
+          success: true,
+          autoApproveTools: autoApprove,
+          ...(toolApprovalMode ? { toolApprovalMode } : {}),
+        },
+        _meta: {
+          sessionId,
+          autoApproveTools: autoApprove,
+          ...(toolApprovalMode ? { toolApprovalMode } : {}),
+        },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error('[ChatTool] Failed to set autopilot:', error);
-      return this.createErrorResult(`Failed to set autopilot: ${message}`);
+      console.error('[ChatTool] Failed to set approval method:', error);
+      return this.createErrorResult(`Failed to set approval method: ${message}`);
     }
   }
 

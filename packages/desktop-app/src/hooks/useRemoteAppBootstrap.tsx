@@ -73,7 +73,10 @@ import {
   fetchRemoteAuthenticatedAccountEmail,
 } from '../utils/remoteAuthenticatedAccount';
 import {
+  type AuthorizedRemoteScope,
+  canRenderRemoteAuthenticatedScope,
   classifyRemoteBootstrapFailure,
+  isAuthorizedRemoteScope,
   isRemoteDeviceUnavailableText,
   shouldRetainRemoteBootstrapAuth,
 } from '../utils/remoteBootstrapFailurePolicy';
@@ -92,7 +95,11 @@ import {
   isRemoteWorkspaceLoginEntry,
   resolveRemoteWorkspaceLoginRedirect,
 } from '../utils/remoteWorkspaceAuthRedirect';
-import { resolveRemoteEmployeeSelectionView } from './remoteDeviceWorkspaceSelection';
+import {
+  hasExplicitRemoteDeviceRoute,
+  resolveRemoteDeviceSelectionAfterRefresh,
+  resolveRemoteEmployeeSelectionView,
+} from './remoteDeviceWorkspaceSelection';
 import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
 
 const clearStaleRemoteWorkspaceSessionState = (
@@ -1419,6 +1426,7 @@ export type RemoteBootstrapStatus =
 
 export interface RemoteAppBootstrapState {
   status: RemoteBootstrapStatus;
+  authorizedDockScopes: AuthorizedRemoteScope[];
   showShell: boolean;
   initialView: View;
   remoteAuthenticated: boolean;
@@ -1492,9 +1500,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
   const effectiveRouteWorkspaceId = routeWorkspaceId ?? routeFromLocation?.workspaceId ?? null;
-  const hasExplicitScopedRoute = Boolean(
-    routeFromLocation?.matched && routeFromLocation.deviceId && routeFromLocation.workspaceId
-  );
+  const hasExplicitScopedRoute = hasExplicitRemoteDeviceRoute(routeFromLocation);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const clearRemoteResolvedContext = useRemoteResolvedContextStore(state => state.clearContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -1653,6 +1659,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   // Public workspace authorization and selected-device runtime readiness are separate.
   // Preserve the authorized shell while runtime keys or a device recover.
   const [hasAuthorizedWorkspaceShell, setHasAuthorizedWorkspaceShell] = useState(false);
+  const [authorizedRemoteScope, setAuthorizedRemoteScope] = useState<AuthorizedRemoteScope | null>(
+    null
+  );
+  const [authorizedDockScopes, setAuthorizedDockScopes] = useState<AuthorizedRemoteScope[]>([]);
   const [remoteRuntimeAuthReady, setRemoteRuntimeAuthReady] = useState(false);
   const [isRemoteScopeSwitching, setIsRemoteScopeSwitching] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
@@ -2042,17 +2052,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           return fallbackDevices.length > 0 ? [...fallbackDevices] : [];
         }
         setRemoteHeaderDevices(userDevices);
-        const preferred = readTrimmedString(preferredDeviceId);
-        setRemoteHeaderSelectedDeviceId(current => {
-          const currentId = readTrimmedString(current);
-          if (currentId && userDevices.some(device => device.deviceId === currentId)) {
-            return currentId;
-          }
-          if (preferred && userDevices.some(device => device.deviceId === preferred)) {
-            return preferred;
-          }
-          return userDevices[0]?.deviceId ?? current;
-        });
+        setRemoteHeaderSelectedDeviceId(current =>
+          resolveRemoteDeviceSelectionAfterRefresh({
+            routeDeviceId: hasExplicitScopedRoute ? effectiveDeviceId : null,
+            currentDeviceId: current,
+            preferredDeviceId,
+            devices: userDevices,
+          })
+        );
         await refreshRemoteUserDeviceNames().catch(() => undefined);
         return userDevices;
       } catch (error) {
@@ -2523,6 +2530,18 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       if (ok && payload?.authenticated === true) {
         setHasAuthorizedWorkspaceShell(true);
+        const validatedScope = {
+          deviceId: payloadDeviceId || effectiveDeviceId || null,
+          workspaceId: resolvedContext?.workspaceId?.trim() || workspaceReferenceId || null,
+        };
+        setAuthorizedRemoteScope(validatedScope);
+        if (validatedScope.deviceId) {
+          setAuthorizedDockScopes(current =>
+            current.some(scope => isAuthorizedRemoteScope(scope, validatedScope))
+              ? current
+              : [...current, validatedScope]
+          );
+        }
         if (payload?.aglitAccess) {
           applyWorkspaceAccessPayload(payload.aglitAccess);
         }
@@ -2980,6 +2999,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       if (status === 401) {
         setHasAuthorizedWorkspaceShell(false);
+        setAuthorizedRemoteScope(null);
+        setAuthorizedDockScopes([]);
         rootPublicDevicesAuthMissingRef.current = false;
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
@@ -3048,6 +3069,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       console.error('[RemoteSurface] Auth check failed:', authError);
       if (isAuthenticationRequiredError(authError)) {
         setHasAuthorizedWorkspaceShell(false);
+        setAuthorizedRemoteScope(null);
+        setAuthorizedDockScopes([]);
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
         setAuthenticatedAccountLabel(null);
@@ -3316,7 +3339,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     (isRemoteAccessAuthReady() || (getRemoteSessionToken() && getRemoteSessionId()))
   );
   const canRenderShellForSelectedDeviceError = Boolean(
+    !isRemoteScopeSwitching &&
     isSelectedDeviceUnavailableError(error) &&
+    isAuthorizedRemoteScope(authorizedRemoteScope, {
+      deviceId: effectiveRemoteHeaderSelectedDeviceId || routeDeviceId || deviceId || null,
+      workspaceId: workspaceReferenceId || null,
+    }) &&
     (workspaceReferenceId || isCanonicalDeviceSurface) &&
     (effectiveRemoteHeaderDevices.length > 0 ||
       effectiveRemoteHeaderSelectedDeviceId ||
@@ -3340,11 +3368,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           ? 'authenticated'
           : requiresWorkspaceBootstrap
             ? 'booting'
-            : (hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||
-                (hasAuthorizedWorkspaceShell && remoteRuntimeAuthReady) ||
-                (isAuthenticated && remoteRuntimeAuthReady) ||
-                hasOptimisticRemoteShellContext ||
-                canRenderShellForSelectedDeviceError
+            : canRenderRemoteAuthenticatedScope({
+                  isSwitching: isRemoteScopeSwitching,
+                  authorizedShell: hasAuthorizedWorkspaceShell,
+                  runtimeReady: remoteRuntimeAuthReady,
+                  authenticated: isAuthenticated,
+                  optimisticContext: hasOptimisticRemoteShellContext,
+                  authorizedUnavailableScope: canRenderShellForSelectedDeviceError,
+                })
               ? 'authenticated'
               : isRemoteScopeSwitching || isInitializing
                 ? 'booting'
@@ -3487,6 +3518,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setAuthenticatedAccountSecondaryLabel(null);
     setAuthenticatedAccountUsesUserOauth(false);
     setHasAuthorizedWorkspaceShell(false);
+    setAuthorizedRemoteScope(null);
+    setAuthorizedDockScopes([]);
     setIsAuthenticated(false);
     setRemoteRuntimeAuthReady(false);
     setError(null);
@@ -3790,6 +3823,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   return {
     status,
+    authorizedDockScopes,
     showShell: true,
     initialView,
     remoteAuthenticated:

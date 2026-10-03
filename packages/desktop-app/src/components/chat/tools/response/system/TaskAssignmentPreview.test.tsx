@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import { addTaskAssignmentEntries } from '../../../text/taskAssignmentTimeline';
 import { TaskAssignmentPreview, isTaskAssignment } from './TaskAssignmentPreview';
@@ -8,7 +8,19 @@ jest.mock('../../../../employeeChatLinkNavigation', () => ({
   navigateEmployeeChatLink: jest.fn(),
 }));
 
+jest.mock('../../../../../utils/remoteScopedNavigation', () => ({
+  navigateToRemoteScopedChatSession: jest.fn(),
+}));
+
 const meta = {
+  navigation: {
+    kind: 'chat',
+    path: '/devices/device/workspaces/workspace/chats/chat',
+    sessionId: 'chat',
+    agentId: 'agle-agent',
+    deviceId: 'device',
+    workspaceId: 'workspace',
+  },
   employeeTask: {
     handoff: {
       manager_name: 'Mike',
@@ -48,6 +60,14 @@ it('keeps task identity when an update has no descriptive arguments', () => {
     <TaskAssignmentPreview args={{ action: 'update' }} result={{}} _meta={meta} response />
   );
   expect(screen.getByText('Mike updated AGLI-21: Check metrics')).toBeVisible();
+  fireEvent.click(screen.getByRole('link', { name: /Mike updated AGLI-21/ }));
+  expect(require('../../../../../utils/remoteScopedNavigation').navigateToRemoteScopedChatSession)
+    .toHaveBeenCalledWith('chat', {
+      agentId: 'agle-agent',
+      deviceId: 'device',
+      workspaceId: 'workspace',
+      mode: 'text',
+    });
   expect(container.textContent).not.toContain('details unavailable');
 });
 it('shows the task identity and new state for status-only updates', () => {
@@ -60,6 +80,26 @@ it('shows the task identity and new state for status-only updates', () => {
     />
   );
   expect(screen.getByText('Mike updated AGLI-21: Check metrics: paused')).toBeVisible();
+});
+it('opens a canonical employee chat path from an update card', () => {
+  render(
+    <TaskAssignmentPreview
+      args={{ action: 'update' }}
+      result={{}}
+      _meta={{
+        ...meta,
+        navigation: {
+          ...meta.navigation,
+          path: '/employees/device/chats/chat',
+        },
+      }}
+      response
+    />
+  );
+  expect(screen.getByRole('link', { name: /Mike updated/ })).toHaveAttribute(
+    'href',
+    '/employees/device/chats/chat'
+  );
 });
 it('inserts one assignment before the later speak even when the task creation is retried', () => {
   const tool = {

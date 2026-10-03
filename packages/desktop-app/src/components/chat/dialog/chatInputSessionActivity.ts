@@ -1,18 +1,22 @@
 import type { SessionMessage } from '@aglit-ai/types';
 
 import { ensureClientMessageId } from './chatDialogStateHistory';
+import { withLocalUserMessageIdentity } from './localUserMessage';
 
 export const buildRecordedUserMessage = (
   content: string,
   attachments: SessionMessage['attachments'] | null,
   requestedClientMessageId?: string
-): SessionMessage => ({
-  role: 'user',
-  content,
-  timestamp: new Date(),
-  ...(requestedClientMessageId?.trim() ? { clientMessageId: requestedClientMessageId.trim() } : {}),
-  ...(attachments?.length ? { attachments } : {}),
-});
+): SessionMessage =>
+  withLocalUserMessageIdentity({
+    role: 'user',
+    content,
+    timestamp: new Date(),
+    ...(requestedClientMessageId?.trim()
+      ? { clientMessageId: requestedClientMessageId.trim() }
+      : {}),
+    ...(attachments?.length ? { attachments } : {}),
+  });
 
 export const resolveTurnId = (
   requestedClientMessageId: string | undefined,
@@ -39,12 +43,13 @@ export const resolveCompletedSessionSendGates = ({
     ? { sendInFlight: false, sessionStreaming: false, pendingApproval: false }
     : { sendInFlight, sessionStreaming, pendingApproval };
 
-export const shouldQueueCompletedSessionFollowUp = ({
+export const shouldQueueDurableSessionFollowUp = ({
   sessionEnded,
   sessionStopped = false,
   hasSessionId,
   hasAttachments,
   voiceMode,
+  browserVoice = false,
   recordUserMessage,
 }: {
   sessionEnded: boolean;
@@ -52,10 +57,11 @@ export const shouldQueueCompletedSessionFollowUp = ({
   hasSessionId: boolean;
   hasAttachments: boolean;
   voiceMode: boolean;
+  browserVoice?: boolean;
   recordUserMessage: boolean;
 }) =>
-  (sessionEnded || sessionStopped) &&
+  (sessionEnded || sessionStopped || (voiceMode && browserVoice)) &&
   hasSessionId &&
   !hasAttachments &&
-  !voiceMode &&
+  (!voiceMode || browserVoice) &&
   recordUserMessage;

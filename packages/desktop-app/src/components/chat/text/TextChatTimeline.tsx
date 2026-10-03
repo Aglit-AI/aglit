@@ -79,6 +79,7 @@ import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { isTimelineAtBottom } from './timelineScrollPosition';
+import { timelineScrollRestoration } from './timelineScrollRestoration';
 import { fingerprintToolRecord } from './toolTimelineFingerprint';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 import { useTimelineEntryMotion } from './useTimelineEntryMotion';
@@ -2788,8 +2789,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     sessionId,
     shouldShowPendingApprovalBanner,
   ]);
-  const [isAtBottom, setIsAtBottom] = useState(true);
-  const isAtBottomRef = useRef(true);
+  const [isAtBottom, setIsAtBottom] = useState(() =>
+    timelineScrollRestoration.followsEnd(session.id || sessionId || '')
+  );
+  const isAtBottomRef = useRef(isAtBottom);
   const scrollUpdateFrameRef = useRef<number | null>(null);
   const contentResizeFrameRef = useRef<number | null>(null);
   const smoothScrollFrameRef = useRef<number | null>(null);
@@ -3537,9 +3540,31 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   useEffect(() => cancelSmoothTimelineScroll, [cancelSmoothTimelineScroll, session.id]);
 
   const didInitialScrollRef = useRef(false);
+  const initialViewportReadyRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    const scrollSessionId = session.id || sessionId;
+    return () => {
+      // StrictMode can clean up before the initial viewport has been measured.
+      // Never replace a retained reading position with that temporary layout.
+      if (container && scrollSessionId && initialViewportReadyRef.current) {
+        timelineScrollRestoration.save(
+          scrollSessionId,
+          container.scrollTop,
+          container.scrollHeight,
+          container.clientHeight
+        );
+      }
+    };
+  }, [session.id, sessionId]);
 
   useEffect(() => {
     didInitialScrollRef.current = false;
+    initialViewportReadyRef.current = false;
+    const followsEnd = timelineScrollRestoration.followsEnd(session.id || sessionId || '');
+    isAtBottomRef.current = followsEnd;
+    setIsAtBottom(followsEnd);
   }, [session.id, sessionId]);
 
   useEffect(() => {
@@ -3556,7 +3581,29 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const frameIds: number[] = [];
     let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
     const markInitialViewportReady = () => {
-      setIsAtBottom(true);
+      const container = scrollContainerRef.current;
+      if (container) {
+        initialViewportReadyRef.current = true;
+        const atBottom = isTimelineAtBottom(
+          container.scrollHeight,
+          container.scrollTop,
+          container.clientHeight
+        );
+        isAtBottomRef.current = atBottom;
+        setIsAtBottom(atBottom);
+      }
+    };
+
+    const restoreInitialViewport = () => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      const restoredTop = timelineScrollRestoration.read(
+        session.id || sessionId || '',
+        container.scrollHeight,
+        container.clientHeight
+      );
+      if (restoredTop === null) scrollToTimelineEnd('auto');
+      else container.scrollTop = restoredTop;
     };
 
     const scheduleScroll = (remainingFrames: number) => {
@@ -3565,7 +3612,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           return;
         }
 
-        scrollToTimelineEnd('auto');
+        restoreInitialViewport();
 
         if (remainingFrames <= 0) {
           markInitialViewportReady();
@@ -3586,7 +3633,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       if (!scrollContainerRef.current) {
         return;
       }
-      scrollToTimelineEnd('auto');
+      restoreInitialViewport();
       markInitialViewportReady();
     }, 120);
 
@@ -3623,7 +3670,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return;
     }
 
-    if (!isAtBottom && didInitialScrollRef.current) {
+    if (
+      !isAtBottom &&
+      (didInitialScrollRef.current ||
+        !timelineScrollRestoration.followsEnd(session.id || sessionId || ''))
+    ) {
       return;
     }
 
@@ -3634,10 +3685,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [isDialogOpen, displayItems.length, scrollToTimelineEnd]);
+  }, [isDialogOpen, displayItems.length, scrollToTimelineEnd, session.id, sessionId]);
 
   // An explicit send takes the user to the new message even after they scrolled up.
+  const previousUserMessageSentCounterRef = useRef(userMessageSentCounter);
   useEffect(() => {
+    const previousCounter = previousUserMessageSentCounterRef.current;
+    previousUserMessageSentCounterRef.current = userMessageSentCounter;
+    // A retained counter on pane remount is history, not a new send.
+    if (previousCounter === userMessageSentCounter) {
+      return;
+    }
     if (userMessageSentCounter === undefined || userMessageSentCounter === 0) {
       return;
     }
@@ -3816,6 +3874,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       let previousScrollTop = node.scrollTop;
       const updateScrollState = (allowOlderHistoryRequest = false) => {
         const currentScrollTop = node.scrollTop;
+        // Minimized panes may have zero-height layout by the time they unmount.
+        // Retain the last visible position as well as the cleanup snapshot.
+        if (initialViewportReadyRef.current) {
+          timelineScrollRestoration.save(
+            session.id || sessionId || '',
+            currentScrollTop,
+            node.scrollHeight,
+            node.clientHeight
+          );
+        }
         const isScrollingTowardStart = currentScrollTop < previousScrollTop;
         previousScrollTop = currentScrollTop;
         const nextIsAtBottom = isTimelineAtBottom(
@@ -3873,6 +3941,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       effectiveHasOlderHistory,
       effectiveLoadingOlderHistory,
       handleLoadOlderHistory,
+      session.id,
+      sessionId,
     ]
   );
 
@@ -4294,7 +4364,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       >
         <div
           ref={timelineContentRef}
-          className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}
+          className={`flex flex-col min-h-full ${timelineConversationPaddingClass}`}
         >
           {effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
             <div className="flex w-full justify-center pb-3">

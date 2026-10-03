@@ -79,3 +79,20 @@ export const isMobileEmployeeRouteTargetChange = (
   current: { deviceId: string | null | undefined; workspaceId: string | null | undefined }
 ): boolean =>
   current.deviceId?.trim() !== route.deviceId || current.workspaceId?.trim() !== route.workspaceId;
+
+/** A stale initialization hint or previous employee must not replace the route owner. */
+export function resolveMobileEmployeeRouteAgentId(
+  route: MobileEmployeeRouteTarget,
+  previous: {
+    agentId?: string | null;
+    deviceId?: string | null;
+    workspaceId?: string | null;
+  } | null,
+): string {
+  const explicitAgentId =
+    route.agentId?.trim() || route.sessionInitAgentId?.trim();
+  if (explicitAgentId) return explicitAgentId;
+  return previous && !isMobileEmployeeRouteTargetChange(route, previous)
+    ? previous.agentId?.trim() || ""
+    : "";
+}

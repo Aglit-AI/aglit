@@ -300,7 +300,6 @@ export const readPageInfo = async (
     {
       ...toTargetArgs(target),
       code: script,
-      timeout: 8000,
     },
     `${reasonPrefix}: read page info`,
     20_000
@@ -326,7 +325,6 @@ export const executeScript = async (
     {
       ...toTargetArgs(target),
       code,
-      timeout: timeoutMs,
     },
     reason,
     Math.max(20_000, timeoutMs + 5_000)

@@ -93,6 +93,15 @@ describe('message author presentation', () => {
     ).toBe('Unknown sender');
   });
 
+  it('keeps a generic queued event unattributed', () => {
+    expect(
+      resolveMessageSenderLabel({
+        message: { metadata: { source: 'queued_user_message' } },
+        isAssistantMessage: false,
+      })
+    ).toBe('Unknown sender');
+  });
+
   it('labels a local optimistic text send as the current user', () => {
     expect(
       resolveMessageSenderLabel({
@@ -114,7 +123,7 @@ describe('message author presentation', () => {
     }
   );
 
-  it('keeps a reconciled local echo labeled while authenticated author metadata is loading', () => {
+  it('does not attribute persisted coordination from a client ID alone', () => {
     expect(
       resolveMessageSenderLabel({
         message: {
@@ -124,6 +133,46 @@ describe('message author presentation', () => {
         isAssistantMessage: false,
         requesterEmail: 'allen@aglit.ai',
       })
-    ).toBe('You');
+    ).toBe('Unknown sender');
+  });
+
+  it('presents the internally marked background task origin without inventing an author', () => {
+    const message = {
+      clientMessageId: 'local-optimistic-untrusted-id',
+      metadata: { source: 'p1_chat', sourceDetail: 'background_task_execution' },
+    };
+    expect(
+      resolveMessageSenderLabel({
+        message,
+        isAssistantMessage: false,
+        requesterEmail: 'allen@aglit.ai',
+      })
+    ).toBe('Task automation');
+    expect(getPersistedMessageSpeaker(message)).toBeNull();
+  });
+
+  it.each(['user', 'agent'] as const)('keeps a verified %s author ahead of task origin', kind => {
+    expect(
+      resolveMessageSenderLabel({
+        message: {
+          metadata: {
+            source: 'p1_chat',
+            sourceDetail: 'background_task_execution',
+            author: { kind, id: 'verified-speaker', displayName: 'Verified speaker' },
+          },
+        },
+        isAssistantMessage: false,
+      })
+    ).toBe('Verified speaker');
+  });
+
+  it.each([
+    { source: 'p1_chat' },
+    { sourceDetail: 'background_task_execution' },
+    { source: 'manager_task_follow_up', sourceDetail: 'background_task_execution' },
+  ])('retains unknown identity without the complete task-origin marker', metadata => {
+    expect(resolveMessageSenderLabel({ message: { metadata }, isAssistantMessage: false })).toBe(
+      'Unknown sender'
+    );
   });
 });

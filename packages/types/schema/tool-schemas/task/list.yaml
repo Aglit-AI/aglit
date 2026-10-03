@@ -9,6 +9,10 @@ $defs:
         type: string
         const: list
         description: Action to perform.
+      summary_only:
+        type: boolean
+        default: false
+        description: Return bounded navigation summaries without workflow definitions or historical run payloads. Prefer this for standups; read selected tasks with get/get_run before acting. Preserves ownership, status, project association and run identity.
       prioritize_actionable:
         type: boolean
         description: Order active and paused tasks before draft and completed tasks.
@@ -79,7 +83,9 @@ $defs:
       tasks:
         type: array
         items:
-          $ref: '#/$defs/TaskDef'
+          anyOf:
+            - $ref: '#/$defs/TaskDef'
+            - $ref: '#/$defs/TaskNavigationSummary'
         description: Tasks.
       total:
         type: number
@@ -91,3 +97,36 @@ $defs:
         type: string
         description: Opaque cursor for the next page. Omitted on the final page.
     additionalProperties: false
+
+  TaskNavigationSummary:
+    type: object
+    additionalProperties: false
+    required: [id, name, status]
+    properties:
+      id: { type: string }
+      ticketId: { type: string }
+      name: { type: string }
+      kind: { type: string, enum: [task, project] }
+      status: { type: string, enum: [draft, active, paused, completed] }
+      description: { type: string, maxLength: 1200 }
+      descriptionTruncated: { type: boolean }
+      workspaceId: { type: string }
+      requestedByEmail: { type: string }
+      parentTaskId: { type: string }
+      priority: { type: string }
+      resolution: { type: string }
+      chatSessionId: { type: string }
+      latestRunChatSessionId: { type: string }
+      latestRunStatus: { type: string }
+      latestRunStartedAt: { type: string }
+      latestRunFinishedAt: { type: string }
+      latestRunSummary: { type: string, maxLength: 600 }
+      createdAt: { type: string }
+      updatedAt: { type: string }
+      nextRunAt: { type: [string, 'null'] }
+      projectReference:
+        type: object
+        additionalProperties: true
+      chatTarget:
+        type: object
+        additionalProperties: true

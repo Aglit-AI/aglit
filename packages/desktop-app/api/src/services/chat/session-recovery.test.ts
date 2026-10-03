@@ -240,7 +240,7 @@ describe('Session Recovery Mechanism', () => {
       ).toBe(false);
     });
 
-    it('restarts a naturally yielded session while unresolved todos remain', () => {
+    it('does not restart a clean provider yield merely because audit steps remain open', () => {
       expect(
         shouldRestartProviderExitForFinalization({
           sessionId: testSessionId,
@@ -250,7 +250,7 @@ describe('Session Recovery Mechanism', () => {
           userCancelled: false,
           hasUnresolvedTodos: true,
         })
-      ).toBe(true);
+      ).toBe(false);
     });
 
     it('should keep unresolved todo sessions recovery-eligible for the longer todo budget', () => {

@@ -16,6 +16,17 @@ $defs:
       finalMessage:
         type: string
         description: Final message that is displayed to the user. Make sure the users request is fully addressed here and include all details the user requested.
+      response_intent:
+        type: string
+        enum: [reply, complete_task]
+        default: reply
+        description: >-
+          Use reply for a conversational answer, status update, or retrospective that
+          ends this turn without completing the linked task or changing its todos or
+          status. Use complete_task only when the assigned outcome is verified;
+          the hourly standup audits completion against the original evidence.
+          Omission delivers a reply without completing the linked task. After a user Stop, answer only the requested follow-up;
+          do not resume unfinished work unless the user asks to resume it.
       proof:
         $ref: './session-proof.yaml#/$defs/SessionProofInput'
         description: Optional explicit media proof for this reply. Image, video, audio, and other scoped session assets are accepted. Image-only notification transports use thumbnailAssetUri when supplied, the image itself for image proof, an extracted frame for video, or a generated media card for audio/other files.

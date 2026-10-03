@@ -41,6 +41,7 @@ import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import {
   BaseResponsePreview,
   CodeBlock,
+  CompactPreviewBody,
   KeyValueRow,
   ToolPreviewHeader,
 } from '../../components/BaseToolPreview';
@@ -252,10 +253,12 @@ const TaskCard = ({
   task,
   accent = 'slate',
   showId = true,
+  clampDescription = true,
 }: {
   task: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
   showId?: boolean;
+  clampDescription?: boolean;
 }) => {
   const sequence =
     task.sequence && typeof task.sequence === 'object'
@@ -306,7 +309,9 @@ const TaskCard = ({
         <TaskChatLink task={task}>{name}</TaskChatLink>
       </div>
       {description ? (
-        <div className="line-clamp-3 break-words text-[10px] leading-[14px] text-muted-foreground">
+        <div
+          className={`${clampDescription ? 'line-clamp-3 ' : 'whitespace-pre-wrap '}min-w-0 break-words text-[10px] leading-[14px] text-muted-foreground`}
+        >
           {description}
         </div>
       ) : null}
@@ -2961,17 +2966,21 @@ export const CreateOrUpdateTaskResponse = memo(
           title={headline}
           tone={hasError ? 'error' : isPending ? 'info' : 'success'}
         />
-        {isContinue && followUp ? (
-          <div className="whitespace-pre-wrap rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground">
-            {followUp}
-          </div>
-        ) : null}
-        {isContinue && output?.rationale ? (
-          <div className="rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
-            {output.rationale}
-          </div>
-        ) : null}
-        {task && <TaskCard task={task} accent={hasError ? 'rose' : 'slate'} />}
+        <CompactPreviewBody label={headline}>
+          {isContinue && followUp ? (
+            <div className="min-w-0 whitespace-pre-wrap rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-foreground">
+              {followUp}
+            </div>
+          ) : null}
+          {isContinue && output?.rationale ? (
+            <div className="min-w-0 whitespace-pre-wrap rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-muted-foreground">
+              {output.rationale}
+            </div>
+          ) : null}
+          {task && (
+            <TaskCard task={task} accent={hasError ? 'rose' : 'slate'} clampDescription={false} />
+          )}
+        </CompactPreviewBody>
       </div>
     );
   }

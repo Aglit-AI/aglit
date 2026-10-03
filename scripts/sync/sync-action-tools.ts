@@ -1126,6 +1126,23 @@ const selectedTool = process.argv.find(arg => arg.startsWith('--tool='))?.slice(
 if (selectedTool && !/^[a-zA-Z0-9_-]+$/.test(selectedTool)) throw new Error('Invalid --tool name');
 
 const run = () => {
+  // Materialize canonical presentation before source copies/import validation.
+  // Standalone action tools do not have workspace packages at runtime.
+  if (!selectedTool || selectedTool === 'custom_web_gmail') {
+    const gmailPresentationRoot = path.join(
+      defaultWorkspaceToolsRoot, 'custom_web_gmail', 'shared', 'email-presentation'
+    );
+    ensureDir(gmailPresentationRoot);
+    for (const filename of ['task-email-template.ts', 'html-templates.ts']) {
+      const canonicalSource = fs.readFileSync(
+        path.join(packagesRoot, 'types', 'src', filename), 'utf8'
+      );
+      fs.writeFileSync(
+        path.join(gmailPresentationRoot, filename),
+        '// Generated from packages/types/src by sync-action-tools.ts. Do not edit.\n' + canonicalSource
+      );
+    }
+  }
   const activePackages = toolPackages.filter(pkg => fs.existsSync(pkg.toolsRoot));
   if (activePackages.length === 0) {
     console.warn('No tools directories found for action tools.');

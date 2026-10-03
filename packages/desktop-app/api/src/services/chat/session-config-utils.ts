@@ -20,6 +20,7 @@ const DURABLE_SESSION_LINK_FIELDS = [
   'taskId',
   'ticketId',
   'ticketNumber',
+  'defaultStarred',
 ] as const;
 const DURABLE_SESSION_TITLE_FIELDS = ['title', 'titleSource'] as const;
 
@@ -154,6 +155,32 @@ export const writeSessionConfigFile = async (
   config: Record<string, unknown>
 ): Promise<void> =>
   enqueueSessionConfigWrite(configPath, () => writeSessionConfigFileUnlocked(configPath, config));
+
+/** Initialize or merge under the same queue used by normal session config writes. */
+export const ensureSessionConfigFile = async (
+  configPath: string,
+  initial: Record<string, unknown>,
+  update: (current: Record<string, unknown>) => Record<string, unknown>
+): Promise<boolean> => {
+  let created = false;
+  await enqueueSessionConfigWrite(configPath, async () => {
+    let current: Record<string, unknown> | null = null;
+    try {
+      current = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
+      if (!current || typeof current !== 'object' || Array.isArray(current)) {
+        throw new Error('Session config must be an object');
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    const next = current ? { ...current, ...update(current) } : initial;
+    if (!current || JSON.stringify(current) !== JSON.stringify(next)) {
+      await writeSessionConfigFileUnlocked(configPath, next);
+    }
+    created = current === null;
+  });
+  return created;
+};
 
 /** Patch only an existing config, reading its latest contents inside the shared write queue. */
 export const patchSessionConfigFile = async (

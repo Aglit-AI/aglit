@@ -112,7 +112,9 @@ jest.mock('../dialog/ChatDialog', () => ({
 }));
 
 jest.mock('./MiniChatSettingsPopover', () => ({
-  MiniChatSettingsPopover: () => null,
+  MiniChatSettingsPopover: ({ children }: { children: ReactNode }) => (
+    <button aria-label="Chat settings">{children}</button>
+  ),
 }));
 
 jest.mock('../../../hooks/useChatViewedUpdate', () => ({
@@ -122,6 +124,10 @@ jest.mock('../../../hooks/useChatViewedUpdate', () => ({
 jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
   usePersistedTaskTitle: () => ({ data: '' }),
   usePersistedTaskMetadata: () => ({ data: undefined }),
+}));
+
+jest.mock('../../../hooks/useTaskProjectChat', () => ({
+  useTaskProjectChat: () => ({ openProject: undefined, pending: false }),
 }));
 
 jest.mock('../../../api/runtime-api', () => ({

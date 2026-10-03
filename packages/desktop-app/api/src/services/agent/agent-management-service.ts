@@ -49,6 +49,7 @@ import {
   updateSessionTitle,
 } from '../chat/chat-history-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
+import { renderTodoNotificationSummaryImage } from './todo-notification-summary-image';
 import {
   getSessionAgentFilePath,
   persistSessionAgentSnapshot,
@@ -143,6 +144,7 @@ import {
 } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
+import { consumerToolApprovalMode, consumerToolRequiresApproval } from './consumer-tool-approval';
 import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
 import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
 import { shouldRequireRuntimeToolApproval } from './approval-runtime-policy';
@@ -155,6 +157,7 @@ import {
   normalizeAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../../utils/tool-action-allowlist';
+import { scopeManagerChatHistory } from '../../utils/manager-chat-history-scope';
 import { ACTION_PRESENTATION_EXTENSION } from '../../utils/tool-schema-os-filter';
 import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import { getAppIconBase64 } from '../core/window/window-management-service';
@@ -1809,6 +1812,12 @@ export class AgentManagementService {
     if (toolTimeoutMs !== null) {
       const remaining = toolTimeoutMs - responseSoftTimeoutMs;
       return remaining > 0 ? remaining : 1000;
+    }
+
+    // Typing duration is agent-controlled. Each extension request has its own
+    // transport deadline, and the session can still cancel the active execution.
+    if (toolId === 'p1_browser' && toolArgs?.action === 'type_text') {
+      return null;
     }
 
     // A deferred execution must always have a bounded recovery path. The provider-facing
@@ -4796,6 +4805,19 @@ export class AgentManagementService {
         return;
       }
 
+      // Role comes from the loaded agent configuration, never request arguments.
+      const historyScopeError = scopeManagerChatHistory({
+        role: agentConfig.orgRole,
+        agentId,
+        toolId: stableId,
+        args,
+      });
+      if (historyScopeError) {
+        res.status(403).json({ jsonrpc: '2.0', id: req.body.id || null,
+          error: { code: -32003, message: historyScopeError } });
+        return;
+      }
+
       // The authenticated session scopes assets; normalize legacy focus fields
       // before enforcing the current generated browser action schema.
       if (stableId === 'p1_browser' && hasApprovedParentCustomTool) {
@@ -5002,13 +5024,24 @@ export class AgentManagementService {
         normalizedToolRiskScore,
         args.x_aglit_ai_approval_request
       );
-      const enableDesktopApprovals =
+      let enableDesktopApprovals =
         this.useDesktopApprovals(_meta) ||
         forceDesktopApprovalsForExecuteTools ||
         explicitHighRiskApprovalRequest;
-      const toolApprovalMode = this.systemSettingsService
-        ? await this.systemSettingsService.getToolApprovalMode()
-        : 'all';
+      const approvalSessionPath =
+        requestSessionPathHint ||
+        (requestSessionId
+          ? resolveSessionPath(this.storageManager, { sessionId: requestSessionId, agentId })
+          : null);
+      const consumerMode = consumerToolApprovalMode(
+        approvalSessionPath ? readSessionConfig(approvalSessionPath)?.toolApprovalMode : null
+      );
+      if (consumerMode) enableDesktopApprovals = true;
+      const toolApprovalMode =
+        consumerMode ??
+        (this.systemSettingsService
+          ? await this.systemSettingsService.getToolApprovalMode()
+          : 'all');
       const autoApproveSessionScopedFileRead = this.shouldAutoApproveSessionScopedFileRead({
         requestedToolName: toolName || tool.id || tool.name || '',
         args,
@@ -5024,8 +5057,9 @@ export class AgentManagementService {
           });
       const operation = this.getToolOperation(args)?.toLowerCase();
       const neverRequiresApproval =
-        autoApproveSessionScopedFileRead ||
-        this.isNeverApprovalToolAction(toolName || tool.id || tool.name || '', operation);
+        !consumerMode &&
+        (autoApproveSessionScopedFileRead ||
+          this.isNeverApprovalToolAction(toolName || tool.id || tool.name || '', operation));
       const intelligentPolicyRequiresApproval =
         toolApprovalMode === 'intelligent'
           ? this.resolveIntelligentApprovalPolicyRequiresApproval({
@@ -5045,6 +5079,20 @@ export class AgentManagementService {
             (intelligentPolicyRequiresApproval ??
               (normalizedToolRiskScore !== null && normalizedToolRiskScore > 75))
           : !neverRequiresApproval && (staticRequiresApproval || dynamicRequiresApproval);
+      if (consumerMode) {
+        const schemaReadOnly = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation) === true;
+        const actionPolicy = this.resolveIntelligentApprovalPolicyRequiresApproval({
+          tool,
+          requestedToolName: toolName || tool.id || tool.name || '',
+          args,
+        });
+        requiresApproval = consumerToolRequiresApproval({
+          mode: consumerMode,
+          readOnly: schemaReadOnly || this.isCustomInvokeReadOnlyAction(args),
+          riskScore: normalizedToolRiskScore,
+          sensitive: actionPolicy === true,
+        });
+      }
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.
@@ -5186,6 +5234,7 @@ export class AgentManagementService {
         }
       }
 
+      if (consumerMode) sessionAutoApprove = false;
       let pendingToolExecutionIdFromApproval: string | null = null;
       let pendingToolStartEmitted = false;
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
@@ -5194,7 +5243,7 @@ export class AgentManagementService {
         params?.hiddenFromConversation === true ||
         _meta?.hiddenFromConversation === true ||
         this.shouldHideToolExecutionFromConversation(_meta, toolName, args, sessionPath);
-      if (hiddenToolCallRequested) {
+      if (hiddenToolCallRequested && !consumerMode) {
         requiresApproval = false;
       }
       const normalizedToolAction =
@@ -5206,6 +5255,15 @@ export class AgentManagementService {
             normalizedToolAction === 'reject' ||
             normalizedToolAction === 'list'));
       const executeToolsChildCall = _meta.executeToolsChildCall === true;
+      const readActions: Record<string, readonly string[]> = {
+        p1_file: ['view', 'search_paths', 'search_content'],
+        p1_task: ['get', 'list', 'get_run', 'list_runs', 'get_active_count'],
+        p1_terminal: ['view', 'list', 'snapshot'],
+        p1_system: ['get_chat_config'],
+        p1_iphone: ['status', 'list'],
+      };
+      const isIndependentlyApprovedRead =
+        !requiresApproval && readActions[toolName]?.includes(normalizedToolAction) === true;
       if (forceDesktopApprovalsForExecuteTools && !executeToolsChildCall) {
         args = await this.enrichExecuteToolsBatchPreviewArgs({
           agentId,
@@ -5233,11 +5291,12 @@ export class AgentManagementService {
       if (
         requestSessionId &&
         !userInitiated &&
-        !hiddenToolCallRequested &&
+        (!hiddenToolCallRequested || Boolean(consumerMode)) &&
         !isApprovalResolverTool &&
         !sessionAutoApprove &&
         !neverRequiresApproval &&
-        !executeToolsChildCall
+        !executeToolsChildCall &&
+        !isIndependentlyApprovedRead
       ) {
         const sessionPendingApprovals =
           this.toolApprovalService.listPendingApprovalsForSession(requestSessionId);
@@ -5403,12 +5462,13 @@ export class AgentManagementService {
       // authorize consequential tool actions on the requester's behalf. Explicit
       // high-risk approval requests still publish a native approval card and wait.
       const requiresRuntimeApproval = shouldRequireRuntimeToolApproval({
+        consumerApprovalMode: consumerMode ?? undefined,
         authenticatedEmployeeTaskDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
         requiresApproval,
         enableDesktopApprovals,
         sessionAutoApprove,
         userInitiated,
-        hiddenToolCallRequested,
+        hiddenToolCallRequested: hiddenToolCallRequested && !consumerMode,
         executeToolsChildCall,
       });
       let approvalStatusForMetadata: 'pending' | 'approved' | 'rejected' | 'not_required' =
@@ -5421,7 +5481,7 @@ export class AgentManagementService {
         | 'execute_tools_child_call'
         | null = requiresRuntimeApproval
         ? null
-        : hiddenToolCallRequested
+        : hiddenToolCallRequested && !consumerMode
           ? 'hidden_from_conversation'
           : userInitiated
             ? 'user_initiated'
@@ -8873,6 +8933,7 @@ export class AgentManagementService {
 
     const expectedSessionPath = resolveSessionPath(this.storageManager, {
       sessionId: requestSessionId,
+      agentId: params.agentId,
     });
     const absoluteSessionPath = path.resolve(expectedSessionPath);
     const approvedSessionRoots = new Set<string>([absoluteSessionPath]);
@@ -8897,7 +8958,10 @@ export class AgentManagementService {
         : path.resolve(absoluteSessionPath, candidatePath);
 
       const parsedSessionPath = extractAgentSessionFromPath(resolvedCandidatePath);
-      if (parsedSessionPath && parsedSessionPath.sessionId === requestSessionId) {
+      if (
+        parsedSessionPath?.agentId === params.agentId &&
+        parsedSessionPath.sessionId === requestSessionId
+      ) {
         approvedSessionRoots.add(parsedSessionPath.sessionRoot);
         try {
           approvedSessionRoots.add(fs.realpathSync.native(parsedSessionPath.sessionRoot));
@@ -9084,8 +9148,14 @@ export class AgentManagementService {
   }): Promise<boolean> {
     const { agentId, toolName } = params;
     const childArgs = params.args && typeof params.args === 'object' ? params.args : {};
+    const childSessionPath = params.sessionId
+      ? resolveSessionPath(this.storageManager, { sessionId: params.sessionId, agentId })
+      : null;
+    const consumerMode = consumerToolApprovalMode(
+      childSessionPath ? readSessionConfig(childSessionPath)?.toolApprovalMode : null
+    );
 
-    if (params.sessionId) {
+    if (params.sessionId && !consumerMode) {
       const inMemoryAutoApprove = getSessionAutoApproveTools(params.sessionId);
       if (inMemoryAutoApprove === true) {
         return false;
@@ -9106,9 +9176,9 @@ export class AgentManagementService {
       return true;
     }
 
-    const toolApprovalMode = this.systemSettingsService
-      ? await this.systemSettingsService.getToolApprovalMode()
-      : 'all';
+    const toolApprovalMode =
+      consumerMode ??
+      (this.systemSettingsService ? await this.systemSettingsService.getToolApprovalMode() : 'all');
 
     let tool: ProviderTool | null = null;
     try {
@@ -9127,6 +9197,23 @@ export class AgentManagementService {
       } as ProviderTool;
     }
 
+    if (consumerMode) {
+      return consumerToolRequiresApproval({
+        mode: consumerMode,
+        readOnly:
+          this.resolveAutoExecuteSetting(
+            tool.isReadOnly,
+            this.getToolOperation(childArgs)?.toLowerCase()
+          ) === true || this.isCustomInvokeReadOnlyAction(childArgs),
+        riskScore: this.extractToolRiskScore(childArgs),
+        sensitive:
+          this.resolveIntelligentApprovalPolicyRequiresApproval({
+            tool,
+            requestedToolName: toolName,
+            args: childArgs,
+          }) === true,
+      });
+    }
     return this.toolRequiresApproval(agentConfig, tool, toolName, toolApprovalMode, childArgs, {
       agentId,
       requestSessionId: params.sessionId,
@@ -10206,11 +10293,11 @@ export class AgentManagementService {
       );
       if (taskContext.taskId && attentionKind === 'reply') {
         // A task completion notification is the persisted respond_to_user handoff itself.
-        // Never manufacture one from task metadata: the final response and its validated
-        // proof image are the user-facing outcome.
-        if (!finalMessage.trim() || !imageUrl?.trim()) {
+        // Never manufacture one from task metadata. Text and file outcomes are valid;
+        // attach a proof image when the completed work has visual evidence.
+        if (!finalMessage.trim()) {
           console.warn(
-            `⚠️ [AgentManagementService] Skipping task completion notification without respond_to_user message/proof: ${sessionId}`
+            `⚠️ [AgentManagementService] Skipping task completion notification without respond_to_user message: ${sessionId}`
           );
           return;
         }
@@ -10367,7 +10454,19 @@ export class AgentManagementService {
           todoId,
           todoContent,
           completionSummary,
-          imageUrl,
+          imageUrl:
+            imageUrl?.trim() ||
+            (await renderTodoNotificationSummaryImage({
+              sessionPath: resolveSessionPath(this.storageManager, { agentId, sessionId }),
+              agentId,
+              sessionId,
+              todoId,
+              todoContent,
+              completionSummary,
+            }).catch(error => {
+              console.warn('[AgentManagementService] Todo summary image failed:', error);
+              return undefined;
+            })),
           taskTicketId: taskContext.taskTicketId,
           taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
