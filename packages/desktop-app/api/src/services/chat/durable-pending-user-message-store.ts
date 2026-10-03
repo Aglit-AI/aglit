@@ -216,7 +216,13 @@ export class DurablePendingUserMessageStore {
           claimed = this.readQueuedEntry(claimPath);
         } catch (error) {
           if (isBenignClaimContention(error)) continue;
-          // Inspecting a delivered key must not swallow integrity or storage errors.
+          // Preserve unverified bytes and the original read failure, even if restore fails.
+          try {
+            restoreClaimWithoutOverwrite(claimPath, originalPath);
+          } catch (rollbackError) {
+            throw attachRollbackCause(error, rollbackError);
+          }
+          throw error;
         }
         if (claimed && this.dropVerifiedDelivered(sessionId, claimPath, claimed)) continue;
         restoreClaimWithoutOverwrite(claimPath, originalPath);
@@ -243,7 +249,7 @@ export class DurablePendingUserMessageStore {
         } catch (error) {
           // A different owner may have claimed the file after the directory read.
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-          throw new Error('Cannot load complete pending user input: ' + String(error));
+          throw error;
         }
       })
       .sort(

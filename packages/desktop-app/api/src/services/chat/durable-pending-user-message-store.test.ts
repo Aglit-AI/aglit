@@ -169,15 +169,33 @@ describe('DurablePendingUserMessageStore claim freshness', () => {
       queuedAt: Date.now(),
     });
     const originalRead = fs.readFileSync.bind(fs);
+    const accessError = Object.assign(new Error('EACCES: claim'), { code: 'EACCES' });
     jest.spyOn(fs, 'readFileSync').mockImplementation(((file, encoding) => {
       if (String(file).includes('.claim-')) {
-        throw Object.assign(new Error('EACCES: claim'), { code: 'EACCES' });
+        throw accessError;
       }
       return originalRead(file, encoding as BufferEncoding);
     }) as typeof fs.readFileSync);
 
-    expect(() => owner.consumePendingEntry(sessionId)).toThrow(/EACCES/);
-    expect(queuedJsonPath(root, sessionId)).toBeTruthy();
+    let thrown: unknown;
+    try {
+      owner.consumePendingEntry(sessionId);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(accessError);
+    const jsonPath = queuedJsonPath(root, sessionId);
+    const bytes = originalRead(jsonPath, 'utf8');
+    const staleClaim = `${jsonPath}.claim-${Date.now() - 120_000}-1-stale`;
+    fs.renameSync(jsonPath, staleClaim);
+    thrown = undefined;
+    try {
+      owner.peekNativeUserEntries(sessionId);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(accessError);
+    expect(originalRead(jsonPath, 'utf8')).toBe(bytes);
   });
 
   it('closes the old-reader mtime steal window at rename before any later touch', () => {
