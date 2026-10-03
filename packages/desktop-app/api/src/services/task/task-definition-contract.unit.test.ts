@@ -41,11 +41,51 @@ describe('persisted task definition contract', () => {
       ...baseTask({ action: 'send_message', message: 'Report team progress.' }),
       workspaceId: 'a-new-workspace',
       reportHandoffPolicy: 'hourly_persistent_chat',
-      trigger: [{ type: 'time', frequency: 'hourly', startDate: '2026-10-01', timeOfDay: '09:00', timezone: 'America/Los_Angeles' }],
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'hourly',
+          startDate: '2026-10-01',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+        },
+      ],
     };
     expect(validateTaskDefinition(valid, { persisted: false }).accepted).toBe(true);
-    expect(validateTaskDefinition({ ...valid, trigger: baseTask({}).trigger }, { persisted: false }).accepted).toBe(false);
-    expect(validateTaskDefinition({ ...valid, reportHandoffPolicy: 'unknown' }, { persisted: false }).accepted).toBe(false);
+    const halfHourly = {
+      ...valid,
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'custom',
+          cronExpression: '*/30 * * * *',
+          startDate: '2026-10-01',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+        },
+      ],
+    };
+    expect(validateTaskDefinition(halfHourly, { persisted: false }).accepted).toBe(true);
+    expect(
+      validateTaskDefinition(
+        { ...halfHourly, trigger: [...halfHourly.trigger, ...valid.trigger] },
+        { persisted: false }
+      ).accepted
+    ).toBe(false);
+    expect(
+      validateTaskDefinition(
+        { ...halfHourly, trigger: [{ ...halfHourly.trigger[0], cronExpression: '*/15 * * * *' }] },
+        { persisted: false }
+      ).accepted
+    ).toBe(false);
+    expect(
+      validateTaskDefinition({ ...valid, trigger: baseTask({}).trigger }, { persisted: false })
+        .accepted
+    ).toBe(false);
+    expect(
+      validateTaskDefinition({ ...valid, reportHandoffPolicy: 'unknown' }, { persisted: false })
+        .accepted
+    ).toBe(false);
   });
 
   it('reads the owning agent from the canonical task sequence', () => {
