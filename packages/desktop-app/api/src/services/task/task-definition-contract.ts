@@ -4,6 +4,7 @@ import {
   GeneratedToolInputIssue,
   validateGeneratedToolInput,
 } from '../tool/tool-input-schema-validation';
+import { isSupportedPersistentReportTrigger } from './persistent-report-cadence';
 
 export const TASK_DEFINITION_SCHEMA_VERSION = 1 as const;
 
@@ -250,15 +251,13 @@ export function validateTaskDefinition(
     );
   }
   if (source.reportHandoffPolicy !== undefined) {
-    const hourly = source.trigger.some(
-      trigger =>
-        isRecord(trigger) && trigger.type === 'time' && trigger.frequency === 'hourly'
-    );
+    const supportedRecurringReport =
+      source.trigger.length === 1 && isSupportedPersistentReportTrigger(source.trigger[0]);
     if (
       source.reportHandoffPolicy !== 'hourly_persistent_chat' ||
       source.kind === 'project' ||
       !nonEmptyString(source.workspaceId) ||
-      !hourly ||
+      !supportedRecurringReport ||
       toolId !== 'p1_chat' ||
       !isRecord(config.arguments) ||
       config.arguments.action !== 'send_message'
@@ -266,7 +265,7 @@ export function validateTaskDefinition(
       return reject(
         source,
         'invalid_task_definition',
-        'hourly persistent report policy requires an hourly workspace task with a chat message entry point'
+        'persistent report policy requires a supported recurring workspace task with a chat message entry point'
       );
     }
   }
