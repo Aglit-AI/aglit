@@ -1586,12 +1586,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         workspaceId: effectiveRemoteWorkspaceId,
         deviceId: effectiveRemoteDeviceId,
       });
-      if (
-        ref &&
-        ref.workspaceId === effectiveRemoteWorkspaceId &&
-        ref.deviceId === effectiveRemoteDeviceId &&
-        isChatStarred(summary, ref, stars.choices)
-      )
+      if (ref && isChatStarred(summary, ref, stars.choices))
         unique.set(chatStarIdentity(ref), summary);
     }
     return Array.from(unique.values());

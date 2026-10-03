@@ -152,12 +152,9 @@ export function useChatStars(
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
+    // The preference list is authorized per user; read each chat in its saved scope.
     const missing = choices.filter(
-      choice =>
-        choice.starred &&
-        choice.workspaceId === workspaceId &&
-        choice.deviceId === deviceId &&
-        !summaryIds.has(chatStarIdentity(choice))
+      choice => choice.starred && !summaryIds.has(chatStarIdentity(choice))
     );
     void (async () => {
       const loaded: P1ChatConversationSummary[] = [];
