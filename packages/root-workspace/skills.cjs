@@ -148,7 +148,7 @@ exports.ROOT_DEVICE_MANAGEMENT_SKILL = {
 };
 
 }
-exports.ROOT_MANAGER_SKILL = { id: 'root_manager_delivery', name: 'Manage delegated work and review delivery', description: 'Delegate bounded work and review exact evidence before acceptance.', kind: 'general', tags: ['manager', 'delivery', 'review'], content: require('./guidance.cjs').ROOT_MANAGER_DELIVERY_GUIDANCE };
+exports.ROOT_MANAGER_SKILL = { id: 'root_manager_delivery', name: 'Manage delegated work and review delivery', description: 'Delegate bounded work and review exact evidence before acceptance.', kind: 'general', tags: ['manager', 'delivery', 'review'], content: 'Read recent task sessions; follow up directly when feature quality is lacking.' + '\n\n' + require('./guidance.cjs').ROOT_MANAGER_DELIVERY_GUIDANCE };
 exports.ROOT_GENERAL_SKILLS = [exports.ROOT_CODING_SKILL, exports.ROOT_MANAGER_SKILL, exports.ROOT_DEVICE_MANAGEMENT_SKILL];
 
 exports.ROOT_CODING_SKILL.content += "\n\n" + require("./guidance.cjs").ROOT_COMMIT_GUIDANCE;

@@ -96,3 +96,8 @@ test('shared package supports native ESM/CommonJS with declared workspace links'
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'packages/default-workspace/package.json'), 'utf8')).dependencies['@aglit-ai/root-workspace'], 'workspace:*');
   assert.deepEqual(lock.importers['.'].dependencies['@aglit-ai/root-workspace'], { specifier: 'workspace:*', version: 'link:packages/root-workspace' });
 });
+
+test('shared manager skill includes the concise quality follow-up once', () => {
+  const instruction = 'Read recent task sessions; follow up directly when feature quality is lacking.';
+  assert.equal(shared.ROOT_MANAGER_SKILL.content.split(instruction).length - 1, 1);
+});
