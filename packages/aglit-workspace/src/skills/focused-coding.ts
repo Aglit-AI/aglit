@@ -30,7 +30,7 @@ export const FOCUSED_CODING_SKILL = {
       description: 'Send one coherent commit, check results, and original evidence to the manager.',
       tags: ['commit', 'evidence', 'manager'],
       content:
-        'Review the final owned diff, commit only coherent owned changes, and follow the repository publishing rules. Transfer the smallest required original evidence together using p1_file transfer files, with unique names, to the originating manager session. Return the commit, changed behavior, exact checks, inspected proof paths/receipts, and any remaining acceptance gap. Reuse this task for corrections. The manager reviews the delivered proof once and asks for a targeted repair; neither party rebuilds unchanged code or re-creates proof just to make another status report.',
+        'Review the final owned diff and publish the complete dependency chain from your isolated branch as a draft PR with exact head SHA through supported GitHub API/CLI. Do not require splitting a mixed PR. The manager reviews that SHA, names one conflict resolver, and requires focused checks and review on the final SHA before normal protected merge. Preserve repository protections and release holds. Transfer the smallest required original evidence together using p1_file transfer files, with unique names, to the originating manager session. Return the commit, changed behavior, exact checks, inspected proof paths/receipts, and any remaining acceptance gap. Reuse this task for corrections. The manager reviews the delivered proof once and asks for a targeted repair; neither party rebuilds unchanged code or re-creates proof just to make another status report.',
     },
   ],
 } as const;
