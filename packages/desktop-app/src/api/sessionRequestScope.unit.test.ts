@@ -57,3 +57,13 @@ it('honors an explicit owner when an old dock descriptor has no device and histo
     '/tools/execute?deviceId=mike-device'
   );
 });
+it('requires explicit scope instead of choosing the first colliding owner', () => {
+  mockChats.push(
+    { sessionId: 'collision', deviceId: 'one', workspaceId: 'team' },
+    { sessionId: 'collision', deviceId: 'two', workspaceId: 'team' }
+  );
+  expect(() => readSessionRequestBinding('collision')).toThrow('Explicit chat scope');
+  expect(
+    bindSessionRequestDevice('/chats/collision?deviceId=two&workspaceId=team', 'collision')
+  ).toBe('/chats/collision?deviceId=two&workspaceId=team');
+});

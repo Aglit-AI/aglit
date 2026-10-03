@@ -125,12 +125,16 @@ import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore'
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { useSessionConversationStore } from '../stores/sessionConversationStore';
+import {
+  selectEmployeeConversation,
+  useSessionConversationStore,
+} from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
   resolveMiniChatTitle,
+  miniChatIdentityKey,
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
@@ -3992,8 +3996,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
           currentWorkspaceId !== normalizedWorkspaceId);
       const openSessionId = concreteRouteSessionId?.trim() || null;
       if (isEmployeeSwap && openSessionId) {
-        const conversationRecord =
-          useSessionConversationStore.getState().conversations[openSessionId];
+        const conversationRecord = selectEmployeeConversation(
+          useSessionConversationStore.getState().conversations,
+          openSessionId,
+          { deviceId: currentDeviceId, workspaceId: currentWorkspaceId }
+        );
         // The transcript cache can be evicted while a concrete chat remains open.
         // Its creation binding or explicit route agent still identifies that chat.
         const stashAgentId = resolveOpenChatStashAgentId({
@@ -4105,7 +4112,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [embeddedStreamWorkspaceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
   const taskChatReturn = useTaskChatReturnStore(state => state.context);
   const activeConversationAgentId = useSessionConversationStore(state =>
-    activeRouteSessionId ? state.conversations[activeRouteSessionId]?.agentId : undefined
+    activeRouteSessionId
+      ? effectiveRemoteDeviceId && effectiveRemoteWorkspaceTaskScopeId
+        ? selectEmployeeConversation(state.conversations, activeRouteSessionId, {
+            deviceId: effectiveRemoteDeviceId,
+            workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+          })?.agentId
+        : state.conversations[activeRouteSessionId]?.agentId
+      : undefined
   );
   const taskReturnScope = resolveTaskChatReturn(taskChatReturn, {
     deviceId: routeDeviceId,
@@ -7015,6 +7029,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       getCreatedSessionAgentId(activeChatSessionId, null) ||
       ''
     : agentId;
+  const activeChatIdentityKey =
+    activeChatSessionId && activeChatAgentId
+      ? miniChatIdentityKey({
+          sessionId: activeChatSessionId,
+          agentId: activeChatAgentId,
+          deviceId: effectiveRemoteDeviceId,
+          workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+        })
+      : activeChatSessionId;
   const desktopMetadataSessionId =
     activeChatSessionId ?? (shouldUseCompactStreamStage ? compactDesktopStream?.sessionId : null);
   const chatDesktopParticipants = useAssignedStreamDevices({
@@ -7258,7 +7281,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (activeChatSessionId) {
         if (activeChatAgentId && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
           const conversationRecord =
-            useSessionConversationStore.getState().conversations[activeChatSessionId];
+            effectiveRemoteDeviceId && effectiveRemoteWorkspaceTaskScopeId
+              ? selectEmployeeConversation(
+                  useSessionConversationStore.getState().conversations,
+                  activeChatSessionId,
+                  {
+                    deviceId: effectiveRemoteDeviceId,
+                    workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+                  }
+                )
+              : useSessionConversationStore.getState().getConversation(activeChatSessionId);
           const taskId = resolveSessionTaskId(conversationRecord) || null;
           const title = resolveMiniChatTitle(
             conversationRecord?.title,
@@ -7302,11 +7334,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
         newMiniChatPromiseRef.current = promise;
         return;
       }
-      pushRemoteRoute({ ...buildRemoteChatReturnRoute({
-        agentId: activeChatAgentId || routeChatAgentId || agentId,
-        deviceId: effectiveRemoteDeviceId,
-        workspaceId: effectiveRemoteWorkspaceTaskScopeId,
-      }), mode: 'text' });
+      pushRemoteRoute({
+        ...buildRemoteChatReturnRoute({
+          agentId: activeChatAgentId || routeChatAgentId || agentId,
+          deviceId: effectiveRemoteDeviceId,
+          workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+        }),
+        mode: 'text',
+      });
       setCurrentView('new-chat');
     },
     [
@@ -7741,7 +7776,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           {activeChatSessionId && shouldShowConcreteChatRuntimeLoading ? (
             <section
               style={{
-                viewTransitionName: chatPresentationTransitionName(activeChatSessionId),
+                viewTransitionName: chatPresentationTransitionName(activeChatIdentityKey!),
               }}
               className={`aglit-new-chat-conversation-surface relative h-full min-h-0 overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
@@ -7770,7 +7805,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 {
                   '--aglit-new-chat-panel-width': `${chatPanelWidth}px`,
                   viewTransitionName: activeChatSessionId
-                    ? chatPresentationTransitionName(activeChatSessionId)
+                    ? chatPresentationTransitionName(activeChatIdentityKey!)
                     : undefined,
                 } as React.CSSProperties
               }
@@ -7941,7 +7976,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
                 {activeChatSessionId ? (
                   <RemoteChatPage
-                    key={activeChatSessionId}
+                    key={activeChatIdentityKey}
                     initialSurface={isCompactStreamViewport ? undefined : 'desktop'}
                     publicStreamSessionIdOverride={
                       preservedStreamSessionId ??

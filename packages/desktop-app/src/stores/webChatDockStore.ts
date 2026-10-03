@@ -85,8 +85,26 @@ export const resolveMiniChatTitle = (
 const resolveReturnView = (value: unknown): MiniChatReturnView | undefined =>
   value === 'tasks' || value === 'new-chat' ? value : undefined;
 
-export const viewedUpdateScopeKey = (chat: MiniChatDescriptor): string =>
-  JSON.stringify([chat.deviceId, chat.workspaceId, chat.agentId, chat.sessionId]);
+export type MiniChatIdentity = Pick<
+  MiniChatDescriptor,
+  'deviceId' | 'workspaceId' | 'agentId' | 'sessionId'
+>;
+
+export const miniChatIdentityKey = (chat: MiniChatIdentity): string =>
+  JSON.stringify([chat.deviceId ?? null, chat.workspaceId ?? null, chat.agentId, chat.sessionId]);
+
+export const viewedUpdateScopeKey = miniChatIdentityKey;
+
+const sameChat = (left: MiniChatIdentity, right: MiniChatIdentity): boolean =>
+  miniChatIdentityKey(left) === miniChatIdentityKey(right);
+
+// Old callers may supply only a session ID. Never choose an owner when it is ambiguous.
+const resolveChat = (chats: MiniChatDescriptor[], identity: string | MiniChatIdentity) => {
+  const matches = chats.filter(chat =>
+    typeof identity === 'string' ? chat.sessionId === identity : sameChat(chat, identity)
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+};
 
 const requireViewedUpdateScope = (chat: MiniChatDescriptor) => {
   if (!chat.deviceId?.trim() || !chat.workspaceId?.trim()) {
@@ -117,7 +135,7 @@ type WebChatDockState = {
     chat: MiniChatDescriptor,
     attention: { eventKey: string; occurredAt: number }
   ) => MiniChatAttentionOpenOutcome;
-  updateChat: (sessionId: string, patch: Partial<MiniChatDescriptor>) => void;
+  updateChat: (identity: string | MiniChatIdentity, patch: Partial<MiniChatDescriptor>) => void;
   closeChat: (sessionId: string, descriptor?: MiniChatDescriptor) => Promise<boolean>;
 };
 
@@ -147,12 +165,20 @@ export const filterDockChatsForEmployee = (
     deviceId?: string | null;
     workspaceId?: string | null;
     excludeSessionId?: string | null;
+    excludeIdentity?: MiniChatIdentity | null;
   }
 ): MiniChatDescriptor[] => {
   const scopeKey = buildMiniChatDockScopeKey(options);
   const excludeSessionId = options.excludeSessionId?.trim() || null;
   return chats.filter(chat => {
-    if (excludeSessionId && chat.sessionId === excludeSessionId) {
+    if (
+      options.excludeIdentity
+        ? sameChat(chat, options.excludeIdentity)
+        : excludeSessionId &&
+          chat.sessionId === excludeSessionId &&
+          scopeKey &&
+          buildMiniChatDockScopeKey(chat) === scopeKey
+    ) {
       return false;
     }
     if (!scopeKey) {
@@ -170,13 +196,13 @@ export const filterUniversalDockChats = (
   chats: MiniChatDescriptor[],
   options?: {
     excludeSessionId?: string | null;
+    excludeIdentity?: MiniChatIdentity | null;
     authorizedScopes?: AuthorizedRemoteScope[];
   }
 ): MiniChatDescriptor[] => {
-  const excludeSessionId = options?.excludeSessionId?.trim() || null;
   return chats.filter(
     chat =>
-      (!excludeSessionId || chat.sessionId !== excludeSessionId) &&
+      (!options?.excludeIdentity || !sameChat(chat, options.excludeIdentity)) &&
       (!options?.authorizedScopes ||
         options.authorizedScopes.some(scope =>
           isAuthorizedRemoteScope(scope, {
@@ -190,20 +216,10 @@ export const filterUniversalDockChats = (
 const mergeOpenedDockChat = (
   chats: MiniChatDescriptor[],
   next: MiniChatDescriptor,
-  authenticatedOwner = false
+  _authenticatedOwner = false
 ): MiniChatDescriptor[] =>
-  chats.some(chat => chat.sessionId === next.sessionId)
-    ? chats.map(chat =>
-        chat.sessionId === next.sessionId
-          ? {
-              ...next,
-              deviceId: authenticatedOwner ? next.deviceId : chat.deviceId || next.deviceId,
-              workspaceId: authenticatedOwner
-                ? next.workspaceId
-                : chat.workspaceId || next.workspaceId,
-            }
-          : chat
-      )
+  chats.some(chat => sameChat(chat, next))
+    ? chats.map(chat => (sameChat(chat, next) ? next : chat))
     : [...chats, next];
 
 const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
@@ -404,7 +420,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       ) {
         return state;
       }
-      const existing = state.chats.find(item => item.sessionId === normalized.sessionId);
+      const existing = state.chats.find(item => sameChat(item, normalized));
       const next = {
         ...normalized,
         // Reopening descriptors may identify only the owner, not the full roster.
@@ -465,12 +481,13 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         },
         state.accountScopeKey
       );
-      const dismissedAt = attentionState.dismissedAtBySessionId[normalized.sessionId] ?? 0;
+      const dismissedAt =
+        attentionState.dismissedAtBySessionId[miniChatIdentityKey(normalized)] ?? 0;
       if (dismissedAt >= attention.occurredAt) {
         outcome = 'dismissed';
         return state;
       }
-      const existing = state.chats.find(item => item.sessionId === normalized.sessionId);
+      const existing = state.chats.find(item => sameChat(item, normalized));
       const next = {
         ...normalized,
         // An attention event carries its speaker, not a replacement participant inventory.
@@ -496,18 +513,22 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     });
     return outcome;
   },
-  updateChat: (sessionId, patch) =>
+  updateChat: (identity, patch) =>
     set(state => {
+      const target = resolveChat(state.chats, identity);
+      if (!target) return state;
       const chats = state.chats.map(chat => {
-        if (chat.sessionId !== sessionId) {
+        if (!sameChat(chat, target)) {
           return chat;
         }
         return (
           normalizeChat({
             ...chat,
             ...patch,
-            deviceId: chat.deviceId || patch.deviceId,
-            workspaceId: chat.workspaceId || patch.workspaceId,
+            sessionId: chat.sessionId,
+            agentId: chat.agentId,
+            deviceId: chat.deviceId,
+            workspaceId: chat.workspaceId,
           }) ?? chat
         );
       });
@@ -516,7 +537,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     }),
   closeChat: async (sessionId, descriptor) => {
     const epoch = get().viewedUpdateEpoch;
-    const chat = descriptor ?? get().chats.find(candidate => candidate.sessionId === sessionId);
+    const chat = resolveChat(get().chats, descriptor ?? sessionId);
     if (!chat) return false;
     const key = viewedUpdateScopeKey(chat);
     const observed = get().viewedUpdates[key];
@@ -530,7 +551,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         {
           dismissedAtBySessionId: pruneTimestampRecord({
             ...attentionState.dismissedAtBySessionId,
-            [sessionId]: Date.now(),
+            [key]: Date.now(),
           }),
           handledAtByEventKey: attentionState.handledAtByEventKey,
         },

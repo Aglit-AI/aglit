@@ -44,7 +44,7 @@ export function ChatNameEditor({ chat }: { chat: MiniChatDescriptor }) {
         });
         if (!result.success) throw new Error(result.error || 'Could not save chat name.');
       }
-      propagateChatTitle(chat.sessionId, chat.agentId, title, chat.taskId);
+      propagateChatTitle(chat.sessionId, chat.agentId, title, chat.taskId, chat);
       void queryClient.invalidateQueries({ queryKey: ['tasks', 'display-title'] });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save name.');

@@ -73,7 +73,7 @@ describe('WebChatDock presentation handoff', () => {
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(mockDock.mockGetChat).toHaveBeenCalledWith(
-      'session-1',
+      chat.sessionId,
       'agent-1',
       expect.objectContaining({ includeMessages: true }),
       'workspace-1',
@@ -99,7 +99,7 @@ describe('WebChatDock presentation handoff', () => {
       },
     ];
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
-    expect(mockDock.mockUpdateChat).toHaveBeenCalledWith('session-1', {
+    expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(chat, {
       participants: [
         { id: 'agent-1', name: 'Mike', imageUrl: null },
         { id: 'employee-1', name: 'Agle', imageUrl: null },
@@ -130,8 +130,17 @@ describe('WebChatDock presentation handoff', () => {
         'workspace-1',
         'device-1'
       );
-      expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith('session-1', hydrated);
-      expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith('session-1');
+      expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith('session-1', {
+        ...hydrated,
+        sessionContext: {
+          ...hydrated.sessionContext,
+          deviceId: chat.deviceId,
+          workspaceId: chat.workspaceId,
+        },
+      });
+      expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith(
+        JSON.stringify([chat.deviceId, chat.workspaceId, chat.agentId, chat.sessionId])
+      );
     });
   });
 
@@ -227,7 +236,9 @@ describe('WebChatDock presentation handoff', () => {
     });
     fireEvent.click(view.getByRole('button', { name: 'Retry loading chat' }));
     await waitFor(() =>
-      expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith(chat.sessionId)
+      expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith(
+        JSON.stringify([chat.deviceId, chat.workspaceId, chat.agentId, chat.sessionId])
+      )
     );
   });
 
@@ -292,7 +303,12 @@ describe('WebChatDock presentation handoff', () => {
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(
-      'session-1',
+      expect.objectContaining({
+        sessionId: chat.sessionId,
+        deviceId: chat.deviceId,
+        workspaceId: chat.workspaceId,
+        agentId: chat.agentId,
+      }),
       expect.objectContaining({
         participants: expect.arrayContaining([
           expect.objectContaining({ id: 'agent-1', name: 'Agent' }),
@@ -315,7 +331,12 @@ describe('WebChatDock presentation handoff', () => {
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(
-      'session-1',
+      expect.objectContaining({
+        sessionId: chat.sessionId,
+        deviceId: chat.deviceId,
+        workspaceId: chat.workspaceId,
+        agentId: chat.agentId,
+      }),
       expect.objectContaining({
         participants: expect.arrayContaining([
           expect.objectContaining({ id: 'agent-1', name: 'Milly' }),
@@ -348,7 +369,12 @@ describe('WebChatDock presentation handoff', () => {
     expect(getAllByText('Milly').length).toBeGreaterThan(0);
     expect(getByLabelText('Chat participants').textContent).toBe('M');
     expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(
-      'session-1',
+      expect.objectContaining({
+        sessionId: chat.sessionId,
+        deviceId: chat.deviceId,
+        workspaceId: chat.workspaceId,
+        agentId: chat.agentId,
+      }),
       expect.objectContaining({
         participants: expect.arrayContaining([
           expect.objectContaining({ id: 'agent-1', name: 'Milly' }),
@@ -384,7 +410,12 @@ describe('WebChatDock presentation handoff', () => {
     expect(queryByText('Egllt')).toBeNull();
     expect(getByLabelText('Chat participants').textContent).toBe('A');
     expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(
-      'session-1',
+      expect.objectContaining({
+        sessionId: chat.sessionId,
+        deviceId: agleChat.deviceId,
+        workspaceId: agleChat.workspaceId,
+        agentId: agleChat.agentId,
+      }),
       expect.objectContaining({
         agentId: 'agle-agent',
         participants: expect.arrayContaining([
@@ -436,4 +467,57 @@ describe('WebChatDock presentation handoff', () => {
     await waitFor(() => expect(queryByTestId('chat-dialog-probe')).not.toBeNull());
     expect(mockDock.mockDialogMountCount).toBe(1);
   });
+});
+
+it('hydrates colliding session IDs independently and drops a removed owner’s late response', async () => {
+  resetWebChatDockTestState();
+  mockDock.mockCachedConversation = { messages: [] };
+  const second = {
+    ...chat,
+    deviceId: 'device-2',
+    workspaceId: 'workspace-2',
+    title: 'Second owner',
+  };
+  let resolveFirst!: (value: unknown) => void;
+  let resolveSecond!: (value: unknown) => void;
+  mockDock.mockGetChat.mockImplementation(
+    (_id, _agent, _options, workspaceId) =>
+      new Promise(resolve => {
+        if (workspaceId === chat.workspaceId) resolveFirst = resolve;
+        else resolveSecond = resolve;
+      })
+  );
+  const view = render(
+    <WebChatDock chats={[chat, second]} onClose={jest.fn()} onExpand={jest.fn()} />
+  );
+  await waitFor(() => expect(mockDock.mockGetChat).toHaveBeenCalledTimes(2));
+  expect(view.container.querySelectorAll('[data-chat-identity]')).toHaveLength(2);
+  view.rerender(<WebChatDock chats={[second]} onClose={jest.fn()} onExpand={jest.fn()} />);
+  resolveSecond({
+    success: true,
+    conversation: {
+      id: chat.sessionId,
+      agentId: chat.agentId,
+      messages: [{ content: 'Second transcript' }],
+    },
+  });
+  await waitFor(() => expect(mockDock.mockUpdateConversation).toHaveBeenCalledTimes(1));
+  resolveFirst({
+    success: true,
+    conversation: {
+      id: chat.sessionId,
+      agentId: chat.agentId,
+      messages: [{ content: 'Late first transcript' }],
+    },
+  });
+  await waitFor(() => expect(mockDock.mockDialogMountCount).toBe(1));
+  expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith(
+    chat.sessionId,
+    expect.objectContaining({
+      sessionContext: { deviceId: second.deviceId, workspaceId: second.workspaceId },
+      messages: [{ content: 'Second transcript' }],
+    })
+  );
+  expect(mockDock.mockUpdateConversation).toHaveBeenCalledTimes(1);
+  view.unmount();
 });

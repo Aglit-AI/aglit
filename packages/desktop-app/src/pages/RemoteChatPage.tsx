@@ -96,7 +96,10 @@ import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextSt
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useRemoteWorkspaceSelectionStore } from '../stores/remoteWorkspaceSelectionStore';
-import { useSessionConversationStore } from '../stores/sessionConversationStore';
+import {
+  selectScopedConversation,
+  useSessionConversationStore,
+} from '../stores/sessionConversationStore';
 import {
   deriveSessionActivityState,
   useSessionStreamingStore,
@@ -1395,9 +1398,7 @@ export function RemoteChatPage({
   const pendingLaunchState = useRemoteNewChatLaunchStore(
     state => state.pendingBySessionId[sessionIdParam?.trim() || '']
   );
-  const sessionConversation = useSessionConversationStore(state =>
-    sessionIdParam ? state.conversations[sessionIdParam] : undefined
-  );
+
   // Only an authenticated response for this exact route may fill a missing owner.
   const [hydratedConversationIdentity, setHydratedConversationIdentity] = useState<{
     sessionId: string;
@@ -1431,6 +1432,29 @@ export function RemoteChatPage({
         }
       : null
   );
+  const sessionConversation = useSessionConversationStore(state =>
+    sessionIdParam && authenticatedScopeAgentId
+      ? selectScopedConversation(state.conversations, sessionIdParam, {
+          deviceId: remoteRouteDeviceId,
+          workspaceId: authenticatedConversationWorkspaceId,
+          agentId: authenticatedScopeAgentId,
+        })
+      : undefined
+  );
+  const readPageConversation = useCallback(
+    (id: string) => {
+      if (remoteRouteDeviceId) {
+        if (!authenticatedScopeAgentId || !authenticatedConversationWorkspaceId) return null;
+        return useSessionConversationStore.getState().getConversation(id, {
+          deviceId: remoteRouteDeviceId,
+          workspaceId: authenticatedConversationWorkspaceId,
+          agentId: authenticatedScopeAgentId,
+        });
+      }
+      return useSessionConversationStore.getState().getConversation(id);
+    },
+    [remoteRouteDeviceId, authenticatedConversationWorkspaceId, authenticatedScopeAgentId]
+  );
   const [floatingChatViewport, setFloatingChatViewport] = useState(
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
   );
@@ -1458,7 +1482,8 @@ export function RemoteChatPage({
       chat =>
         chat.sessionId === sessionId &&
         chat.deviceId === remoteRouteDeviceId &&
-        chat.workspaceId === effectiveWorkspaceId
+        chat.workspaceId === effectiveWorkspaceId &&
+        chat.agentId === authenticatedScopeAgentId
     );
     if (existing) {
       return {
@@ -1523,18 +1548,24 @@ export function RemoteChatPage({
           chat =>
             chat.sessionId === sessionIdParam &&
             chat.deviceId === remoteRouteDeviceId &&
-            chat.workspaceId === authenticatedConversationWorkspaceId
+            chat.workspaceId === authenticatedConversationWorkspaceId &&
+            chat.agentId === authenticatedScopeAgentId
         ) ?? null,
       hydratedIdentity: hydratedConversationIdentity,
     });
     if (!retained) return;
     const onRouteChange = (event: Event) => {
-      const nextDeviceId = (event as CustomEvent<RemoteRouteChangedEventDetail>).detail?.route
-        ?.deviceId;
-      retainChatOnEmployeeSwitch(retained.chat, sessionIdParam, nextDeviceId, chat =>
-        useWebChatDockStore
-          .getState()
-          .openChat(chat, { authenticatedOwner: retained.authenticatedOwner })
+      const nextRoute = (event as CustomEvent<RemoteRouteChangedEventDetail>).detail?.route;
+      const nextDeviceId = nextRoute?.deviceId;
+      retainChatOnEmployeeSwitch(
+        retained.chat,
+        sessionIdParam,
+        nextDeviceId,
+        chat =>
+          useWebChatDockStore
+            .getState()
+            .openChat(chat, { authenticatedOwner: retained.authenticatedOwner }),
+        nextRoute?.workspaceId
       );
     };
     window.addEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange);
@@ -1582,10 +1613,19 @@ export function RemoteChatPage({
       if (!initialRouteSessionId) {
         return snapshot;
       }
-      if (snapshot?.id === initialRouteSessionId) {
+      if (
+        snapshot?.id === initialRouteSessionId &&
+        (!remoteRouteDeviceId ||
+          (authenticatedScopeAgentId &&
+            selectScopedConversation({ [snapshot.id]: snapshot }, snapshot.id, {
+              deviceId: remoteRouteDeviceId,
+              workspaceId: authenticatedConversationWorkspaceId,
+              agentId: authenticatedScopeAgentId,
+            })))
+      ) {
         return snapshot;
       }
-      const cached = useSessionConversationStore.getState().getConversation(initialRouteSessionId);
+      const cached = readPageConversation(initialRouteSessionId);
       if (cached?.id === initialRouteSessionId) {
         return cached;
       }
@@ -4787,9 +4827,7 @@ export function RemoteChatPage({
 
       mobileSessionReplyInFlightIdsRef.current.add(pendingReply.id);
       const clientMessageId = `mobile-notification-reply-${pendingReply.id}`;
-      const conversation = useSessionConversationStore
-        .getState()
-        .getConversation(normalizedSessionId);
+      const conversation = readPageConversation(normalizedSessionId);
       const hasOptimisticMessage = (conversation?.messages ?? []).some(
         message => message.clientMessageId === clientMessageId
       );
@@ -4838,7 +4876,7 @@ export function RemoteChatPage({
         const errorMessage =
           sendError instanceof Error ? sendError.message : 'Failed to send notification reply';
         const storeState = useSessionConversationStore.getState();
-        const currentConversation = storeState.getConversation(normalizedSessionId);
+        const currentConversation = readPageConversation(normalizedSessionId);
         if (currentConversation?.messages) {
           storeState.updateConversation(normalizedSessionId, {
             ...currentConversation,
@@ -4922,9 +4960,7 @@ export function RemoteChatPage({
           typeof message.content === 'string' &&
           message.content.trim() === trimmedMessage
       );
-      const cachedLaunchConversation = useSessionConversationStore
-        .getState()
-        .getConversation(normalizedSessionId);
+      const cachedLaunchConversation = readPageConversation(normalizedSessionId);
       const hasMatchingCachedUserMessage = (cachedLaunchConversation?.messages ?? []).some(
         message =>
           message?.role === 'user' &&
@@ -5452,9 +5488,7 @@ export function RemoteChatPage({
         previous && typeof previous.id === 'string' && previous.id.trim() === sessionIdParam.trim()
           ? previous
           : null;
-      const cachedConversation = useSessionConversationStore
-        .getState()
-        .getConversation(sessionIdParam.trim());
+      const cachedConversation = readPageConversation(sessionIdParam.trim());
       const cachedSameSession =
         cachedConversation &&
         typeof cachedConversation.id === 'string' &&

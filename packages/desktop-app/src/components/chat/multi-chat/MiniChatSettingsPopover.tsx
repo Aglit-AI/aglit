@@ -30,7 +30,10 @@ import {
 import { buildRemoteAccessViewPath } from '../../../config/api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  selectScopedConversation,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import { type MiniChatDescriptor, useWebChatDockStore } from '../../../stores/webChatDockStore';
 import { participantsFromSession } from '../../../utils/sessionParticipants';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
@@ -144,7 +147,9 @@ function ActionHistory({
 
 export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Props) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
-  const conversation = useSessionConversationStore(state => state.conversations[chat.sessionId]);
+  const conversation = useSessionConversationStore(state =>
+    selectScopedConversation(state.conversations, chat.sessionId, chat)
+  );
   const streamMap = useLiveStreamStore(state => state.streams[chat.sessionId]);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('participants');
@@ -246,7 +251,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
   };
 
   const persistEmails = (participantEmails: string[]) =>
-    updateChat(chat.sessionId, {
+    updateChat(chat, {
       participants: participantsFromSession({
         agentId: chat.agentId,
         agentName: chat.participants.find(item => item.id === chat.agentId)?.name,

@@ -445,13 +445,22 @@ function UniversalChatDock({
   const dockChats = useWebChatDockStore(state => state.chats);
   const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
+  const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const expandedChat = dockChats.filter(
+    chat =>
+      chat.sessionId === remoteRouteSessionId &&
+      chat.deviceId === routeDeviceId &&
+      chat.workspaceId === routeWorkspaceId
+  );
+  const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
   const visibleDockChats = useMemo(
     () =>
       filterUniversalDockChats(dockChats, {
-        excludeSessionId: remoteRouteSessionId,
+        excludeIdentity: excludedIdentity,
         authorizedScopes,
       }),
-    [authorizedScopes, dockChats, remoteRouteSessionId]
+    [authorizedScopes, dockChats, excludedIdentity]
   );
   const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
     closeMiniChat(chat);

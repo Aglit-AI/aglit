@@ -55,7 +55,8 @@ export const retainChatOnEmployeeSwitch = (
   chat: MiniChatDescriptor | null,
   activeSessionId: string | null,
   nextDeviceId: string | null,
-  openChat: (chat: MiniChatDescriptor) => void
+  openChat: (chat: MiniChatDescriptor) => void,
+  nextWorkspaceId?: string | null
 ): void => {
   if (
     !chat?.deviceId?.trim() ||
@@ -63,7 +64,7 @@ export const retainChatOnEmployeeSwitch = (
     !activeSessionId ||
     chat.sessionId !== activeSessionId ||
     !nextDeviceId?.trim() ||
-    chat.deviceId === nextDeviceId
+    (chat.deviceId === nextDeviceId && (!nextWorkspaceId || chat.workspaceId === nextWorkspaceId))
   ) {
     return;
   }

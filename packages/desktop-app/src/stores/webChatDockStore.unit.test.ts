@@ -120,7 +120,7 @@ describe('filterUniversalDockChats', () => {
   it('only hides the currently expanded session', () => {
     expect(
       filterUniversalDockChats([agleChat, myraChat], {
-        excludeSessionId: 'agle-1',
+        excludeIdentity: agleChat,
       }).map(item => item.sessionId)
     ).toEqual(['myra-1']);
   });
@@ -165,7 +165,9 @@ describe('filterUniversalDockChats', () => {
       'agle-1',
     ]);
     expect(
-      filterUniversalDockChats(opened, { excludeSessionId: 'agle-1' }).map(item => item.sessionId)
+      filterUniversalDockChats(opened, {
+        excludeIdentity: opened.find(item => item.sessionId === 'agle-1'),
+      }).map(item => item.sessionId)
     ).toEqual(['myra-1']);
     expect(opened[1]).toMatchObject({ deviceId: 'device-agle', workspaceId: 'workspace-1' });
   });
@@ -325,26 +327,18 @@ describe('web chat dock persistence', () => {
     ).toEqual(['first', 'second']);
   });
 
-  it('repairs a stale dock scope only after an authenticated owner handoff', () => {
-    const owner = chat('session-a', 'device-a', 'workspace-a');
-    const stale = { ...owner, deviceId: 'device-mike' };
+  it('keeps distinct authenticated owners when their session IDs collide', () => {
+    const first = chat('session-a', 'device-mike', 'workspace-a');
+    const second = { ...first, deviceId: 'device-a' };
     const store = useWebChatDockStore.getState();
-    store.openChat(stale);
-    store.openChat(owner);
-    expect(useWebChatDockStore.getState().chats[0].deviceId).toBe('device-mike');
-
-    retainChatOnEmployeeSwitch(owner, owner.sessionId, 'device-agle', verified =>
-      store.openChat(verified, { authenticatedOwner: true })
-    );
-    expect(useWebChatDockStore.getState().chats[0]).toMatchObject({
-      deviceId: 'device-a',
-      workspaceId: 'workspace-a',
-      agentId: owner.agentId,
-    });
-    expect(JSON.parse(readDockStorage())[0].deviceId).toBe('device-a');
-
-    store.openChat(stale);
-    expect(useWebChatDockStore.getState().chats[0].deviceId).toBe('device-a');
+    store.openChat(first);
+    store.openChat(second, { authenticatedOwner: true });
+    expect(useWebChatDockStore.getState().chats.map(item => item.deviceId)).toEqual([
+      'device-mike',
+      'device-a',
+    ]);
+    store.openChat(first);
+    expect(useWebChatDockStore.getState().chats).toHaveLength(2);
   });
 
   it('rejects an incomplete authenticated owner handoff without changing the saved scope', () => {
@@ -509,4 +503,60 @@ it('cannot move an already opened chat by reopening or bulk-opening it under ano
   expect(
     useWebChatDockStore.getState().chats.find(c => c.sessionId === original.sessionId)?.deviceId
   ).toBe('mike-device');
+});
+
+it('isolates colliding employees, teams and agents through actions, reload and revoked access', async () => {
+  window.localStorage.clear();
+  useWebChatDockStore.setState({ accountScopeKey: ACCOUNT_A, chats: [], viewedUpdates: {} });
+  const a = chat('collision', 'device-a', 'team-a');
+  const b = { ...a, deviceId: 'device-b', title: 'Employee B' };
+  const c = { ...a, workspaceId: 'team-b', title: 'Team B' };
+  const d = { ...a, agentId: 'another-agent', title: 'Another agent' };
+  const store = useWebChatDockStore.getState();
+  store.openChats([a, b, c, d]);
+  store.updateChat(a, { minimized: true, title: 'Only A', deviceId: 'device-b' });
+  store.updateChat('collision', { title: 'Ambiguous' });
+  expect(useWebChatDockStore.getState().chats.map(item => [item.title, item.minimized])).toEqual([
+    ['Only A', true],
+    ['Employee B', false],
+    ['Team B', false],
+    ['Another agent', false],
+  ]);
+  expect(await store.closeChat('collision')).toBe(false);
+  const opened = useWebChatDockStore.getState().chats;
+  expect(filterUniversalDockChats(opened, { excludeIdentity: a })).toMatchObject([b, c, d]);
+  expect(
+    filterUniversalDockChats(opened, {
+      authorizedScopes: [{ deviceId: 'device-a', workspaceId: 'team-a' }],
+    })
+  ).toHaveLength(2);
+  store.setAccountScope(ACCOUNT_B);
+  expect(useWebChatDockStore.getState().chats).toEqual([]);
+  store.setAccountScope(ACCOUNT_A);
+  expect(useWebChatDockStore.getState().chats).toHaveLength(4);
+  expect(await store.closeChat(a.sessionId, a)).toBe(true);
+  expect(useWebChatDockStore.getState().chats.map(item => item.title)).toEqual([
+    'Employee B',
+    'Team B',
+    'Another agent',
+  ]);
+  expect(store.openAttentionChat(b, { eventKey: 'other-owner-event', occurredAt: 1 })).toBe(
+    'opened'
+  );
+  expect(store.openAttentionChat(a, { eventKey: 'dismissed-owner-event', occurredAt: 1 })).toBe(
+    'dismissed'
+  );
+});
+
+it('never assigns an unknown persisted identity to a newly authenticated scope', () => {
+  useWebChatDockStore.setState({ accountScopeKey: ACCOUNT_A, chats: [] });
+  const legacy = chat('legacy', null, null);
+  const known = { ...legacy, deviceId: 'device-a', workspaceId: 'team-a' };
+  useWebChatDockStore.getState().openChat(legacy);
+  useWebChatDockStore.getState().openChat(known, { authenticatedOwner: true });
+  expect(useWebChatDockStore.getState().chats).toHaveLength(2);
+  expect(useWebChatDockStore.getState().chats[0]).toMatchObject({
+    deviceId: null,
+    workspaceId: null,
+  });
 });
