@@ -30,6 +30,7 @@ function loadManifest() {
     const module = { exports: {} };
     cache.set(relative, module);
     const localRequire = id => {
+      if (id === '@aglit-ai/root-workspace') return require(path.join(root, 'packages/root-workspace'));
       if (!id.startsWith('.')) return require(id);
       const target = path.normalize(path.join(path.dirname(relative), id));
       return load(target.endsWith('.ts') ? target : `${target.replace(/\.js$/, '')}.ts`);

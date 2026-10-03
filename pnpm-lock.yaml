@@ -413,6 +413,9 @@ importers:
 
   packages/aglit-workspace:
     dependencies:
+      '@aglit-ai/root-workspace':
+        specifier: workspace:*
+        version: link:../root-workspace
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types
@@ -465,6 +468,9 @@ importers:
 
   packages/desktop-app:
     dependencies:
+      '@aglit-ai/root-workspace':
+        specifier: workspace:*
+        version: link:../root-workspace
       '@aglit-ai/crypto':
         specifier: workspace:*
         version: link:../crypto
@@ -1254,6 +1260,8 @@ importers:
         version: 5.9.3
 
   packages/safari-extension: {}
+
+  packages/root-workspace: {}
 
   packages/sdk:
     dependencies:

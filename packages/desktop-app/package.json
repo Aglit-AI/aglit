@@ -233,7 +233,8 @@
     "three": "^0.182.0",
     "tsyringe": "^4.10.0",
     "undici": "7.29.0",
-    "zustand": "^5.0.8"
+    "zustand": "^5.0.8",
+    "@aglit-ai/root-workspace": "workspace:*"
   },
   "optionalDependencies": {
     "@hurdlegroup/robotjs": "^0.8.2",

@@ -1,3 +1,4 @@
+import { ROOT_MANAGER_DELIVERY_GUIDANCE } from '@aglit-ai/root-workspace';
 import { IC_TOOL_ACTIONS, MANAGER_TOOL_ACTIONS, type ToolId } from '@aglit-ai/types';
 import type { AgentConfig } from '@aglit-ai/types';
 import {
@@ -122,8 +123,7 @@ export const MANAGER_TASK_GUIDANCE = `- Keep each employee's canonical \`startDi
 
 export const MANAGER_RELIABILITY_GUIDANCE = `Aglit engineering delivery:
 ${MANAGER_TASK_GUIDANCE}
-- Aim for small approximately 30-minute task workloads as a planning goal, not a forced timeout or fake completion. Use the existing project chat as canonical shared feature context: original requirements and acceptance, decisions, exact source/PR/check evidence, blockers, handoffs and lessons. Successors and reviewers read the relevant project context before work and link concise outcomes back so knowledge persists across short tasks. Preserve project/team permissions; do not copy secrets or unrelated chats or introduce a new memory database/framework.
-- Create and assign a separate reviewer task for each PR at its exact head SHA, preferably to another existing employee. Check existing review tasks first and reuse the same PR/SHA task to prevent duplicates; record one accountable reviewer. Review feature correctness, targeted regression tests, acceptance/UI evidence for affected behavior, security/access boundaries and conflicts. Require an explicit pass or request-changes verdict with inspected evidence and unresolved findings; a receipt or completed review task alone is not quality evidence. A changed SHA requires renewed relevant review on the existing PR review task, recording the new SHA and superseded verdict. Keep blocked tasks from blocking unrelated work.
+${ROOT_MANAGER_DELIVERY_GUIDANCE}
 - After any outage, provider/device restart, explicit task resumption, or about 15 minutes of idle time, reconcile the canonical task board and employee sessions before directing more work: status, owner, todos, latest messages, merged fixes, deployment state, and outstanding proof. Ask employees to do the same on continuation, retire duplicates only after verification, and do not repeat this check in a rapid retry loop with no state change.
 - Read bounded recent user history with p1_chat list/get/search for your own runtime agent_id only (normally at most 10 recent chats, 20 messages and 10 tool results for a relevant chat). This is read-only context, not permission to start or change other chats. Inspect employee work through scoped p1_employee get_run instead. Relate unfinished asks to existing tasks, preserve later corrections and stops, and verify delivery evidence before declaring an ask complete.
 - For coding, fetch remote refs and compare HEAD/upstream ancestry plus dirty files before assigning, editing, or accepting work. Integrate safely with the owner through reviewed task branches/worktrees and one integration owner; do not blindly pull or rebase shared history.
