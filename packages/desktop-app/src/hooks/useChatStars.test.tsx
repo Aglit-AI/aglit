@@ -191,7 +191,7 @@ it('retains an explicit unstar when the menu remounts with the default designati
   expect(isChatStarred(summary, ref, second.result.current.choices)).toBe(false);
 });
 
-it('hydrates only exact current workspace/device stars, retaining server activity', async () => {
+it('hydrates authorized stars across workspaces/devices, retaining server activity', async () => {
   const summaries = [
     { ...summary, sessionContext: { workspaceId: 'other', deviceId: 'other-device' } },
   ] as unknown as P1ChatConversationSummary[];
@@ -211,8 +211,8 @@ it('hydrates only exact current workspace/device stars, retaining server activit
     },
   });
   const hook = renderHook(() => useChatStars(true, summaries, scope));
-  await waitFor(() => expect(hook.result.current.hydrated).toHaveLength(1));
-  expect(mockGetChat).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(hook.result.current.hydrated).toHaveLength(2));
+  expect(mockGetChat).toHaveBeenCalledTimes(2);
   expect(mockGetChat).toHaveBeenCalledWith(
     'standup',
     'manager',
@@ -257,4 +257,40 @@ it('does not expose a prior account response after switching accounts', async ()
     finish({ choices: [{ ...ref, starred: false }] });
   });
   expect(hook.result.current.choices).toEqual([]);
+});
+
+it('loads the signed-in user’s saved star from another employee while viewing Miki', async () => {
+  const summaries: P1ChatConversationSummary[] = [];
+  mockInvoke.mockResolvedValue({ choices: [{ ...ref, starred: true }] });
+  mockGetChat.mockResolvedValue({ conversation: summary });
+  const hook = renderHook(() =>
+    useChatStars(true, summaries, {
+      workspaceId: 'workspace-miki',
+      deviceId: 'device-miki',
+    })
+  );
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  await waitFor(() => expect(hook.result.current.hydrated).toHaveLength(1));
+  expect(mockGetChat).toHaveBeenCalledWith(
+    ref.sessionId,
+    ref.agentId,
+    { includeMessages: false, includeToolExecutions: false },
+    ref.workspaceId,
+    ref.deviceId
+  );
+  expect(hook.result.current.hydrated[0].sessionContext).toMatchObject(scope);
+});
+
+it('does not surface a saved star when its scoped chat read is denied', async () => {
+  const summaries: P1ChatConversationSummary[] = [];
+  mockInvoke.mockResolvedValue({ choices: [{ ...ref, starred: true }] });
+  mockGetChat.mockRejectedValue(new Error('Forbidden'));
+  const hook = renderHook(() =>
+    useChatStars(true, summaries, {
+      workspaceId: 'workspace-miki',
+      deviceId: 'device-miki',
+    })
+  );
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
+  expect(hook.result.current.hydrated).toEqual([]);
 });
