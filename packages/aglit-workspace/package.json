@@ -25,7 +25,8 @@
   },
   "dependencies": {
     "@aglit-ai/types": "workspace:*",
-    "@aglit-ai/root-workspace": "workspace:*"
+    "@aglit-ai/root-workspace": "workspace:*",
+    "@aglit-ai/demo-workspace": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.0.0"

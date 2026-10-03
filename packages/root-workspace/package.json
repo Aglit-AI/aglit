@@ -15,6 +15,9 @@
   "files": [
     "index.cjs",
     "index.d.ts",
+    "guidance.cjs",
+    "roles.cjs",
+    "skills.cjs",
     "agent-configuration.cjs",
     "skills/agent-configuration/SKILL.md"
   ]

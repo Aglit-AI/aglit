@@ -1,4 +1,4 @@
-import { ROOT_AGENT_CONFIGURATION_SKILL } from '@aglit-ai/root-workspace';
+import { ROOT_AGENT_CONFIGURATION_SKILL, ROOT_MANAGER_SKILL } from '@aglit-ai/root-workspace';
 import { FOCUSED_CODING_SKILL } from './skills/focused-coding';
 import { ENGINEERING_DELIVERY_SKILLS } from './skills/engineering-delivery';
 import { BACKFILL_SKILL } from './skills/backfill';
@@ -149,6 +149,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       ...ENGINEERING_DELIVERY_SKILLS,
       BACKFILL_SKILL,
       FOCUSED_CODING_SKILL,
+      ROOT_MANAGER_SKILL,
       EMPLOYEE_DEVICE_RECOVERY_SKILL,
       SPREADSHEET_REPORT_SKILL,
       PROACTIVE_EMAIL_SKILL,
