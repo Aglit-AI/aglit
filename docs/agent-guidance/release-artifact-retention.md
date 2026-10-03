@@ -21,7 +21,10 @@ payloads and source archives. Partial exports count as protected. Inspection is
 read-only, bounded to one million entries per stage, and fails closed on unreadable
 or uncertain trees. It does not follow symlinks; deletion unlinks external targets
 without traversing them. Ordinary caches retain the existing bounded policy.
-Artifact-protected stages do not consume the completed-cache retention allowance.
+Disk-pressure pruning counts artifact-protected stages separately from its
+completed-cache retention allowance. Ordinary pruning selects its reusable cache
+allowance before artifact inspection, so a protected completed stage can occupy
+that allowance while other artifact-free caches are reclaimed.
 
 There is no automatic artifact migration, verification bypass, age expiry, or
 artifact deletion command. The release owner must copy artifacts to durable
@@ -36,3 +39,10 @@ Validation uses temporary fixture trees and no native builds or signing. The
 one-million-entry bound may retain unusually large caches until the owner resolves
 the inspection limit. Real device signing/export and artifact recovery remain
 separate release-owner responsibilities.
+
+Output path validation resolves existing symlink ancestors before reservation;
+it does not atomically prevent concurrent replacement of those ancestors. Cache
+exclusions recognize known cache path components, not every custom cache root;
+the caller owns the durability of an explicit override. Version/build metadata
+changes precede output validation and reservation. Reservation markers remain
+`reserved` on success and failure until explicit owner cleanup.
