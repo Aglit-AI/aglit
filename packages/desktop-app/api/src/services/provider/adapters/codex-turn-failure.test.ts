@@ -1,3 +1,4 @@
+import { consumeProviderJsonEvents } from '../provider-json-events';
 import { serializeCodexProtocolOutput } from '../provider-policy-rejection';
 /// <reference types="jest" />
 
@@ -223,4 +224,160 @@ it('preserves a code-only native policy error and a top-level correlation ID', (
     nonRetryable: true,
     request_id: '12345678-1234-1234-1234-123456789abc',
   });
+});
+
+describe('successful Codex protocol framing regressions', () => {
+  const nativeEvents = [
+    {
+      type: 'item.completed',
+      item: {
+        type: 'agent_message',
+        phase: 'final_answer',
+        text: 'Done with \"quoted\" braces { } and a newline\nnext line',
+      },
+    },
+    {
+      type: 'item.started',
+      item: {
+        type: 'mcp_tool_call',
+        id: 'tool-1',
+        server: 'external',
+        tool: 'read_file',
+        arguments: { path: 'fixture.txt' },
+      },
+    },
+    {
+      type: 'approval_request',
+      request_id: 'approval-1',
+      command: ['read', 'fixture.txt'],
+      choices: ['approve', 'deny'],
+    },
+  ];
+  function decode(chunks: string[]) {
+    let buffer = '';
+    const parsed: any[] = [];
+    const output: string[] = [];
+    for (const chunk of chunks) {
+      buffer = consumeProviderJsonEvents(buffer + chunk, event => {
+        parsed.push(event);
+        const serialized = serializeCodexProtocolOutput(event);
+        if (serialized) output.push(serialized);
+      });
+    }
+    return { buffer, parsed, output: output.map(line => JSON.parse(line)) };
+  }
+  it('preserves assistant/tool/approval content exactly once at every possible chunk boundary', () => {
+    const wire = nativeEvents.map(event => JSON.stringify(event)).join('\n') + '\n';
+    for (let split = 0; split <= wire.length; split += 1) {
+      const result = decode([wire.slice(0, split), wire.slice(split)]);
+      expect(result.parsed).toEqual(nativeEvents);
+      expect(result.output).toEqual(nativeEvents);
+      expect(result.buffer.trim()).toBe('');
+    }
+  });
+  it('accepts multiple concatenated events in one chunk and a final event without newline', () => {
+    const wire = nativeEvents.map(event => JSON.stringify(event)).join('');
+    expect(decode([wire])).toEqual({ buffer: '', parsed: nativeEvents, output: nativeEvents });
+  });
+  it('does not lose valid JSON events after a split diagnostic line', () => {
+    const wire = nativeEvents.map(event => JSON.stringify(event)).join('\n');
+    const result = decode(['native diagnostic', '\n' + wire]);
+    expect(result.parsed).toEqual(nativeEvents);
+    expect(result.output).toEqual(nativeEvents);
+  });
+  it('delivers one successful assistant message after split native framing', () => {
+    const { adapter, context } = invocation();
+    const wire = JSON.stringify(nativeEvents[0]);
+    let buffer = '';
+    for (const chunk of [wire.slice(0, 19), wire.slice(19)]) {
+      buffer = consumeProviderJsonEvents(buffer + chunk, event =>
+        adapter.handleInvocationEvent(event, context)
+      );
+    }
+    expect(context.logAssistantMessage).toHaveBeenCalledTimes(1);
+    expect((context.logAssistantMessage as jest.Mock).mock.calls[0][0]).toBe(
+      nativeEvents[0].item!.text
+    );
+  });
+  it('preserves non-policy error delivery once through the adapter, without raw error output', () => {
+    const { adapter, context, events } = invocation();
+    const nativeError = {
+      type: 'turn.failed',
+      error: { message: 'HTTP 503 upstream unavailable' },
+    };
+    const wire = JSON.stringify(nativeError);
+    let buffer = '';
+    const output: string[] = [];
+    for (const chunk of [wire.slice(0, 9), wire.slice(9)]) {
+      buffer = consumeProviderJsonEvents(buffer + chunk, event => {
+        const serialized = serializeCodexProtocolOutput(event);
+        if (serialized) output.push(serialized);
+        adapter.handleInvocationEvent(event, context);
+      });
+    }
+    expect(output).toEqual([]);
+    expect(events).toEqual([]);
+    expect(adapter.handleProcessExit(context)?.providerEvent).toMatchObject({
+      type: 'provider_error',
+      details: { error: 'HTTP 503 upstream unavailable', status: 503 },
+    });
+  });
+});
+
+describe('bounded Codex stderr framing regressions', () => {
+  function loggingInvocation() {
+    const state = invocation();
+    const writes: string[] = [];
+    state.context.runtimeState.providerLogStream = { write: (chunk: string) => writes.push(chunk) };
+    const stderr = (chunk: string) =>
+      state.adapter.handleStderrChunk({ raw: chunk, stripped: chunk }, state.context);
+    return { ...state, writes, stderr };
+  }
+  it('flushes ordinary stderr without a final newline exactly once at exit', () => {
+    const { adapter, context, writes, stderr } = loggingInvocation();
+    stderr('upstream ');
+    stderr('diagnostic');
+    expect(writes).toEqual([]);
+    adapter.handleProcessExit(context);
+    expect(writes.filter(line => line.startsWith('[STDERR]'))).toEqual([
+      '[STDERR] upstream diagnostic\n',
+    ]);
+  });
+  it('keeps newline-only chunks as record boundaries and supports multiple records per chunk', () => {
+    const { adapter, context, writes, stderr } = loggingInvocation();
+    stderr('one');
+    stderr('\n');
+    stderr('two\nthree\n');
+    adapter.handleProcessExit(context);
+    expect(writes.filter(line => line.startsWith('[STDERR]'))).toEqual([
+      '[STDERR] one\n',
+      '[STDERR] two\n',
+      '[STDERR] three\n',
+    ]);
+  });
+  it('sanitizes an explicit policy stderr record with no final newline', () => {
+    const { adapter, context, writes, stderr } = loggingInvocation();
+    stderr('This content was flagged for possible cyber');
+    stderr('security risk. Bearer secret-token raw-private-prompt');
+    adapter.handleProcessExit(context);
+    const diagnostic = writes.join('');
+    expect(diagnostic).toContain('policyCategory');
+    expect(diagnostic).not.toContain('secret-token');
+    expect(diagnostic).not.toContain('raw-private-prompt');
+  });
+  it.each([true, false])(
+    'omits oversized records wholly and recovers at the next line (newline=%s)',
+    newline => {
+      const { adapter, context, writes, stderr } = loggingInvocation();
+      stderr('raw-private-prompt' + 'x'.repeat(64 * 1024));
+      stderr('This content was flagged for possible cybersecurity risk. Bearer secret-token');
+      if (newline) stderr('\nnext diagnostic\n');
+      adapter.handleProcessExit(context);
+      const lines = writes.filter(line => line.startsWith('[STDERR]'));
+      expect(lines[0]).toBe('[STDERR] [omitted oversized Codex stderr line]\n');
+      if (newline) expect(lines[1]).toBe('[STDERR] next diagnostic\n');
+      expect(lines.join('')).not.toContain('secret-token');
+      expect(lines.join('')).not.toContain('raw-private-prompt');
+    }
+  );
 });

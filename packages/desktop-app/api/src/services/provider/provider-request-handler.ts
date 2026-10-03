@@ -1,3 +1,4 @@
+import { consumeProviderJsonEvents } from './provider-json-events';
 import {
   classifyProviderPolicyRejection,
   sanitizeProviderPolicyFailure,
@@ -3471,6 +3472,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let providerErrorWithSpecificMessageObserved = false;
       let providerErrorDetailHint: string | null = null;
       let stderrLineBuffer = '';
+      let stderrLineOmitted = false;
       const recordProviderErrorDetailHint = (candidate: string | null) => {
         if (!candidate) {
           return;
@@ -3530,20 +3532,32 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!normalizedChunk) {
           return;
         }
-        stderrLineBuffer += normalizedChunk;
-        const lines = stderrLineBuffer.split('\n');
-        stderrLineBuffer = lines.pop() ?? '';
-        for (const line of lines) {
-          recordProviderErrorDetailHint(sanitizeProviderErrorDetail(line));
+        const parts = normalizedChunk.split('\n');
+        for (let index = 0; index < parts.length; index += 1) {
+          const part = parts[index];
+          if (!stderrLineOmitted) {
+            if (stderrLineBuffer.length + part.length > 64 * 1024) {
+              stderrLineBuffer = '';
+              stderrLineOmitted = true;
+            } else {
+              stderrLineBuffer += part;
+            }
+          }
+          if (index < parts.length - 1) {
+            if (!stderrLineOmitted)
+              recordProviderErrorDetailHint(sanitizeProviderErrorDetail(stderrLineBuffer));
+            stderrLineBuffer = '';
+            stderrLineOmitted = false;
+          }
         }
       };
 
       const flushStderrDetailHints = () => {
-        if (!stderrLineBuffer) {
-          return;
+        if (!stderrLineOmitted && stderrLineBuffer) {
+          recordProviderErrorDetailHint(sanitizeProviderErrorDetail(stderrLineBuffer));
         }
-        recordProviderErrorDetailHint(sanitizeProviderErrorDetail(stderrLineBuffer));
         stderrLineBuffer = '';
+        stderrLineOmitted = false;
       };
 
       const buildProviderErrorLogPayload = (eventType: string, event: Record<string, unknown>) => {
@@ -5985,6 +5999,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           providerErrorWithSpecificMessageObserved = false;
           providerErrorDetailHint = null;
           stderrLineBuffer = '';
+          stderrLineOmitted = false;
           persistedSuccessfulAglitLock = false;
         };
         const advanceAglitRouteCandidate = (): boolean => {
@@ -6912,7 +6927,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 } catch (parseError) {
                   console.warn(
                     `âš ï¸ [ProviderInvocationRouter] Failed to parse buffered provider event on ${label}:`,
-                    { buffer: remaining.slice(0, 500), error: parseError }
+                    {
+                      bufferedChars: remaining.length,
+                      errorType: parseError instanceof Error ? parseError.name : 'unknown',
+                    }
                   );
                 } finally {
                   jsonLineBuffer = '';
@@ -7031,7 +7049,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   firstParsedEventLogged = true;
                   console.log(
                     `ðŸ§¾ [ProviderInvocationRouter] First parsed event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}, type=${event?.type ?? 'unknown'}):`,
-                    formatEventPreview(event).replace(/\n/g, '\\n')
+                    formatEventPreview(sanitizeProviderPolicyFailure(event) ?? event).replace(
+                      /\n/g,
+                      '\\n'
+                    )
                   );
                 }
                 if (!firstContentEventLogged) {
@@ -7134,6 +7155,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle stdout chunk:',
                     adapterError
                   );
+                }
+
+                if (effectiveProviderForAgent === 'codex') {
+                  jsonLineBuffer = consumeProviderJsonEvents(
+                    jsonLineBuffer + strippedChunk,
+                    event => {
+                      try {
+                        handleInvocationEvent(event);
+                      } catch (error) {
+                        console.warn(
+                          '[ProviderInvocationRouter] Failed to handle framed Codex event:',
+                          {
+                            errorType: error instanceof Error ? error.name : 'unknown',
+                          }
+                        );
+                      }
+                    }
+                  );
+                  return;
                 }
 
                 const chunkHasNewline = strippedChunk.includes('\n');
@@ -7258,6 +7298,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   providerEventPayload = terminalPolicyFailure;
                   providerErrorDetailHint = null;
                   stderrLineBuffer = '';
+                  stderrLineOmitted = false;
                   assistantResponse = undefined;
                 }
 
@@ -7292,6 +7333,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   providerErrorWithSpecificMessageObserved = false;
                   providerErrorDetailHint = null;
                   stderrLineBuffer = '';
+                  stderrLineOmitted = false;
                   try {
                     fs.writeFileSync(
                       path.join(sessionPath, 'codex-resume-disposition.json'),
@@ -7347,6 +7389,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   providerErrorWithSpecificMessageObserved = false;
                   providerErrorDetailHint = null;
                   stderrLineBuffer = '';
+                  stderrLineOmitted = false;
                   setTimeout(() => {
                     startInvocationAttempt(nextAttempt, transientProviderRetryAttempt);
                   }, 250);

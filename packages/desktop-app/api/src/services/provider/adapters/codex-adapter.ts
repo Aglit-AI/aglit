@@ -1603,6 +1603,7 @@ class CodexInvocationRuntime {
   private readonly codexMcpToolIndex = new Map<string, CodexMcpToolStartInfo[]>();
   private codexLineBuffer = '';
   private codexStderrLineBuffer = '';
+  private codexStderrLineOmitted = false;
   private codexPendingTool: CodexToolExecutionState | null = null;
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
   private hasEmittedAssistantMessage = false;
@@ -1679,15 +1680,30 @@ class CodexInvocationRuntime {
 
   handleStderrChunk(payload: StderrChunkPayload): void {
     const chunk = payload.stripped || payload.raw;
-    if (!chunk || !chunk.trim()) {
-      return;
-    }
-    this.codexStderrLineBuffer += chunk;
-    let newlineIndex = this.codexStderrLineBuffer.indexOf('\n');
-    while (newlineIndex !== -1) {
-      this.writeProviderLog('[STDERR]', this.codexStderrLineBuffer.slice(0, newlineIndex));
-      this.codexStderrLineBuffer = this.codexStderrLineBuffer.slice(newlineIndex + 1);
-      newlineIndex = this.codexStderrLineBuffer.indexOf('\n');
+    if (!chunk) return;
+    const parts = chunk.split('\n');
+    for (let index = 0; index < parts.length; index += 1) {
+      const part = parts[index];
+      if (!this.codexStderrLineOmitted) {
+        if (this.codexStderrLineBuffer.length + part.length > 64 * 1024) {
+          // Never persist prefixes/tails of an oversized error: they can contain
+          // prompt text before the policy marker or tokens after it.
+          this.codexStderrLineBuffer = '';
+          this.codexStderrLineOmitted = true;
+        } else {
+          this.codexStderrLineBuffer += part;
+        }
+      }
+      if (index < parts.length - 1) {
+        this.writeProviderLog(
+          '[STDERR]',
+          this.codexStderrLineOmitted
+            ? '[omitted oversized Codex stderr line]'
+            : this.codexStderrLineBuffer
+        );
+        this.codexStderrLineBuffer = '';
+        this.codexStderrLineOmitted = false;
+      }
     }
   }
 
@@ -2352,9 +2368,15 @@ class CodexInvocationRuntime {
       this.codexLineBuffer = '';
     }
 
-    if (this.codexStderrLineBuffer) {
-      this.writeProviderLog('[STDERR]', this.codexStderrLineBuffer);
+    if (this.codexStderrLineBuffer || this.codexStderrLineOmitted) {
+      this.writeProviderLog(
+        '[STDERR]',
+        this.codexStderrLineOmitted
+          ? '[omitted oversized Codex stderr line]'
+          : this.codexStderrLineBuffer
+      );
       this.codexStderrLineBuffer = '';
+      this.codexStderrLineOmitted = false;
     }
     this.writeProviderLog('[EXIT]', `Codex process exited ${new Date().toISOString()}`);
     this.closeProviderLogStream();

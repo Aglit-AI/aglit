@@ -28,3 +28,10 @@ This does not reinterpret ordinary assistant text as a safety refusal. Unknown e
 phrases/codes remain on existing handling paths; expand the allowlist only with an
 explicit provider rejection contract. Non-UUID correlation strings are intentionally
 omitted. No rejection payload is replayed for validation.
+
+The Codex output path uses the shared native JSON decoder, preserving event order
+and emitting each complete assistant/tool/approval event once across arbitrary
+chunk boundaries, including concatenated values and a final value without newline.
+Stderr diagnostics buffer at most 65,536 characters per line. Oversized lines are omitted
+wholly; the next newline resumes normal diagnostic framing. A newline-only chunk
+is a record boundary, and process exit flushes an unterminated ordinary line once.
