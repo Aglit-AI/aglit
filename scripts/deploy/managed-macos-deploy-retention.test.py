@@ -222,6 +222,166 @@ class RetentionTest(unittest.TestCase):
         self.run_prune(now=100)
         self.assertTrue(self.old.exists())
 
+    def test_consecutive_verified_promotions_keep_current_and_exact_prior_rollback(self):
+        retention.record_current(self.root, 'dev', str(self.active / 'Aglit AI.app'))
+        next_generation = self.generation('20260910', 3)
+        retention.record_current(self.root, 'dev', str(next_generation / 'Aglit AI.app'))
+        self.assertEqual([p.name for p in (self.root / 'current').iterdir()], ['dev.app-path'])
+        self.run_prune()
+        self.assertTrue(self.active.exists())
+        self.assertTrue(next_generation.exists())
+        self.assertFalse(self.old.exists())
+        third = self.generation('20260912', 4)
+        retention.record_current(self.root, 'dev', str(third / 'Aglit AI.app'))
+        self.run_prune()
+        self.assertFalse(self.active.exists())
+        self.assertTrue(next_generation.exists())
+        self.assertTrue(third.exists())
+        self.assertEqual((self.root / 'rollback/dev.app-path').read_text().strip(),
+                         str(next_generation / 'Aglit AI.app'))
+        self.assertEqual(self.history.read_text(), 'preserve native resume history\n')
+
+    def test_failed_candidate_never_displaces_known_good_rollback_even_when_newest(self):
+        next_generation = self.generation('20260910', 3)
+        retention.record_current(self.root, 'dev', str(next_generation / 'Aglit AI.app'))
+        failed = self.generation('20260912', 4)
+        (failed / 'Aglit AI.app/Contents/Resources/app.asar').unlink()
+        with self.assertRaisesRegex(RuntimeError, 'missing or empty'):
+            retention.record_current(self.root, 'dev', str(failed / 'Aglit AI.app'))
+        self.run_prune()
+        self.assertTrue(self.active.exists(), 'exact known-good rollback is not the newest bundle')
+        self.assertTrue(next_generation.exists())
+        self.assertEqual((self.root / 'current/dev.app-path').read_text().strip(),
+                         str(next_generation / 'Aglit AI.app'))
+
+    def test_live_lease_and_session_runtime_survive_repeated_pruning(self):
+        runtime = self.root / 'session-runtime/codex/hash/codex'
+        runtime.parent.mkdir(parents=True)
+        runtime.write_bytes(b'pinned provider')
+        retention.record_current(self.root, 'dev', str(self.active / 'Aglit AI.app'))
+        next_generation = self.generation('20260910', 3)
+        retention.record_current(self.root, 'dev', str(next_generation / 'Aglit AI.app'))
+        for _ in range(2):
+            self.run_prune(get_references=lambda: str(self.old) + '/live-provider')
+        self.assertTrue(self.old.exists())
+        self.assertTrue(self.active.exists())
+        self.assertTrue(next_generation.exists())
+        self.assertEqual(runtime.read_bytes(), b'pinned provider')
+        self.run_prune()
+        self.assertFalse(self.old.exists())
+        self.assertEqual(runtime.read_bytes(), b'pinned provider')
+
+    def test_signed_partial_and_reserved_recovery_artifacts_protect_retired_bundle(self):
+        for name in ['release.ipa', 'release.xcarchive', '.aglit-release-output.json']:
+            artifact = self.old / 'Aglit AI.app' / name
+            artifact.write_bytes(b'recovery')
+            records = self.run_prune()
+            self.assertTrue(self.old.exists())
+            self.assertEqual(records[-1]['reason'], 'release-artifacts-need-preservation')
+            artifact.unlink()
+        self.assertTrue(retention.contains_release_artifacts(self.old, max_entries=1))
+        self.run_prune()
+        self.assertFalse(self.old.exists())
+
+    def test_marker_recording_rejects_slug_escape_and_symlink_markers(self):
+        with self.assertRaises(ValueError):
+            retention.record_current(self.root, '../escape', str(self.active / 'Aglit AI.app'))
+        marker = self.root / 'rollback/dev.app-path'
+        marker.parent.mkdir()
+        marker.symlink_to(self.history)
+        with self.assertRaisesRegex(RuntimeError, 'symlinks'):
+            retention.record_current(self.root, 'dev', str(self.active / 'Aglit AI.app'))
+        self.assertEqual(self.history.read_text(), 'preserve native resume history\n')
+
+    def test_both_deploy_paths_record_verified_markers_and_invoke_fixture_cleanup(self):
+        script = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        helper = Path(__file__).with_name('managed-macos-deploy-retention.py').read_text()
+        # Override only process/session inventory in the subprocess fixture. Every
+        # prune candidate and marker points inside this test's TemporaryDirectory.
+        helper = helper.replace('if __name__ == "__main__":',
+            'prune.__kwdefaults__["get_references"] = lambda: ""\n'
+            'session_homes = lambda home: []\nif __name__ == "__main__":')
+        checked = 0
+        for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", script, re.S):
+            tree = ast.parse(block)
+            functions = {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
+            if 'record_guest_current_generation' not in functions:
+                continue
+            captured = []
+            scope = dict(base64=base64, os=os, q=shlex.quote, deploy_root=str(self.root),
+                         managed_macos_retention_script_b64=base64.b64encode(helper.encode()).decode(),
+                         tart_shell=lambda *args, **kwargs: captured.append(args[1]))
+            selected = [functions[name] for name in ['record_guest_current_generation',
+                        'schedule_guest_deploy_cache_prune', 'reclaim_guest_generations_for_space']]
+            exec(compile(ast.Module(body=selected, type_ignores=[]), '<deploy-functions>', 'exec'), scope)
+            # Exercise both verified-promotion marker invocations against fixtures.
+            scope['record_guest_current_generation']('fixture', 'dev', str((self.active if checked == 0 else prior) / 'Aglit AI.app'))
+            subprocess.run(shlex.split(captured.pop()), check=True, capture_output=True)
+            next_generation = self.generation('20260910' if checked == 0 else '20260911', 3 + checked)
+            scope['record_guest_current_generation']('fixture', 'dev', str(next_generation / 'Aglit AI.app'))
+            subprocess.run(shlex.split(captured.pop()), check=True, capture_output=True)
+            scope['schedule_guest_deploy_cache_prune']('fixture')
+            outer = next(line for line in captured.pop().splitlines() if line.startswith('nohup '))
+            decoded = base64.b64decode(shlex.split(shlex.split(outer)[3])[2]).decode()
+            invocation = next(line for line in decoded.splitlines() if line.strip().startswith('python3 -c '))
+            subprocess.run(shlex.split(invocation.split(' || ', 1)[0]), check=True, capture_output=True)
+            self.assertTrue(self.active.exists() if checked == 0 else prior.exists())
+            self.assertTrue(next_generation.exists())
+            scope['reclaim_guest_generations_for_space']('fixture')
+            invocation = next(line for line in captured.pop().splitlines() if line.startswith('python3 -c '))
+            subprocess.run(shlex.split(invocation.split(' || ', 1)[0]), check=True, capture_output=True)
+            self.assertTrue(next_generation.exists())
+            prior = next_generation
+            checked += 1
+        self.assertEqual(checked, 2)
+
+    def test_success_schedules_cleanup_and_unverified_failure_preserves_bundles_in_both_paths(self):
+        script = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        checked = 0
+        for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", script, re.S):
+            tree = ast.parse(block)
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Try) or not node.handlers:
+                    continue
+                handler = node.handlers[0]
+                if not any(isinstance(item, ast.Assign) and any(
+                        isinstance(target, ast.Name) and target.id == 'failure_summary'
+                        for target in item.targets) for item in handler.body):
+                    continue
+                success_index = next((index for index, item in enumerate(node.body)
+                    if isinstance(item, ast.Expr) and isinstance(item.value, ast.Call)
+                    and item.value.args and isinstance(item.value.args[0], ast.JoinedStr)
+                    and any(isinstance(value, ast.Constant) and 'guest deploy succeeded in' in str(value.value)
+                            for value in item.value.args[0].values)), None)
+                if success_index is None:
+                    continue
+                calls = []
+                scope = dict(elapsed_ms=1, guest_lock_acquired=True, vm_name='fixture', slug='dev',
+                    guest={}, device_id='fixture-device', device_name='fixture-name', results=[],
+                    release_guest_deploy_lock=lambda *args: calls.append('release'),
+                    prune_guest_demo_source_bundles=lambda *args: calls.append('source-audit'),
+                    schedule_guest_deploy_cache_prune=lambda *args: calls.append('schedule'),
+                    print=lambda *args, **kwargs: None)
+                exec(compile(ast.Module(body=node.body[success_index:], type_ignores=[]),
+                             '<successful-deploy-tail>', 'exec'), scope)
+                self.assertEqual(calls, ['release', 'source-audit', 'schedule'])
+                self.assertFalse(scope['guest_lock_acquired'])
+                calls.clear()
+                scope.update(supervised_promote_attempted=True, guest_lock_acquired=True,
+                    supervisor_port=1, requested_generation_id='unverified', failure_summary='failure',
+                    promotion_requires_recovery=lambda *args: False,
+                    sys=type('FixtureSys', (), {'stderr': io.StringIO()})())
+                guard = next(item for item in handler.body if isinstance(item, ast.If)
+                             and 'promotion_requires_recovery' in ast.unparse(item.test))
+                with self.assertRaises(SystemExit):
+                    exec(compile(ast.Module(body=[guard], type_ignores=[]),
+                                 '<unverified-failure>', 'exec'), scope)
+                self.assertEqual(calls, ['release'])
+                self.assertTrue(self.active.exists())
+                self.assertTrue(self.old.exists())
+                checked += 1
+        self.assertEqual(checked, 2)
+
     def test_both_deploy_branches_generate_valid_cleanup_shells(self):
         script = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
         helper = Path(__file__).with_name('managed-macos-deploy-retention.py').read_bytes()

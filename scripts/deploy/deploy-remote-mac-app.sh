@@ -3689,6 +3689,18 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
         timeout=900,
     )
 
+def record_guest_current_generation(vm_name, slug, app_path):
+    # Promotion and handoff verification have completed before this call. Use the
+    # retention helper's lock to atomically retain the previous known-good payload.
+    command = (
+        "import base64; exec(compile(base64.b64decode("
+        + repr(managed_macos_retention_script_b64)
+        + "), '<managed-macos-deploy-retention>', 'exec'))"
+    )
+    tart_shell(vm_name,
+               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)}",
+               timeout=20)
+
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
     # fails first. Keep current/live generations; skip the guest-deploy-lock refusal.
@@ -7082,17 +7094,7 @@ done''',
                         'supervised promotion is live from an immutable generation; '
                         'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
-                tart_shell(
-                    vm_name,
-                    f'''
-set -e
-mkdir -p {q(deploy_root)}/current
-test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
-mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                    ''',
-                    timeout=20,
-                )
+                record_guest_current_generation(vm_name, slug, generation_app_path)
                 install_guest_managed_launch_agent(
                     vm_name,
                     generation_app_path,
@@ -7178,16 +7180,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         vm_name,
                         requested_generation_id,
                     )
-                    tart_shell(
-                        vm_name,
-                        f'''set -e
-mkdir -p {q(deploy_root)}/current
-test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
-mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                        ''',
-                        timeout=20,
-                    )
+                    record_guest_current_generation(vm_name, slug, generation_app_path)
                     complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
                                                     canonical_replaced=supervised_canonical_replaced)
                     elapsed_ms = int((time.time() - started_at) * 1000)
@@ -8748,6 +8741,18 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
 ''',
         timeout=900,
     )
+
+def record_guest_current_generation(vm_name, slug, app_path):
+    # Promotion and handoff verification have completed before this call. Use the
+    # retention helper's lock to atomically retain the previous known-good payload.
+    command = (
+        "import base64; exec(compile(base64.b64decode("
+        + repr(managed_macos_retention_script_b64)
+        + "), '<managed-macos-deploy-retention>', 'exec'))"
+    )
+    tart_shell(vm_name,
+               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)}",
+               timeout=20)
 
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
@@ -12168,17 +12173,7 @@ done''',
                         'supervised promotion is live from an immutable generation; '
                         'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
-                tart_shell(
-                    vm_name,
-                    f'''
-set -e
-mkdir -p {q(deploy_root)}/current
-test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
-mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                    ''',
-                    timeout=20,
-                )
+                record_guest_current_generation(vm_name, slug, generation_app_path)
                 install_guest_managed_launch_agent(
                     vm_name,
                     generation_app_path,
@@ -12264,16 +12259,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         vm_name,
                         requested_generation_id,
                     )
-                    tart_shell(
-                        vm_name,
-                        f'''set -e
-mkdir -p {q(deploy_root)}/current
-test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
-mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                        ''',
-                        timeout=20,
-                    )
+                    record_guest_current_generation(vm_name, slug, generation_app_path)
                     complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
                                                     canonical_replaced=supervised_canonical_replaced)
                     elapsed_ms = int((time.time() - started_at) * 1000)

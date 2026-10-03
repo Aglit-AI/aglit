@@ -140,6 +140,7 @@ export const buildDarwinNativeHostWrapper = (options: {
     `  echo "Aglit native host runtime is unavailable" >&2\n` +
     `  exit 1\n` +
     `fi\n` +
+    `cd "$AGLIT_USER_DATA_PATH"\n` +
     `exec "$runtime_node" "$host_script"\n`
   );
 };
@@ -625,7 +626,8 @@ export class ChromeExtensionService {
     args: string[],
     options: Parameters<typeof spawn>[2]
   ): ReturnType<typeof spawn> {
-    return spawn(command, args, options);
+    // Chrome may outlive this runtime; never inherit its immutable generation cwd.
+    return spawn(command, args, { ...options, cwd: this.resolveOwnedChromeProfilePath() });
   }
 
   private readOwnedChromeDebuggingPort(): number | null {

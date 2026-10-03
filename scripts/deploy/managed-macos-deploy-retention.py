@@ -162,6 +162,67 @@ def contains_session_data(candidate):
     return False
 
 
+def contains_release_artifacts(candidate, max_entries=1000000):
+    """Retain partial/signed exports without following symlinks; fail closed on limits."""
+    visited = 0
+    for directory, dirs, files in os.walk(candidate, followlinks=False, onerror=walk_error):
+        for name in dirs + files:
+            visited += 1
+            if (visited > max_entries or name.lower().endswith((".ipa", ".xcarchive"))
+                    or name == ".aglit-release-output.json"):
+                return True
+    return False
+
+
+def record_current(root, slug, app_path):
+    """Called only after verified promotion; preserve the prior immutable restart payload."""
+    root = Path(root).absolute()
+    if root.resolve() != root or root.is_symlink():
+        raise RuntimeError("Deploy root must not be a symlink")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", slug):
+        raise ValueError("Invalid deployment marker slug")
+    app_path = Path(app_path)
+    archive = app_path / "Contents/Resources/app.asar"
+    if not app_path.is_absolute() or not archive.is_file() or archive.stat().st_size == 0:
+        raise RuntimeError("Verified restart payload archive is missing or empty")
+    current = root / "current"
+    if current.is_symlink() or current.resolve() != current:
+        raise RuntimeError("Current marker directory must not contain symlink ancestors")
+    current.mkdir(parents=True, exist_ok=True)
+    marker = current / (slug + ".app-path")
+    rollback_directory = root / "rollback"
+    if rollback_directory.is_symlink() or rollback_directory.resolve() != rollback_directory:
+        raise RuntimeError("Rollback marker directory must not contain symlink ancestors")
+    rollback_directory.mkdir(exist_ok=True)
+    # Runtime launchers read current/*.app-path, so rollback markers must live
+    # separately and must never become an active native-host runtime selection.
+    rollback = rollback_directory / (slug + ".app-path")
+    if marker.is_symlink() or rollback.is_symlink():
+        raise RuntimeError("Deployment markers must not be symlinks")
+    if marker.exists():
+        previous = Path(marker.read_text().strip())
+        if previous != app_path:
+            # Canonical paths may have been replaced in place. Only an immutable
+            # generation can be an independent rollback payload.
+            try:
+                relative = previous.relative_to(root / "generations")
+            except ValueError:
+                relative = None
+            if (relative is not None and len(relative.parts) == 2
+                    and GENERATION.fullmatch(relative.parts[0])
+                    and relative.parts[1] == "Aglit AI.app"):
+                old_archive = previous / "Contents/Resources/app.asar"
+                if (previous.resolve() != previous or not old_archive.is_file()
+                        or old_archive.stat().st_size == 0):
+                    raise RuntimeError("Prior verified rollback payload is missing or empty")
+                temporary = rollback.with_suffix(".tmp")
+                temporary.write_text(str(previous) + "\n")
+                os.replace(temporary, rollback)
+    temporary = marker.with_suffix(".tmp")
+    temporary.write_text(str(app_path) + "\n")
+    os.replace(temporary, marker)
+
+
 def current_references(root):
     current = root / "current"
     if not current.is_dir():
@@ -169,6 +230,10 @@ def current_references(root):
     markers = list(current.glob("*.app-path"))
     if not markers:
         raise RuntimeError("No current deployment markers; refusing cleanup")
+    rollback = root / "rollback"
+    if rollback.is_symlink() or rollback.resolve() != rollback:
+        raise RuntimeError("Rollback markers must not contain symlink ancestors")
+    markers.extend(rollback.glob("*.app-path"))
     values = []
     for marker in markers:
         value = marker.read_text().strip()
@@ -258,6 +323,8 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
             reason = "unexpected-generation-content"
         elif app.is_symlink():
             reason = "symlinked-application"
+        elif contains_release_artifacts(candidate):
+            reason = "release-artifacts-need-preservation"
         elif contains_session_data(candidate):
             reason = "embedded-session-data-needs-migration"
         if reason is None and apply:
@@ -283,6 +350,8 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deploy-root", default="/Applications/.aglit-deploys")
+    parser.add_argument("--record-current-app", help="Record an already verified promotion without pruning")
+    parser.add_argument("--slug", help="Guest marker slug for --record-current-app")
     parser.add_argument("--apply", action="store_true", help="Delete eligible bundles; default is dry run")
     parser.add_argument("--keep", type=int, default=1)
     parser.add_argument("--min-age-seconds", type=int, default=3600)
@@ -299,6 +368,11 @@ def main():
         raise RuntimeError("Deploy root must not be a symlink")
     with (root / ".generation-retention.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.record_current_app:
+            if not args.slug or args.apply or args.during_deploy or args.demo_source_audit_base64:
+                parser.error("--record-current-app requires --slug and cannot prune")
+            record_current(root, args.slug, args.record_current_app)
+            return
         source_audit = None
         if args.demo_source_audit_base64:
             import base64
