@@ -9047,44 +9047,47 @@ async function deployManagedHosts({
   return results;
 }
 
-function syncManagedDeviceRegistryToKv({ isDryRun = false } = {}) {
+function managedDeviceKvSyncArgs(script, { isDryRun = false, deviceId = null } = {}) {
+  return [
+    'pnpm',
+    '--filter',
+    '@aglit-ai/public-api',
+    'exec',
+    'node',
+    script,
+    ...(deviceId ? ['--device-id', deviceId] : []),
+    ...(isDryRun ? ['--dry-run'] : []),
+  ];
+}
+
+function syncManagedDeviceRegistryToKv({ isDryRun = false, deviceId = null } = {}) {
   if (!isDryRun) process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
   if (!fs.existsSync(MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH)) {
     throw new Error(
       `Managed device registry sync script not found: ${MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH}`
     );
   }
-  const command = [
-    'pnpm',
-    '--filter',
-    '@aglit-ai/public-api',
-    'exec',
-    'node',
-    'scripts/sync-managed-device-registry-to-kv.mjs',
-    ...(isDryRun ? ['--dry-run'] : []),
-  ]
+  const command = managedDeviceKvSyncArgs('scripts/sync-managed-device-registry-to-kv.mjs', {
+    isDryRun,
+    deviceId,
+  })
     .map(quote)
     .join(' ');
   log(`Syncing managed device registry to KV${isDryRun ? ' (dry run)' : ''}...`);
   run(command, { stdio: 'inherit', cwd: REPO_ROOT });
 }
 
-function syncModelCompanyAllowlistToKv({ isDryRun = false } = {}) {
+function syncModelCompanyAllowlistToKv({ isDryRun = false, deviceId = null } = {}) {
   if (!isDryRun) process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
   if (!fs.existsSync(MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH)) {
     throw new Error(
       `Model company allowlist sync script not found: ${MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH}`
     );
   }
-  const command = [
-    'pnpm',
-    '--filter',
-    '@aglit-ai/public-api',
-    'exec',
-    'node',
-    'scripts/sync-model-company-allowlist-to-kv.mjs',
-    ...(isDryRun ? ['--dry-run'] : []),
-  ]
+  const command = managedDeviceKvSyncArgs('scripts/sync-model-company-allowlist-to-kv.mjs', {
+    isDryRun,
+    deviceId,
+  })
     .map(quote)
     .join(' ');
   log(`Syncing model proxy allowlist to KV${isDryRun ? ' (dry run)' : ''}...`);
@@ -10994,7 +10997,10 @@ async function main() {
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] !== '--managed-device') continue;
     const deviceId = normalizeOptionalString(args[i + 1]);
-    if (deviceId) managedDeviceIds.push(deviceId);
+    if (!deviceId || deviceId.startsWith('--')) {
+      throw new Error('--managed-device requires an explicit device ID');
+    }
+    managedDeviceIds.push(deviceId);
   }
   const managedDeviceId = managedDeviceIds[0] || null;
   const managedTagsIndex = args.indexOf('--tags');
@@ -11323,6 +11329,14 @@ async function main() {
         managedOs,
         managedAll,
       });
+      if (managedDeviceIds.length) {
+        const { validateDeviceCompanyScope } = await import(
+          toFileUrlPath(MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH)
+        );
+        for (const deviceId of managedDeviceIds) {
+          validateDeviceCompanyScope(readManagedDeviceRegistry(), deviceId);
+        }
+      }
       if (!isDryRun) {
         preflightManagedRolloutTransports({ hosts: rolloutHosts });
         for (const host of rolloutHosts.filter(entry => entry.platform === 'mac')) {
@@ -11577,7 +11591,9 @@ async function main() {
             'Running managed device registry KV sync because managed-device-registry.json changed.'
           );
         }
-        syncManagedDeviceRegistryToKv({ isDryRun: false });
+        for (const deviceId of managedDeviceIds.length ? managedDeviceIds : [null]) {
+          syncManagedDeviceRegistryToKv({ isDryRun: false, deviceId });
+        }
       } else {
         log('Skipping managed device registry KV sync; registry input did not change.');
       }
@@ -11585,7 +11601,9 @@ async function main() {
         if (skipChecks && (managedRegistryChanged || generatedWorkspacesChanged)) {
           log('Running model proxy allowlist KV sync because allowlist inputs changed.');
         }
-        syncModelCompanyAllowlistToKv({ isDryRun: false });
+        for (const deviceId of managedDeviceIds.length ? managedDeviceIds : [null]) {
+          syncModelCompanyAllowlistToKv({ isDryRun: false, deviceId });
+        }
       } else {
         log('Skipping model proxy allowlist KV sync; allowlist inputs did not change.');
       }
@@ -11804,6 +11822,7 @@ function releaseLocalHeavyDeployLease(env = process.env) {
 }
 
 module.exports = {
+  managedDeviceKvSyncArgs,
   releaseLocalHeavyDeployLease,
   stageManagedWindowsCodexRuntime,
   overlayManagedMacRuntimeResources,

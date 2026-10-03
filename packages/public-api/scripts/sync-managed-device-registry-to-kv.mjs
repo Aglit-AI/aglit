@@ -382,6 +382,10 @@ const upsertGlobalRemoteDeviceIndexes = record => {
     })
   );
 
+  // Exact-device rollout updates direct/per-device and company indexes only.
+  // The shared global discovery inventory belongs to a full registry sync.
+  if (DEVICE_ID_FILTER) return;
+
   const globalDevices = parseRemoteDeviceList(
     kvGet('SCOPED_REMOTE_DEVICES', GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY)
   );
