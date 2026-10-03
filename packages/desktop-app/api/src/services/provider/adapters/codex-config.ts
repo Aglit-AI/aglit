@@ -8,9 +8,15 @@ export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
   'Continue the current objective directly. Do not inventory or consolidate Codex memory files ' +
   'as startup or recovery housekeeping. Retrieve a specific missing fact from the scoped task, ' +
   'todo, or proof record only when needed for the next action. ' +
-  'Shared-checkout policy: for an existing repository, work only in the current checkout. Never ' +
-  'create or reuse a git worktree, clone, alternate checkout, or task-specific repository, and ' +
-  'never repoint or share node_modules across checkouts. Preserve unrelated concurrent edits. ' +
+  'Task-checkout policy: use an owned isolated task worktree on the same device only within ' +
+  'already-authorized filesystem and tool scope. Record the parent repository, explicit base, ' +
+  'task owner, branch, path, and owned files; preserve unrelated concurrent edits and keep master ' +
+  'for reviewed integration. This guidance grants no additional permissions: unauthorized paths ' +
+  'remain disallowed; never bypass sandbox, approval, or tool guards. Check disk headroom and CPU ' +
+  'before creating a worktree or running expensive work. Isolate writable generated/build outputs ' +
+  'and mutable dependencies; never repoint or share writable node_modules across checkouts. ' +
+  'Before cleanup or recovery, preserve unique commits, dirty work, and required proof; never ' +
+  'remove an active owner or release-source checkout. ' +
   'Resource policy: before expensive work, check CPU, memory pressure, and existing services once. ' +
   'Reuse a healthy compatible dev server. Additional dev instances and concurrent verification ' +
   'are allowed when needed and resources permit; use distinct ports and explicit process ownership. ' +

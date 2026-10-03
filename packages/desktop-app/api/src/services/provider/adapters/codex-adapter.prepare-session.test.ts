@@ -713,7 +713,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).not.toContain('Tool calling instructions for GLM');
   });
 
-  it('injects the shared-checkout policy even when an agent prompt is contradictory', () => {
+  it('injects permission-scoped task worktree guidance alongside the agent prompt', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'create an isolated checkout');
     expect(sanitized.cliArgs.some(arg => arg.startsWith('developer_instructions='))).toBe(false);
@@ -730,9 +730,19 @@ describe('CodexAdapter prepareSession', () => {
     ) as string;
     expect(developerInstructions).toContain('Create an isolated git worktree for this task.');
 
-    expect(developerInstructions).toContain('work only in the current checkout');
-    expect(developerInstructions).toContain('Never create or reuse a git worktree');
-    expect(developerInstructions).toContain('never repoint or share node_modules');
+    expect(developerInstructions).toContain('owned isolated task worktree on the same device');
+    expect(developerInstructions).toContain('already-authorized filesystem and tool scope');
+    expect(developerInstructions).toContain('unauthorized paths remain disallowed');
+    expect(developerInstructions).toContain('never bypass sandbox, approval, or tool guards');
+    expect(developerInstructions).toContain('parent repository, explicit base, task owner');
+    expect(developerInstructions).toContain('preserve unrelated concurrent edits');
+    expect(developerInstructions).toContain('Check disk headroom and CPU');
+    expect(developerInstructions).toContain('Isolate writable generated/build outputs');
+    expect(developerInstructions).toContain('never repoint or share writable node_modules');
+    expect(developerInstructions).toContain('preserve unique commits, dirty work, and required proof');
+    expect(developerInstructions).toContain('never remove an active owner or release-source checkout');
+    expect(developerInstructions).toContain('Delegate independent work through Aglit employees');
+    expect(developerInstructions).not.toContain('Never create or reuse a git worktree');
     expect(developerInstructions).toContain('Reuse a healthy compatible dev server');
     expect(developerInstructions).toContain('use distinct ports and explicit process ownership');
     expect(developerInstructions).toContain('Do not restart another task service');
