@@ -69,6 +69,22 @@ test('manifest skill bodies match canonical procedures after actual exporter JSO
     const file = path.join(output, 'skills/skills.json');
     await context.writeJson(file, resources.skills);
     const exported = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    const recovery = exported.find(skill => skill.id === 'employee_device_recovery');
+    const resourceProcedure = recovery?.actions?.find(action => action.id === 'resource-pressure');
+    const originalProcedure = manifest.resources.skills
+      .find(skill => skill.id === 'employee_device_recovery')
+      ?.actions?.find(action => action.id === 'resource-pressure');
+    assert.ok(resourceProcedure, 'resource-pressure procedure is available in materialized skills');
+    assert.deepEqual(resourceProcedure, JSON.parse(JSON.stringify(originalProcedure)),
+      'device resource procedure survives export without truncation or scope changes');
+    const standup = exported.find(skill => skill.name === 'aglit-team-standup');
+    assert.ok(standup, 'standup remains available');
+    assert.match(standup.content, /employee_device_recovery/,
+      'manager reference resolves to the existing exported device skill');
+    assert.doesNotMatch(standup.content, /timestamped per-device resource checkpoint|Admit no new heavy job/,
+      'standup export does not retain the rejected resource policy');
+    assert.doesNotMatch(resourceProcedure.content, /timestamped per-device resource checkpoint/,
+      'device procedure does not require the rejected checkpoint');
     for (const name of ['aglit-pr-template', 'aglit-pr-delivery', 'aglit-team-standup']) {
       const matches = exported.filter(skill => skill.name === name);
       assert.equal(matches.length, 1, `${name}: exactly one exported definition`);
