@@ -1,0 +1,10 @@
+const root = require('@aglit-ai/root-workspace');
+const content = require('./content.cjs');
+exports.MILLY_DEMO_CONTENT = content.MILLY_DEMO_CONTENT;
+exports.DEMO_ACCOUNT_GUIDANCE = content.DEMO_ACCOUNT_GUIDANCE;
+exports.DEMO_TEAM_PRODUCT_GUIDANCE = content.DEMO_TEAM_PRODUCT_GUIDANCE;
+exports.MILLY_DEMO_GUIDANCE = content.MILLY_DEMO_GUIDANCE;
+exports.DEMO_EMPLOYEE_CONTENT = content.DEMO_EMPLOYEE_CONTENT;
+exports.DEMO_WORKSPACE_BASE = { slug: 'demo-workspace', roles: { ic: root.extendRootIC({ ...content.DEMO_EMPLOYEE_CONTENT, extendedSystemPrompt: content.DEMO_TEAM_PRODUCT_GUIDANCE + '\n\n' + content.DEMO_ACCOUNT_GUIDANCE }), manager: root.extendRootManager({ ...content.MILLY_DEMO_CONTENT, extendedSystemPrompt: content.MILLY_DEMO_GUIDANCE + '\n\n' + content.DEMO_TEAM_PRODUCT_GUIDANCE + '\n\n' + content.DEMO_ACCOUNT_GUIDANCE }) }, resources: { skills: root.ROOT_GENERAL_SKILLS } };
+exports.extendDemoIC = augmentation => root.extendRootRole(exports.DEMO_WORKSPACE_BASE.roles.ic, augmentation);
+exports.extendDemoManager = augmentation => root.extendRootRole(exports.DEMO_WORKSPACE_BASE.roles.manager, augmentation);

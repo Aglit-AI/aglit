@@ -57,6 +57,9 @@ importers:
 
   .:
     dependencies:
+      '@aglit-ai/root-workspace':
+        specifier: workspace:*
+        version: link:packages/root-workspace
       '@aglit-ai/crypto':
         specifier: workspace:*
         version: link:packages/crypto
@@ -413,6 +416,9 @@ importers:
 
   packages/aglit-workspace:
     dependencies:
+      '@aglit-ai/demo-workspace':
+        specifier: workspace:*
+        version: link:../demo-workspace
       '@aglit-ai/root-workspace':
         specifier: workspace:*
         version: link:../root-workspace
@@ -465,6 +471,15 @@ importers:
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
+
+  packages/demo-workspace:
+    dependencies:
+      '@aglit-ai/root-workspace':
+        specifier: workspace:*
+        version: link:../root-workspace
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: link:../types
 
   packages/desktop-app:
     dependencies:

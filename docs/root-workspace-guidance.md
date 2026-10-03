@@ -1,22 +1,25 @@
 # Shared root-workspace guidance
 
-`aglit-workspace` is the Aglit team package: company identity, Squad/Demo roster, device assignments, accounts, agents, tasks and release guidance. It is not the global root-agent definition. `default-workspace` is the separate default/root-agent package; the runtime root is loaded from `services/agent/system/root-agent.ts`. The workspace loader's fallback slug `aglit-workspace` is a missing-metadata fallback, not a grant of global inheritance.
+`@aglit-ai/root-workspace` owns reusable IC and manager role definitions and the complete general coding, manager delivery and employee-device management skills. It contains no employee roster, accounts, device assignments or live-state writes. The existing Conventional Commit/public ticket rule is shared unchanged: resolve a task ticket from the canonical workspace Task record; never invent one or substitute an internal UUID. Work without an associated workspace Task uses a conventional subject without a ticket prefix.
 
-General source was nevertheless coupled to the team package. This first stage extracts shared coding task context/worktree guidance, manager delivery/oversight and device resource guidance into the dependency-free `@aglit-ai/root-workspace` package. Existing Aglit definitions compose those values while retaining their IDs, assignment, content, company/roster/accounts and Aglit-specific procedures. The runtime manager-role module imports its unchanged shared text from the same base. Device resource handling remains in the existing employee_device_recovery skill; no reporting checkpoint or new skill is added.
+Aglit and Demo extend this source base. Aglit adds engineering/release procedures and repo validation details. The standalone `@aglit-ai/demo-workspace` source package adds Demo product/account guidance and Milly's specialization. Mike and Aglit ICs compose ROOT roles; Milly and Demo ICs compose Demo roles. Existing employee IDs, metadata, providers, permissions, tools, accounts and device assignments remain unchanged. The existing Aglit manifest still registers the Demo roster; this source split does not enroll a new live workspace.
 
 ```mermaid
 flowchart LR
-  R[root-workspace shared source] --> A[Aglit team prompt and skill definitions]
-  A --> M[Aglit manifest resources]
-  M --> E[Existing defaults JSON export]
-  R --> P[Existing runtime manager role injection]
-  D[Default root-agent package] --> I[Existing agent inheritance]
-  E --> I
-  P --> I
+  R[ROOT roles and complete general skills] --> A[Aglit specialization]
+  R --> D[Demo specialization]
+  A --> M[Mike and Aglit ICs]
+  D --> E[Milly and Demo ICs]
+  R --> F[Default workspace skills export]
+  R --> P[Runtime manager role injection]
 ```
 
-The shared package is a source base, not a newly installed workspace identity or a new memory system. It has no agents, roster, accounts, device identities or live-state writes. No broad migration or global skill assignment occurs. Additional workspace adoption remains a separate stage requiring deliberate loader/assignment validation; the default-workspace manifest still has its existing skill inventory.
+`default-workspace` exports the shared general skill inventory. Managed skill conversion also assigns exported workspace skills to the root agent; the runtime root skill service reads the global inventory. This establishes source/export adoption, not proof that an installed runtime or saved employee has consumed this revision. No broad saved-state migration is performed.
 
-Saved-agent behavior stays unchanged. Ordinary saved agents retain their records; inheritance gives a nonempty explicit child systemPrompt precedence, otherwise combining the base prompt with child extendedSystemPrompt. Child provider/security settings override corresponding base fields. Managed team agents are different: the code-owned managed definition remains authoritative, while mergeManagedAgentWithPersistedState preserves its existing narrow remote-access/public-chat fields. This change neither expands nor shrinks that override contract or edits saved records.
+Saved-agent precedence remains unchanged. Ordinary saved agents keep a nonempty explicit child systemPrompt; otherwise inheritance combines base and child extendedSystemPrompt. Child provider/security settings override corresponding base fields. Managed team definitions remain code-owned, preserving only the existing narrow remote-access/public-chat fields from persisted state. Role composition preserves explicit augmentation fields and is idempotent; it does not grant authorization.
 
-Focused source tests compare the entire composed Aglit manifest with merged PR103 at 681c58afe592b78db239a7f73f6fde1957b31a37, exercise manager custom objectives/role boundaries/idempotency, native ESM/CommonJS loading and workspace dependency-lock agreement. The existing exporter materialization/parity test uses the composed manifest. No install, full build, installed-runtime adoption or live saved-agent migration is claimed. Normal dependency linking/packaged-runtime resolution and any broader shared-default adoption remain release/follow-up gates.
+Dependencies use normal workspace package declarations and lockfile links. Focused tests use native Node resolution from each consumer and pack the actual ROOT/Demo packages into an isolated fixture, then load them through ESM, CommonJS and the transpiled actual runtime manager module. Removing the fixture dependency must fail rather than silently redirect to a source path. No package-specific require redirect is used.
+
+Other focused checks compare employee configuration against the merged pre-extraction source, exercise manager role boundaries and custom objectives, and materialize exported skill JSON. The default-root check evaluates its actual skills expression and production JSON writer; it does not run the entire asset/custom-tool build. Canonical manager skill/export parity is checked separately. No dependency installation, heavy build, deployment or live record rewrite is required for these checks.
+
+Release validation still needs normal installed-runtime adoption, supported prompt/skill readback and actual product behavior. Prompt A/B guidance and shared-account work have separate owners and are not included here. A canonical workspace Task mapping must be verified by the coordinator rather than inferred from a PR number.
