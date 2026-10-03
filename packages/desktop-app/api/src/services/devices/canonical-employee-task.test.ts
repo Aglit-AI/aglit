@@ -150,6 +150,42 @@ test('Project reassignment keeps manager execution identity and run provenance',
   assert.deepEqual(task.sequence, original.sequence);
 });
 
+test('historical handoff reads preserve the current authorized Project association', async () => {
+  const s = setup();
+  const original = await ensureCanonicalManagerTask(s.tasks, s.reference, 'manager-agent');
+  s.rows.set('project', {
+    id: 'project', kind: 'project', workspaceId: 'workspace',
+    sequence: { tool: { config: { agentId: 'manager-agent' } } },
+  });
+  await s.tasks.updateTask(original.id, { parentTaskId: 'project', status: 'completed' });
+  // The dispatch receipt still names the original parent, which may since have been retired.
+  s.rows.delete('parent');
+  const task = await ensureCanonicalManagerTask(s.tasks, s.reference, 'manager-agent');
+  assert.equal(task.parentTaskId, 'project');
+  assert.equal(task.status, 'completed');
+  assert.deepEqual(task.delegatedExecution, original.delegatedExecution);
+  assert.equal(s.reference.parentTaskId, 'parent');
+  assert.equal(s.allocated(), 1);
+});
+
+test('a changed Project cannot bypass manager or workspace ownership', async () => {
+  for (const [workspaceId, agentId] of [['other', 'manager-agent'], ['workspace', 'other-agent']]) {
+    const s = setup();
+    const original = await ensureCanonicalManagerTask(s.tasks, s.reference, 'manager-agent');
+    s.rows.set('project', {
+      id: 'project', kind: 'project', workspaceId,
+      sequence: { tool: { config: { agentId } } },
+    });
+    await s.tasks.updateTask(original.id, { parentTaskId: 'project', status: 'paused' });
+    await assert.rejects(
+      ensureCanonicalManagerTask(s.tasks, s.reference, 'manager-agent'), /does not belong/
+    );
+    assert.equal(s.rows.get(original.id).status, 'paused');
+    assert.deepEqual(s.rows.get(original.id).delegatedExecution, original.delegatedExecution);
+    assert.equal(s.allocated(), 1);
+  }
+});
+
 test('completed manager receipt preserves actual run metadata on historical employee update', async () => {
   const scope = setup();
   const original = await ensureCanonicalManagerTask(scope.tasks, scope.reference, 'manager-agent');

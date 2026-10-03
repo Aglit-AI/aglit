@@ -11,6 +11,15 @@ const trimNonEmpty = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+export const resolveOpenChatStashAgentId = (options: {
+  conversationAgentId?: string | null;
+  createdSessionAgentId?: string | null;
+  explicitRouteAgentId?: string | null;
+}): string | null =>
+  trimNonEmpty(options.conversationAgentId) ??
+  trimNonEmpty(options.createdSessionAgentId) ??
+  trimNonEmpty(options.explicitRouteAgentId);
+
 const getDefaultStorage = (): Storage | null => {
   if (typeof window === 'undefined') {
     return null;

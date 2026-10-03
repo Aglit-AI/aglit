@@ -81,6 +81,7 @@ import { type MobileAuthRefreshResult, useAuthSession } from './hooks/core/useAu
 import { useLoginPageState } from './hooks/pages/useLoginPageState';
 import { useAnywhereAccessRuntimeState } from './hooks/useAnywhereAccessRuntimeState';
 import { useMobileChatWebViewBridge } from './hooks/useMobileChatWebViewBridge';
+import { useMobileOAuthRealtimeVoice } from './hooks/useMobileOAuthRealtimeVoice';
 import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
 import { buildMobileWebViewBridgeScript } from './hooks/useMobileWebViewBridgeScript';
 import { usePushNotifications } from './hooks/usePushNotifications';
@@ -124,6 +125,7 @@ import {
 import {
   type MobileEmployeeRouteTarget,
   isMobileEmployeeRouteTargetChange,
+  resolveMobileEmployeeRouteAgentId,
 } from './utils/mobileRemoteRouteChange';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
@@ -1519,14 +1521,6 @@ function AppContent(): React.JSX.Element {
             error,
           })
         );
-        if (SharedKeychainModule) {
-          await SharedKeychainModule.storeEncryptionKey(encryptionPrivateKey).catch(error =>
-            console.warn('[mobile-web-shell] Failed to persist repaired keychain material', {
-              deviceId,
-              error,
-            })
-          );
-        }
 
         persistRemoteSessionMap({
           ...remoteSessionByDeviceRef.current,
@@ -2085,8 +2079,8 @@ function AppContent(): React.JSX.Element {
         deviceId: currentSelection.selectedDeviceId,
         workspaceId: normalizeMobileWebWorkspaceId(currentSelection.selectedWorkspaceId),
       });
-      const agentId = route.sessionInitAgentId ?? route.agentId ?? '';
       const previousScopedTarget = scopedChatTargetRef.current;
+      const agentId = resolveMobileEmployeeRouteAgentId(route, previousScopedTarget);
       const durableRouteSessionId = normalizeDurableMobileChatSessionId(route.sessionId);
       const sameEmployeeScope =
         previousScopedTarget?.deviceId === route.deviceId &&
@@ -2099,7 +2093,7 @@ function AppContent(): React.JSX.Element {
           ? previousScopedTarget.sessionId
           : undefined);
       const nextScopedChatTarget: ScopedMobileChatTarget = {
-        agentId: agentId || previousScopedTarget?.agentId || '',
+        agentId,
         title: 'Chat',
         deviceId: route.deviceId,
         workspaceId: route.workspaceId,
@@ -2165,6 +2159,62 @@ function AppContent(): React.JSX.Element {
     setWebViewReloadKey,
     logAppEvent,
   };
+  const { handleNativeRealtimeVoiceMessage } = useMobileOAuthRealtimeVoice({
+    // Native authenticated identity only; no account or key supplied by the WebView is trusted.
+    accountId: hasSession && userEmail ? userEmail.trim().toLowerCase() : null,
+    deviceId: activeRemoteDeviceId,
+    workspaceId: selectedMobileWebChatWorkspaceId,
+    webViewRef: chatWebViewRef,
+    requestMicrophonePermission,
+    apiBaseUrl: API_BASE_URL,
+    buildAuthHeaders,
+    resolveCredentials: scope => {
+      const accountId = hasSession && userEmail ? userEmail.trim().toLowerCase() : null;
+      const session = remoteSessionByDeviceRef.current[scope.deviceId];
+      const signing = signingKeysRef.current;
+      const encryption = encryptionKeysRef.current;
+      if (
+        !accountId ||
+        !session?.sessionToken ||
+        !session.serverPublicKey ||
+        !signing?.privateKeyBase64 ||
+        !encryption?.privateKeyBase64
+      ) {
+        throw new Error('Reconnect this device before starting Voice.');
+      }
+      return {
+        accountId,
+        provider: {
+          signing,
+          encryption: { ...encryption, serverPublicKeyBase64: session.serverPublicKey },
+          remoteSessionToken: session.sessionToken,
+          bearerToken: accessTokenRef.current,
+          headers: buildAuthHeaders(),
+          randomBytes: ExpoCrypto.getRandomBytes,
+          generateNonce,
+          signRequest: ({ privateKeyBase64, body, nonce, algorithm }) =>
+            signRequestWithKey(privateKeyBase64, body, nonce, algorithm),
+          getCachedAesKey: () => null,
+        },
+      };
+    },
+    runtimeUrl: (scope, endpoint, _params, query) => {
+      const client = createRuntimeApiClient({
+        baseUrl: resolveRemoteRuntimeBaseUrlForDevice(scope.deviceId),
+        context: 'remote',
+      });
+      return endpoint === RuntimeApiEndpoint.GET_CHAT
+        ? client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: scope.sessionId }, query)
+        : client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, query);
+    },
+    refreshAccessTokenSafely: async () => {
+      await refreshAccessTokenSafely();
+    },
+    repairRemoteSessionAuth: async (scope, reason) => {
+      if (scope.deviceId !== activeRemoteDeviceIdRef.current) return false;
+      return repairMobileWebRemoteSessionAuthViaBindings(reason);
+    },
+  });
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
     chatWebViewRef,
     renderedChatTargetKey: mobileWebChatStableTargetKey,
@@ -2228,6 +2278,7 @@ function AppContent(): React.JSX.Element {
       );
     },
     onMobileRemoteRouteChanged: handleMobileRemoteRouteChanged,
+    onNativeRealtimeVoiceMessage: handleNativeRealtimeVoiceMessage,
     clearAuthState,
     runtime,
   });

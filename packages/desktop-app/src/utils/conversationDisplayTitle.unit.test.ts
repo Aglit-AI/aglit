@@ -29,6 +29,51 @@ describe('softenConversationTitleCaps', () => {
 });
 
 describe('resolveConversationDisplayTitle', () => {
+  it('replaces a reply notification heading with the first hydrated user request', () => {
+    expect(resolveConversationDisplayTitle({
+      title: 'Brian replied',
+      messages: [
+        { role: 'assistant', content: 'Notification excerpt' },
+        { role: 'user', content: 'Create a concise launch checklist for the mobile app' },
+        { role: 'user', content: 'Later follow-up should not rename the conversation' },
+      ],
+    })).toEqual({ title: 'Create a concise launch checklist for the mobile', hasExplicitTitle: false });
+  });
+
+  it('does not use notification placeholder text as a conversation name', () => {
+    expect(resolveConversationDisplayTitle({
+      title: 'Approval required',
+      sessionContext: { __aglitPlaceholderSnapshot: true },
+      fallback: 'Prepare mobile launch',
+    }).title).toBe('Prepare mobile launch');
+  });
+
+  it('preserves an explicitly chosen title ending in replied and ordinary persisted titles', () => {
+    const messages = [{ role: 'user', content: 'Create a launch checklist' }];
+    expect(resolveConversationDisplayTitle({
+      title: 'Brian replied', sessionContext: { titleSource: 'explicit' }, messages,
+    })).toEqual({ title: 'Brian replied', hasExplicitTitle: true });
+    expect(resolveConversationDisplayTitle({ title: 'Saved launch plan', messages }).title)
+      .toBe('Saved launch plan');
+  });
+
+  it('hydrates the current task title over a reply notification label or stale session context', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'Mike replied',
+        persistedTaskTitle: 'Current release work',
+        sessionContext: { taskTitle: 'Old task name', titleSource: 'agent' },
+        taskId: 'AGLI-2568',
+      })
+    ).toEqual({ title: 'Current release work', hasExplicitTitle: true });
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'A normal chat title',
+        persistedTaskTitle: '',
+      }).title
+    ).toBe('A normal chat title');
+  });
+
   it('treats literal chat fallbacks as generic', () => {
     expect(isGenericConversationTitle('Chat')).toBe(true);
     expect(isGenericConversationTitle('New Chat')).toBe(true);

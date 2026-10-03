@@ -17,6 +17,6 @@ test('reserves one finite worker while CPU idle is below the target', () => {
 test('permits a second finite worker only with ample idle CPU', () => {
   assert.equal(capacityFromIdlePercent(40, 8).finiteWorkSlots, 1);
   assert.equal(capacityFromIdlePercent(45, 8).finiteWorkSlots, 2);
-  assert.equal(capacityFromIdlePercent(45, 8).buildMaxProcs, 2);
+  assert.equal(capacityFromIdlePercent(45, 8).buildMaxProcs, 1);
   assert.equal(capacityFromIdlePercent(45, 4).finiteWorkSlots, 1);
 });

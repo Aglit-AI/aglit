@@ -45,8 +45,6 @@ import {
 } from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
 import {
-  buildDeferredToolExecutionRecoveryHint,
-  findDeferredToolExecutionHints,
   stampDeferredToolResultViewed,
 } from '../../deferred-tool-execution-hints';
 import {
@@ -459,8 +457,7 @@ export class SystemToolsProvider {
     this.codeTool = new CodeTool();
     this.todoTool = new TodoTool(
       this.sessionTodoService,
-      this.chatHistoryService,
-      undefined, // Completed todos remain subject to the existing manager review.
+      this.chatHistoryService, // Completed todos remain subject to the existing manager review.
       async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCancelledPushNotification(
@@ -1973,6 +1970,13 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
+      // Validate intent before consuming messages or performing any side effect.
+      const responseIntent =
+        args.response_intent === undefined ? 'reply' : args.response_intent;
+      if (responseIntent !== 'reply' && responseIntent !== 'complete_task') {
+        return this.createErrorResult('response_intent must be reply or complete_task.');
+      }
+      const completesTask = responseIntent === 'complete_task';
       const targetAgentId = (context?.agentId || 'unknown').toString();
       const sessionId = context?.sessionId?.toString();
       const explicitProof =
@@ -2126,91 +2130,16 @@ export class SystemToolsProvider {
           ? (subscores as Record<string, unknown>)
           : null;
 
-      // A persistent coordination chat can reply with an unfinished backlog. Only
-      // task-linked sessions finalize a task; those retain their completion gate.
-      const responseTask = context?.sessionId
-        ? await this.taskService.resolveTaskBySessionId(context.sessionId)
-        : null;
-      if (responseTask && context?.agentId && context?.sessionId) {
-        const todoCheck = await this.sessionTodoService.checkCanFinalize(
-          context.agentId,
-          context.sessionId
-        );
-
-        if (!todoCheck.canFinalize) {
-          const unresolvedItems = Array.isArray(todoCheck.summary?.unresolvedItems)
-            ? todoCheck.summary.unresolvedItems
-            : [];
-          const hasStaleAllPendingState =
-            unresolvedItems.length > 0 && unresolvedItems.every(item => item.status === 'pending');
-          const clarificationHint = hasStaleAllPendingState
-            ? 'Todo state is stale: every unresolved item is still pending. Call p1_todo view and complete each evidence-backed item with completionSummary and its exact imageAssetUri before respond_to_user; leave unfinished items pending. If an unfinished item is blocked on genuinely unavailable user input, call p1_system action="request_clarification" instead of cancelling it.'
-            : 'Hint: complete or cancel the remaining todos first. If blocked on genuinely unavailable user input, call p1_system action="request_clarification" instead of respond_to_user.';
-          let deferredToolHint: string | null = null;
-          try {
-            const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
-            deferredToolHint = buildDeferredToolExecutionRecoveryHint(
-              await findDeferredToolExecutionHints(sessionPath)
-            );
-          } catch (error) {
-            console.warn(
-              '⚠️ [SystemTools] Failed to inspect deferred tool executions before respond_to_user:',
-              error
-            );
-          }
-          return {
-            content: [
-              {
-                type: 'text',
-                text: [
-                  todoCheck.unresolvedMessage ||
-                    todoCheck.error ||
-                    'Cannot respond: unresolved todos remain.',
-                  deferredToolHint,
-                  clarificationHint,
-                ]
-                  .filter(Boolean)
-                  .join('\n\n'),
-              },
-            ],
-            isError: true,
-          };
-        }
-      }
-
-      // A manager reply completes its task. Local todos alone cannot establish
-      // completion while a delegated child is still working in another session.
-      if (context?.sessionId) {
-        const parent = responseTask;
-        if (parent) {
-          const tasks = await this.taskService.listTasks({ workspaceId: parent.workspaceId });
-          const unfinished = tasks.filter(
-            task =>
-              task.parentTaskId === parent.id &&
-              task.delegatedExecution?.role === 'manager' &&
-              task.delegatedExecution.originSessionId === context.sessionId &&
-              task.status !== 'completed' &&
-              task.delegatedExecution.reportedStatus !== 'completed'
-          );
-          if (unfinished.length > 0) {
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text:
-                    `Cannot complete this task while delegated work remains unfinished: ${unfinished.map(task => task.name).join(', ')}. ` +
-                    'Use speak for a progress update. Continue coordination or use the existing wait action, choosing when to check again. Review the employee result before responding with completion.',
-                },
-              ],
-              isError: true,
-            };
-          }
-        }
-      }
-
+      // Replies and explicit completion claims are audited records, not verifier gates.
+      // The hourly standup reconciles task status against the original execution evidence.
       let resolvedFinalMessage =
         typeof finalMessage === 'string' ? finalMessage.trim() : String(finalMessage ?? '').trim();
-      if (context?.agentId && context?.sessionId && resolvedFinalMessage.length > 0) {
+      if (
+        completesTask &&
+        context?.agentId &&
+        context?.sessionId &&
+        resolvedFinalMessage.length > 0
+      ) {
         const promotedFinalMessage = this.maybePromoteThoughtToFinalMessage(
           context.agentId,
           context.sessionId,
@@ -2410,7 +2339,7 @@ export class SystemToolsProvider {
       // invocation as releasing before returning success, so the current one-shot tool call can
       // still record its result and exit normally without becoming eligible for recovery.
       const release = await releaseProviderInvocationsForSession(context.sessionId, {
-        reason: 'respond_to_user completed',
+        reason: completesTask ? 'respond_to_user completed' : 'respond_to_user replied',
         disposition: 'completed',
       });
       if (!release.success) {
@@ -2501,7 +2430,8 @@ export class SystemToolsProvider {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
                 source: 'respond_to_user',
                 fromRespondToUserTool: true,
-                completionKind: resolvedProofMedia ? 'task' : undefined,
+                responseIntent,
+                completionKind: completesTask && resolvedProofMedia ? 'task' : undefined,
                 proof: proofImageForRelays.url
                   ? {
                       assetUri: resolvedProofMedia?.assetUri,
@@ -2555,7 +2485,8 @@ export class SystemToolsProvider {
                 messageType: 'message',
                 source: 'respond_to_user',
                 fromRespondToUserTool: true,
-                completionKind: resolvedProofMedia ? 'task' : undefined,
+                responseIntent,
+                completionKind: completesTask && resolvedProofMedia ? 'task' : undefined,
                 proof: proofImageForRelays.url
                   ? {
                       assetUri: resolvedProofMedia?.assetUri,
@@ -2613,16 +2544,18 @@ export class SystemToolsProvider {
       }
 
       if (context?.sessionId) {
-        const completedLinkedTask = await this.taskService
-          .applyChatSessionTaskLifecycleEvent(
-            context.sessionId,
-            'respond_to_user',
-            resolvedFinalMessage.trim()
-          )
-          .catch(error => {
-            console.warn('[SystemTools] Failed to complete linked chat task:', error);
-            return null;
-          });
+        const completedLinkedTask = completesTask
+          ? await this.taskService
+              .applyChatSessionTaskLifecycleEvent(
+                context.sessionId,
+                'respond_to_user',
+                resolvedFinalMessage.trim()
+              )
+              .catch(error => {
+                console.warn('[SystemTools] Failed to complete linked chat task:', error);
+                return null;
+              })
+          : null;
         await persistSessionTerminalState(context.sessionId, 'completed', {
           agentId: targetAgentId,
         });
@@ -2684,7 +2617,12 @@ export class SystemToolsProvider {
       }
 
       // Send push notification for session completion with the final message
-      if (context?.sessionId && targetAgentId !== 'unknown' && !shouldSkipNotifications) {
+      if (
+        completesTask &&
+        context?.sessionId &&
+        targetAgentId !== 'unknown' &&
+        !shouldSkipNotifications
+      ) {
         const agentName = targetAgent?.name || targetAgentId;
         // Look up the first user message for the notification title
         let initialUserMessage: string | undefined;
@@ -2864,6 +2802,7 @@ export class SystemToolsProvider {
 
       const responseResultMetadata = {
         toolName: 'p1_system',
+        responseIntent,
         finalMessage: resolvedFinalMessage.trim(),
         proof: {
           assetUri: resolvedProofMedia?.assetUri,

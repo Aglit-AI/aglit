@@ -18,7 +18,6 @@ import {
   Clock3,
   Filter,
   Grid3X3,
-  ListChecks,
   ListFilter,
   Loader2,
   MoreHorizontal,
@@ -42,6 +41,7 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
+import { TaskCardDetails } from './TaskCardDetails';
 import {
   type ParentTaskLabel,
   TaskAssigneeAvatar,
@@ -49,19 +49,13 @@ import {
   getTaskAssigneeName,
 } from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
-import { partitionRecurringTaskSummaries } from './taskRecurrence';
-import {
-  type TaskPriority,
-  getTaskPriority,
-  getTaskTodoProgress,
-  getTaskWaitingReason,
-  isTaskRunActive,
-} from './taskMetadata';
+import { getTaskWaitingReason, isTaskRunActive } from './taskMetadata';
 import { sanitizeTaskPresentationText } from './taskPresentation';
 import {
   resolvePreviewFramePathFromToolExecutions,
   resolveTaskRecordProofPath,
 } from './taskProofPreview';
+import { partitionRecurringTaskSummaries } from './taskRecurrence';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
@@ -82,6 +76,7 @@ type TaskBoardPanelProps = {
   includeRecurringColumn?: boolean;
   compactCards?: boolean;
   projectLabel?: { name: string; color: string };
+  projectLabels?: Map<string, { name: string; color: string }>;
   parentTaskLabels?: Map<string, ParentTaskLabel>;
   assigneeNames?: Map<string, string>;
   onOpenParentTask?: (parentId: string) => void;
@@ -200,18 +195,6 @@ type TaskCardPreviewParts = {
   agentUpdate: string;
   latestKind: string;
   latestIsReasoning: boolean;
-};
-
-const TASK_PRIORITY_LABELS: Record<TaskPriority, string> = {
-  p0: 'P0',
-  p1: 'P1',
-  p2: 'P2',
-};
-
-const TASK_PRIORITY_STYLES: Record<TaskPriority, string> = {
-  p0: 'border-red-200 bg-red-50 text-red-700',
-  p1: 'border-amber-200 bg-amber-50 text-amber-700',
-  p2: 'border-sky-200 bg-sky-50 text-sky-700',
 };
 
 const TOOL_EXECUTION_PREVIEW_SCAN_LIMIT = 30;
@@ -787,6 +770,7 @@ export function TaskBoardPanel({
   includeRecurringColumn = false,
   compactCards = false,
   projectLabel,
+  projectLabels,
   parentTaskLabels,
   assigneeNames,
   onOpenParentTask,
@@ -863,7 +847,11 @@ export function TaskBoardPanel({
     [visibleColumnIds]
   );
   const visibleColumns = React.useMemo(
-    () => columns.filter(column => column.id === 'recurring' || !visibleColumnIdSet || visibleColumnIdSet.has(column.id)),
+    () =>
+      columns.filter(
+        column =>
+          column.id === 'recurring' || !visibleColumnIdSet || visibleColumnIdSet.has(column.id)
+      ),
     [columns, visibleColumnIdSet]
   );
   const [activeMobileColumnId, setActiveMobileColumnId] =
@@ -1362,8 +1350,7 @@ export function TaskBoardPanel({
                     const conversation =
                       conversations[getChatSessionId(summary)] ?? conversations[summary.id];
                     const previewParts = getTaskCardPreviewParts(summary, conversation);
-                    const { description, agentUpdate, latestKind, latestIsReasoning } =
-                      previewParts;
+                    const { agentUpdate, latestKind, latestIsReasoning } = previewParts;
                     const displayTitle = getTaskCardTitle(summary, previewParts);
                     const fallbackPreview = getSummaryPreview(summary);
                     const blockedReason =
@@ -1383,13 +1370,15 @@ export function TaskBoardPanel({
                     const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
                     const triggerTags = getTaskTriggerTags(summary);
                     const requesterEmail = getRequesterEmail(summary);
-                    const priority = getTaskPriority(summary);
+                    const task = asRecord(getSummaryContext(summary)?.task);
+                    const parentId = pickNonEmptyString(task?.parentTaskId);
+                    const cardProject =
+                      projectLabel ?? (parentId ? projectLabels?.get(parentId) : undefined);
                     const taskActionId = getTaskActionId(summary);
                     const lastAgentUpdateLabel = formatRelativeTimestamp(
                       getTaskLastAgentUpdateMs(summary, conversation),
                       'No agent update'
                     );
-                    const todoProgress = getTaskTodoProgress(summary, conversation);
                     const canRunTask = Boolean(onRunTask && taskActionId && column.id === 'draft');
                     const isRunningTask =
                       isTaskRunActive(summary) ||
@@ -1416,14 +1405,6 @@ export function TaskBoardPanel({
                         <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
                           <span className="flex min-w-0 items-center gap-1.5">
                             <span>{issueKey}</span>
-                            {priority ? (
-                              <span
-                                className={`inline-flex h-5 shrink-0 items-center rounded-full border px-1.5 text-[10px] font-bold leading-none ${TASK_PRIORITY_STYLES[priority]}`}
-                                title={`Priority ${TASK_PRIORITY_LABELS[priority]}`}
-                              >
-                                {TASK_PRIORITY_LABELS[priority]}
-                              </span>
-                            ) : null}
                           </span>
                           {compactCards ? (
                             <TaskAssigneeAvatar
@@ -1478,21 +1459,17 @@ export function TaskBoardPanel({
                             ))}
                           </div>
                         ) : null}
-                        {!compactCards && description ? (
-                          <div className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
-                            {description}
-                          </div>
-                        ) : null}
-                        {compactCards ? (
-                          <TaskCompactMetadata
-                            summary={summary}
-                            project={projectLabel?.name === 'No Project' ? undefined : projectLabel}
-                            requesterEmail={requesterEmail ?? undefined}
-                            showStatus={column.id === 'recurring'}
-                            onOpenParentTask={onOpenParentTask}
-                            parentTaskLabels={parentTaskLabels}
-                          />
-                        ) : null}
+                        <TaskCardDetails summary={summary} />
+                        <TaskCompactMetadata
+                          summary={summary}
+                          conversation={conversation}
+                          progressLoading={loading}
+                          project={cardProject?.name === 'No Project' ? undefined : cardProject}
+                          requesterEmail={requesterEmail ?? undefined}
+                          showStatus={column.id === 'recurring'}
+                          onOpenParentTask={onOpenParentTask}
+                          parentTaskLabels={parentTaskLabels}
+                        />
                         {!compactCards && blockedReason ? (
                           <div
                             className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${
@@ -1562,28 +1539,6 @@ export function TaskBoardPanel({
                         ) : null}
                         {!compactCards ? (
                           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-medium text-neutral-400">
-                            <span className="flex min-w-0 items-center gap-2">
-                              {todoProgress ? (
-                                <span
-                                  className="flex min-w-[132px] max-w-[170px] items-center gap-1.5"
-                                  title={`${todoProgress.completed} of ${todoProgress.total} todos completed`}
-                                >
-                                  <ListChecks className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                                  <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-200">
-                                    <span
-                                      className="block h-full rounded-full bg-neutral-900 transition-[width]"
-                                      style={{ width: `${todoProgress.percent}%` }}
-                                    />
-                                  </span>
-                                  <span className="shrink-0 tabular-nums text-neutral-500">
-                                    {todoProgress.completed}/{todoProgress.total}
-                                  </span>
-                                </span>
-                              ) : null}
-                              {requesterEmail ? (
-                                <span className="truncate">Requested by {requesterEmail}</span>
-                              ) : null}
-                            </span>
                             <span className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-1 text-right leading-4">
                               {lastAgentUpdateLabel === 'No agent update' ? (
                                 lastAgentUpdateLabel

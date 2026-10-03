@@ -3,11 +3,14 @@ import type { KeyboardEvent } from 'react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
+import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
 import {
   type MiniChatDescriptor,
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
+import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
 
@@ -79,7 +82,16 @@ export function CompactChatHeader({
   });
   const employeeName =
     chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() || '';
-  const title = chat.title.trim() || employeeName || 'Assistant';
+  const project = persistedTaskMetadata?.project;
+  const taskIcon = persistedTaskMetadata?.icon;
+  const { openProject, pending: projectPending } = useTaskProjectChat({
+    project,
+    deviceId: chat.deviceId,
+    workspaceId: chat.workspaceId,
+    agentId: chat.agentId,
+  });
+  const title =
+    persistedTaskMetadata?.title?.trim() || chat.title.trim() || employeeName || 'Assistant';
   const ticketLabel =
     persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
   const requesterEmail =
@@ -134,19 +146,33 @@ export function CompactChatHeader({
             <span className="block truncate text-xs font-semibold leading-tight text-white">
               {ATTENTION_LABELS[attention]}
             </span>
-            <span className="block truncate text-[10px] font-medium leading-tight text-neutral-300">
-              {title}
+            <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight text-neutral-300">
+              {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
+              <span className="truncate">{title}</span>
             </span>
           </>
-        ) : (
+        ) : isMinimizedBar ? (
           <span
-            className={`block truncate font-semibold text-neutral-950 ${
+            className={`flex min-w-0 items-center gap-1.5 font-semibold text-neutral-950 ${
               isMini ? 'text-sm leading-tight' : 'text-sm'
             }`}
             title={title || undefined}
           >
-            {title}
+            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
+            <span className="truncate">{title}</span>
           </span>
+        ) : (
+          <MiniChatSettingsPopover
+            chat={chat}
+            buttonClassName={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+              isMini ? 'text-sm leading-tight' : 'text-sm'
+            }`}
+          >
+            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
+            <span className="truncate" title={title || undefined}>
+              {title}
+            </span>
+          </MiniChatSettingsPopover>
         )}
         {hasMetaLabel && !isMinimizedBar ? (
           <span
@@ -154,6 +180,15 @@ export function CompactChatHeader({
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
             }`}
           >
+            {project && !project.isSelf && ticketLabel ? (
+              <span className="mr-1.5 inline-flex shrink-0">
+                <ProjectHeaderIcon
+                  project={project}
+                  onOpen={openProject}
+                  pending={projectPending}
+                />
+              </span>
+            ) : null}
             {fixedMetaLabel ? <span className="shrink-0">{fixedMetaLabel}</span> : null}
             {fixedMetaLabel && requesterEmail ? (
               <span className="shrink-0 px-1" aria-hidden="true">
@@ -169,14 +204,6 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
-      {isMinimizedBar ? null : (
-        <MiniChatSettingsPopover
-          chat={chat}
-          isMini={isMini}
-          buttonClassName={buttonClassName}
-          iconClassName={iconClassName}
-        />
-      )}
       {onExpand ? (
         <button
           type="button"

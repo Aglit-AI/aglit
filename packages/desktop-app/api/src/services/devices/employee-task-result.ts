@@ -1,5 +1,6 @@
 import type { CallToolResult, Task } from '@aglit-ai/types';
 import type { EmployeeTaskReference } from './employee-task-dispatch';
+import { delegatedTaskExecution } from './canonical-employee-task';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -23,12 +24,12 @@ export function scopeEmployeeTaskResult(
   const scope = reference.delegation;
   if (
     managerTask.id !== scope.employeeTaskId ||
-    (managerTask.parentTaskId ?? undefined) !==
-      (reference.projectTaskId === undefined
-        ? reference.parentTaskId
-        : (reference.projectTaskId ?? undefined)) ||
     managerTask.workspaceId !== scope.workspaceId ||
-    managerTask.delegatedExecution?.role !== 'manager'
+    !managerTask.delegatedExecution ||
+    Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
+      ([field, value]) =>
+        managerTask.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !== value
+    )
   ) {
     throw new Error('Canonical manager task does not match the persisted delegation');
   }

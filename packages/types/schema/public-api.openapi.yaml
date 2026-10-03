@@ -43,6 +43,52 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /api/users/me/chat-stars:
+    get:
+      operationId: get_user_chat_stars
+      summary: Read authenticated user chat-star choices across devices
+      description: Returns only the current user's choices. References never grant chat access. Explicit false choices override default stand-up stars.
+      responses:
+        '200':
+          description: Persisted choices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [choices]
+                properties:
+                  choices:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PublicApiChatStarChoice'
+        '401':
+          description: Authentication required
+        '503':
+          description: Consistent preference storage unavailable; no stale fallback is used
+    put:
+      operationId: put_user_chat_star
+      summary: Set one authenticated user chat-star choice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiChatStarChoice'
+      responses:
+        '200':
+          description: Saved choice
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiChatStarChoice'
+        '400':
+          description: Invalid or unknown inputs
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or device unavailable to this user
+        '503':
+          description: Consistent preference storage unavailable; the choice was not acknowledged
   /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions:
     post:
       operationId: create_remote_desktop_realtime_session
@@ -1412,6 +1458,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/notifications/stream:
+    get:
+      operationId: get_api_users_me_push_notifications_stream
+      summary: Stream the authenticated user's notification attention events
+      description: Authenticated SSE with a bounded ten-minute replay window. Reconnect using the last event ID. Connections expire after four minutes to recheck authentication. No KV polling.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: after
+          description: Last received audit event ID; unknown or expired IDs replay the retained window.
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: SSE notification events with audit ID and JSON notification audit record; comments are keepalives.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+        '400':
+          description: Invalid query parameters
+        '503':
+          description: Notification stream binding unavailable
   /api/users/me/push/notifications/latest:
     get:
       operationId: get_api_users_me_push_notifications_latest
@@ -2162,6 +2236,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /me/push/notifications/stream:
+    get:
+      operationId: get_me_push_notifications_stream
+      summary: Stream the authenticated user's notification attention events
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: after
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: Notification attention SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+        '400':
+          description: Invalid query parameters
+        '503':
+          description: Notification stream binding unavailable
   /me/push/notifications/latest:
     get:
       operationId: get_me_push_notifications_latest
@@ -2356,6 +2456,29 @@ components:
         type: string
         minLength: 1
   schemas:
+    PublicApiChatStarChoice:
+      type: object
+      additionalProperties: false
+      required: [workspaceId, deviceId, agentId, sessionId, starred]
+      properties:
+        workspaceId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        deviceId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        agentId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        sessionId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        starred:
+          type: boolean
     CloudflareRealtimeSessionDescription:
       type: object
       additionalProperties: false
@@ -2777,6 +2900,9 @@ components:
       type: object
       additionalProperties: false
       required:
+        - notificationsFromICs
+        - notificationsFromManagers
+        - crossAgentCommunication
         - taskCreated
         - taskCompleted
         - taskUpdates
@@ -2787,6 +2913,9 @@ components:
         - chatReplies
         - emailNotifications
       properties:
+        notificationsFromICs: { type: boolean, default: true, description: Enable notifications originating from authenticated individual contributors. }
+        notificationsFromManagers: { type: boolean, default: true, description: Enable notifications originating from authenticated managers. }
+        crossAgentCommunication: { type: boolean, default: true, description: Enable notifications about communication between agents. }
         taskCreated: { type: boolean, default: true }
         taskCompleted: { type: boolean, default: true }
         taskUpdates: { type: boolean, default: true }
@@ -2805,7 +2934,23 @@ components:
       required: [preferences]
       properties:
         preferences:
-          $ref: '#/components/schemas/PublicApiPushNotificationPreferences'
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          description: Partial update. Omitted fields preserve stored values. Scope comes only from the authenticated user.
+          properties:
+            notificationsFromICs: { type: boolean }
+            notificationsFromManagers: { type: boolean }
+            crossAgentCommunication: { type: boolean }
+            taskCreated: { type: boolean }
+            taskCompleted: { type: boolean }
+            taskUpdates: { type: boolean }
+            todoCompleted: { type: boolean }
+            todoCancelled: { type: boolean }
+            approvals: { type: boolean }
+            clarifications: { type: boolean }
+            chatReplies: { type: boolean }
+            emailNotifications: { type: boolean }
     PublicApiPushNotificationPreferencesResponse:
       type: object
       additionalProperties: false

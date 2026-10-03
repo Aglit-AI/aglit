@@ -1,3 +1,4 @@
+import { useAudioRecorder } from '@/hooks/useAudioRecorder';
 import { useToast } from '@/hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStore } from '@/stores/attachmentStore';
 
@@ -20,13 +21,14 @@ import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
 
 interface NewChatComposerProps {
+  agentId: string;
   agentDisplayName: string;
   placeholderText?: string;
   attachmentSessionId: string;
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: (draftOverride?: string) => void;
-  onStartVoice: () => void;
+  onStartVoice: (transcript: string) => void;
   launchingText: boolean;
   launchingVoice: boolean;
   initializingSession: boolean;
@@ -36,6 +38,7 @@ interface NewChatComposerProps {
 }
 
 export const NewChatComposer = React.memo(function NewChatComposer({
+  agentId,
   agentDisplayName,
   placeholderText,
   attachmentSessionId,
@@ -53,6 +56,76 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const inputRef = React.useRef<HTMLDivElement | null>(null);
   const isSubmitAwaitingDraftClearRef = React.useRef(false);
   const { error: showError } = useToast();
+  const [listening, setListening] = React.useState(false);
+  const [startupPending, setStartupPending] = React.useState(false);
+  const startupPendingRef = React.useRef(false);
+  const captureGenerationRef = React.useRef(0);
+  const acceptingTranscriptRef = React.useRef(false);
+  const recorder: ReturnType<typeof useAudioRecorder> = useAudioRecorder({
+    agentId,
+    agentName: agentDisplayName,
+    sessionId: '',
+    transcriptionOnly: true,
+    onTranscription: text => {
+      const transcript = text.trim();
+      if (!acceptingTranscriptRef.current || !transcript) return;
+      // Claim the first final transcript before dispatch. Repeated finals and late
+      // callbacks after cancel cannot create a second chat or send another turn.
+      acceptingTranscriptRef.current = false;
+      captureGenerationRef.current += 1;
+      recorder.cancelRecording();
+      recorder.disconnectWebSocket();
+      setListening(false);
+      onStartVoice(transcript);
+    },
+  });
+  const recorderRef = React.useRef(recorder);
+  recorderRef.current = recorder;
+  const cancelListening = React.useCallback(() => {
+    acceptingTranscriptRef.current = false;
+    captureGenerationRef.current += 1;
+    recorder.cancelRecording();
+    recorder.disconnectWebSocket();
+    setListening(false);
+  }, [recorder.cancelRecording, recorder.disconnectWebSocket]);
+  const toggleListening = async () => {
+    if (acceptingTranscriptRef.current) {
+      cancelListening();
+      return;
+    }
+    if (startupPendingRef.current) return;
+    const generation = ++captureGenerationRef.current;
+    acceptingTranscriptRef.current = true;
+    startupPendingRef.current = true;
+    setStartupPending(true);
+    setListening(true);
+    try {
+      await recorder.startRecording();
+    } finally {
+      // Permission and connection may resolve after cancellation or unmount.
+      // Do not allow a new startup until the cancelled startup releases its mic.
+      if (generation !== captureGenerationRef.current) {
+        recorder.cancelRecording();
+        recorder.disconnectWebSocket();
+      }
+      startupPendingRef.current = false;
+      setStartupPending(false);
+    }
+  };
+  React.useEffect(() => {
+    if (!recorder.error) return;
+    cancelListening();
+    showError(recorder.error);
+  }, [recorder.error, cancelListening, showError]);
+  React.useEffect(() => {
+    setListening(false);
+    return () => {
+      acceptingTranscriptRef.current = false;
+      captureGenerationRef.current += 1;
+      recorderRef.current.cancelRecording();
+      recorderRef.current.disconnectWebSocket();
+    };
+  }, [agentId]);
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
   const [liveDraftValue, setLiveDraftValue] = React.useState(draft);
   const pendingAttachments = useAttachmentStore(state =>
@@ -72,9 +145,15 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     hasTextDraft,
     hasPendingAttachments,
   });
-  const primaryDisabled = shouldShowSpeakAction
-    ? launchingText || launchingVoice || initializingSession || activeSessionLaunch
-    : launchingText || !canSendNow;
+  const primaryDisabled = listening
+    ? false
+    : shouldShowSpeakAction
+      ? startupPending ||
+        launchingText ||
+        launchingVoice ||
+        initializingSession ||
+        activeSessionLaunch
+      : launchingText || !canSendNow;
 
   React.useLayoutEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
@@ -571,16 +650,20 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           />
         </div>
 
-        {shouldShowSpeakAction ? (
+        {shouldShowSpeakAction || listening ? (
           <VoiceWaveButton
-            onClick={onStartVoice}
+            onClick={() => {
+              void toggleListening();
+            }}
             disabled={primaryDisabled}
-            recordingState={launchingVoice ? 'connecting' : 'idle'}
-            audioLevel={0}
+            recordingState={
+              listening ? recorder.recordingState : launchingVoice ? 'connecting' : 'idle'
+            }
+            audioLevel={recorder.audioLevel}
             size={40}
-            label="Speak"
+            label={listening ? 'Cancel listening' : 'Speak'}
             className="aglit-new-chat-speak-action shrink-0"
-            isVoiceMode={launchingVoice}
+            isVoiceMode={listening || launchingVoice}
           />
         ) : (
           <button

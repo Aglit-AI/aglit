@@ -2164,10 +2164,9 @@ export class PushNotificationService {
     const statusLabel = notificationFallbackBody(options.status, 'updated');
     const isCompleted = /^(completed|complete|done|finished|succeeded|success)$/i.test(statusLabel);
     const completionMessage = notificationFallbackBody(options.finalMessage, '');
-    const completionImageUrl = notificationFallbackBody(options.imageUrl, '');
-    if (isCompleted && (!completionMessage || !completionImageUrl)) {
+    if (isCompleted && !completionMessage) {
       console.warn(
-        `[PushNotificationService] Skipping finished-task notification without respond_to_user message/proof: ${taskId}`
+        `[PushNotificationService] Skipping finished-task notification without respond_to_user message: ${taskId}`
       );
       return [];
     }
@@ -2280,10 +2279,9 @@ export class PushNotificationService {
     const taskIdentity = notificationTaskIdentity(options?.taskTicketId, options?.taskName);
     const taskPublicId = options?.taskTicketId?.trim();
     const taskFinalMessage = notificationFallbackBody(options?.finalMessage, '');
-    const taskProofImageUrl = notificationFallbackBody(options?.imageUrl, '');
-    if (!isSpeak && taskIdentity && (!taskFinalMessage || !taskProofImageUrl)) {
+    if (!isSpeak && taskIdentity && !taskFinalMessage) {
       console.warn(
-        `[PushNotificationService] Skipping finished-task session notification without respond_to_user message/proof: ${sessionId}`
+        `[PushNotificationService] Skipping finished-task session notification without respond_to_user message: ${sessionId}`
       );
       return [];
     }
@@ -2301,13 +2299,16 @@ export class PushNotificationService {
     const followUpData = Object.fromEntries(
       followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
     ) as { followUp1?: string; followUp2?: string; followUp3?: string };
+    const completionContentHash = crypto
+      .createHash('sha256')
+      .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
+      .digest('hex');
+    // Recurring runs reuse their chat. Suppress retries of the same handoff,
+    // while allowing a later run's distinct result to reach the user.
     const completionDedupeValue =
       !isSpeak && taskIdentity
-        ? `task:${sessionId}:${taskPublicId ?? taskIdentity}`
-        : `chat:${sessionId}:${crypto
-            .createHash('sha256')
-            .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
-            .digest('hex')}`;
+        ? `task:${sessionId}:${taskPublicId ?? taskIdentity}${options?.isRecurring ? `:${completionContentHash}` : ''}`
+        : `chat:${sessionId}:${completionContentHash}`;
     const completionDedupe = await this.reserveNotificationDedupe(
       isSpeak ? 'session-speak' : 'session-completed',
       completionDedupeValue,

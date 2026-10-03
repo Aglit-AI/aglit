@@ -158,3 +158,20 @@ class_name = "RealtimeSessionState"
 [[migrations]]
 tag = "realtime-session-state-v1"
 new_sqlite_classes = ["RealtimeSessionState"]
+
+[[durable_objects.bindings]]
+name = "USER_CHAT_STARS"
+class_name = "UserChatStarState"
+
+[[migrations]]
+tag = "user-chat-stars-v1"
+new_sqlite_classes = ["UserChatStarState"]
+
+# Authenticated user-global notification stream and bounded reconnect replay.
+[[durable_objects.bindings]]
+name = "USER_NOTIFICATION_EVENTS"
+class_name = "UserNotificationEventState"
+
+[[migrations]]
+tag = "user-notification-events-v1"
+new_sqlite_classes = ["UserNotificationEventState"]

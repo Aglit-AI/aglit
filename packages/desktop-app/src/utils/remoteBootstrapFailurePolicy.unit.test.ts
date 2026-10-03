@@ -1,8 +1,40 @@
 import {
+  canRenderRemoteAuthenticatedScope,
   classifyRemoteBootstrapFailure,
+  isAuthorizedRemoteScope,
   isRemoteDeviceUnavailableText,
   shouldRetainRemoteBootstrapAuth,
 } from './remoteBootstrapFailurePolicy';
+
+describe('employee switch shell authorization', () => {
+  const mike = { deviceId: 'mike', workspaceId: 'squad' };
+
+  it('retains a failure shell only for its previously authorized scope', () => {
+    expect(isAuthorizedRemoteScope(mike, mike)).toBe(true);
+    expect(isAuthorizedRemoteScope(mike, { deviceId: 'agle', workspaceId: 'squad' })).toBe(false);
+    expect(isAuthorizedRemoteScope(mike, { deviceId: 'mike', workspaceId: 'private' })).toBe(false);
+    expect(isAuthorizedRemoteScope(null, mike)).toBe(false);
+  });
+
+  it('gates content throughout a switch even if the previous shell remains authorized', () => {
+    const previousShell = {
+      authorizedShell: true,
+      runtimeReady: false,
+      authenticated: false,
+      optimisticContext: true,
+      authorizedUnavailableScope: false,
+    };
+    expect(canRenderRemoteAuthenticatedScope({ ...previousShell, isSwitching: true })).toBe(false);
+    expect(
+      canRenderRemoteAuthenticatedScope({
+        ...previousShell,
+        isSwitching: false,
+        optimisticContext: false,
+        runtimeReady: true,
+      })
+    ).toBe(true);
+  });
+});
 
 describe('bootstrap revalidation readiness', () => {
   const currentScope = { deviceId: 'mike-device', workspaceId: 'squad' };

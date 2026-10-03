@@ -27,6 +27,17 @@ it('retains explicit employee navigation scope and repairs only matching legacy 
     },
   });
   expect(
+    projectTaskAssignmentPresentation({
+      employeeTask: {
+        ...source.employeeTask,
+        employee: {
+          ...employee,
+          chatPath: '/employees/device/chats/session',
+        },
+      },
+    }).navigation
+  ).toMatchObject({ kind: 'chat', path: '/employees/device/chats/session' });
+  expect(
     (
       projectTaskAssignmentPresentation({
         employeeTask: {
@@ -35,6 +46,35 @@ it('retains explicit employee navigation scope and repairs only matching legacy 
         },
       }).employeeTask as any
     ).employee.sessionId
+  ).toBeUndefined();
+});
+
+it('projects a scoped chat destination only when all identifiers match the path', () => {
+  const employee = {
+    agentId: 'agle',
+    deviceId: 'device',
+    workspaceId: 'workspace',
+    sessionId: 'chat',
+    chatPath: '/devices/device/workspaces/workspace/chats/chat',
+  };
+  const source = { employeeTask: { handoff: { task_id: 'task' }, employee } };
+  expect(projectTaskAssignmentPresentation(source)).toMatchObject({
+    navigation: {
+      kind: 'chat',
+      path: employee.chatPath,
+      sessionId: employee.sessionId,
+      agentId: employee.agentId,
+      deviceId: employee.deviceId,
+      workspaceId: employee.workspaceId,
+    },
+  });
+  expect(
+    projectTaskAssignmentPresentation({
+      employeeTask: {
+        ...source.employeeTask,
+        employee: { ...employee, sessionId: 'another-chat' },
+      },
+    }).navigation
   ).toBeUndefined();
 });
 

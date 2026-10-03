@@ -1,3 +1,7 @@
+import {
+  BACKGROUND_MESSAGE_AUTHOR_HEADER,
+  consumeBackgroundMessageAuthor,
+} from '../../utils/background-message-author';
 import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { MAX_REQUEST_ATTACHMENT_BYTES, persistRequestAttachments } from './request-attachments';
 import { queueProviderFollowUp } from './queue-provider-follow-up';
@@ -2607,7 +2611,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         grokResumeSessionId,
         taskRunIdentity: requestBodyTaskRunIdentity,
       } = req.body ?? {};
-      const authenticatedSenderEmail = (req as any).remoteUser?.email ?? (req as any).userEmail;
+      const forwardedSenderEmail = consumeBackgroundMessageAuthor(
+        {
+          agentId,
+          sessionId: typeof sessionId === 'string' ? sessionId.trim() : '',
+          body: req.body ?? {},
+        },
+        req.headers[BACKGROUND_MESSAGE_AUTHOR_HEADER],
+        req.socket?.remoteAddress
+      );
+      const authenticatedSenderEmail =
+        (req as any).remoteUser?.email ?? (req as any).userEmail ?? forwardedSenderEmail;
       const authenticatedUserAuthor = createAuthenticatedUserAuthor(authenticatedSenderEmail);
       const attributeHumanMessage = (message: string): string =>
         !hidden && !suppressUserMessageLog && authenticatedUserAuthor

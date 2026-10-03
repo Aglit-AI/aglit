@@ -237,13 +237,22 @@ export const useChatInputActions = ({
           ? options.attachments
           : undefined;
 
-      await handleStream({
-        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
-        voiceMode: true,
-        attachments,
-      });
+      const restoreSpokenDraft = () => {
+        setMessage(current => restoreChatDraftAfterFailedSend(current, trimmed));
+      };
+      try {
+        await handleStream({
+          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+          voiceMode: true,
+          attachments,
+          onDeliveryFailure: restoreSpokenDraft,
+        });
+      } catch (error) {
+        restoreSpokenDraft();
+        throw error;
+      }
     },
-    [resolvedAgentName, agentId, handleStream]
+    [resolvedAgentName, agentId, handleStream, setMessage]
   );
 
   const handleQueueMessage = useCallback(

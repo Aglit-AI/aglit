@@ -42,6 +42,7 @@ import {
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
 } from '../components/aglit/aglitWorkspaceModel';
+import { TaskTriggerSettingsCard } from '../components/chat/TaskTriggerSettingsCard';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import type { ChatDialogWorkspaceBrandingScope } from '../components/chat/dialog/types';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
@@ -107,6 +108,7 @@ import {
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+import { publishRemoteChatSessionId } from '../utils/publishRemoteChatSessionId';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import {
   conflictsWithConcreteRemoteChatSession,
@@ -131,6 +133,7 @@ import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
+import { resolveRemoteChatBootstrapLoading } from './remoteChatBootstrapLoading';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -1201,6 +1204,7 @@ interface RemoteChatPageProps {
   additionalStreamPreview?: React.ReactNode;
   chatParticipants?: MiniChatDescriptor['participants'];
   onEmbeddedClose?: () => void;
+  onRequestStreamSelect?: () => void;
 }
 
 export function RemoteChatPage({
@@ -1211,6 +1215,7 @@ export function RemoteChatPage({
   additionalStreamPreview,
   chatParticipants,
   onEmbeddedClose,
+  onRequestStreamSelect,
 }: RemoteChatPageProps = {}) {
   const { t } = useTypedTranslation();
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -4637,16 +4642,7 @@ export function RemoteChatPage({
           return;
         }
 
-        let didClear = false;
-        setSessionIdParam(prev => {
-          const hadSession = typeof prev === 'string' && prev.trim().length > 0;
-          if (hadSession) {
-            didClear = true;
-          }
-          return null;
-        });
-
-        sessionIdParamRef.current = null;
+        const didClear = publishRemoteChatSessionId(sessionIdParamRef, setSessionIdParam, null);
         if (!didClear) {
           return;
         }
@@ -4684,21 +4680,13 @@ export function RemoteChatPage({
       }
 
       hasObservedChatSessionIdRef.current = true;
-      let didUpdate = false;
-      setSessionIdParam(prev => {
-        const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
-        if (normalizedPrev !== trimmed) {
-          didUpdate = true;
-        }
-        return trimmed;
-      });
+      const didUpdate = publishRemoteChatSessionId(sessionIdParamRef, setSessionIdParam, trimmed);
 
       // Note: Do NOT update forkSessionId here. forkSessionId is only for forking FROM
       // an existing session. Setting it to the current session ID would cause every
       // follow-up message to create a new session (because handleStream checks if
       // existingSessionId === forkedFromSessionId and creates a new session if true).
 
-      sessionIdParamRef.current = trimmed;
       void launchPendingScenario(trimmed);
 
       if (!didUpdate) {
@@ -5495,15 +5483,9 @@ export function RemoteChatPage({
     setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
     setIsInitialSessionSnapshotLoading(shouldBlockOnInitialPreload);
 
-    if (useRemoteNewChatLaunchStore.getState().peekLaunch(sessionIdParam.trim())) {
-      logRemoteChatDebug('preload:deferred-for-pending-launch', {
-        sessionIdParam,
-        sessionAgentId,
-      });
-      setIsInitialSessionSnapshotLoading(false);
-      setIsInitialSessionSnapshotReady(true);
-      return;
-    }
+    // A pending send does not establish the authenticated conversation owner.
+    // Hydrate in parallel with dispatch so the new chat can mount immediately;
+    // waiting for dispatch here leaves its shell blank after the launch clears.
 
     let cancelled = false;
     const preloadConversation = async () => {
@@ -5700,6 +5682,7 @@ export function RemoteChatPage({
     isAuditMode,
     includeFullToolDataForAudit,
     remoteNewChatLaunchGateVersion,
+    pendingLaunchState,
     t,
   ]);
 
@@ -6087,15 +6070,18 @@ export function RemoteChatPage({
     agentId &&
     initialSessionSnapshot
   );
-  const showBootstrapLoading = Boolean(
-    !sessionIdParam &&
-    !showLoginDialog &&
-    !requiresTwoFactor &&
-    !error &&
-    !canUseEmbeddedInitialContent &&
-    !hasChatShellContent &&
-    (isInitializing || !signingKeysRestored || isAuthenticated)
-  );
+  const bootstrapLoading = resolveRemoteChatBootstrapLoading({
+    sessionId: sessionIdParam,
+    showLoginDialog,
+    requiresTwoFactor,
+    error,
+    canUseEmbeddedInitialContent,
+    hasChatShellContent,
+    isInitializing,
+    signingKeysRestored,
+    isAuthenticated,
+  });
+  const showBootstrapLoading = bootstrapLoading !== null;
   const hasQueuedRemoteNewChatLaunch = useMemo(() => {
     const normalizedSessionId =
       typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
@@ -6104,7 +6090,7 @@ export function RemoteChatPage({
     return Boolean(
       normalizedSessionId && useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId)
     );
-  }, [remoteNewChatLaunchGateVersion, sessionIdParam]);
+  }, [pendingLaunchState, remoteNewChatLaunchGateVersion, sessionIdParam]);
   const isProcessingRemoteNewChatLaunch = Boolean(
     sessionIdParam &&
     (hasQueuedRemoteNewChatLaunch || processingRemoteNewChatLaunchSessionId === sessionIdParam)
@@ -6481,6 +6467,17 @@ export function RemoteChatPage({
                     onMinimize={floatingChatViewport ? handleMinimizeCompactChat : undefined}
                     onClose={floatingChatViewport ? handleCloseCompactChat : undefined}
                   />
+                  {compactDockChat.taskId ? (
+                    <div className="px-2 py-1">
+                      <TaskTriggerSettingsCard
+                        taskId={compactDockChat.taskId}
+                        sessionId={compactDockChat.sessionId}
+                        agentId={compactDockChat.agentId}
+                        deviceId={compactDockChat.deviceId}
+                        workspaceId={compactDockChat.workspaceId}
+                      />
+                    </div>
+                  ) : null}
                 </div>
               ) : undefined
             }
@@ -6501,6 +6498,7 @@ export function RemoteChatPage({
             suppressHeaderBorder={embeddedPanel || isMobileEmbed}
             suppressPublicStreamPane={embeddedPanel}
             additionalStreamPreview={additionalStreamPreview}
+            onRequestStreamSelect={onRequestStreamSelect}
             onBack={embeddedPanel ? onEmbeddedClose : isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}
@@ -6513,7 +6511,7 @@ export function RemoteChatPage({
           />
         </main>
       ) : showBootstrapLoading ? (
-        sessionIdParam ? (
+        bootstrapLoading === 'conversation' ? (
           <div className="flex min-h-0 flex-1" role="status" aria-live="polite">
             <RemoteWorkspaceLoadingState
               title="Loading conversation"

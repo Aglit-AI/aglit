@@ -1,6 +1,9 @@
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 
 export type UserNotificationPreferences = {
+  notificationsFromICs: boolean;
+  notificationsFromManagers: boolean;
+  crossAgentCommunication: boolean;
   taskCreated: boolean;
   taskCompleted: boolean;
   taskUpdates: boolean;
@@ -13,6 +16,9 @@ export type UserNotificationPreferences = {
 };
 
 export const DEFAULT_USER_NOTIFICATION_PREFERENCES: UserNotificationPreferences = {
+  notificationsFromICs: true,
+  notificationsFromManagers: true,
+  crossAgentCommunication: true,
   taskCreated: true,
   taskCompleted: true,
   taskUpdates: true,

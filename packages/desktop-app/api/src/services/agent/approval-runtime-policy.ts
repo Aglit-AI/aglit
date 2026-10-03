@@ -1,4 +1,6 @@
 export interface RuntimeToolApprovalPolicyInput {
+  /** An explicit per-chat choice overrides legacy automatic/hidden bypasses. */
+  consumerApprovalMode?: 'intelligent' | 'read_only' | 'all';
   authenticatedEmployeeTaskDelegation: boolean;
   requiresApproval: boolean;
   enableDesktopApprovals: boolean;
@@ -10,8 +12,8 @@ export interface RuntimeToolApprovalPolicyInput {
 
 export const shouldRequireRuntimeToolApproval = (input: RuntimeToolApprovalPolicyInput): boolean =>
   input.requiresApproval &&
-  input.enableDesktopApprovals &&
-  !input.sessionAutoApprove &&
+  (Boolean(input.consumerApprovalMode) || input.enableDesktopApprovals) &&
+  (Boolean(input.consumerApprovalMode) || !input.sessionAutoApprove) &&
   !input.userInitiated &&
-  !input.hiddenToolCallRequested &&
+  (Boolean(input.consumerApprovalMode) || !input.hiddenToolCallRequested) &&
   !input.executeToolsChildCall;

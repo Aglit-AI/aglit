@@ -15,6 +15,8 @@ export type GoogleWorkspaceActionResult = {
   screenshotPath?: string;
   data?: Record<string, unknown>;
   debugHint?: string;
+  continuationHint?: string;
+  browserFallbackHint?: string;
   needsUserAction?: boolean;
   reason?: string;
   error?: string;
@@ -300,7 +302,6 @@ export const readPageInfo = async (
     {
       ...toTargetArgs(target),
       code: script,
-      timeout: 8000,
     },
     `${reasonPrefix}: read page info`,
     20_000
@@ -326,7 +327,6 @@ export const executeScript = async (
     {
       ...toTargetArgs(target),
       code,
-      timeout: timeoutMs,
     },
     reason,
     Math.max(20_000, timeoutMs + 5_000)

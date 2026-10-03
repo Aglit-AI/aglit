@@ -1,4 +1,10 @@
+import {
+  BACKGROUND_MESSAGE_AUTHOR_HEADER,
+  retainBackgroundMessageAuthor,
+  releaseBackgroundMessageAuthor,
+} from '../utils/background-message-author';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
+import { streamTaskChanges } from './task-changes-stream';
 import managedDeviceRegistrations from '../../../../public-api/src/worker/registered-device-catalog.json';
 import {
   resolveEmployeeDeviceInventory,
@@ -669,6 +675,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const remoteReq = req as RemoteAccessRequest;
 
       applyRemoteSseHeaders(remoteReq, res);
+
+      if (String(req.query.tasksOnly) === 'true') {
+        await streamTaskChanges(req, res, container.resolve(FileStorageManager));
+        return;
+      }
 
       const canDeliverSession = (
         sessionId: string | undefined,
@@ -1678,11 +1689,18 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         normalizedAgentId
       )}/stream`;
 
+      const authorTicket = retainBackgroundMessageAuthor(
+        { agentId: normalizedAgentId, sessionId: sessionIdFromBody, body: req.body ?? {} },
+        remoteReq.remoteUser?.email ?? (req as any).userEmail
+      );
+      const forwardHeaders = buildProviderStreamForwardHeaders(req);
+      if (authorTicket) forwardHeaders[BACKGROUND_MESSAGE_AUTHOR_HEADER] = authorTicket;
+
       void (async () => {
         try {
           const response = await fetch(targetUrl, {
             method: 'POST',
-            headers: buildProviderStreamForwardHeaders(req),
+            headers: forwardHeaders,
             body: JSON.stringify(req.body ?? {}),
           });
 
@@ -1712,6 +1730,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           }
         } catch (error) {
           console.error('❌ [ChatsRouter] Background provider stream proxy error:', error);
+        } finally {
+          releaseBackgroundMessageAuthor(authorTicket);
         }
       })();
 
@@ -1836,6 +1856,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         success: true,
         summaries,
         totalCount: result.totalCount,
+        defaultSummaries: serializeRecentConversationSummaries(result.defaultConversations ?? [], activeSessionMap),
         lastScanTime: result.lastScanTime?.toISOString(),
         hasMore: result.hasMore,
       });

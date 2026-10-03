@@ -9,6 +9,38 @@ export type RemoteBootstrapFailurePayload = {
 
 export type RemoteBootstrapFailureDisposition = 'authenticate' | 'device-unavailable' | 'fatal';
 
+export type AuthorizedRemoteScope = {
+  deviceId: string | null;
+  workspaceId: string | null;
+};
+
+// A retained shell is only safe for the exact scope that passed remote auth.
+// A listed device, route id, or previous employee's authorization is insufficient.
+export const isAuthorizedRemoteScope = (
+  authorized: AuthorizedRemoteScope | null,
+  selected: AuthorizedRemoteScope
+): boolean =>
+  Boolean(
+    authorized?.deviceId &&
+    selected.deviceId &&
+    authorized.deviceId === selected.deviceId &&
+    authorized.workspaceId === selected.workspaceId
+  );
+
+export const canRenderRemoteAuthenticatedScope = (options: {
+  isSwitching: boolean;
+  authorizedShell: boolean;
+  runtimeReady: boolean;
+  authenticated: boolean;
+  optimisticContext: boolean;
+  authorizedUnavailableScope: boolean;
+}): boolean =>
+  !options.isSwitching &&
+  ((options.authorizedShell && options.runtimeReady) ||
+    (options.authenticated && options.runtimeReady) ||
+    options.optimisticContext ||
+    options.authorizedUnavailableScope);
+
 type BootstrapScope = { deviceId: string | null; workspaceId: string | null };
 
 /** Preserve UI readiness during revalidation, never across an employee/workspace change.
@@ -23,12 +55,12 @@ export const shouldRetainRemoteBootstrapAuth = (input: {
 }): boolean =>
   Boolean(
     input.authenticated &&
-      input.runtimeAuthReady &&
-      input.hasSessionCredentials &&
-      input.currentScope.deviceId &&
-      input.currentScope.workspaceId &&
-      input.authenticatedScope?.deviceId === input.currentScope.deviceId &&
-      input.authenticatedScope?.workspaceId === input.currentScope.workspaceId
+    input.runtimeAuthReady &&
+    input.hasSessionCredentials &&
+    input.currentScope.deviceId &&
+    input.currentScope.workspaceId &&
+    input.authenticatedScope?.deviceId === input.currentScope.deviceId &&
+    input.authenticatedScope?.workspaceId === input.currentScope.workspaceId
   );
 
 const TRANSIENT_DEVICE_STATUSES = new Set([404, 408, 425, 429, 502, 503, 504, 524, 530]);

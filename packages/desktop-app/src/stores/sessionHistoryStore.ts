@@ -62,6 +62,7 @@ type LoadRecentConversationsOptions = {
 
 interface SessionHistoryState {
   summaries: P1ChatConversationSummary[];
+  defaultSummaries: P1ChatConversationSummary[];
   currentConversation: P1ChatConversation | null;
   loading: boolean;
   lastScanTime: Date | null;
@@ -386,6 +387,7 @@ const loadRecentConversationSummaries = async (
   options?: LoadRecentConversationsOptions
 ): Promise<{
   summaries: P1ChatConversationSummary[];
+  defaultSummaries?: P1ChatConversationSummary[];
   totalCount: number;
   lastScanTime: Date | null;
   hasMore: boolean;
@@ -452,6 +454,7 @@ const loadRecentConversationSummaries = async (
             if (!response.ok) throw new Error(`Recent chats unavailable (${response.status})`);
             const data = (await response.json()) as {
               summaries?: RemoteSummaryLike[];
+              defaultSummaries?: RemoteSummaryLike[];
               totalCount?: number;
               hasMore?: boolean;
             };
@@ -459,6 +462,23 @@ const loadRecentConversationSummaries = async (
               throw new Error('Recent chat summaries unavailable');
             return {
               ...data,
+              defaultSummaries: (data.defaultSummaries ?? [])
+                .map(item =>
+                  normalizeSummary({
+                    ...item,
+                    sessionContext: {
+                      ...item.sessionContext,
+                      deviceId: target.deviceId,
+                      workspaceId:
+                        target.workspaceId ??
+                        (item.sessionContext as Record<string, unknown> | undefined)?.workspaceId,
+                    },
+                  })
+                )
+                .filter(
+                  (item): item is P1ChatConversationSummary =>
+                    Boolean(item) && !isInternalHiddenConversationId(item?.id)
+                ),
               summaries: data.summaries
                 .map(item =>
                   normalizeSummary({
@@ -486,6 +506,7 @@ const loadRecentConversationSummaries = async (
       .sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime());
     return {
       summaries: summaries.slice(normalizedOffset, normalizedOffset + limit),
+      defaultSummaries: pages.flatMap(page => page.defaultSummaries),
       totalCount: pages.reduce(
         (count, page) => count + (page.totalCount ?? page.summaries.length),
         0
@@ -512,6 +533,7 @@ const loadRecentConversationSummaries = async (
       getRuntimeAPI().fetchJson<{
         success?: boolean;
         summaries?: RemoteSummaryLike[];
+        defaultSummaries?: RemoteSummaryLike[];
         conversations?: RemoteSummaryLike[];
         chats?: RemoteSummaryLike[];
         totalCount?: number;
@@ -546,6 +568,12 @@ const loadRecentConversationSummaries = async (
 
   return {
     summaries,
+    defaultSummaries: (data.defaultSummaries ?? [])
+      .map(item => normalizeSummary(item))
+      .filter(
+        (item): item is P1ChatConversationSummary =>
+          Boolean(item) && !isInternalHiddenConversationId(item?.id)
+      ),
     totalCount: typeof data.totalCount === 'number' ? data.totalCount : summaries.length,
     lastScanTime: data.lastScanTime ? new Date(data.lastScanTime) : null,
     hasMore:
@@ -593,6 +621,7 @@ const buildRecentConversationScopeKey = (): string => {
 
 export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => ({
   summaries: [],
+  defaultSummaries: [],
   currentConversation: null,
   loading: false,
   lastScanTime: null,
@@ -689,7 +718,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     recentConversationsLoadPromise = (async () => {
       set({
         loading: true,
-        ...(recentConversationsActiveScopeKey !== scopeKey ? { summaries: [], totalCount: 0 } : {}),
+        ...(recentConversationsActiveScopeKey !== scopeKey
+          ? { summaries: [], defaultSummaries: [], totalCount: 0 }
+          : {}),
       });
       try {
         const data = await loadRecentConversationSummaries(
@@ -730,6 +761,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
           return {
             summaries: mergedSummaries,
+            defaultSummaries: data.defaultSummaries ?? [],
             totalCount: shouldPreserveRemoteRows ? state.totalCount : data.totalCount,
             lastScanTime: data.lastScanTime,
             hasMore: shouldPreserveRemoteRows ? state.hasMore : data.hasMore,

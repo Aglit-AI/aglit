@@ -7,7 +7,7 @@ jest.mock('../../../config/app-execution-context', () => ({
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
 
 describe('shouldShowNewChatSpeakAction', () => {
-  it('offers voice for an empty composer', () => {
+  it('offers voice entry for an empty web composer', () => {
     expect(
       shouldShowNewChatSpeakAction({
         hasTextDraft: false,
@@ -16,13 +16,13 @@ describe('shouldShowNewChatSpeakAction', () => {
     ).toBe(true);
   });
 
-  it('offers voice while idle', () => {
+  it('keeps send available for attachments', () => {
     expect(
       shouldShowNewChatSpeakAction({
         hasTextDraft: false,
-        hasPendingAttachments: false,
+        hasPendingAttachments: true,
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('switches to the send action when the composer has text', () => {

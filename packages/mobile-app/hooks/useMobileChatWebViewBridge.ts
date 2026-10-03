@@ -127,9 +127,11 @@ export function useMobileChatWebViewBridge(props: any) {
     onMobileSessionReplyResult,
     onMobileRemoteRouteChanged,
     clearAuthState,
+    onNativeRealtimeVoiceMessage,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
+  const runtimeHasHydratedRef = useRef(false);
   const mobileDesktopStreamFullscreenRef = useRef<boolean | null>(null);
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
@@ -237,6 +239,7 @@ export function useMobileChatWebViewBridge(props: any) {
 
   useEffect(() => {
     runtimeErrorRecoveryKeyRef.current = null;
+    runtimeHasHydratedRef.current = false;
   }, [renderedChatTargetKey]);
 
   const recoverFromWebViewRuntimeFailure = useCallback(
@@ -247,12 +250,10 @@ export function useMobileChatWebViewBridge(props: any) {
         kind,
         detail,
         previousRecoveryKey: runtimeErrorRecoveryKeyRef.current,
-        markReady: () => {
-          if (typeof setLoadedChatTargetKey === 'function') {
-            setLoadedChatTargetKey(renderedChatTargetKey);
-          }
+        hasHydrated: runtimeHasHydratedRef.current,
+        markNotReady: () => {
           if (typeof setChatReady === 'function') {
-            setChatReady(true);
+            setChatReady(false);
           }
         },
         notifyWebView: () => {
@@ -349,7 +350,11 @@ export function useMobileChatWebViewBridge(props: any) {
         console.warn('[WebViewUnhandledRejection]', {
           reason: parsed.reason,
         });
-        recoverFromWebViewRuntimeFailure('unhandled-rejection', parsed.reason);
+        recoverFromWebViewRuntimeFailure(
+          'unhandled-rejection',
+          parsed.reason,
+          messageIsRemoteSurface
+        );
         return;
       }
 
@@ -401,6 +406,7 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'webViewDocumentState') {
         if (parsed.hasMainDebug === true) {
+          if (!messageIsRemoteSurface) runtimeHasHydratedRef.current = true;
           if (typeof setChatReady === 'function') {
             setChatReady(true, mountedChatTarget);
           }
@@ -826,6 +832,13 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (parsed.type === 'nativeRealtimeVoiceStart' || parsed.type === 'nativeRealtimeVoiceStop') {
+        if (!messageIsRemoteSurface && typeof onNativeRealtimeVoiceMessage === 'function') {
+          await onNativeRealtimeVoiceMessage(parsed);
+        }
+        return;
+      }
+
       if (parsed.type === 'nativeVoiceTransportStart') {
         const id = typeof parsed.id === 'string' ? parsed.id : null;
         const payload = parsed.payload && typeof parsed.payload === 'object' ? parsed.payload : {};
@@ -974,6 +987,7 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'REMOTE_CHAT_READY') {
+        if (!messageIsRemoteSurface) runtimeHasHydratedRef.current = true;
         console.log('[chat] REMOTE_CHAT_READY received', {
           targetKey: renderedChatTargetKey,
           isRemoteSurface: messageIsRemoteSurface,
@@ -1665,6 +1679,7 @@ export function useMobileChatWebViewBridge(props: any) {
       onMobileDesktopStreamStateChange,
       onMobileRemoteRouteChanged,
       onMobileSessionReplyResult,
+      onNativeRealtimeVoiceMessage,
       pendingSilentTwoFactorRequestRef,
       reconnectAttemptRef,
       reconnectTimeoutRef,

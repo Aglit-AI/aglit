@@ -1,4 +1,4 @@
-import type { P1ChatSessionContext, SessionConversation } from '@aglit-ai/types';
+import type { P1ChatSessionContext, SessionConversation, Task } from '@aglit-ai/types';
 
 type SessionTaskIdentitySource = {
   id?: SessionConversation['id'];
@@ -30,8 +30,10 @@ export const readPersistedTaskTitle = (task: unknown): string => {
 
 export type PersistedTaskPresentationMetadata = {
   title: string;
+  icon?: Task['icon'];
   ticketLabel: string;
   requestedByEmail: string;
+  project?: { id: string; name: string; color: string; isSelf: boolean; icon?: Task['icon'] };
 };
 
 export const resolveTaskPresentationLookupId = ({
@@ -46,12 +48,39 @@ export const readPersistedTaskPresentationMetadata = (
   task: unknown
 ): PersistedTaskPresentationMetadata => {
   const record = readRecord(task);
+  const reference = readRecord(record?.projectReference);
+  const isProject = record?.kind === 'project';
+  const projectId = isProject
+    ? readString(record?.id)
+    : reference?.status === 'project'
+      ? readString(reference.projectId)
+      : '';
+  const projectName = isProject
+    ? readPersistedTaskTitle(record)
+    : reference?.status === 'project'
+      ? readString(reference.projectName)
+      : '';
+  const projectColor = readString(isProject ? record?.projectColor : reference?.projectColor);
   return {
     title: readPersistedTaskTitle(record),
+    ...(record?.icon ? { icon: record.icon as Task['icon'] } : {}),
     ticketLabel: readString(record?.ticketId) || readString(record?.ticket_id),
     requestedByEmail: (
       readString(record?.requestedByEmail) || readString(record?.requestedBy)
     ).toLowerCase(),
+    ...(projectId && projectName
+      ? {
+          project: {
+            id: projectId,
+            name: projectName,
+            color: /^#[0-9a-f]{6}$/i.test(projectColor) ? projectColor : '#6366f1',
+            isSelf: isProject,
+            ...((isProject ? record?.icon : reference?.projectIcon)
+              ? { icon: (isProject ? record?.icon : reference?.projectIcon) as Task['icon'] }
+              : {}),
+          },
+        }
+      : {}),
   };
 };
 

@@ -1,8 +1,7 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { GitBranch } from 'lucide-react';
 
-import { navigateEmployeeChatLink } from '../../../../employeeChatLinkNavigation';
-import { resolveTaskChatHref } from '../../../../tasks/TaskChatLink';
+import { ToolPreviewDestination } from '../../../shared/ToolPreviewDestination';
 import { normalizeToolIdentifier } from '../../../toolIdentifiers';
 import { resolveToolPreviewMetadata } from '../../../utils/toolPreview';
 import type { ToolResponseProps } from '../../shared';
@@ -106,12 +105,10 @@ export function TaskAssignmentPreview({
       : undefined) ??
     text(stateContent);
   const updateIdentity = [ticket, title === 'Task' ? undefined : title].filter(Boolean).join(': ');
-  const employeeScope = record(reference.employee);
-  const safeChatPath = resolveTaskChatHref({ chatTarget: employeeScope });
   return (
-    <div
-      className="flex items-start gap-1.5 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground"
-      data-task-assignment-preview
+    <ToolPreviewDestination
+      navigation={isError ? null : meta.navigation}
+      className="flex items-start gap-1.5 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground transition-colors hover:bg-muted/50"
     >
       <GitBranch size={12} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
       <div className="min-w-0 break-words">
@@ -139,19 +136,10 @@ export function TaskAssignmentPreview({
             {title}
           </span>
         ) : null}
-        {safeChatPath && !isError ? (
-          <a
-            href={safeChatPath}
-            onClick={event => {
-              event.stopPropagation();
-              navigateEmployeeChatLink(safeChatPath, event);
-            }}
-            className="ml-1.5 font-medium underline underline-offset-2"
-          >
-            Open task chat
-          </a>
+        {meta.navigation && !isError ? (
+          <span className="ml-1.5 font-medium underline underline-offset-2">Open task chat</span>
         ) : null}
       </div>
-    </div>
+    </ToolPreviewDestination>
   );
 }

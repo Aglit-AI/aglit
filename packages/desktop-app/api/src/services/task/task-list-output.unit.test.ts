@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 
-import { compactTaskForList } from './task-list-output';
+import { compactTaskForList, summarizeTaskForNavigation } from './task-list-output';
 
 describe('compactTaskForList', () => {
   it('keeps latest-run status even when proof paths are missing', () => {
@@ -35,5 +35,24 @@ describe('compactTaskForList', () => {
     expect(compacted.latestRun?.proofFramePath).toBe(
       '/session-assets/aglit-agle-agent/sess/iphone/a.png'
     );
+  });
+});
+
+
+describe('agent task navigation summary', () => {
+  it('bounds long handoffs while preserving paused ownership, project and original run identity', () => {
+    const task = { id: 'task', name: 'Deliver outcome', status: 'paused', requestedByEmail: 'owner@example.com',
+      parentTaskId: 'project', chatSessionId: 'original-chat', latestRunStatus: 'running',
+      latestRunChatSessionId: 'original-chat', description: 'x'.repeat(12000),
+      sequence: { tool: { config: { arguments: { message: 'y'.repeat(12000) } } } },
+      latestRun: { logs: 'z'.repeat(12000) }, projectReference: { status: 'project', projectId: 'project' } } as any;
+    const summary = summarizeTaskForNavigation(task);
+    expect(summary).toMatchObject({ id: 'task', status: 'paused', requestedByEmail: 'owner@example.com',
+      parentTaskId: 'project', chatSessionId: 'original-chat', latestRunStatus: 'running', descriptionTruncated: true });
+    expect(String(summary.description)).toHaveLength(1200);
+    expect(summary.sequence).toBeUndefined();
+    expect(summary.latestRun).toBeUndefined();
+    expect(JSON.stringify(summary).length).toBeLessThan(2000);
+    expect(task.description.length).toBe(12000);
   });
 });

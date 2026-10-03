@@ -14,7 +14,7 @@
     "predev:app": "node ./scripts/cleanup-dev-ports.mjs 6173",
     "dev:app": "vite --config vite.config.app.ts",
     "predev:app:local": "node ./scripts/cleanup-dev-ports.mjs 6173",
-    "dev:app:local": "vite --config vite.config.app.ts",
+    "dev:app:local": "cross-env NODE_ENV=development vite --config vite.config.app.ts",
     "predev:app:remote": "node ./scripts/cleanup-dev-ports.mjs 6173",
     "dev:app:remote": "pnpm run dev:app:prod-proxy",
     "predev:app:prod-proxy": "node ./scripts/cleanup-dev-ports.mjs 6173",

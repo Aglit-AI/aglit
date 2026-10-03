@@ -126,9 +126,15 @@ paths:
       operationId: streamActiveSessions
       summary: Subscribe to active sessions updates (SSE)
       tags: [Chats]
+      parameters:
+        - name: tasksOnly
+          in: query
+          description: Subscribe to metadata-free task catalogue invalidations only. Each connection starts with an invalidation so missed changes are reconciled through an authorized list read.
+          schema:
+            type: boolean
       responses:
         '200':
-          description: SSE event stream
+          description: SSE event stream. tasksOnly emits data objects with type tasks_changed, without task IDs or content. Other streams retain session events.
           content:
             text/event-stream:
               schema:
@@ -5969,6 +5975,10 @@ components:
           type: string
           enum: [task, project]
           description: Project tasks share task identity, chat, and lifecycle. Omitted on legacy tasks means task.
+        icon:
+          type: string
+          enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          description: Persisted task/project header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -6026,6 +6036,10 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        reportHandoffPolicy:
+          type: string
+          enum: [hourly_persistent_chat]
+          description: Explicit opt-in for an hourly chat report whose audited handoff completes each occurrence while feature-work todos remain open in one persistent task chat.
         chatTarget:
           readOnly: true
           $ref: '#/components/schemas/TaskChatTarget'
@@ -6042,6 +6056,33 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
+        projectReference:
+          type: object
+          readOnly: true
+          additionalProperties: false
+          required: [status]
+          description: Read-only Project ancestry resolved from authorized tasks in this workspace. Does not change parentTaskId. Missing, ambiguous, cyclic or inaccessible ancestry is unavailable; absent field means not yet resolved.
+          properties:
+            status:
+              type: string
+              enum: [project, none, unavailable]
+            parentKind:
+              type: string
+              enum: [task, project]
+              description: Kind of the authorized immediate parent; legacy missing kind is task.
+            parentId:
+              type: string
+              description: Canonical ID of the authorized immediate parent.
+            projectId:
+              type: string
+              description: Canonical ID of the authorized ancestor Project.
+            projectName:
+              type: string
+            projectColor:
+              type: string
+            projectIcon:
+              type: string
+              enum: [folder, meeting, briefcase, rocket, code, chart, task]
         cycleStartDate:
           type: string
           format: date
@@ -6172,6 +6213,10 @@ components:
         kind:
           type: string
           enum: [task, project]
+        icon:
+          type: string
+          enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          description: Persisted task/project header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -6199,6 +6244,10 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        reportHandoffPolicy:
+          type: string
+          enum: [hourly_persistent_chat]
+          description: Explicit opt-in for one persistent hourly report chat and report-only occurrence handoff.
         requestedByEmail:
           type: string
           format: email
@@ -6254,6 +6303,11 @@ components:
         kind:
           type: string
           enum: [task, project]
+        icon:
+          type: string
+          nullable: true
+          enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          description: Persisted task/project header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -6282,6 +6336,10 @@ components:
           type: string
           nullable: true
           description: Chat session mapped to this task, when the task represents a chat.
+        reportHandoffPolicy:
+          type: string
+          enum: [hourly_persistent_chat]
+          description: Explicit opt-in for one persistent hourly report chat and report-only occurrence handoff.
         requestedByEmail:
           type: string
           format: email

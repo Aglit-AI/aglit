@@ -14,10 +14,15 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const {
+  assertGeneratedOutputsExcludedFromGit,
+  knownDeployDeveloperCaches,
+} = require('./utils/generated-output-git-guard.cjs');
+const {
   extensionRevisionCount,
   stageManagedExtension,
 } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
 const { validateMainFile } = require('./validate-electron-main-bundle');
+const { resolveManagedHostConcurrency } = require('./utils/managed-host-concurrency.cjs');
 const {
   prepareManagedMacSigningKeychain,
   runSecurityTool,
@@ -619,7 +624,24 @@ function markNeverIndex(dir, { create = true } = {}) {
   }
 }
 
+function checkGeneratedOutputGitSafety() {
+  const generatedRoots = [REPO_ROOT, DESKTOP_APP_DIR].includes(DEPLOY_WORKSPACE_DIR)
+    ? [DEPLOY_STATE_DIR, DEPLOY_LOG_DIR, DEPLOY_LOCK_DIR, getReleaseDir()]
+    : [DEPLOY_WORKSPACE_DIR];
+  const snapshotChecks = [
+    ...assertGeneratedOutputsExcludedFromGit(generatedRoots),
+    ...assertGeneratedOutputsExcludedFromGit(knownDeployDeveloperCaches(os.homedir()), {
+      category: 'developer-cache',
+    }),
+  ];
+  for (const { output, gitRoot } of snapshotChecks) {
+    log(`Generated deploy output is excluded from Git snapshots: ${output} (Git root ${gitRoot}).`);
+  }
+  return snapshotChecks;
+}
+
 function prepareDeployWorkspaceDirs() {
+  checkGeneratedOutputGitSafety();
   markNeverIndex(DEPLOY_WORKSPACE_DIR);
   markNeverIndex(DEPLOY_LOCK_DIR);
   markNeverIndex(DEPLOY_STATE_DIR);
@@ -637,7 +659,10 @@ const DEPLOY_LOCK_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-locks');
 const DEPLOY_LOCK_FAMILY = process.argv.includes('--managed-public-api-only')
   ? 'public-api'
   : 'desktop-app';
-const DEPLOY_LOCK_PATH = path.join(DEPLOY_LOCK_DIR, `${DEPLOY_LOCK_FAMILY}-deploy-${process.platform}.lock`);
+const DEPLOY_LOCK_PATH = path.join(
+  DEPLOY_LOCK_DIR,
+  `${DEPLOY_LOCK_FAMILY}-deploy-${process.platform}.lock`
+);
 const DEPLOY_STATE_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-state');
 const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
@@ -4611,6 +4636,26 @@ function buildManagedFastPathArtifacts({
   const targetChangedFiles =
     !hasStampedBuildBaseline && !useUnpackedRuntimeOnly ? null : changedFiles;
 
+  // Warm committed-source trees can reuse types/dist while ignored generated source
+  // imports are absent. Electron bundles the source entry, so materialize those imports
+  // from canonical schemas even when the workspace package build graph is unchanged.
+  const generatedTypeSources = [
+    'desktop-api-types.ts',
+    'public-api-types.ts',
+    'runtime-api-types.ts',
+    'tool-builder-input.ts',
+    'tool-ids.ts',
+    'tool-schemas.ts',
+    'docs-examples.ts',
+  ];
+  if (
+    generatedTypeSources.some(
+      filename => !fs.existsSync(path.join(REPO_ROOT, 'packages/types/src/generated', filename))
+    )
+  ) {
+    run('pnpm --filter @aglit-ai/types run generate:interfaces', { env, cwd: REPO_ROOT });
+  }
+
   if (
     !shouldRunManagedWorkspacePackageBuilds(targetChangedFiles, {
       // The API/runtime bundle imports generated workspace package outputs too. A cold committed-
@@ -5837,7 +5882,11 @@ async function prepareManagedMacFastPayload({
       'dist-electron',
       sqliteRuntimeRelativeDir
     );
-    const sqliteRuntimeFiles = ['sqlite-storage-worker.cjs', 'sqlite-task-list-index.cjs'];
+    const sqliteRuntimeFiles = [
+      'sqlite-storage-worker.cjs',
+      'sqlite-task-list-index.cjs',
+      'sqlite-storage-revisions.cjs',
+    ];
     const hasSqliteRuntime = () =>
       sqliteRuntimeFiles.every(filename =>
         fs.existsSync(path.join(stagedSqliteRuntimeDir, filename))
@@ -8947,9 +8996,12 @@ async function deployManagedHosts({
     hostQueuesByKey.set(hostKey, queue);
   });
   const hostQueues = [...hostQueuesByKey.values()];
-  const concurrency = Math.max(1, hostQueues.length);
+  const concurrency = resolveManagedHostConcurrency(
+    hostQueues.length,
+    process.env.AGLIT_MANAGED_HOST_CONCURRENCY
+  );
   log(
-    `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) in parallel (host-level concurrency=${concurrency})`
+    `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) with bounded parallelism (host-level concurrency=${concurrency})`
   );
   let cursor = 0;
   const failures = [];
@@ -10262,7 +10314,10 @@ function isCommittedSourceCacheResumable({
   if (
     !manifest ||
     manifest.schemaVersion !== COMMITTED_SOURCE_CACHE_SCHEMA_VERSION ||
-    manifest.status !== 'preparing' ||
+    !(
+      manifest.status === 'preparing' ||
+      (manifest.status === 'failed' && manifest.dependenciesStatus === 'completed')
+    ) ||
     manifest.cacheProvenanceHash !== provenanceHash ||
     manifest.sourceCommit !== sourceCommit ||
     manifest.sourceTree !== sourceTree ||
@@ -10348,6 +10403,21 @@ async function acquireCommittedSourceCacheLock(lockPath) {
   }
 }
 
+function isCommittedSourceCacheInUse(stageRoot) {
+  const lockPath = `${stageRoot}.lock`;
+  if (!fs.existsSync(lockPath)) return false;
+  try {
+    const owner = JSON.parse(fs.readFileSync(path.join(lockPath, 'owner.json'), 'utf8'));
+    const pid = Number(owner?.pid);
+    // Preserve initializing or unrecognized locks and every live process.
+    if (!isPositiveInteger(pid) || processExists(pid)) return true;
+    fs.rmSync(lockPath, { recursive: true, force: true });
+    return false;
+  } catch {
+    return fs.existsSync(lockPath);
+  }
+}
+
 function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   if (!fs.existsSync(committedSourceRoot)) {
     return;
@@ -10367,11 +10437,10 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
       };
     })
     .sort((left, right) => right.mtimeMs - left.mtimeMs);
-  const retainedSources = new Set([activeStageId]);
+  const retainedSources = new Set();
   const reusableStages = stages
     .filter(
       ({ entry, stageRoot, manifest }) =>
-        entry.name !== activeStageId &&
         entry.name.startsWith('cache-') &&
         (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
         fs.existsSync(path.join(stageRoot, 'source', 'node_modules'))
@@ -10379,66 +10448,51 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
     .sort(
       (left, right) =>
         Number(right.manifest?.status === 'completed') -
-          Number(left.manifest?.status === 'completed') || right.mtimeMs - left.mtimeMs
+          Number(left.manifest?.status === 'completed') ||
+        Number(right.entry.name === activeStageId) - Number(left.entry.name === activeStageId) ||
+        right.mtimeMs - left.mtimeMs
     );
   for (const { entry } of reusableStages.slice(0, COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP)) {
     retainedSources.add(entry.name);
   }
-  const detachedRemovalPaths = [];
+  let removed = 0;
   for (const { entry, stageRoot } of stages) {
-    // Public and desktop rollouts can build concurrently. The per-stage lock stays
-    // held throughout install/build/deploy, so never detach another active source.
-    if (fs.existsSync(`${stageRoot}.lock`)) {
-      continue;
+    // Claim the same lock as installers before touching payloads. A check alone
+    // races another deploy acquiring the stage between the check and deletion.
+    if (isCommittedSourceCacheInUse(stageRoot)) continue;
+    const lockPath = `${stageRoot}.lock`;
+    try {
+      fs.mkdirSync(lockPath);
+      fs.writeFileSync(
+        path.join(lockPath, 'owner.json'),
+        JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })
+      );
+    } catch (error) {
+      if (error.code === 'EEXIST') continue;
+      throw error;
     }
-    if (!retainedSources.has(entry.name)) {
-      const sourceRoot = path.join(stageRoot, 'source');
-      if (fs.existsSync(sourceRoot)) {
-        const detachedSourceRoot = path.join(
-          stageRoot,
-          `.source-prune-${process.pid}-${Date.now()}`
-        );
-        try {
-          fs.renameSync(sourceRoot, detachedSourceRoot);
-          detachedRemovalPaths.push(detachedSourceRoot);
-        } catch (error) {
-          warn(`Unable to detach stale committed-source payload ${sourceRoot}: ${error.message}`);
-        }
+    try {
+      const removalPaths = [
+        path.join(stageRoot, 'source.tar'),
+        path.join(stageRoot, '.pnpm-install-store'),
+        // Cache hits predate the archive exclusions; strip their unused assets too.
+        path.join(stageRoot, 'source', 'docs'),
+        path.join(stageRoot, 'source', 'test-coverage-reports'),
+      ];
+      if (!retainedSources.has(entry.name)) removalPaths.push(path.join(stageRoot, 'source'));
+      for (const child of fs.readdirSync(stageRoot)) {
+        if (child.startsWith('.source-prune-')) removalPaths.push(path.join(stageRoot, child));
       }
-    }
-    for (const child of fs.readdirSync(stageRoot, { withFileTypes: true })) {
-      if (child.name.startsWith('.source-prune-')) {
-        detachedRemovalPaths.push(path.join(stageRoot, child.name));
+      for (const target of removalPaths) {
+        if (!fs.existsSync(target)) continue;
+        fs.rmSync(target, { recursive: true, force: true });
+        removed += 1;
       }
-    }
-    const sourceTarPath = path.join(stageRoot, 'source.tar');
-    if (fs.existsSync(sourceTarPath)) {
-      detachedRemovalPaths.push(sourceTarPath);
+    } finally {
+      fs.rmSync(lockPath, { recursive: true, force: true });
     }
   }
-  if (detachedRemovalPaths.length === 0) {
-    return;
-  }
-  const uniqueRemovalPaths = [...new Set(detachedRemovalPaths)];
-  const removalScript = `
-const fs = require('node:fs');
-const paths = JSON.parse(process.argv[1]);
-Promise.all(paths.map(target => fs.promises.rm(target, { recursive: true, force: true })))
-  .then(() => process.exit(0))
-  .catch(() => process.exit(1));
-`;
-  const removalArgs = [process.execPath, '-e', removalScript, JSON.stringify(uniqueRemovalPaths)];
-  const command = process.platform === 'win32' ? removalArgs.shift() : 'nice';
-  const args = process.platform === 'win32' ? removalArgs : ['-n', '20', ...removalArgs];
-  const cleanup = spawn(command, args, {
-    detached: true,
-    stdio: 'ignore',
-    env: deployCommandEnv(process.env),
-  });
-  cleanup.unref();
-  log(
-    `Detached ${uniqueRemovalPaths.length} stale committed-source payload(s) for low-priority cleanup.`
-  );
+  if (removed) log(`Removed ${removed} stale committed-source payload(s) before continuing.`);
 }
 
 function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completedEntriesToKeep = 1) {
@@ -10459,26 +10513,57 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
         mtimeMs: fs.statSync(stageRoot).mtimeMs,
       };
     })
-    .sort((left, right) => right.mtimeMs - left.mtimeMs);
+    .sort(
+      (left, right) =>
+        Number(right.manifest?.status === 'completed') -
+          Number(left.manifest?.status === 'completed') || right.mtimeMs - left.mtimeMs
+    );
   let retained = 0;
   let removed = 0;
   let skippedLocked = 0;
   for (const { stageRoot, manifest } of stages) {
-    if (fs.existsSync(`${stageRoot}.lock`)) {
+    if (isCommittedSourceCacheInUse(stageRoot)) {
       skippedLocked += 1;
       continue;
     }
-    const retainCompleted = manifest?.status === 'completed' && retained < keepCount;
-    if (retainCompleted) {
-      retained += 1;
+    const lockPath = `${stageRoot}.lock`;
+    try {
+      fs.mkdirSync(lockPath);
+      fs.writeFileSync(
+        path.join(lockPath, 'owner.json'),
+        JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })
+      );
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      skippedLocked += 1;
       continue;
     }
-    const sourceRoot = path.join(stageRoot, 'source');
-    if (fs.existsSync(sourceRoot)) {
-      fs.rmSync(sourceRoot, { recursive: true, force: true });
-      removed += 1;
+    try {
+      for (const unused of [
+        '.pnpm-install-store',
+        'source.tar',
+        'source/docs',
+        'source/test-coverage-reports',
+      ]) {
+        fs.rmSync(path.join(stageRoot, unused), { recursive: true, force: true });
+      }
+      const sourceRoot = path.join(stageRoot, 'source');
+      const retainCompleted =
+        (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
+        fs.existsSync(path.join(sourceRoot, 'node_modules')) &&
+        retained < keepCount;
+      if (retainCompleted) {
+        retained += 1;
+        continue;
+      }
+      if (fs.existsSync(sourceRoot)) {
+        fs.rmSync(sourceRoot, { recursive: true, force: true });
+        removed += 1;
+      }
+      fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
+    } finally {
+      fs.rmSync(lockPath, { recursive: true, force: true });
     }
-    fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
   }
   return { removed, retained, skippedLocked };
 }
@@ -10487,6 +10572,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
 // Refresh these on cache hits too, so a removed/stale helper cannot survive validation.
 function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
   return [
+    'packages/desktop-app/scripts/utils/generated-output-git-guard.cjs',
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-chrome-extension-version.cjs',
     'scripts/deploy/managed-macos-deploy-retention.py',
@@ -10517,6 +10603,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   ).trim();
   const sourceBranch = getCurrentBranch();
   const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
+  pruneCommittedSourcePayloads(committedSourceRoot, null);
   const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
   const latestCompletedSourceCommit = findLatestCompletedCommittedSourceCommit(
     committedSourceRoot,
@@ -10866,6 +10953,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
 async function main() {
   const args = process.argv.slice(2);
+
+  if (args.includes('--check-generated-output-git-safety')) {
+    checkGeneratedOutputGitSafety();
+    success('Generated deploy output Git snapshot safety check passed.');
+    return;
+  }
 
   if (args.includes('--prune-committed-source-cache')) {
     const keepIndex = args.indexOf('--keep-completed-committed-source-cache');
@@ -11244,6 +11337,12 @@ async function main() {
                 : ['--host-id', host.hostId || host.dns]),
               '--no-install',
               '--require-signing',
+              ...(managedUnpackedRuntimeOnly &&
+              (reuseManagedFastPayload ||
+                (Array.isArray(managedRolloutChangedFiles) &&
+                  isManagedUnpackedRuntimeOnlyEligible(managedRolloutChangedFiles)))
+                ? ['--runtime-delta']
+                : []),
               ...(managedFullBundle ? ['--require-pnpm12'] : []),
             ],
             {
@@ -11450,6 +11549,9 @@ async function main() {
         ensurePublicApiRemoteAccessBuildDependencies({ env: process.env });
       }
 
+      // The desktop deploy lock still protects the shared signed payload through promotion.
+      // Network transfer and guest health waits do not consume the local build CPU budget.
+      releaseLocalHeavyDeployLease();
       const rolloutResults = await deployManagedHosts({
         hosts: rolloutHosts,
         payloadsByPlatform,
@@ -11693,7 +11795,16 @@ if (require.main === module) {
   main();
 }
 
+function releaseLocalHeavyDeployLease(env = process.env) {
+  const signalPath = String(env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH || '').trim();
+  if (!signalPath) return false;
+  fs.writeFileSync(signalPath, 'desktop-local-build-complete\n');
+  log('Released local heavy-deploy CPU lease before managed host uploads.');
+  return true;
+}
+
 module.exports = {
+  releaseLocalHeavyDeployLease,
   stageManagedWindowsCodexRuntime,
   overlayManagedMacRuntimeResources,
   verifyManagedBundleIsolation,
@@ -11711,6 +11822,8 @@ module.exports = {
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,
   pruneCommittedSourcePayloads,
+  isCommittedSourceCacheResumable,
+  pruneCommittedSourceCacheForDiskPressure,
   copyManagedMacUnpackedRootNodeModules,
   validateManagedMacUnpackedRootNodeModules,
   stageManagedMacSdkRuntime,

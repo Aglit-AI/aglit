@@ -411,7 +411,7 @@ function resolveBoundedPositiveInt(value, fallback, min, max) {
 }
 
 function resolveXcodeJobCount() {
-  const fallback = Math.max(1, Math.min(2, Math.floor(os.cpus().length / 4) || 1));
+  const fallback = 1;
   return resolveBoundedPositiveInt(
     process.env.AGLIT_XCODE_JOBS || process.env.XCODE_JOBS,
     fallback,
@@ -618,11 +618,11 @@ function reportXcodeFailure(result, label) {
 }
 
 function isRecoverableArchiveSigningFailure(logText) {
-  return (
-    /errSecInternalComponent/.test(logText) ||
-    /Command CodeSign failed/i.test(logText) ||
-    (/\bCodeSign\b/.test(logText) && /\.appex|\.app/.test(logText))
-  );
+  if (/errSecInternalComponent|Command CodeSign failed/i.test(logText)) return true;
+  // Successful CodeSign commands also appear before unrelated bundle/compiler failures.
+  const failedCommands =
+    logText.match(/The following build commands failed:\s*\n([\s\S]*?)(?=\n(?:\(\d+ failures?\)|\*\*)|$)/i)?.[1] || '';
+  return /^\s*CodeSign\s+.+(?:\.app|\.appex)(?:[\s/]|$)/m.test(failedCommands);
 }
 
 function listCodeSigningIdentityNames(keychainPath) {
@@ -3113,11 +3113,11 @@ async function main() {
 
     // 3. Upload to App Store (unless build-only)
     if (!buildOnly) {
+      // Local archive, export/signing and security scanning are complete.
+      // Upload and Apple processing must not occupy the shared CPU build slot.
+      requestHeavyDeployLeaseRelease('local heavy work complete');
       if (!submitOnly) {
         uploadToAppStore(ipaPath);
-      }
-      if (submitToTestFlight || submitForReview) {
-        requestHeavyDeployLeaseRelease();
       }
       if (submitToTestFlight) {
         await submitBuildToTestFlight({
@@ -3176,6 +3176,7 @@ module.exports = {
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,
   shouldCleanIosBuild,
+  isRecoverableArchiveSigningFailure,
   resolveSubmitForReview,
   requestHeavyDeployLeaseRelease,
   findOrCreateAppStoreVersion,
