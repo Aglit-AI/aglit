@@ -148,3 +148,9 @@ it('resolves a cached employee owner only from exact scope and refuses agent amb
     )
   ).toBeNull();
 });
+
+it('rejects a cache row indexed under the wrong session identity', () => {
+  const wrong = { ...conversation(a, 'Wrong session'), id: 'other-session' };
+  expect(selectScopedConversation({ [scopedConversationKey(a.sessionId, a)]: wrong }, a.sessionId, a)).toBeNull();
+  expect(selectScopedConversation({ [a.sessionId]: wrong }, a.sessionId, a)).toBeNull();
+});

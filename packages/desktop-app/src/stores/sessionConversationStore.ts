@@ -43,11 +43,11 @@ export const selectScopedConversation = (
 ): SessionConversation | null => {
   const key = scopedConversationKey(sessionId, scope);
   const scoped = conversations[key];
-  if (scoped && scopedConversationKey(sessionId, readConversationScope(scoped)) === key)
+  if (scoped?.id === sessionId && scopedConversationKey(sessionId, readConversationScope(scoped)) === key)
     return scoped;
   const legacy = conversations[sessionId];
   // Unknown legacy ownership requires hydration, never retargeting.
-  return legacy && scopedConversationKey(sessionId, readConversationScope(legacy)) === key
+  return legacy?.id === sessionId && scopedConversationKey(sessionId, readConversationScope(legacy)) === key
     ? legacy
     : null;
 };
