@@ -1,3 +1,7 @@
+import {
+  classifyProviderPolicyRejection,
+  sanitizeProviderPolicyFailure,
+} from '../provider-policy-rejection';
 import { createCodexNativeGuard, codexNativeGuardManifest } from '../codex-native-hooks';
 import type { AgentConfig } from '@aglit-ai/types';
 import { CODEX_MCP_ONLY_GUARD } from './codex-mcp-only-guard';
@@ -60,6 +64,8 @@ function ensureFileWithContent(target: string, content: string) {
 }
 
 export function redactCodexDiagnostic(value: string): string {
+  const policyFailure = sanitizeProviderPolicyFailure(value);
+  if (policyFailure) return JSON.stringify(policyFailure);
   return value
     .replace(
       /data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([a-z0-9+/_=-]{20,})/gi,
@@ -1596,6 +1602,8 @@ class CodexInvocationRuntime {
   private readonly blockedCommandIds = new Set<string>();
   private readonly codexMcpToolIndex = new Map<string, CodexMcpToolStartInfo[]>();
   private codexLineBuffer = '';
+  private codexStderrLineBuffer = '';
+  private codexStderrLineOmitted = false;
   private codexPendingTool: CodexToolExecutionState | null = null;
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
   private hasEmittedAssistantMessage = false;
@@ -1672,10 +1680,31 @@ class CodexInvocationRuntime {
 
   handleStderrChunk(payload: StderrChunkPayload): void {
     const chunk = payload.stripped || payload.raw;
-    if (!chunk || !chunk.trim()) {
-      return;
+    if (!chunk) return;
+    const parts = chunk.split('\n');
+    for (let index = 0; index < parts.length; index += 1) {
+      const part = parts[index];
+      if (!this.codexStderrLineOmitted) {
+        if (this.codexStderrLineBuffer.length + part.length > 64 * 1024) {
+          // Never persist prefixes/tails of an oversized error: they can contain
+          // prompt text before the policy marker or tokens after it.
+          this.codexStderrLineBuffer = '';
+          this.codexStderrLineOmitted = true;
+        } else {
+          this.codexStderrLineBuffer += part;
+        }
+      }
+      if (index < parts.length - 1) {
+        this.writeProviderLog(
+          '[STDERR]',
+          this.codexStderrLineOmitted
+            ? '[omitted oversized Codex stderr line]'
+            : this.codexStderrLineBuffer
+        );
+        this.codexStderrLineBuffer = '';
+        this.codexStderrLineOmitted = false;
+      }
     }
-    this.writeProviderLog('[STDERR]', chunk);
   }
 
   private writeProviderLog(prefix: string, value: string): void {
@@ -1687,7 +1716,9 @@ class CodexInvocationRuntime {
       return;
     }
     try {
-      const redacted = redactCodexDiagnostic(value);
+      const redacted = classifyProviderPolicyRejection(this.terminalTurnFailure)
+        ? JSON.stringify(this.terminalTurnFailure)
+        : redactCodexDiagnostic(value);
       stream.write(`${prefix} ${redacted.endsWith('\n') ? redacted : `${redacted}\n`}`);
     } catch (error) {
       console.warn('⚠️ [CodexAdapter] Failed to write provider diagnostic log:', error);
@@ -1894,6 +1925,7 @@ class CodexInvocationRuntime {
   }
 
   handleInvocationEvent(event: any): StreamEventResult | null {
+    if (classifyProviderPolicyRejection(this.terminalTurnFailure)) return { handled: true };
     if (!event || typeof event !== 'object') {
       return null;
     }
@@ -1979,6 +2011,12 @@ class CodexInvocationRuntime {
 
     // Handle turn.failed - this includes usage limit errors
     if (event.type === 'turn.failed') {
+      const policyFailure = sanitizeProviderPolicyFailure(event);
+      if (policyFailure) {
+        this.terminalTurnFailure = policyFailure;
+        verboseLog('❌ [Codex] Turn rejected:', policyFailure.details);
+        return { handled: true };
+      }
       const errorMessage =
         typeof event.error === 'string'
           ? event.error
@@ -2035,7 +2073,14 @@ class CodexInvocationRuntime {
     }
 
     // Handle error events (these may come before turn.failed for transient errors like reconnecting)
-    if (event.type === 'error' && event.message) {
+    if (event.type === 'error') {
+      const policyFailure = sanitizeProviderPolicyFailure(event);
+      if (policyFailure) {
+        this.terminalTurnFailure = policyFailure;
+        verboseLog('❌ [Codex] Turn rejected:', policyFailure.details);
+        return { handled: true };
+      }
+      if (!event.message) return { handled: true };
       const errorMessage =
         typeof event.message === 'string' ? event.message : JSON.stringify(event.message);
 
@@ -2323,6 +2368,16 @@ class CodexInvocationRuntime {
       this.codexLineBuffer = '';
     }
 
+    if (this.codexStderrLineBuffer || this.codexStderrLineOmitted) {
+      this.writeProviderLog(
+        '[STDERR]',
+        this.codexStderrLineOmitted
+          ? '[omitted oversized Codex stderr line]'
+          : this.codexStderrLineBuffer
+      );
+      this.codexStderrLineBuffer = '';
+      this.codexStderrLineOmitted = false;
+    }
     this.writeProviderLog('[EXIT]', `Codex process exited ${new Date().toISOString()}`);
     this.closeProviderLogStream();
 
