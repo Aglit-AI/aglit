@@ -18,20 +18,21 @@ import { getAutomaticProviderCapacity } from '../chat/chat-orchestrator-service'
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 
-/** Called only with a request-object principal installed by consolidated authentication. */
-export async function readEmployeeCapacity(
-  scope: EmployeeCapacityScope
+/** Read only after the caller has authorized the agent and workspace. */
+export async function readLocalEmployeeCapacity(
+  workspaceId: string,
+  agentId: string
 ): Promise<Record<string, unknown>> {
   const runs = await container.resolve(DurableTaskRuntimeStore).listCapacityRuns(500);
   const service = container.resolve(TaskService);
   const tasks = [];
   // Resolve only current task definitions, never the UI's stale-while-revalidate list.
   for (const id of new Set(runs.map(run => run.taskId))) {
-    const task = await service.getTaskForExecution(id, scope.workspaceId);
+    const task = await service.getTaskForExecution(id, workspaceId);
     if (
       !task ||
-      task.workspaceId !== scope.workspaceId ||
-      getTaskDefinitionAgentId(task) !== scope.agentId
+      task.workspaceId !== workspaceId ||
+      getTaskDefinitionAgentId(task) !== agentId
     )
       continue;
     tasks.push({
@@ -88,6 +89,13 @@ export async function readEmployeeCapacity(
     advisory:
       'Read-only snapshot; no capacity is reserved. Task details are a bounded summary; counts include all observed runs. Null or stale measurements and incomplete counts mean unknown, not idle.',
   };
+}
+
+/** Called only with a request-object principal installed by consolidated authentication. */
+export async function readEmployeeCapacity(
+  scope: EmployeeCapacityScope
+): Promise<Record<string, unknown>> {
+  return readLocalEmployeeCapacity(scope.workspaceId, scope.agentId);
 }
 
 /** Explicit manager admission read; never invoked by ordinary UI roster polling. */

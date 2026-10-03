@@ -1,4 +1,4 @@
-import { fetchEmployeeCapacity } from './employee-capacity';
+import { fetchEmployeeCapacity, readLocalEmployeeCapacity } from './employee-capacity';
 import {
   resolveEmployeeDeviceInventory,
   selectEmployeeDirectoryAssignments,
@@ -587,10 +587,17 @@ export async function listManagedEmployees(
     });
   }
   const manager = assignments.find(entry => entry.employeeId === self.managerEmployeeId);
+  const selfCapacity = includeCapacity
+    ? await readLocalEmployeeCapacity(workspace.workspaceId, self.agentId).catch(() => ({
+        status: 'unavailable',
+        observed_at: new Date().toISOString(),
+        advisory: 'Local capacity is unknown because a fresh metrics snapshot was unavailable.',
+      }))
+    : undefined;
   return {
     success: true,
     action: 'list',
-    self: await describe(self),
+    self: { ...(await describe(self)), ...(includeCapacity ? { capacity: selfCapacity } : {}) },
     ...(manager ? { manager: await describe(manager) } : {}),
     employees,
     teammates: teammateEntries,

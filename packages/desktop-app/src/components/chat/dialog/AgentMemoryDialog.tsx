@@ -29,6 +29,8 @@ import {
 
 import { getApiUrl } from '../../../config/api';
 import { executeTool } from '../../../hooks/useToolsAPI';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { useSelectedWorkspaceStore } from '../../../stores/selectedWorkspaceStore';
 import { Dialog } from '../../Dialog';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { SessionSecurityTab } from './SessionSecurityTab';
@@ -202,6 +204,9 @@ interface AgentSkillSummary {
   kind: 'website' | 'app' | 'general';
   website?: string;
   appId?: string;
+  content?: string;
+  readOnly?: boolean;
+  actions?: Array<{ id: string; name: string; description?: string; content?: string }>;
 }
 
 interface ProjectValidationSkillSummary {
@@ -290,6 +295,18 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [agentConfig, setAgentConfig] = useState<AgentConfigData | null>(initialAgentConfig);
   const [memories, setMemories] = useState<AgentMemoriesData | null>(null);
   const [skills, setSkills] = useState<AgentSkillsOverview | null>(null);
+  const remoteScope = useRemoteScopeStore(state =>
+    JSON.stringify([
+      state.workspaceId,
+      state.deviceId,
+      state.cacheEpoch,
+      state.activeContext?.authenticatedEmail,
+    ])
+  );
+  const selectedWorkspaceId = useSelectedWorkspaceStore(state => state.selectedWorkspaceId);
+  const skillsScope = JSON.stringify([agentId, remoteScope, selectedWorkspaceId]);
+  const [loadedSkillsScope, setLoadedSkillsScope] = useState<string | null>(null);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
   const [facts, setFacts] = useState<AgentFact[]>([]);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -364,9 +381,13 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   // Fetch memories when dialog opens (use tools API)
   useEffect(() => {
     if (!isOpen || !agentId) return;
+    let cancelled = false;
 
     const fetchMemories = async () => {
       setLoading(true);
+      setSkills(null);
+      setLoadedSkillsScope(null);
+      setSkillsError(null);
       setError(null);
       setTeamEnergy(null);
       setTeamEnergyError(null);
@@ -424,6 +445,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
             'Agent skills'
           ),
         ]);
+        if (cancelled) return;
 
         const loadErrors: string[] = [];
         const readSettledToolResult = (
@@ -475,6 +497,10 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         const skillsData = readSettledToolResult(skillsResult, 'Failed to load agent skills') as {
           skills?: Partial<AgentSkillsOverview>;
         } | null;
+        setLoadedSkillsScope(skillsScope);
+        setSkillsError(
+          skillsData?.skills ? null : 'Skills are unavailable. Close and reopen settings to retry.'
+        );
 
         const agentPayload = agentData?.agent ?? null;
         if (agentPayload) {
@@ -518,13 +544,16 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           setError(loadErrors[0] ?? 'Some agent settings failed to load');
         }
       } catch (err) {
+        if (cancelled) return;
+        setLoadedSkillsScope(skillsScope);
+        setSkillsError(err instanceof Error ? err.message : 'Failed to load skills');
         setError(err instanceof Error ? err.message : 'Failed to load memories');
         if (initialAgentConfig) {
           setAgentConfig(previous => previous ?? initialAgentConfig);
           setMemories(previous => previous ?? { overall: null, apps: {}, websites: {} });
         }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
@@ -534,6 +563,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           `${getApiUrl()}/system/voice/stt/corrections?agentId=${encodeURIComponent(agentId)}`
         );
         const data = await response.json();
+        if (cancelled) return;
         if (data.success && data.corrections) {
           setSttCorrections(data.corrections);
         }
@@ -560,12 +590,13 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           }),
         ]);
         const data = result.success ? (result.data as { teamEnergy?: TeamEnergySummary }) : null;
+        if (cancelled) return;
         if (!data?.teamEnergy) {
           throw new Error(result.error || 'no live energy data returned');
         }
         setTeamEnergy(data.teamEnergy);
       } catch {
-        setTeamEnergyError('Team Energy is temporarily unavailable.');
+        if (!cancelled) setTeamEnergyError('Team Energy is temporarily unavailable.');
       } finally {
         if (timer) clearTimeout(timer);
       }
@@ -574,7 +605,10 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     void fetchMemories();
     void fetchTeamEnergy();
     void fetchSttCorrections();
-  }, [isOpen, agentId, initialAgentConfig, executeTool]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, agentId, initialAgentConfig, skillsScope]);
 
   const fetchLearningProposals = useCallback(async () => {
     setLoadingProposals(true);
@@ -1426,6 +1460,23 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   };
 
   const renderSkillsTab = () => {
+    if (loadedSkillsScope !== skillsScope) {
+      return (
+        <p role="status" className="py-8 text-center text-xs text-neutral-600">
+          Loading skills...
+        </p>
+      );
+    }
+    if (skillsError) {
+      return (
+        <p
+          role="alert"
+          className="rounded-lg border border-neutral-200 p-3 text-xs text-neutral-700"
+        >
+          {skillsError}
+        </p>
+      );
+    }
     const validationSkills = skills?.validationSkills ?? [];
     const globalSkills = skills?.globalSkills ?? [];
     const kindLabel: Record<ProjectValidationSkillSummary['kind'], string> = {
@@ -1515,27 +1566,57 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           {globalSkills.length > 0 ? (
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               {globalSkills.map(skill => (
-                <div
+                <details
                   key={skill.id}
                   className="rounded-lg border border-neutral-200/80 bg-neutral-50/55 p-2.5"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-neutral-900">{skill.name}</span>
-                    <span className="rounded-full border border-neutral-200 px-1.5 py-0.5 text-[9px] capitalize text-neutral-600">
-                      {skill.kind}
+                  <summary className="cursor-pointer text-[11px]">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-neutral-900">
+                        {skill.name}
+                      </span>
+                      <span className="rounded-full border border-neutral-200 px-1.5 py-0.5 text-[9px] capitalize text-neutral-600">
+                        {skill.kind}
+                      </span>
+                    </div>
+                    {skill.description ? (
+                      <p className="mt-1 text-[10px] leading-4 text-neutral-500">
+                        {skill.description}
+                      </p>
+                    ) : null}
+                    {skill.website || skill.appId ? (
+                      <p className="mt-1 truncate font-mono text-[9px] text-neutral-500">
+                        {skill.website || skill.appId}
+                      </p>
+                    ) : null}
+                    <span className="mt-2 block text-[10px] font-medium text-sky-700">
+                      View skill details
                     </span>
+                  </summary>
+                  <div className="mt-2 border-t border-neutral-200 pt-2">
+                    {skill.readOnly ? (
+                      <p className="text-[10px] text-neutral-500">Managed skill · read only</p>
+                    ) : null}
+                    <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-5 text-neutral-700">
+                      {skill.content || 'No skill instructions provided.'}
+                    </pre>
+                    {skill.actions?.map(action => (
+                      <section key={action.id} className="mt-3">
+                        <h4 className="text-[11px] font-semibold text-neutral-900">
+                          {action.name}
+                        </h4>
+                        {action.description ? (
+                          <p className="mt-1 text-[10px] text-neutral-600">{action.description}</p>
+                        ) : null}
+                        {action.content ? (
+                          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-5 text-neutral-700">
+                            {action.content}
+                          </pre>
+                        ) : null}
+                      </section>
+                    ))}
                   </div>
-                  {skill.description ? (
-                    <p className="mt-1 text-[10px] leading-4 text-neutral-500">
-                      {skill.description}
-                    </p>
-                  ) : null}
-                  {skill.website || skill.appId ? (
-                    <p className="mt-1 truncate font-mono text-[9px] text-neutral-500">
-                      {skill.website || skill.appId}
-                    </p>
-                  ) : null}
-                </div>
+                </details>
               ))}
             </div>
           ) : (

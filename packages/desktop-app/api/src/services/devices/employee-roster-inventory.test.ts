@@ -98,6 +98,7 @@ function roster(
     }),
     getDeviceId: () => deviceId,
     getManagedWorkspaceDeviceAssignments: async () => assignments,
+    selectEmployeeDirectoryAssignments: (entries: unknown[]) => entries,
     getManagedWorkspaceAgent: async (_storage: unknown, _workspace: string, agentId: string) => ({
       name: agentId,
       description: 'Code profile',
@@ -108,6 +109,9 @@ function roster(
     fs: { readdir: async () => [] },
     fetchEmployeeCapacity: () => {
       throw new Error('Default roster must not poll or start devices');
+    },
+    readLocalEmployeeCapacity: () => {
+      throw new Error('Default roster must not read capacity');
     },
     ...overrides,
   });
@@ -193,6 +197,7 @@ test('missing, default, mismatched agent/device and cross-workspace scopes fail 
 
 test('fresh oversight reads only current capacity, without historical receipts or mutations', async () => {
   const observed: string[] = [];
+  const localScopes: string[] = [];
   const result = normalize(
     await roster('manager-laptop', 'session', {
       fs: {
@@ -213,13 +218,36 @@ test('fresh oversight reads only current capacity, without historical receipts o
           tasks: [{ task_id: 'current', name: 'Current work' }],
         };
       },
+      readLocalEmployeeCapacity: async (workspaceId: string, agentId: string) => {
+        localScopes.push(`${workspaceId}:${agentId}`);
+        return {
+          status: 'available',
+          observed_at: '2026-09-30T12:00:00.000Z',
+          device: { cpu_percent: 42, metrics_captured_at: '2026-09-30T12:00:00.000Z' },
+        };
+      },
     })({ agentId: 'manager-agent', sessionId: 'existing' }, undefined, true)
   );
   assert.deepEqual(observed.sort(), ['peer', 'worker']);
+  assert.deepEqual(localScopes, ['workspace:manager-agent']);
+  assert.equal(result.self.capacity.device.cpu_percent, 42);
   for (const employee of result.employees) {
     assert.equal('delegated_tasks' in employee, false);
     assert.deepEqual(employee.capacity.tasks, [{ task_id: 'current', name: 'Current work' }]);
   }
+});
+
+test('fresh local metrics failure leaves self capacity unknown, never zero', async () => {
+  const result = normalize(
+    await roster('worker-laptop', 'session', {
+      fetchEmployeeCapacity: async () => ({ status: 'unavailable' }),
+      readLocalEmployeeCapacity: async () => {
+        throw new Error('metrics unavailable');
+      },
+    })({ agentId: 'worker-agent', sessionId: 'existing' }, undefined, true)
+  );
+  assert.equal(result.self.capacity.status, 'unavailable');
+  assert.equal(result.self.capacity.device, undefined);
 });
 
 test('cached roster is a bounded recent summary and does not create or update tasks', async () => {

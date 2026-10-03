@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
+import { useSelectedWorkspaceStore } from '../../../stores/selectedWorkspaceStore';
 import { AgentMemoryDialog } from './AgentMemoryDialog';
 
 jest.mock('@/i18n', () => ({
@@ -268,6 +269,11 @@ describe('AgentMemoryDialog', () => {
                   description: 'Use the authenticated production route.',
                   kind: 'website',
                   website: 'console.aglit.ai',
+                  content: 'Inspect the authenticated page before changing settings.',
+                  readOnly: true,
+                  actions: [
+                    { id: 'inspect', name: 'Inspect page', content: 'Capture the actual page.' },
+                  ],
                 },
                 {
                   id: 'app-skill',
@@ -301,5 +307,77 @@ describe('AgentMemoryDialog', () => {
     expect(screen.getByText('Remote chat website')).toBeTruthy();
     expect(screen.getByText('Aglit iOS app')).toBeTruthy();
     expect(screen.getByText('/Users/admin/Projects/aglit-ai')).toBeTruthy();
+    const summary = screen.getByText('Remote chat website').closest('summary')!;
+    fireEvent.click(summary);
+    expect(summary.closest('details')?.open).toBe(true);
+    expect(
+      screen.getByText('Inspect the authenticated page before changing settings.')
+    ).toBeTruthy();
+    expect(screen.getByText('Capture the actual page.')).toBeTruthy();
+    expect(screen.getByText('Managed skill · read only')).toBeTruthy();
+    expect(screen.getByText('Prefer deterministic browser actions.')).toBeTruthy();
+  });
+
+  it('distinguishes loading, a successful empty result, and a failed skills read', async () => {
+    let resolveSkills!: (value: any) => void;
+    executeToolMock.mockImplementation(async (request: any): Promise<any> => {
+      if (request.args.action === 'get_skills')
+        return new Promise(resolve => {
+          resolveSkills = resolve;
+        });
+      return { success: true, data: {} };
+    });
+    const view = render(
+      <AgentMemoryDialog isOpen onClose={jest.fn()} agentId="empty-agent" agentName="Empty" />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Skills' }));
+    expect(screen.getByText('Loading skills...')).toBeTruthy();
+    expect(screen.queryByText('No website, app, or general skills linked.')).toBeNull();
+    await act(async () =>
+      resolveSkills({
+        success: true,
+        data: { skills: { text: '', globalSkills: [], validationSkills: [] } },
+      })
+    );
+    expect(await screen.findByText('No website, app, or general skills linked.')).toBeTruthy();
+    view.rerender(
+      <AgentMemoryDialog isOpen onClose={jest.fn()} agentId="denied-agent" agentName="Denied" />
+    );
+    expect(screen.getByText('Loading skills...')).toBeTruthy();
+    await act(async () => resolveSkills({ success: false, error: 'Forbidden' }));
+    expect(
+      await screen.findByText('Skills are unavailable. Close and reopen settings to retry.')
+    ).toBeTruthy();
+    expect(screen.queryByText('No website, app, or general skills linked.')).toBeNull();
+  });
+
+  it('does not render an old employee or tenant response after scope changes', async () => {
+    const pending: Array<(value: any) => void> = [];
+    executeToolMock.mockImplementation(async (request: any): Promise<any> => {
+      if (request.args.action === 'get_skills')
+        return new Promise(resolve => pending.push(resolve));
+      return { success: true, data: {} };
+    });
+    const result = (text: string) => ({
+      success: true,
+      data: { skills: { text, globalSkills: [], validationSkills: [] } },
+    });
+    const view = render(
+      <AgentMemoryDialog isOpen onClose={jest.fn()} agentId="first-agent" agentName="First" />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Skills' }));
+    view.rerender(
+      <AgentMemoryDialog isOpen onClose={jest.fn()} agentId="second-agent" agentName="Second" />
+    );
+    await act(async () => pending[1](result('Second employee notes')));
+    expect(await screen.findByText('Second employee notes')).toBeTruthy();
+    await act(async () => pending[0](result('Old employee private notes')));
+    expect(screen.queryByText('Old employee private notes')).toBeNull();
+    act(() => useSelectedWorkspaceStore.getState().setSelectedWorkspaceId('other-tenant'));
+    expect(screen.queryByText('Second employee notes')).toBeNull();
+    expect(screen.getByText('Loading skills...')).toBeTruthy();
+    await act(async () => pending[2](result('Other tenant notes')));
+    expect(await screen.findByText('Other tenant notes')).toBeTruthy();
+    expect(screen.queryByText('Second employee notes')).toBeNull();
   });
 });
