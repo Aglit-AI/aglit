@@ -21,6 +21,7 @@ jest.mock('../../routers/user-oauth-router', () => ({
 }));
 
 import {
+  isCurrentDurableTaskInvocation,
   buildAglitExhaustedMessage,
   buildAglitFailoverThought,
   buildAglitFailoverThoughtMetadata,
@@ -700,5 +701,33 @@ describe('buildAglitFailoverThoughtMetadata', () => {
       providerRetrying: true,
       retryProviderEventType: 'provider_quota_exceeded',
     });
+  });
+});
+
+
+describe('durable task invocation identity', () => {
+  const run = {
+    id: 'run',
+    taskId: 'task',
+    sessionId: 'session',
+    ownerId: 'owner',
+    state: 'starting' as const,
+  };
+  const identity = { taskId: 'task', runId: 'run', ownerId: 'owner' };
+  it.each(['starting', 'running'] as const)('accepts the current %s owner and session', (state) => {
+    expect(isCurrentDurableTaskInvocation({ ...run, state }, identity, 'session')).toBe(true);
+  });
+  it.each([
+    null,
+    { ...run, id: 'other-run' },
+    { ...run, taskId: 'other-task' },
+    { ...run, sessionId: 'old-session' },
+    { ...run, ownerId: 'old-owner' },
+    ...(['waiting', 'paused', 'failed', 'cancelled', 'succeeded'] as const).map((state) => ({
+      ...run,
+      state,
+    })),
+  ])('rejects mismatched or inactive durable ownership: %j', (staleRun) => {
+    expect(isCurrentDurableTaskInvocation(staleRun, identity, 'session')).toBe(false);
   });
 });

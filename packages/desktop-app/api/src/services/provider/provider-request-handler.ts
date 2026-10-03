@@ -233,7 +233,7 @@ import { clearSessionTerminalState } from '../chat/session-lifecycle-state-servi
 
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
-import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore, type DurableTaskRun } from '../task/durable-task-runtime-store';
 import { TaskService } from '../task/task-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
 import type { DesktopService } from '../core/desktop-automation-service';
@@ -289,6 +289,17 @@ type DurableTaskProviderFailureIdentity = {
   runId: string;
   ownerId: string;
 };
+
+export const isCurrentDurableTaskInvocation = (
+  durableRun: Pick<DurableTaskRun, 'id' | 'taskId' | 'sessionId' | 'ownerId' | 'state'> | null,
+  identity: { taskId: string; runId: string; ownerId: string },
+  sessionId: string
+): boolean =>
+  durableRun?.id === identity.runId &&
+  durableRun.taskId === identity.taskId &&
+  durableRun.sessionId === sessionId &&
+  durableRun.ownerId === identity.ownerId &&
+  (durableRun.state === 'starting' || durableRun.state === 'running');
 
 export async function finalizeDurableTaskProviderFailure(options: {
   identity: DurableTaskProviderFailureIdentity;
@@ -4378,12 +4389,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           throw new Error('Invalid durable task invocation identity');
         }
         const durableRun = await container.resolve(DurableTaskRuntimeStore).get(runId);
-        const identityMatches =
-          durableRun?.id === runId &&
-          durableRun.taskId === taskId &&
-          durableRun.sessionId === actualSessionId &&
-          durableRun.ownerId === ownerId &&
-          (durableRun.state === 'starting' || durableRun.state === 'running');
+        const identityMatches = isCurrentDurableTaskInvocation(
+          durableRun,
+          { taskId, runId, ownerId },
+          actualSessionId
+        );
         if (!identityMatches) {
           throw new Error(`Durable task invocation identity is no longer current for run ${runId}`);
         }
