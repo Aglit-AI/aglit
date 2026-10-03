@@ -547,7 +547,11 @@ export class TodoTool extends BaseTool {
           assetUri: proof.proof?.assetUri,
           mimeType: proof.proof?.mimeType,
           thumbnailAssetUri: proof.proof?.thumbnailAssetUri,
-          imageUrl: proofImagePath,
+          // Native image attachments need the original inspected artifact; the
+          // completion card may retain its cropped thumbnail independently.
+          imageUrl: proof.proof?.mimeType?.startsWith('image/')
+            ? proof.proof.assetUri || proofImagePath
+            : proofImagePath,
         });
       } catch (notificationError) {
         console.warn(
