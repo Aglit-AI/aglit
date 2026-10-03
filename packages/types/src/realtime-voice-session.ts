@@ -37,6 +37,7 @@ export interface RealtimeVoiceChannel {
   readyState: string;
   onmessage: ((event: { data: string }) => void) | null;
   onclose: (() => void) | null;
+  onopen?: (() => void) | null;
   send(message: string): void;
   close(): void;
 }
@@ -102,6 +103,7 @@ export class RealtimeVoiceSession {
   private turns = new RealtimeVoiceTurnDispatcher(text => this.emit({ type: 'request', text }));
   private speechInFlight = false;
   private speechTailTimer: ReturnType<typeof setTimeout> | null = null;
+  private readyTimeout: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private emit: (event: RealtimeVoiceEvent) => void,
@@ -124,6 +126,11 @@ export class RealtimeVoiceSession {
         return;
       }
       this.microphone = microphone;
+      // Bound negotiation after the user-controlled permission request.
+      this.readyTimeout = setTimeout(
+        () => this.fail('Voice took too long to connect. Please try again.'),
+        20_000
+      );
       const peer = this.environment.createPeer();
       this.peer = peer;
       microphone.getTracks().forEach(track => peer.addTrack(track, microphone));
@@ -147,6 +154,7 @@ export class RealtimeVoiceSession {
       };
       const channel = peer.createDataChannel('oai-events');
       this.channel = channel;
+      channel.onopen = () => this.flushSpeech();
       channel.onmessage = event => {
         if (this.stopped) return;
         try {
@@ -166,11 +174,6 @@ export class RealtimeVoiceSession {
       if (this.stopped) return;
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (this.stopped) return;
-      const timeout = setTimeout(
-        () => this.fail('Voice took too long to connect. Please try again.'),
-        20_000
-      );
-      this.controller.signal.addEventListener('abort', () => clearTimeout(timeout), { once: true });
       this.levelTimer = setInterval(() => {
         if (this.stopped) return;
         void peer
@@ -188,9 +191,6 @@ export class RealtimeVoiceSession {
           })
           .catch(() => {});
       }, 150);
-      // Ready clears the timeout without terminating the call's abort controller.
-      this.clearReadyTimeout = () => clearTimeout(timeout);
-      if (this.ready) this.clearReadyTimeout();
     } catch (error) {
       if (this.stopped) return;
       this.stop();
@@ -198,7 +198,10 @@ export class RealtimeVoiceSession {
     }
   }
 
-  private clearReadyTimeout = () => {};
+  private clearReadyTimeout(): void {
+    if (this.readyTimeout) clearTimeout(this.readyTimeout);
+    this.readyTimeout = null;
+  }
 
   private receive(event: Record<string, any>): void {
     switch (event.type) {
@@ -242,7 +245,7 @@ export class RealtimeVoiceSession {
         if (event.turn?.role === 'user' && typeof event.turn.transcript === 'string') {
           this.turns.accept('turn', event.turn.transcript, event.turn.id);
         }
-        if (event.turn?.role === 'assistant') {
+        if (event.turn?.role === 'assistant' && this.speechInFlight) {
           // The final data event can precede the last Opus packets at the speaker.
           if (this.speechTailTimer) clearTimeout(this.speechTailTimer);
           this.speechTailTimer = setTimeout(() => {
