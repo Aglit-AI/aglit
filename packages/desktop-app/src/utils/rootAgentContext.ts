@@ -2,65 +2,52 @@ import type { RootAgentContextDefinition, RootAgentContextId } from '@aglit-ai/t
 
 type RootAgentContextPayload = {
   sessionContext: string | null;
-  examplePhraseTagFilter: string | string[] | null;
   defaultInitialMessage: string | null;
 };
 
 const CONTEXT_FALLBACKS: Record<
   RootAgentContextId,
-  { defaultMessage: string; exampleTag?: string | string[] }
+  { defaultMessage: string }
 > = {
   agent_builder: {
     defaultMessage: 'Build an agent that helps me triage customer support tickets',
-    exampleTag: 'agent_builder',
   },
   task_builder: {
     defaultMessage:
       'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
-    exampleTag: 'task_builder',
   },
   tool_builder: {
     defaultMessage: 'Help me create a new tool for my agents.',
-    exampleTag: 'tool_builder',
   },
   tool_builder_shell: {
     defaultMessage: 'Create a shell tool that zips project logs and uploads them to S3.',
-    exampleTag: 'tool_builder_shell',
   },
   tool_builder_browser: {
     defaultMessage: 'Create a tool that captures the latest release notes from our app dashboard.',
-    exampleTag: 'tool_builder_browser',
   },
   tool_builder_app: {
     defaultMessage:
       'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
-    exampleTag: 'tool_builder_app',
   },
   tool_builder_mcp: {
     defaultMessage: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
-    exampleTag: 'tool_builder_mcp',
   },
   browser_profile_builder: {
     defaultMessage: 'Audit this profile and lock it down to *.company.com domains.',
-    exampleTag: 'browser_profile_builder',
   },
   container_profile_builder: {
     defaultMessage:
       'Create a new read-only terminal profile that permits git, npm, and test runners.',
-    exampleTag: 'container_profile_builder',
   },
   chat_builder: {
     defaultMessage:
       'Make the remote chat match a dark, futuristic aesthetic with subtle gradients.',
-    exampleTag: 'chat_builder',
   },
   agent_evaluator: {
     defaultMessage: 'Test the source-verifier agent with all its example phrases.',
-    exampleTag: 'agent_evaluator',
   },
   mcp_tool_integrator: {
     defaultMessage: 'Find and integrate the Notion MCP server.',
-    exampleTag: 'mcp_tool_integrator',
   },
 };
 
@@ -86,7 +73,6 @@ const safeGetRootAgentContext = (
     label: toDisplayLabel(contextId),
     sessionContext: fallbackSessionContext(contextId),
     defaultInitialMessage: fallback.defaultMessage,
-    examplePhraseTagFilter: fallback.exampleTag,
   };
 };
 
@@ -97,7 +83,6 @@ export const resolveRootAgentContext = (
   if (!contextId) {
     return {
       sessionContext: additionalContext || null,
-      examplePhraseTagFilter: null,
       defaultInitialMessage: null,
     };
   }
@@ -111,7 +96,6 @@ export const resolveRootAgentContext = (
 
   return {
     sessionContext: segments.join('\n\n---\n\n'),
-    examplePhraseTagFilter: definition?.examplePhraseTagFilter ?? fallback?.exampleTag ?? null,
     defaultInitialMessage: definition?.defaultInitialMessage ?? fallback?.defaultMessage ?? null,
   };
 };

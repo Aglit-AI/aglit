@@ -112,7 +112,6 @@ export type ChatDialogProps = {
   sessionApiConfig?: ChatDialogApiConfig;
   forkSessionId?: string | null;
   sessionContext?: string | null;
-  examplePhraseTagFilter?: string | string[] | null;
   providerArgs?: string[];
   containerClassName?: string;
   onSessionIdChange?: (sessionId: string | null) => void;

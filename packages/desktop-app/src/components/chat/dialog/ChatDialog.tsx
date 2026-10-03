@@ -582,7 +582,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId: routeSessionId = null,
     initialSession = null,
     onChatDeleted,
-    examplePhraseTagFilter = null,
     skipAutoOverlay = false,
     summonMessage,
     summonedViaWakeWord = false,
@@ -2768,7 +2767,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const { examplePhrases } = useChatDialogExamplePhrases({
     resolvedAgent: agent,
-    examplePhraseTagFilter,
   });
   useChatDialogOpenHydration({
     isOpen,
@@ -3632,7 +3630,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     examplePhrases,
     resolvedAgentName,
     resolvedWakeWords,
-    examplePhraseTagFilter,
     initialSession,
     onOpenStream: handleOverlayOpenStream,
     onToolAction: handleOverlayToolAction,

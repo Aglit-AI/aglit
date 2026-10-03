@@ -1,29 +1,15 @@
 import { useMemo } from 'react';
-import {
-  examplePhrasesToStrings,
-  filterExamplePhrasesByTags,
-  normalizeExamplePhraseList,
-} from '@aglit-ai/types';
+import { examplePhrasesToStrings, normalizeExamplePhraseList } from '@aglit-ai/types';
 
 type UseChatDialogExamplePhrasesParams = {
-  examplePhraseTagFilter?: string | string[] | null;
   resolvedAgent: { examplePhrases?: Parameters<typeof normalizeExamplePhraseList>[0] } | null | undefined;
 };
 
-// Suggestions come from already-loaded agent metadata. Opening a chat must not
-// launch background tool calls or proactive generation requests.
-export const useChatDialogExamplePhrases = ({
-  resolvedAgent,
-  examplePhraseTagFilter,
-}: UseChatDialogExamplePhrasesParams) => {
-  const examplePhrases = useMemo(() => {
-    const phrases = normalizeExamplePhraseList(resolvedAgent?.examplePhrases).filter(
-      entry => !entry.tags?.some(tag => tag.trim().toLowerCase() === 'proactive')
-    );
-    const filtered = examplePhraseTagFilter
-      ? filterExamplePhrasesByTags(phrases, examplePhraseTagFilter)
-      : phrases;
-    return examplePhrasesToStrings(filtered.length ? filtered : phrases);
-  }, [resolvedAgent?.examplePhrases, examplePhraseTagFilter]);
+// Suggestions come only from loaded agent metadata. Tags never select or suppress phrases.
+export const useChatDialogExamplePhrases = ({ resolvedAgent }: UseChatDialogExamplePhrasesParams) => {
+  const examplePhrases = useMemo(
+    () => examplePhrasesToStrings(normalizeExamplePhraseList(resolvedAgent?.examplePhrases)),
+    [resolvedAgent?.examplePhrases]
+  );
   return { examplePhrases };
 };

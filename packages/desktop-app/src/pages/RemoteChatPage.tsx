@@ -1593,9 +1593,6 @@ export function RemoteChatPage({
       ? 'text'
       : (normalizeChatModeParam(new URLSearchParams(window.location.search).get('mode')) ?? 'text')
   );
-  const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
-    string | string[] | null
-  >(null);
   const pendingScenarioIdRef = useRef<string | null>(null);
   const sessionIdParamRef = useRef<string | null>(initialRouteSessionId);
   const hasObservedChatSessionIdRef = useRef(Boolean(initialRouteSessionId));
@@ -2693,40 +2690,6 @@ export function RemoteChatPage({
     if (normalizedMode) {
       hasExplicitModeParamRef.current = true;
       setChatModeParam(normalizedMode);
-    }
-    const exampleFilters = params.getAll('examplePhraseFilter');
-    console.log('[RemoteChatPage] Parsing URL params:', {
-      url: window.location.href,
-      mode: modeParam,
-      exampleFilters,
-      allParams: Object.fromEntries(params.entries()),
-    });
-    if (normalizedScenario) {
-      setSessionExampleFilterParam(null);
-      console.log('[RemoteChatPage] Ignoring example phrase filter while launching scenario');
-    } else if (exampleFilters.length === 0) {
-      setSessionExampleFilterParam(null);
-      console.log('[RemoteChatPage] No example phrase filter in URL');
-    } else if (exampleFilters.length === 1) {
-      const raw = exampleFilters[0];
-      const parts = raw
-        .split(',')
-        .map(value => value.trim())
-        .filter(Boolean);
-      if (parts.length === 0) {
-        setSessionExampleFilterParam(null);
-        console.log('[RemoteChatPage] Empty example phrase filter');
-      } else if (parts.length === 1) {
-        setSessionExampleFilterParam(parts[0]);
-        console.log('[RemoteChatPage] Single example phrase filter:', parts[0]);
-      } else {
-        setSessionExampleFilterParam(parts);
-        console.log('[RemoteChatPage] Multiple example phrase filters:', parts);
-      }
-    } else {
-      const normalized = exampleFilters.map(value => value.trim()).filter(Boolean);
-      setSessionExampleFilterParam(normalized.length > 0 ? normalized : null);
-      console.log('[RemoteChatPage] Normalized example phrase filters:', normalized);
     }
     hasParsedInitialUrlParamsRef.current = true;
   }, [remoteRouteSessionId, remoteRouteView, rewriteCurrentRemoteUrl]);
@@ -6535,7 +6498,6 @@ export function RemoteChatPage({
             onRequestStreamSelect={onRequestStreamSelect}
             onBack={embeddedPanel ? onEmbeddedClose : isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
-            examplePhraseTagFilter={sessionExampleFilterParam}
             sessionApiConfig={sessionApiConfig}
             onSessionIdChange={handleSessionIdChange}
             onChatDeleted={handleChatDeleted}

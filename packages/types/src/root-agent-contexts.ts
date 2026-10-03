@@ -23,8 +23,6 @@ export interface RootAgentContextDefinition {
   sessionContext: string;
   /** Optional default starter message to drop into the composer. */
   defaultInitialMessage?: string;
-  /** Example phrase tags we should bias toward when seeding prompts. */
-  examplePhraseTagFilter?: string | string[];
 }
 
 const join = (sections: string[]): string => sections.filter(Boolean).join('\n\n');
@@ -33,7 +31,6 @@ export interface RootAgentSessionConfig {
   agentId: string;
   sessionContext: string | null;
   defaultInitialMessage: string | null;
-  examplePhraseTagFilter?: string | string[] | null;
   definition?: RootAgentContextDefinition | null;
 }
 
@@ -48,7 +45,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
       'Never propose mock integrations—if a dependency is unavailable, explain the limitation and recommend an alternative.',
     ]),
     defaultInitialMessage: 'Build an agent that helps me triage customer support tickets',
-    examplePhraseTagFilter: 'agent_builder',
   },
   task_builder: {
     id: 'task_builder',
@@ -61,7 +57,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     ]),
     defaultInitialMessage:
       'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
-    examplePhraseTagFilter: 'task_builder',
   },
   tool_builder: {
     id: 'tool_builder',
@@ -75,7 +70,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
       'Avoid generic placeholders like "continue with requested task". If a step depends on selectors, include selector strategy and fallback. If a step downloads files, require stream/progress verification and final saved path.',
     ]),
     defaultInitialMessage: 'Help me create a new tool for my agents.',
-    examplePhraseTagFilter: 'tool_builder',
   },
   tool_builder_shell: {
     id: 'tool_builder_shell',
@@ -86,7 +80,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
       'Initialize git, commit each version, and pass the resulting commit SHA when registering via the tool builder APIs (`create_tool`, `update_tool`, `test_tool`). Explain prerequisites before running commands and only rely on real APIs/data sources.',
     ]),
     defaultInitialMessage: 'Create a shell tool that zips project logs and uploads them to S3.',
-    examplePhraseTagFilter: 'tool_builder_shell',
   },
   tool_builder_browser: {
     id: 'tool_builder_browser',
@@ -98,7 +91,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     ]),
     defaultInitialMessage:
       'Create a tool that captures the latest release notes from our app dashboard.',
-    examplePhraseTagFilter: 'tool_builder_browser',
   },
   tool_builder_app: {
     id: 'tool_builder_app',
@@ -110,7 +102,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     ]),
     defaultInitialMessage:
       'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
-    examplePhraseTagFilter: 'tool_builder_app',
   },
   tool_builder_mcp: {
     id: 'tool_builder_mcp',
@@ -122,7 +113,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     ]),
     defaultInitialMessage:
       'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
-    examplePhraseTagFilter: 'tool_builder_mcp',
   },
   browser_profile_builder: {
     id: 'browser_profile_builder',
@@ -133,7 +123,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
       'Always highlight security trade-offs and recommend validation steps like launching the profile and confirming logins still work.',
     ]),
     defaultInitialMessage: 'Audit this profile and lock it down to *.company.com domains.',
-    examplePhraseTagFilter: 'browser_profile_builder',
   },
   container_profile_builder: {
     id: 'container_profile_builder',
@@ -145,7 +134,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     ]),
     defaultInitialMessage:
       'Create a new read-only terminal profile that permits git, npm, and test runners.',
-    examplePhraseTagFilter: 'container_profile_builder',
   },
   chat_builder: {
     id: 'chat_builder',
@@ -157,7 +145,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     ]),
     defaultInitialMessage:
       'Make the remote chat match a dark, futuristic aesthetic with subtle gradients.',
-    examplePhraseTagFilter: 'chat_builder',
   },
   agent_evaluator: {
     id: 'agent_evaluator',
@@ -168,7 +155,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
       'Record latency, tool usage, success/failure details, and submit a structured evaluation with actionable feedback. Prioritize reproducibility and note any regressions or missing guardrails.',
     ]),
     defaultInitialMessage: 'Test the source-verifier agent with all its example phrases.',
-    examplePhraseTagFilter: 'agent_evaluator',
   },
   mcp_tool_integrator: {
     id: 'mcp_tool_integrator',
@@ -179,7 +165,6 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
       'When OAuth or browser-based auth is needed, guide the user through the flow, confirm tools were registered, and provide next steps for operating the new integration.',
     ]),
     defaultInitialMessage: 'Find and integrate the Notion MCP server.',
-    examplePhraseTagFilter: 'mcp_tool_integrator',
   },
 };
 
@@ -202,7 +187,6 @@ export const buildRootAgentSession = (
     agentId: ROOT_AGENT_ID,
     sessionContext,
     defaultInitialMessage: definition?.defaultInitialMessage ?? null,
-    examplePhraseTagFilter: definition?.examplePhraseTagFilter ?? null,
     definition,
   };
 };

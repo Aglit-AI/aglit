@@ -1,3 +1,4 @@
+import { collectConfiguredExamplePhraseStrings } from '../utils/configuredExamplePhrases';
 import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import { typedApi } from '@/api/desktop-api';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
@@ -81,8 +82,6 @@ import {
   RuntimeApiEndpoint,
   WELL_KNOWN_APP_IDS,
   buildRemoteBrowserRoutePath,
-  examplePhrasesToStrings,
-  filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
 import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react';
@@ -1552,46 +1551,6 @@ const normalizeSessionAgentId = (value: string | null | undefined): string | nul
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const collectExamplePhraseStrings = (
-  options?: { tagFilter?: string | string[] | null },
-  ...sources: unknown[]
-): string[] => {
-  const phraseEntries: Array<string | ExamplePhraseWithTags> = [];
-  for (const source of sources) {
-    if (!Array.isArray(source)) {
-      continue;
-    }
-    for (const entry of source) {
-      if (typeof entry === 'string') {
-        phraseEntries.push(entry);
-        continue;
-      }
-      if (
-        entry &&
-        typeof entry === 'object' &&
-        'phrase' in entry &&
-        typeof (entry as { phrase?: unknown }).phrase === 'string'
-      ) {
-        const typedEntry = entry as { phrase: string; tags?: unknown };
-        phraseEntries.push({
-          phrase: typedEntry.phrase,
-          ...(Array.isArray(typedEntry.tags)
-            ? {
-                tags: typedEntry.tags.filter((tag): tag is string => typeof tag === 'string'),
-              }
-            : {}),
-        });
-      }
-    }
-  }
-  const normalized = normalizeExamplePhraseList(phraseEntries);
-  const filtered =
-    options?.tagFilter != null
-      ? filterExamplePhrasesByTags(normalized, options.tagFilter)
-      : normalized;
-  return examplePhrasesToStrings(filtered);
-};
-
 const truncatePhrase = (phrase: string, maxChars: number): string => {
   const normalized = phrase.trim();
   if (normalized.length <= maxChars) {
@@ -1605,32 +1564,6 @@ const buildTryPhraseLabel = (
   phrase: string,
   maxPhraseChars: number
 ): string => `${prefix} "${truncatePhrase(phrase, maxPhraseChars).replace(/"/g, "'")}"`;
-
-type InstalledProviderCli = 'codex' | 'claude' | 'gemini';
-
-const PROVIDER_CLI_LABELS: Record<InstalledProviderCli, string> = {
-  codex: 'Codex',
-  claude: 'Claude',
-  gemini: 'Gemini',
-};
-
-const CLI_WEBSITE_POTATO_PHRASE_TEMPLATES = [
-  'Use {provider} to make a website about potatoes, launch the local dev server, and open localhost so I can see it.',
-  'Use {provider} to build a potatoes website with a polished homepage, run it locally, and open localhost for preview.',
-] as const;
-
-const buildRandomCliPotatoPhrase = (providers: InstalledProviderCli[]): string | null => {
-  if (!Array.isArray(providers) || providers.length === 0) {
-    return null;
-  }
-  const provider = providers[Math.floor(Math.random() * providers.length)];
-  const template =
-    CLI_WEBSITE_POTATO_PHRASE_TEMPLATES[
-      Math.floor(Math.random() * CLI_WEBSITE_POTATO_PHRASE_TEMPLATES.length)
-    ];
-  const label = PROVIDER_CLI_LABELS[provider];
-  return template.replace('{provider}', label).trim();
-};
 
 const EXAMPLE_PHRASE_ROTATION_INTERVAL_MS = 9000;
 const MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS = 72;
@@ -1997,9 +1930,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
             resource.description
           : resource.description;
         const examplePhrases = isPrimaryAssistant
-          ? remoteResolvedContext?.resolvedAgentExamplePhrases?.length
+          ? Array.isArray(remoteResolvedContext?.resolvedAgentExamplePhrases)
             ? remoteResolvedContext.resolvedAgentExamplePhrases
-            : selectedWorkspace.primaryAssistantExamplePhrases?.length
+            : Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
               ? selectedWorkspace.primaryAssistantExamplePhrases
               : remotePrimaryAssistant?.examplePhrases || resource.examplePhrases
           : resource.examplePhrases;
@@ -2033,13 +1966,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
             'Assistant',
           ...(description ? { shortDescription: description, description } : {}),
           ...((
-            selectedWorkspace.primaryAssistantExamplePhrases?.length
+            Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
               ? selectedWorkspace.primaryAssistantExamplePhrases
               : remotePrimaryAssistant.examplePhrases
           )
             ? {
                 examplePhrases: toWorkspaceAssistantExamplePhrases(
-                  selectedWorkspace.primaryAssistantExamplePhrases?.length
+                  Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
                     ? selectedWorkspace.primaryAssistantExamplePhrases
                     : remotePrimaryAssistant.examplePhrases
                 ),
@@ -2060,9 +1993,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
           selectedWorkspace.primaryAssistantShortDescription?.trim() ||
           remotePrimaryAssistant?.shortDescription?.trim() ||
           remotePrimaryAssistant?.description?.trim();
-        const examplePhrases = remoteResolvedContext?.resolvedAgentExamplePhrases?.length
+        const examplePhrases = Array.isArray(remoteResolvedContext?.resolvedAgentExamplePhrases)
           ? remoteResolvedContext.resolvedAgentExamplePhrases
-          : selectedWorkspace.primaryAssistantExamplePhrases?.length
+          : Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
             ? selectedWorkspace.primaryAssistantExamplePhrases
             : remotePrimaryAssistant?.examplePhrases;
         resourceAgents.unshift({
@@ -2138,11 +2071,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     selectedWorkspace.primaryAssistantShortDescription?.trim(),
                 }
               : {}),
-            ...(remoteResolvedContext?.resolvedAgentExamplePhrases?.length ||
-            selectedWorkspace.primaryAssistantExamplePhrases?.length
+            ...(Array.isArray(remoteResolvedContext?.resolvedAgentExamplePhrases) ||
+            Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
               ? {
                   examplePhrases: toWorkspaceAssistantExamplePhrases(
-                    remoteResolvedContext?.resolvedAgentExamplePhrases?.length
+                    Array.isArray(remoteResolvedContext?.resolvedAgentExamplePhrases)
                       ? remoteResolvedContext.resolvedAgentExamplePhrases
                       : selectedWorkspace.primaryAssistantExamplePhrases
                   ),
@@ -2641,24 +2574,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     fallbackWorkspaceExamplePhrases !== undefined
       ? primaryAssistantAgentRecord?.examplePhrases
       : undefined;
-  const [detectedCliExamplePhrases, setDetectedCliExamplePhrases] = React.useState<string[]>([]);
   const agentExamplePhrases = React.useMemo(
     () =>
-      collectExamplePhraseStrings(
-        undefined,
+      collectConfiguredExamplePhraseStrings(
         selectedAssistant?.examplePhrases,
         selectedAgentRecord?.examplePhrases,
         remoteResolvedContext?.resolvedAgentExamplePhrases,
         remotePrimaryAssistant?.examplePhrases,
         referencePrimaryAgent?.examplePhrases,
         fallbackWorkspaceExamplePhrases,
-        fallbackPrimaryAssistantAgentExamplePhrases,
-        detectedCliExamplePhrases
+        fallbackPrimaryAssistantAgentExamplePhrases
       ),
     [
       fallbackWorkspaceExamplePhrases,
       fallbackPrimaryAssistantAgentExamplePhrases,
-      detectedCliExamplePhrases,
       referencePrimaryAgent?.examplePhrases,
       remoteResolvedContext?.resolvedAgentExamplePhrases,
       remotePrimaryAssistant?.examplePhrases,
@@ -2666,32 +2595,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       selectedAssistant?.examplePhrases,
     ]
   );
-  const rotatingComposerExamplePhrases = React.useMemo(() => {
-    if (agentId !== ROOT_AGENT_ID) {
-      return agentExamplePhrases;
-    }
-    const heroPhrases = collectExamplePhraseStrings(
-      { tagFilter: 'hero' },
-      selectedAssistant?.examplePhrases,
-      selectedAgentRecord?.examplePhrases,
-      remoteResolvedContext?.resolvedAgentExamplePhrases,
-      remotePrimaryAssistant?.examplePhrases,
-      referencePrimaryAgent?.examplePhrases,
-      fallbackWorkspaceExamplePhrases,
-      fallbackPrimaryAssistantAgentExamplePhrases
-    );
-    return heroPhrases.length > 0 ? heroPhrases : agentExamplePhrases;
-  }, [
-    agentExamplePhrases,
-    agentId,
-    fallbackWorkspaceExamplePhrases,
-    fallbackPrimaryAssistantAgentExamplePhrases,
-    referencePrimaryAgent?.examplePhrases,
-    remoteResolvedContext?.resolvedAgentExamplePhrases,
-    remotePrimaryAssistant?.examplePhrases,
-    selectedAgentRecord?.examplePhrases,
-    selectedAssistant?.examplePhrases,
-  ]);
+  const rotatingComposerExamplePhrases = agentExamplePhrases;
   const rotatingComposerExamplePhrase = useIntervalRotation(
     rotatingComposerExamplePhrases,
     EXAMPLE_PHRASE_ROTATION_INTERVAL_MS
@@ -4394,61 +4298,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setCurrentView,
     ]
   );
-
-  React.useEffect(() => {
-    let cancelled = false;
-
-    if (isRemoteScopedLocation()) {
-      setDetectedCliExamplePhrases([]);
-      return;
-    }
-
-    const loadInstalledCliSuggestions = async () => {
-      try {
-        const response = await typedApi.call<{
-          success?: boolean;
-          installation?: {
-            claudeCliPath?: string | null;
-            codexCliPath?: string | null;
-            geminiCliPath?: string | null;
-          };
-        }>({
-          method: 'GET',
-          path: '/system/installation-info',
-        });
-
-        if (cancelled) {
-          return;
-        }
-
-        const installation = response?.installation;
-        const installedProviders: InstalledProviderCli[] = [];
-        if (typeof installation?.codexCliPath === 'string' && installation.codexCliPath.trim()) {
-          installedProviders.push('codex');
-        }
-        if (typeof installation?.claudeCliPath === 'string' && installation.claudeCliPath.trim()) {
-          installedProviders.push('claude');
-        }
-        if (typeof installation?.geminiCliPath === 'string' && installation.geminiCliPath.trim()) {
-          installedProviders.push('gemini');
-        }
-
-        const phrase = buildRandomCliPotatoPhrase(installedProviders);
-        setDetectedCliExamplePhrases(phrase ? [phrase] : []);
-      } catch (error) {
-        if (!cancelled) {
-          console.warn('[NewChatPage] Failed to load CLI installation info:', error);
-          setDetectedCliExamplePhrases([]);
-        }
-      }
-    };
-
-    void loadInstalledCliSuggestions();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const ensureRemoteScopedSession = React.useCallback(async (): Promise<void> => {
     if (!isRemoteScopedLocation()) {

@@ -242,7 +242,6 @@ export function useMobileChatActivation(props: any) {
         title,
         sessionId: options?.sessionId ?? undefined,
         context: session.sessionContext ?? null,
-        examplePhraseFilter: session.examplePhraseTagFilter ?? null,
         deviceId: resolvedAgent.deviceId,
       };
       const builderType = contextId.startsWith('tool_builder')

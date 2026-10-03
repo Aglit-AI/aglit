@@ -76,7 +76,6 @@ interface SessionOverlayState {
   agentName?: string; // Display name for the agent
   introductionPhrases?: string[]; // Initial intro phrases to show
   examplePhrases?: string[]; // Example phrases for quick actions
-  examplePhraseTagFilter?: string | string[]; // Filter for example phrases
   sessionContext?: string | null; // Optional session context to apply on new chats
   skipIntroPhrase?: boolean; // Skip playing intro phrase on load
   hideLiveStreams?: boolean; // Hide live stream previews in this window
@@ -97,7 +96,6 @@ interface OverlayStateResponse {
   sessionId: string | null;
   mode?: ChatUIMode;
   agentName?: string;
-  examplePhraseTagFilter?: string | string[];
   sessionContext?: string | null;
   skipIntroPhrase?: boolean;
   hideLiveStreams?: boolean;

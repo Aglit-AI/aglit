@@ -57,44 +57,7 @@ Continue useful independent work while a dependency is blocked. Avoid repeated s
 
 export const COMBINED_SYSTEM_PROMPT = BASE_SYSTEM_PROMPT;
 
-export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
-  {
-    phrase: 'Fix the desktop stream regression and verify it on web and mobile.',
-    tags: ['hero', 'stream', 'mobile'],
-  },
-  {
-    phrase: 'Investigate why a managed device is unreachable and restore the stable alias route.',
-    tags: ['hero', 'remote-access'],
-  },
-  {
-    phrase: 'Create a focused task for a product bug and delegate it to the correct Aglit agent.',
-    tags: ['hero', 'tasks'],
-  },
-  {
-    phrase: 'Review recent changes for a chat reliability regression and run the smallest checks.',
-    tags: ['hero', 'chat'],
-  },
-  {
-    phrase: 'Validate the mobile app on the physical iPhone and capture proof screenshots.',
-    tags: ['hero', 'mobile'],
-  },
-  {
-    phrase: 'Deploy a fast managed desktop canary and verify the rollout target.',
-    tags: ['hero', 'deploy'],
-  },
-  {
-    phrase: 'Debug a WebRTC stream stuck connecting and report offer, answer, and frame evidence.',
-    tags: ['hero', 'webrtc'],
-  },
-  {
-    phrase: 'Run a production-shaped web smoke check for an existing Aglit workspace session.',
-    tags: ['hero', 'web'],
-  },
-  {
-    phrase: 'Trace a failing custom tool through its API execution path and visible proof path.',
-    tags: ['hero', 'tools'],
-  },
-];
+export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [];
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
   'What should we work on?',

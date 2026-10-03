@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  type ExamplePhraseWithTags,
-  examplePhrasesToStrings,
-  filterExamplePhrasesByTags,
-  normalizeExamplePhraseList,
-} from '@aglit-ai/types';
+import { collectConfiguredExamplePhraseStrings } from '@aglit-ai/types';
 import type { AgentSummary, HomeTrackedReference, MobileManagedSource } from '../types/mobileApp';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 
@@ -143,48 +138,6 @@ const referenceMatchesManagedSource = (
   const referenceScope = buildManagedScopeIdentity(reference);
   const sourceScope = buildManagedScopeIdentity(source);
   return Boolean(referenceScope && sourceScope && referenceScope === sourceScope);
-};
-
-const collectExamplePhraseStrings = (
-  options?: { tagFilter?: string | string[] | null },
-  ...sources: unknown[]
-): string[] => {
-  const phraseEntries: Array<string | ExamplePhraseWithTags> = [];
-
-  for (const source of sources) {
-    if (!Array.isArray(source)) {
-      continue;
-    }
-    for (const entry of source) {
-      if (typeof entry === 'string') {
-        phraseEntries.push(entry);
-        continue;
-      }
-      if (
-        entry &&
-        typeof entry === 'object' &&
-        'phrase' in entry &&
-        typeof (entry as { phrase?: unknown }).phrase === 'string'
-      ) {
-        const typedEntry = entry as { phrase: string; tags?: unknown };
-        phraseEntries.push({
-          phrase: typedEntry.phrase,
-          ...(Array.isArray(typedEntry.tags)
-            ? {
-                tags: typedEntry.tags.filter((tag): tag is string => typeof tag === 'string'),
-              }
-            : {}),
-        });
-      }
-    }
-  }
-
-  const normalized = normalizeExamplePhraseList(phraseEntries);
-  const filtered =
-    options?.tagFilter != null
-      ? filterExamplePhrasesByTags(normalized, options.tagFilter)
-      : normalized;
-  return examplePhrasesToStrings(filtered);
 };
 
 const matchesAgentId = (agentId: string, candidateId: string): boolean => {
@@ -472,44 +425,13 @@ export function useMobileChatLandingSelection(props: any) {
     ]
   );
   const selectedChatLandingAgentExamplePhrases = useMemo(
-    () =>
-      matchesAgentId(selectedChatLandingAgentId, rootAgentId)
-        ? collectExamplePhraseStrings(
-            undefined,
-            selectedChatLandingAgentSummary?.examplePhrases,
-            fallbackWorkspaceExamplePhrases
-          )
-        : collectExamplePhraseStrings(
-            undefined,
-            selectedChatLandingAgentSummary?.examplePhrases,
-            fallbackWorkspaceExamplePhrases
-          ),
-    [
-      fallbackWorkspaceExamplePhrases,
-      matchesAgentId,
-      rootAgentId,
-      selectedChatLandingAgentId,
+    () => collectConfiguredExamplePhraseStrings(
       selectedChatLandingAgentSummary?.examplePhrases,
-    ]
+      fallbackWorkspaceExamplePhrases
+    ),
+    [fallbackWorkspaceExamplePhrases, selectedChatLandingAgentSummary?.examplePhrases]
   );
-  const selectedChatLandingAgentRotationExamplePhrases = useMemo(
-    () =>
-      matchesAgentId(selectedChatLandingAgentId, rootAgentId)
-        ? collectExamplePhraseStrings(
-            { tagFilter: 'hero' },
-            selectedChatLandingAgentSummary?.examplePhrases,
-            fallbackWorkspaceExamplePhrases
-          )
-        : selectedChatLandingAgentExamplePhrases,
-    [
-      fallbackWorkspaceExamplePhrases,
-      matchesAgentId,
-      rootAgentId,
-      selectedChatLandingAgentExamplePhrases,
-      selectedChatLandingAgentId,
-      selectedChatLandingAgentSummary?.examplePhrases,
-    ]
-  );
+  const selectedChatLandingAgentRotationExamplePhrases = selectedChatLandingAgentExamplePhrases;
 
   const landingPrewarmChatTarget = useMemo(() => {
     if (!hasSession || !activeRemoteDeviceId) {

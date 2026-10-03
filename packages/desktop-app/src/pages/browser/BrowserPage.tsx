@@ -393,9 +393,7 @@ export function BrowserPage() {
     useState<SessionConversation | null>(null);
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
-  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
-    null
-  );
+
   const preferredProviderRef = useRef<Provider>('claude');
   const preferredModelRef = useRef<string | undefined>(undefined);
   const [showBrowserDocs, setShowBrowserDocs] = useState(false);
@@ -1370,7 +1368,6 @@ export function BrowserPage() {
       browserSessionContext
     );
     setEnhanceSessionContext(contextPayload.sessionContext);
-    setEnhanceExampleTagFilter(contextPayload.examplePhraseTagFilter ?? null);
     return contextPayload.defaultInitialMessage ?? '';
   }, [browserSessionContext]);
 
@@ -1427,7 +1424,6 @@ export function BrowserPage() {
     setEnhanceSessionAutoLaunch(false);
     setEnhanceSessionInitialSession(null);
     setEnhanceSessionContext(null);
-    setEnhanceExampleTagFilter(null);
   }, []);
 
   const handleEnhanceAutoLaunchComplete = useCallback(() => {
@@ -1752,7 +1748,6 @@ export function BrowserPage() {
           autoLaunch={enhanceSessionAutoLaunch}
           onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
           sessionContext={enhanceSessionContext ?? browserSessionContext}
-          examplePhraseTagFilter={enhanceExampleTagFilter || 'browser_profile_builder'}
         />
       )}
 

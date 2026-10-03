@@ -7,7 +7,6 @@ import {
   getAuthenticatedEmployeeCapacity,
 } from '../../middleware/employee-task-principal';
 import * as crypto from 'crypto';
-import { spawnSync } from 'child_process';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { container, delay, inject, singleton } from 'tsyringe';
@@ -21,7 +20,6 @@ import type {
 import {
   AgentAsset,
   AgentConfig,
-  AgentExamplePhrase,
   AgentToolContext,
   AgentVersion,
   AgentVersionDelta,
@@ -237,11 +235,6 @@ const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'list_tool_names',
 ]);
 type LocalCodingProvider = 'codex' | 'claude' | 'gemini';
-const LOCAL_CODING_PROVIDER_LABELS: Record<LocalCodingProvider, string> = {
-  codex: 'Codex CLI',
-  claude: 'Claude Code CLI',
-  gemini: 'Gemini CLI',
-};
 const LOCAL_CODING_PROVIDER_ACTION_LABELS: Record<LocalCodingProvider, string> = {
   codex: 'Codex',
   claude: 'Claude',
@@ -252,12 +245,6 @@ const LOCAL_CODING_PROVIDER_APP_ICONS: Record<LocalCodingProvider, string> = {
   claude: '/claude.png',
   gemini: '/gemini.png',
 };
-const LOCAL_DEV_POTATO_WEBSITE_PROMPT_VARIANTS = [
-  'Use {provider} to create a website about potatoes in a fresh local project folder, build a polished homepage with a hero section and potato fact cards, then launch the local dev server, open localhost in a browser, and keep it running so I can preview it.',
-  'Use {provider} to scaffold and implement a potato-themed website with a modern layout, at least three interactive sections, and clean styling, then run it locally, open the localhost URL in the browser for me, and leave the dev server active.',
-] as const;
-const ROOT_AGENT_DYNAMIC_LOCAL_DEV_PROMPT_TAGS = ['hero', 'local_dev', 'provider_cli_suggestion'];
-
 const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LOG_LENGTH) => {
   try {
     const serialized = JSON.stringify(value);
@@ -3347,29 +3334,28 @@ export class AgentManagementService {
       ? agent
       : await this.ensureAgentProvider(agent);
     const agentWithDefaults = await this.applySystemModel(agentWithProvider);
-    const agentWithExampleTags = this.applyRootAgentExampleTagFallbacks(agentWithDefaults);
-    if (agentWithExampleTags.id !== ROOT_AGENT_ID) {
-      return agentWithExampleTags;
+    if (agentWithDefaults.id !== ROOT_AGENT_ID) {
+      return agentWithDefaults;
     }
 
     // If root agent has explicit toolIds configured, respect them instead of
     // injecting all first-party tools. This allows the root agent to use
     // meta-tools (list, get, execute, finalize) for dynamic tool discovery.
-    const existingToolIds = agentWithExampleTags.toolIds;
+    const existingToolIds = agentWithDefaults.toolIds;
     if (Array.isArray(existingToolIds)) {
-      return agentWithExampleTags;
+      return agentWithDefaults;
     }
 
     // Legacy behavior: if toolIds is empty, hydrate with all first-party tools
     const provider = this.toolsProviderService;
     if (!provider) {
-      return agentWithExampleTags;
+      return agentWithDefaults;
     }
 
     try {
       const tools = await provider.getAllProviderTools();
       if (!Array.isArray(tools) || tools.length === 0) {
-        return agentWithExampleTags;
+        return agentWithDefaults;
       }
 
       // Tools that are internal/debug-only and should not be exposed to the LLM
@@ -3390,12 +3376,12 @@ export class AgentManagementService {
       const toolIds = Array.from(new Set(firstPartyTools.map(tool => tool.id as ToolId))).sort();
 
       return {
-        ...agentWithExampleTags,
+        ...agentWithDefaults,
         toolIds,
       };
     } catch (error) {
       console.warn('[AgentManagement] Failed to hydrate root-agent tool list:', error);
-      return agentWithExampleTags;
+      return agentWithDefaults;
     }
   }
 
@@ -3439,212 +3425,6 @@ export class AgentManagementService {
       }
     }
     return normalized;
-  }
-
-  private applyRootAgentExampleTagFallbacks(agent: AgentConfig): AgentConfig {
-    if (!agent || agent.id !== ROOT_AGENT_ID) {
-      return agent;
-    }
-
-    const examplePhrases = Array.isArray(agent.examplePhrases)
-      ? (agent.examplePhrases as Array<string | AgentExamplePhrase | null | undefined>)
-      : [];
-    if (examplePhrases.length === 0) {
-      return agent;
-    }
-
-    const defaultAgent = this.getDefaultAgent(ROOT_AGENT_ID);
-    const defaultPhrases = Array.isArray(defaultAgent?.examplePhrases)
-      ? (defaultAgent?.examplePhrases as Array<string | AgentExamplePhrase | null | undefined>)
-      : [];
-
-    const normalizePhrase = (value: unknown): string => {
-      if (typeof value !== 'string') {
-        return '';
-      }
-      return value.trim().toLowerCase();
-    };
-
-    const normalizeTags = (value: unknown): string[] => {
-      if (!Array.isArray(value)) {
-        return [];
-      }
-      return value
-        .map(tag => (typeof tag === 'string' ? tag.trim() : ''))
-        .filter(tag => Boolean(tag));
-    };
-
-    const resolvePhraseText = (entry: unknown): string => {
-      if (typeof entry === 'string') {
-        return entry.trim();
-      }
-      if (
-        entry &&
-        typeof entry === 'object' &&
-        typeof (entry as AgentExamplePhrase).phrase === 'string'
-      ) {
-        return (entry as AgentExamplePhrase).phrase.trim();
-      }
-      return '';
-    };
-
-    const fallbackTags = new Map<string, string[]>();
-    defaultPhrases.forEach(phrase => {
-      const text = resolvePhraseText(phrase);
-      const key = normalizePhrase(text);
-      if (!key) {
-        return;
-      }
-      const tags = normalizeTags((phrase as AgentExamplePhrase)?.tags);
-      if (tags.length === 0) {
-        return;
-      }
-      fallbackTags.set(key, tags);
-    });
-
-    const patchedPhrases: AgentExamplePhrase[] = [];
-
-    examplePhrases.forEach(phrase => {
-      if (typeof phrase === 'string') {
-        const normalizedPhrase = phrase.trim();
-        if (!normalizedPhrase) {
-          return;
-        }
-        const key = normalizePhrase(normalizedPhrase);
-        const tags = fallbackTags.get(key);
-        patchedPhrases.push(
-          tags && tags.length > 0
-            ? { phrase: normalizedPhrase, tags: [...tags] }
-            : { phrase: normalizedPhrase }
-        );
-        return;
-      }
-
-      if (!phrase || typeof phrase !== 'object') {
-        return;
-      }
-
-      const phraseValue = (phrase as AgentExamplePhrase).phrase;
-      const phraseText = typeof phraseValue === 'string' ? phraseValue.trim() : '';
-      if (!phraseText) {
-        return;
-      }
-
-      const key = normalizePhrase(phraseText);
-      const existingTags = normalizeTags((phrase as AgentExamplePhrase)?.tags);
-      if (existingTags.length > 0) {
-        patchedPhrases.push({
-          phrase: phraseText,
-          tags: existingTags,
-        });
-        return;
-      }
-
-      const tags = fallbackTags.get(key);
-      patchedPhrases.push(
-        tags && tags.length > 0
-          ? {
-              ...phrase,
-              phrase: phraseText,
-              tags: [...tags],
-            }
-          : {
-              ...phrase,
-              phrase: phraseText,
-            }
-      );
-    });
-
-    const patchedWithDynamic = this.appendDynamicRootAgentLocalDevPrompt(patchedPhrases);
-    return { ...agent, examplePhrases: patchedWithDynamic };
-  }
-
-  private appendDynamicRootAgentLocalDevPrompt(
-    phrases: AgentExamplePhrase[]
-  ): AgentExamplePhrase[] {
-    if (!Array.isArray(phrases) || phrases.length === 0) {
-      return phrases;
-    }
-
-    const installedProviders = this.detectInstalledLocalCodingProviders();
-    if (installedProviders.length === 0) {
-      return phrases;
-    }
-
-    const providerIndex = crypto.randomInt(installedProviders.length);
-    const selectedProvider = installedProviders[providerIndex];
-    const providerLabel = LOCAL_CODING_PROVIDER_LABELS[selectedProvider];
-    const variantIndex = crypto.randomInt(LOCAL_DEV_POTATO_WEBSITE_PROMPT_VARIANTS.length);
-    const phrase = LOCAL_DEV_POTATO_WEBSITE_PROMPT_VARIANTS[variantIndex]
-      .replace('{provider}', providerLabel)
-      .trim();
-
-    if (!phrase) {
-      return phrases;
-    }
-
-    const normalized = phrase.toLowerCase();
-    const exists = phrases.some(entry => {
-      const value = typeof entry?.phrase === 'string' ? entry.phrase.trim().toLowerCase() : '';
-      return value.length > 0 && value === normalized;
-    });
-    if (exists) {
-      return phrases;
-    }
-
-    return [{ phrase, tags: [...ROOT_AGENT_DYNAMIC_LOCAL_DEV_PROMPT_TAGS] }, ...phrases];
-  }
-
-  private detectInstalledLocalCodingProviders(): LocalCodingProvider[] {
-    const providers: LocalCodingProvider[] = [];
-    const hasCommandOnPath = (command: string): boolean => {
-      const normalized = command.trim();
-      if (!normalized) {
-        return false;
-      }
-      const locator = process.platform === 'win32' ? 'where' : 'which';
-      try {
-        const probe = spawnSync(locator, [normalized], {
-          encoding: 'utf8',
-          timeout: 3_000,
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-        return probe.status === 0;
-      } catch {
-        return false;
-      }
-    };
-
-    const pushIfInstalled = (
-      provider: LocalCodingProvider,
-      resolver: () => string,
-      fallbackCommands: string[]
-    ) => {
-      let installed = false;
-      try {
-        const resolved = resolver();
-        if (typeof resolved === 'string' && resolved.trim().length > 0) {
-          installed = true;
-        }
-      } catch {
-        // Provider CLI path unresolved; treat as not installed.
-      }
-
-      if (!installed) {
-        installed = fallbackCommands.some(command => hasCommandOnPath(command));
-      }
-
-      if (installed && !providers.includes(provider)) {
-        providers.push(provider);
-      }
-    };
-
-    pushIfInstalled('codex', () => PathManager.getCodexCliPath(), ['codex']);
-    pushIfInstalled('claude', () => PathManager.getClaudeCliPath(), ['claude']);
-    pushIfInstalled('gemini', () => PathManager.getGeminiCliPath(), ['gemini']);
-
-    return providers;
   }
 
   private async purgeSystemAgentVersionsFromHistory(): Promise<void> {

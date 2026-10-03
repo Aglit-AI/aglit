@@ -33,7 +33,6 @@ interface WindowedChatAPI {
       sessionId: string | null;
       mode?: ChatUIMode;
       agentName?: string;
-      examplePhraseTagFilter?: string | string[];
       sessionContext?: string | null;
       skipIntroPhrase?: boolean;
       summonMessage?: string;
@@ -49,7 +48,6 @@ interface WindowedChatAPI {
     sessionId: string | null;
     mode?: ChatUIMode;
     agentName?: string;
-    examplePhraseTagFilter?: string | string[];
     sessionContext?: string | null;
     skipIntroPhrase?: boolean;
     summonMessage?: string;
@@ -73,9 +71,7 @@ export function WindowedChatApp() {
   const modeInitializedRef = useRef(false);
   const agentIdRef = useRef<string | null>(null);
   const initReceivedRef = useRef(false);
-  const [examplePhraseTagFilter, setExamplePhraseTagFilter] = useState<
-    string | string[] | undefined
-  >();
+
   const [sessionContext, setSessionContext] = useState<string | null>(null);
   const [skipIntroPhrase, setSkipIntroPhrase] = useState(false);
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
@@ -175,7 +171,6 @@ export function WindowedChatApp() {
         return;
       }
       // Clear stale overlay state before the new session hydrates.
-      setExamplePhraseTagFilter(undefined);
       setSessionContext(null);
       setSkipIntroPhrase(false);
       setSummonMessage(undefined);
@@ -218,7 +213,6 @@ export function WindowedChatApp() {
       modeInitializedRef.current = true;
 
       // Always reset these states - don't retain from previous window use
-      setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       setSessionContext(state.sessionContext ?? null);
       setSkipIntroPhrase(state.skipIntroPhrase ?? false);
       setSummonMessage(state.summonMessage);
@@ -387,7 +381,6 @@ export function WindowedChatApp() {
         windowed={true}
         initialSession={initialSessionRef}
         allowSessionActions={true}
-        examplePhraseTagFilter={examplePhraseTagFilter}
         sessionContext={sessionContext}
         skipIntroPhrase={skipIntroPhrase}
         summonMessage={summonMessage}
