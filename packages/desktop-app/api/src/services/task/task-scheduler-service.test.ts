@@ -97,6 +97,56 @@ type PrivateTaskSchedulerService = {
 };
 
 describe('cross-generation task process discovery', () => {
+  it('projects a verified running provider over a pending persisted run', async () => {
+    const service = createService() as any;
+    const run = {
+      id: 'run-live-pending',
+      taskId: 'task-live-pending',
+      sessionId: 'session-live-pending',
+      state: 'running',
+      providerPid: 12345,
+    };
+    const task = { id: run.taskId, name: 'Live task', status: 'active' };
+    const persistedRun = {
+      id: run.id,
+      taskId: run.taskId,
+      chatSessionId: run.sessionId,
+      status: 'pending',
+      startedAt: '2026-10-01T00:00:00.000Z',
+    };
+    service.taskService.getTaskForExecution.mockResolvedValue(task);
+    service.taskService.getTaskRun = jest.fn(async () => persistedRun);
+
+    await service.reconcileLiveProviderPersistedRun(run);
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ id: run.id, status: 'running' })
+    );
+  });
+
+  it('does not project a pending run before its durable provider is running', async () => {
+    const service = createService() as any;
+    const run = {
+      id: 'run-starting-pending',
+      taskId: 'task-starting-pending',
+      sessionId: 'session-starting-pending',
+      state: 'starting',
+      providerPid: 12345,
+    };
+    service.taskService.getTaskForExecution.mockResolvedValue({ id: run.taskId, status: 'active' });
+    service.taskService.getTaskRun = jest.fn(async () => ({
+      id: run.id,
+      taskId: run.taskId,
+      status: 'pending',
+      startedAt: '2026-10-01T00:00:00.000Z',
+    }));
+
+    await service.reconcileLiveProviderPersistedRun(run);
+
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
+  });
+
   it('does not restart an audited reply handoff after its provider lease expires', async () => {
     const service = createService() as any;
     const run = {

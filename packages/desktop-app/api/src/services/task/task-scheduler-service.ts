@@ -2594,8 +2594,10 @@ export class TaskSchedulerService {
     const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
     if (
       !persistedRun ||
-      persistedRun.status !== 'failed' ||
-      !this.isRuntimeInterruptionFailure(persistedRun)
+      !(
+        (run.state === 'running' && persistedRun.status === 'pending' && !persistedRun.finishedAt) ||
+        (persistedRun.status === 'failed' && this.isRuntimeInterruptionFailure(persistedRun))
+      )
     ) {
       return;
     }
@@ -2603,7 +2605,9 @@ export class TaskSchedulerService {
     await this.taskService.recordTaskRun(run.taskId, {
       ...resumedRun,
       status: 'running',
-      summary: `Task "${task.name || run.taskId}" resumed after a provider interruption.`,
+      summary: persistedRun.status === 'pending'
+        ? `Task "${task.name || run.taskId}" is running with a verified provider.`
+        : `Task "${task.name || run.taskId}" resumed after a provider interruption.`,
     });
     await this.taskService.updateTask(run.taskId, {
       status: 'active',
