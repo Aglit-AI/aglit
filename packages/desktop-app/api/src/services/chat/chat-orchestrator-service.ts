@@ -199,7 +199,7 @@ import type {
 } from '../provider/adapters/base-adapter';
 import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CopilotAdapter } from '../provider/adapters/copilot-adapter';
-import { CodexAdapter } from '../provider/adapters/codex-adapter';
+import { CodexAdapter, buildCodexDeveloperInstructions } from '../provider/adapters/codex-adapter';
 import { resolveCodexNativeSearchBinary } from '../provider/adapters/codex-native-search';
 import {
   hasAuditedSessionHandoff,
@@ -6991,6 +6991,10 @@ export class ChatOrchestratorService {
     const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
     if (commandSpec.codexNativeInput) {
+      commandSpec.codexNativeInput.developerInstructions = buildCodexDeveloperInstructions(
+        request.developerInstructions,
+        configEnv
+      );
       container.resolve(PendingUserMessageService).setNativeUserInput(sessionId, true);
     }
     const handle = this.providerProcessManager.spawnInvocation({
