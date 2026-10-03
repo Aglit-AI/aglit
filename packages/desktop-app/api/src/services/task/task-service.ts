@@ -4650,7 +4650,13 @@ export class TaskService {
     ]);
     const resolvedChatSessionId =
       candidateChatSessionIds.find(sessionId =>
-        fs.existsSync(resolveSessionPath(this.storageManager, { sessionId }))
+        fs.existsSync(
+          resolveSessionPath(this.storageManager, {
+            sessionId,
+            // Scope the lookup to the persisted task definition, never caller-supplied run metadata.
+            agentId: getTaskDefinitionAgentId(task),
+          })
+        )
       ) ?? candidateChatSessionIds[0];
     const canonicalTaskChatSessionId =
       toTrimmedString((task as Record<string, unknown>).chatSessionId) ??

@@ -621,6 +621,79 @@ describe('TaskService email trigger runtime state', () => {
     ).resolves.toMatchObject({ status: 'succeeded' });
   });
 
+  it('records a resumed run under its persisted task owner despite a cross-agent session collision', async () => {
+    const task = await taskService.createTask(createEmailTask({ id: 'owner-collision-task' }));
+    const sessionId = 'shared-owner-session';
+    for (const agentId of ['root-agent', 'other-agent']) {
+      const sessionPath = getAgentSessionPath(storageManager, agentId, sessionId, {
+        ensureDirectory: true,
+      });
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify({ agentId, sessionId })
+      );
+    }
+    const run = {
+      id: 'owner-collision-run',
+      chatSessionId: sessionId,
+      startedAt: '2026-10-03T00:00:00.000Z',
+    };
+    await taskService.recordTaskRun(task.id, { ...run, status: 'cancelled' });
+    await taskService.recordTaskRun(task.id, { ...run, status: 'running' });
+    const runs = await taskService.listTaskRuns(task.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ ...run, taskId: task.id, status: 'running' });
+  });
+
+  it('rejects a session whose recorded owner conflicts with the persisted task owner before recording a run', async () => {
+    const task = await taskService.createTask(createEmailTask({ id: 'owner-conflict-task' }));
+    const sessionId = 'conflicting-owner-session';
+    const sessionPath = getAgentSessionPath(storageManager, 'root-agent', sessionId, {
+      ensureDirectory: true,
+    });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ agentId: 'other-agent', sessionId })
+    );
+    await expect(
+      taskService.recordTaskRun(task.id, {
+        id: 'owner-conflict-run',
+        status: 'running',
+        chatSessionId: sessionId,
+        actionSnapshot: {
+          workflowContext: { results: { chat: { _meta: { agentId: 'other-agent' } } } },
+        },
+      })
+    ).rejects.toThrow('Session ownership conflicts with the requested agent');
+    expect(await taskService.listTaskRuns(task.id)).toHaveLength(0);
+  });
+
+  it('retains ambiguity rejection when the persisted task has no configured owner', async () => {
+    const task = await taskService.createTask({
+      name: 'Unowned legacy task',
+      status: 'active',
+    } as any);
+    await storageManager.put('tasks', `task:${task.id}`, { ...task, sequence: undefined });
+    const sessionId = 'unowned-shared-session';
+    for (const agentId of ['first-agent', 'second-agent']) {
+      const sessionPath = getAgentSessionPath(storageManager, agentId, sessionId, {
+        ensureDirectory: true,
+      });
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify({ agentId, sessionId })
+      );
+    }
+    await expect(
+      taskService.recordTaskRun(task.id, {
+        id: 'unowned-run',
+        status: 'running',
+        chatSessionId: sessionId,
+      })
+    ).rejects.toThrow('Ambiguous session ownership; specify agentId');
+    expect(await taskService.listTaskRuns(task.id)).toHaveLength(0);
+  });
+
   it('converges a legacy cancelled durable row after recording successful run truth', async () => {
     const task = await taskService.createTask({
       name: 'Converge successful run',
