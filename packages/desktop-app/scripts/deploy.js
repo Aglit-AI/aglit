@@ -13,6 +13,7 @@ const asar = require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
 const {
   assertGeneratedOutputsExcludedFromGit,
   knownDeployDeveloperCaches,
@@ -10475,6 +10476,7 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
       throw error;
     }
     try {
+      if (hasReleaseArtifacts(stageRoot)) continue;
       const removalPaths = [
         path.join(stageRoot, 'source.tar'),
         path.join(stageRoot, '.pnpm-install-store'),
@@ -10500,7 +10502,7 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
 
 function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completedEntriesToKeep = 1) {
   if (!fs.existsSync(committedSourceRoot)) {
-    return { removed: 0, retained: 0, skippedLocked: 0 };
+    return { removed: 0, retained: 0, skippedLocked: 0, retainedArtifacts: 0 };
   }
   const keepCount = Math.max(0, Number.parseInt(String(completedEntriesToKeep), 10) || 0);
   const stages = fs
@@ -10524,6 +10526,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
   let retained = 0;
   let removed = 0;
   let skippedLocked = 0;
+  let retainedArtifacts = 0;
   for (const { stageRoot, manifest } of stages) {
     if (isCommittedSourceCacheInUse(stageRoot)) {
       skippedLocked += 1;
@@ -10542,6 +10545,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       continue;
     }
     try {
+      if (hasReleaseArtifacts(stageRoot)) { retainedArtifacts += 1; continue; }
       for (const unused of [
         '.pnpm-install-store',
         'source.tar',
@@ -10568,7 +10572,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       fs.rmSync(lockPath, { recursive: true, force: true });
     }
   }
-  return { removed, retained, skippedLocked };
+  return { removed, retained, skippedLocked, retainedArtifacts };
 }
 
 // Mac capture and retention helpers must match the overlaid shell driver tooling revision.
@@ -10578,6 +10582,7 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
     'packages/desktop-app/scripts/utils/generated-output-git-guard.cjs',
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-chrome-extension-version.cjs',
+    'scripts/deploy/release-artifact-retention.cjs',
     'scripts/deploy/managed-macos-deploy-retention.py',
     'scripts/deploy/managed-production-access.cjs',
     'scripts/deploy/cloudflare-deploy-auth.cjs',
@@ -10971,7 +10976,7 @@ async function main() {
       keepCount
     );
     success(
-      `Pruned ${result.removed} committed-source payload(s); retained ${result.retained} completed payload(s); skipped ${result.skippedLocked} locked payload(s).`
+      `Pruned ${result.removed} committed-source payload(s); retained ${result.retained} completed payload(s); skipped ${result.skippedLocked} locked payload(s); protected ${result.retainedArtifacts} release artifact stage(s).`
     );
     return;
   }

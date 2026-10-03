@@ -11,6 +11,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
 
 const EXPO_PUBLIC_ENV_MAPPINGS = Object.freeze({
@@ -1048,17 +1049,9 @@ function buildArchive(exportPath, signingConfig) {
 
   const archivePath = path.join(exportPath, `${SCHEME}.xcarchive`);
   const logsDir = path.join(exportPath, 'logs');
-  const staleExportPaths = [
-    archivePath,
-    path.join(exportPath, `${SCHEME}.ipa`),
-    path.join(exportPath, 'Packaging.log'),
-    path.join(exportPath, 'DistributionSummary.plist'),
-    path.join(exportPath, 'ExportOptions.plist'),
-  ];
-
-  // Avoid exporting a previous archive if the new archive exits before writing output.
-  for (const staleExportPath of staleExportPaths) {
-    fs.rmSync(staleExportPath, { recursive: true, force: true });
+  // Fresh exclusively reserved output only; never delete prior signed artifacts.
+  if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
+    throw new Error('Archive output is not empty; select a new --output-dir');
   }
 
   // Try the normal signed archive first. If Xcode hits a keychain CodeSign failure,
@@ -1085,7 +1078,9 @@ function buildArchive(exportPath, signingConfig) {
   log(
     'Signed archive failed during CodeSign; retrying with unsigned archive for export-time signing.'
   );
-  fs.rmSync(archivePath, { recursive: true, force: true });
+  if (fs.existsSync(archivePath)) {
+    fs.renameSync(archivePath, path.join(exportPath, `${SCHEME}-signed-failed-${crypto.randomUUID()}.xcarchive`));
+  }
 
   const unsignedResult = runWithLog(
     withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'unsigned')),
@@ -2815,7 +2810,8 @@ Version Types:
 Options:
   --dry-run, -n      - Show what would happen without making changes
   --build-only       - Build without uploading to App Store
-  --upload-only      - Upload latest build without building
+  --upload-only      - Upload from an explicitly selected output directory
+  --output-dir <path> - Durable archive/export directory (AGLIT_IOS_OUTPUT_DIR)
   --submit-only      - Submit current version/build without rebuilding or uploading
   --clear-superseded-releases - Clear only superseded pending App Store releases
   --skip-version-bump - Rebuild/upload the current version/build without bumping metadata
@@ -3078,12 +3074,10 @@ async function main() {
     // 2. Build (unless upload-only)
     let ipaPath;
     if (!uploadOnly && !submitOnly) {
-      const exportPath = path.join(IOS_PROJECT_PATH, 'build', 'export');
+      const exportPath = resolveReleaseOutput({ args: rawArgs, repoRoot, version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
+      reserveReleaseOutput(exportPath, { version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
+      log(`Durable release output: ${exportPath}`);
 
-      // Create export directory
-      if (!fs.existsSync(exportPath)) {
-        fs.mkdirSync(exportPath, { recursive: true });
-      }
 
       syncIosAppIcon();
       if (!skipClean) {
@@ -3092,8 +3086,8 @@ async function main() {
       const archivePath = buildArchive(exportPath, signingConfig);
       ipaPath = exportArchive(archivePath, exportPath, signingConfig);
     } else if (uploadOnly) {
-      // Find latest IPA
-      const exportPath = path.join(IOS_PROJECT_PATH, 'build', 'export');
+      // Use only the explicitly selected IPA
+      const exportPath = resolveReleaseOutput({ args: rawArgs, repoRoot, uploadOnly: true });
       ipaPath = path.join(exportPath, `${SCHEME}.ipa`);
 
       if (!fs.existsSync(ipaPath)) {
@@ -3142,7 +3136,7 @@ async function main() {
       }
     } else {
       success(`Build complete! IPA location: ${ipaPath}`);
-      log('To upload later, run with --upload-only');
+      log(`To upload later, run with --upload-only --output-dir ${quoteShellArg(path.dirname(ipaPath))}`);
     }
 
     // 4. Commit and push (unless upload-only)
