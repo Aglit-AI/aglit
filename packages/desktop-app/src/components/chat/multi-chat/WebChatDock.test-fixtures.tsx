@@ -142,6 +142,9 @@ jest.mock('../../../stores/agentStore', () => ({
 }));
 
 jest.mock('../../../stores/sessionConversationStore', () => ({
+  scopedConversationKey: (id: string, scope: MiniChatDescriptor) =>
+    JSON.stringify([scope.deviceId ?? null, scope.workspaceId ?? null, scope.agentId, id]),
+  selectScopedConversation: (values: Record<string, unknown>, id: string) => values[id] ?? null,
   useSessionConversationStore: Object.assign(
     (selector: (state: unknown) => unknown) =>
       selector({
@@ -170,6 +173,13 @@ jest.mock('../../../stores/sessionStreamingStore', () => ({
 }));
 
 jest.mock('../../../stores/webChatDockStore', () => ({
+  miniChatIdentityKey: (scope: MiniChatDescriptor) =>
+    JSON.stringify([
+      scope.deviceId ?? null,
+      scope.workspaceId ?? null,
+      scope.agentId,
+      scope.sessionId,
+    ]),
   resolveMiniChatTitle: () => ({ title: '', hasExplicitTitle: false }),
   useWebChatDockStore: (selector: (state: unknown) => unknown) =>
     selector({

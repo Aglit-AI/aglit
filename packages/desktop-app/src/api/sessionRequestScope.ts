@@ -5,7 +5,10 @@ type Binding = { deviceId?: string | null; workspaceId?: string | null; agentId?
 
 /** The persisted open-chat descriptor outlives the evictable transcript cache. */
 export const readSessionRequestBinding = (sessionId: string): Binding | null => {
-  const saved = useWebChatDockStore.getState().chats.find(chat => chat.sessionId === sessionId);
+  const matches = useWebChatDockStore.getState().chats.filter(chat => chat.sessionId === sessionId);
+  if (matches.length > 1)
+    throw new Error('Explicit chat scope required for colliding session IDs.');
+  const saved = matches[0];
   if (saved?.deviceId) return saved;
   const conversation = useSessionConversationStore.getState().getConversation(sessionId);
   const context = conversation?.sessionContext as Record<string, unknown> | undefined;

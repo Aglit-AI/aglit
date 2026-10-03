@@ -8,7 +8,14 @@ import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useChatInputQueue } from './useChatInputQueue';
 
-const mockChats = [{ sessionId: 'mike-chat', deviceId: 'mike-device' }];
+const mockChats = [
+  {
+    sessionId: 'mike-chat',
+    deviceId: 'mike-device',
+    workspaceId: 'mike-workspace',
+    agentId: 'aglit-mike-agent',
+  },
+];
 jest.mock('../../../stores/webChatDockStore', () => ({
   useWebChatDockStore: { getState: () => ({ chats: mockChats }) },
 }));

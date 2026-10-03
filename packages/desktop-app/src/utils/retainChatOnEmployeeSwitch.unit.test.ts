@@ -36,3 +36,12 @@ describe('retainChatOnEmployeeSwitch', () => {
     expect(openChat).not.toHaveBeenCalled();
   });
 });
+
+it('retains a chat when switching teams on the same device', () => {
+  const openChat = jest.fn();
+  retainChatOnEmployeeSwitch(chat, chat.sessionId, chat.deviceId!, openChat, 'workspace-b');
+  expect(openChat).toHaveBeenCalledWith(chat);
+  openChat.mockClear();
+  retainChatOnEmployeeSwitch(chat, chat.sessionId, chat.deviceId!, openChat, chat.workspaceId);
+  expect(openChat).not.toHaveBeenCalled();
+});

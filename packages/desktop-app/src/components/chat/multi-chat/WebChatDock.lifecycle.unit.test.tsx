@@ -82,10 +82,12 @@ describe('WebChatDock runtime lifecycle and workload', () => {
   });
 
   it('keeps independently visible mini chats mounted for simultaneous clients', async () => {
-    mockDock.mockGetChat.mockResolvedValue({
-      success: true,
-      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
-    });
+    mockDock.mockGetChat.mockImplementation((id: string, agentId: string) =>
+      Promise.resolve({
+        success: true,
+        conversation: { id, agentId, agentName: 'Agent', messages: [] },
+      })
+    );
     const secondChat: MiniChatDescriptor = {
       ...chat,
       sessionId: 'session-2',
@@ -307,10 +309,12 @@ describe('WebChatDock runtime lifecycle and workload', () => {
   });
 
   it('prefetches nearby chats without mounting them or fetching distant chats', async () => {
-    mockDock.mockGetChat.mockResolvedValue({
-      success: true,
-      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
-    });
+    mockDock.mockGetChat.mockImplementation((id: string, agentId: string) =>
+      Promise.resolve({
+        success: true,
+        conversation: { id, agentId, agentName: 'Agent', messages: [] },
+      })
+    );
     const originalIntersectionObserver = window.IntersectionObserver;
     const observed: Array<{
       callback: IntersectionObserverCallback;

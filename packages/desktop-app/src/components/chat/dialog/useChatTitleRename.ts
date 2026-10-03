@@ -12,7 +12,10 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  selectScopedConversation,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 import { useUpdateTask } from '../../../hooks/useTasks';
 import { stripPastedTags } from '../PastedContentInput';
@@ -21,6 +24,8 @@ import { propagateChatTitle } from '../../../utils/chatTitlePropagation';
 interface UseChatTitleRenameOptions {
   /** Agent ID for the session */
   agentId: string | null;
+  deviceId?: string | null;
+  workspaceId?: string | null;
   /** Current session ID (from controller or props) */
   sessionId: string | null;
   /** Current session title to display */
@@ -60,6 +65,8 @@ interface UseChatTitleRenameResult {
 
 export function useChatTitleRename({
   agentId,
+  deviceId: explicitDeviceId,
+  workspaceId: explicitWorkspaceId,
   sessionId,
   sessionTitle,
   reconnectSession: _reconnectSession,
@@ -74,17 +81,34 @@ export function useChatTitleRename({
 }: UseChatTitleRenameOptions): UseChatTitleRenameResult {
   const refreshSessionHistory = useSessionHistoryStore(state => state.loadRecentConversations);
   const descriptor = useWebChatDockStore(state =>
-    state.chats.find(chat => chat.sessionId === sessionId && chat.agentId === agentId)
+    state.chats.find(
+      chat =>
+        chat.sessionId === sessionId &&
+        chat.agentId === agentId &&
+        (!explicitDeviceId || chat.deviceId === explicitDeviceId) &&
+        (!explicitWorkspaceId || chat.workspaceId === explicitWorkspaceId)
+    )
   );
   const conversation = useSessionConversationStore(state =>
-    sessionId ? state.conversations[sessionId] : undefined
+    sessionId
+      ? explicitDeviceId && explicitWorkspaceId
+        ? selectScopedConversation(state.conversations, sessionId, {
+            deviceId: explicitDeviceId,
+            workspaceId: explicitWorkspaceId,
+            agentId,
+          })
+        : state.conversations[sessionId]
+      : undefined
   );
   const context = conversation?.sessionContext as Record<string, unknown> | undefined;
   const taskId =
     descriptor?.taskId ?? (typeof context?.taskId === 'string' ? context.taskId : undefined);
   const deviceId =
-    descriptor?.deviceId ?? (typeof context?.deviceId === 'string' ? context.deviceId : undefined);
+    explicitDeviceId ??
+    descriptor?.deviceId ??
+    (typeof context?.deviceId === 'string' ? context.deviceId : undefined);
   const workspaceId =
+    explicitWorkspaceId ??
     descriptor?.workspaceId ??
     (typeof context?.workspaceId === 'string' ? context.workspaceId : undefined);
   const updateTask = useUpdateTask(
@@ -153,7 +177,11 @@ export function useChatTitleRename({
             throw new Error(result.error || 'Failed to rename chat');
           }
         }
-        if (agentId) propagateChatTitle(targetSessionId, agentId, trimmedTitle, taskId);
+        if (agentId)
+          propagateChatTitle(targetSessionId, agentId, trimmedTitle, taskId, {
+            deviceId,
+            workspaceId,
+          });
         void refreshSessionHistory(undefined, agentId ?? undefined, undefined, {
           force: true,
         }).catch(() => {});

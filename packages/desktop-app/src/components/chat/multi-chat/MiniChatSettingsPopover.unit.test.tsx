@@ -10,6 +10,7 @@ jest.mock('../../../hooks/useToolsAPI', () => ({
   executeTool: (...args: unknown[]) => mockExecute(...args),
 }));
 jest.mock('../../../stores/sessionConversationStore', () => ({
+  selectScopedConversation: (values: any, id: string) => values[id] ?? null,
   useSessionConversationStore: Object.assign(
     (selector: any) => selector({ conversations: { session: mockConversation } }),
     {

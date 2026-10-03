@@ -23,8 +23,15 @@ jest.mock('../stores/webChatDockStore', () => ({
   useWebChatDockStore: {
     getState: () => ({
       chats: mockChats,
-      updateChat: (id: string, patch: any) => {
-        mockChats = mockChats.map(chat => (chat.sessionId === id ? { ...chat, ...patch } : chat));
+      updateChat: (identity: any, patch: any) => {
+        mockChats = mockChats.map(chat =>
+          chat.sessionId === identity.sessionId &&
+          chat.agentId === identity.agentId &&
+          chat.deviceId === identity.deviceId &&
+          chat.workspaceId === identity.workspaceId
+            ? { ...chat, ...patch }
+            : chat
+        );
       },
     }),
     setState: (update: any) => {
@@ -97,4 +104,34 @@ describe('immediate canonical title propagation', () => {
     expect(mockChats[0].title).toBe('Untouched');
     expect(mockSummaries[0].title).toBe('Untouched');
   });
+});
+it('renames only the specified scope when the same agent/session exists on another team', () => {
+  const a = {
+    sessionId: 'same',
+    agentId: 'owner',
+    deviceId: 'device',
+    workspaceId: 'one',
+    title: 'A',
+  };
+  const b = { ...a, workspaceId: 'two', title: 'B' };
+  mockChats = [a, b];
+  mockConversations = {
+    a: {
+      id: 'same',
+      agentId: 'owner',
+      title: 'A',
+      sessionContext: { deviceId: 'device', workspaceId: 'one' },
+    },
+    b: {
+      id: 'same',
+      agentId: 'owner',
+      title: 'B',
+      sessionContext: { deviceId: 'device', workspaceId: 'two' },
+    },
+  };
+  mockSummaries = Object.values(mockConversations);
+  propagateChatTitle('same', 'owner', 'Renamed', null, a);
+  expect(mockChats.map(chat => chat.title)).toEqual(['Renamed', 'B']);
+  expect(mockSummaries.map(chat => chat.title)).toEqual(['Renamed', 'B']);
+  expect(mockConversations.b.title).toBe('B');
 });

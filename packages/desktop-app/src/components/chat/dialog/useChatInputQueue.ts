@@ -4,7 +4,10 @@ import type { SessionConversation, SessionMessage, ToolExecutionRequest } from '
 
 import { runtimeAPI } from '../../../api/runtime-api';
 import { useAgentStore } from '../../../stores/agentStore';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  scopedConversationKey,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ensureClientMessageId } from './chatDialogStateHistory';
@@ -131,6 +134,7 @@ export const useChatInputQueue = (runtime: any) => {
   const replayedPersistedMessageIdsRef = useRef(new Set<string>());
   const {
     resolvedAgent,
+    conversationScope,
     deviceId,
     workspaceId,
     currentSession,
@@ -191,7 +195,7 @@ export const useChatInputQueue = (runtime: any) => {
 
       const now = Date.now();
       const storeState = useSessionConversationStore.getState();
-      const storeConversation = storeState.getConversation(activeSessionId);
+      const storeConversation = storeState.getConversation(activeSessionId, conversationScope);
       const actionDeviceId = resolveSessionActionDeviceId(
         storeConversation,
         currentSession?.id === activeSessionId ? currentSession : null,
@@ -279,7 +283,11 @@ export const useChatInputQueue = (runtime: any) => {
           };
         });
       }
-      storeState.appendMessage(activeSessionId, queuedMessage);
+      storeState.appendMessage(activeSessionId, queuedMessage, {
+        agentId: activeAgentId,
+        deviceId: actionDeviceId,
+        workspaceId: storeConversation?.sessionContext?.workspaceId ?? workspaceId,
+      });
       const voiceSessionState = useVoiceSessionStore.getState().sessions[activeSessionId];
       if (voiceSessionState?.isVoiceMode) {
         const queuedPhraseSource =
@@ -325,7 +333,12 @@ export const useChatInputQueue = (runtime: any) => {
         if (pendingClientMessagesRef.current[activeSessionId]?.length === 0) {
           delete pendingClientMessagesRef.current[activeSessionId];
         }
-        storeState.removeMessageByClientId(activeSessionId, clientMessageId);
+        storeState.removeMessageByClientId(
+          conversationScope
+            ? scopedConversationKey(activeSessionId, conversationScope)
+            : activeSessionId,
+          clientMessageId
+        );
         setCurrentSession((prev: SessionConversation | null) => {
           if (!prev || prev.id !== activeSessionId) {
             return prev;
@@ -580,6 +593,7 @@ export const useChatInputQueue = (runtime: any) => {
     },
     [
       deviceId,
+      conversationScope,
       workspaceId,
       appendMessageToSessionEvents,
       currentSession,
@@ -643,7 +657,7 @@ export const useChatInputQueue = (runtime: any) => {
       }
 
       const storeState = useSessionConversationStore.getState();
-      const conversation = storeState.getConversation(targetSessionId);
+      const conversation = storeState.getConversation(targetSessionId, conversationScope);
       const targetAgentId = resolveSessionActionAgentId(
         targetSessionId,
         conversation,
@@ -682,7 +696,11 @@ export const useChatInputQueue = (runtime: any) => {
       }
       const clientMessageId = ensureClientMessageId(queuedMessage);
       appendMessageToSessionEvents(targetSessionId, queuedMessage);
-      storeState.appendMessage(targetSessionId, queuedMessage);
+      storeState.appendMessage(targetSessionId, queuedMessage, {
+        agentId: targetAgentId,
+        deviceId: conversation?.sessionContext?.deviceId ?? deviceId,
+        workspaceId: conversation?.sessionContext?.workspaceId ?? workspaceId,
+      });
       pendingClientMessagesRef.current[targetSessionId] = [
         ...(pendingClientMessagesRef.current[targetSessionId] ?? []),
         queuedMessage,
@@ -705,12 +723,20 @@ export const useChatInputQueue = (runtime: any) => {
         isStreaming: true,
         awaitingUserMessage: false,
       });
-      storeState.markMessageAsSent(targetSessionId, clientMessageId);
+      storeState.markMessageAsSent(
+        conversationScope
+          ? scopedConversationKey(targetSessionId, conversationScope)
+          : targetSessionId,
+        clientMessageId
+      );
     },
     [
       appendMessageToSessionEvents,
       currentSession,
       currentSession?.agentName,
+      conversationScope,
+      deviceId,
+      workspaceId,
       lastQueuedMessageRef,
       markSessionActive,
       pendingClientMessagesRef,

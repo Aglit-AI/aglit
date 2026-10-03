@@ -189,6 +189,16 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
+      if (
+        deviceId &&
+        workspaceId &&
+        ((normalized.sessionContext?.deviceId && normalized.sessionContext.deviceId !== deviceId) ||
+          (normalized.sessionContext?.workspaceId &&
+            normalized.sessionContext.workspaceId !== workspaceId) ||
+          (agentId && normalized.agentId && normalized.agentId !== agentId))
+      ) {
+        throw new Error('Chat history owner does not match the requested scope');
+      }
       const normalizedSnapshots = normalized.liveStreamSnapshots ?? undefined;
 
       sessionContextRef.current[normalized.id] = {
@@ -251,6 +261,16 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         }
       }
       conversationForState = stripConversationSnapshots(conversationForState);
+      if (deviceId && workspaceId) {
+        conversationForState = {
+          ...conversationForState,
+          sessionContext: {
+            ...conversationForState.sessionContext,
+            deviceId,
+            workspaceId,
+          },
+        };
+      }
 
       // Always sync to cross-window store for overlay windows
       // This ensures conversation data is available even when switching modes
@@ -258,8 +278,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         .getState()
         .updateConversation(normalized.id, conversationForState);
       conversationForState =
-        useSessionConversationStore.getState().getConversation(normalized.id) ??
-        conversationForState;
+        useSessionConversationStore
+          .getState()
+          .getConversation(
+            normalized.id,
+            deviceId && workspaceId ? { deviceId, workspaceId, agentId } : undefined
+          ) ?? conversationForState;
 
       const authoritativeActivity = useSessionStreamingStore
         .getState()
@@ -358,6 +382,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       sessionId,
       updateAwaitingUserMessageState,
       windowed,
+      deviceId,
+      workspaceId,
+      agentId,
     ]
   );
 
@@ -377,7 +404,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const existingConversation = (
         sessionIdRef.current === targetSessionId && activeCurrentSession?.id === targetSessionId
           ? activeCurrentSession
-          : storeState.getConversation(targetSessionId)
+          : storeState.getConversation(
+              targetSessionId,
+              deviceId && workspaceId ? { deviceId, workspaceId, agentId } : undefined
+            )
       ) as SessionConversation | null;
       if (
         force &&
@@ -542,7 +572,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const shouldHydrateToolsInBackground = false;
 
       const conversationStore = useSessionConversationStore.getState();
-      const existingConversation = conversationStore.getConversation(targetSessionId);
+      const existingConversation = conversationStore.getConversation(
+        targetSessionId,
+        deviceId && workspaceId ? { deviceId, workspaceId, agentId } : undefined
+      );
       const cachedMessageCount = existingConversation?.messages?.length ?? 0;
       const lastStoreHydratedAt = conversationStore.hydratedAtBySessionId[targetSessionId] ?? 0;
       const targetAgentId =
@@ -969,8 +1002,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         toolExecutions: [],
         pausedAction: null,
         sessionContext: {
-          ...(deviceId ? {deviceId} : {}),
-          ...(workspaceId ? {workspaceId} : {}),
+          ...(deviceId ? { deviceId } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
           providerSettings: {
             chatProvider:
               normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
