@@ -3,9 +3,10 @@ import type { SessionConversation } from '@aglit-ai/types';
 let mockAccount = 'email:allen@aglit.ai';
 let mockSelection = { enabled: true, deviceId: 'device-a', workspaceId: 'team-a' };
 const mockChats: Array<Record<string, string>> = [];
+let mockScopeListener: (state: typeof mockSelection, previous: typeof mockSelection) => void;
 let mockAccountListener: (
-  state: { accountScopeKey: string },
-  previous: { accountScopeKey: string }
+  state: { accountScopeKey: string; chats?: Array<Record<string, string>> },
+  previous: { accountScopeKey: string; chats?: Array<Record<string, string>> }
 ) => void;
 jest.mock('./webChatDockStore', () => ({
   useWebChatDockStore: {
@@ -16,7 +17,12 @@ jest.mock('./webChatDockStore', () => ({
   },
 }));
 jest.mock('./remoteScopeStore', () => ({
-  useRemoteScopeStore: { getState: () => mockSelection, subscribe: jest.fn() },
+  useRemoteScopeStore: {
+    getState: () => mockSelection,
+    subscribe: (listener: typeof mockScopeListener) => {
+      mockScopeListener = listener;
+    },
+  },
 }));
 
 import {
@@ -151,6 +157,89 @@ it('resolves a cached employee owner only from exact scope and refuses agent amb
 
 it('rejects a cache row indexed under the wrong session identity', () => {
   const wrong = { ...conversation(a, 'Wrong session'), id: 'other-session' };
-  expect(selectScopedConversation({ [scopedConversationKey(a.sessionId, a)]: wrong }, a.sessionId, a)).toBeNull();
+  expect(
+    selectScopedConversation({ [scopedConversationKey(a.sessionId, a)]: wrong }, a.sessionId, a)
+  ).toBeNull();
   expect(selectScopedConversation({ [a.sessionId]: wrong }, a.sessionId, a)).toBeNull();
+});
+
+it('removes the bare alias for colliding owners and cannot recreate it on later hydration', () => {
+  mockChats.splice(0, mockChats.length);
+  mockSelection = { enabled: false, deviceId: 'device-a', workspaceId: 'team-a' };
+  const store = useSessionConversationStore.getState();
+  useSessionConversationStore.setState({
+    conversations: { collision: conversation(a, 'Legacy A') },
+  });
+  store.updateConversation(b.sessionId, conversation(b, 'B'));
+  expect(useSessionConversationStore.getState().conversations.collision).toBeUndefined();
+  expect(store.getConversation(a.sessionId)).toBeNull();
+  expect(store.getConversation(a.sessionId, a)?.messages[0].content).toBe('Legacy A');
+  expect(store.getConversation(b.sessionId, b)?.messages[0].content).toBe('B');
+  store.updateConversation(a.sessionId, conversation(a, 'A again'));
+  expect(useSessionConversationStore.getState().conversations.collision).toBeUndefined();
+  expect(store.getConversation(a.sessionId)).toBeNull();
+  expect(store.getConversation(b.sessionId, b)?.messages[0].content).toBe('B');
+});
+
+it('prunes an outgoing employee alias on selection change while retaining its scoped transcript', () => {
+  mockSelection = { enabled: false, deviceId: 'device-a', workspaceId: 'team-a' };
+  mockChats.splice(0, mockChats.length, a);
+  const store = useSessionConversationStore.getState();
+  store.updateConversation(a.sessionId, conversation(a, 'A'));
+  expect(useSessionConversationStore.getState().conversations.collision?.messages[0].content).toBe(
+    'A'
+  );
+  const previous = mockSelection;
+  mockSelection = { enabled: true, deviceId: 'device-b', workspaceId: 'team-b' };
+  // The getter denies a mismatched alias even before the selection subscription prunes it.
+  expect(store.getConversation(a.sessionId)).toBeNull();
+  mockScopeListener(mockSelection, previous);
+  expect(useSessionConversationStore.getState().conversations.collision).toBeUndefined();
+  expect(store.getConversation(a.sessionId, a)?.messages[0].content).toBe('A');
+  store.updateConversation(a.sessionId, conversation(a, 'A delayed'));
+  expect(useSessionConversationStore.getState().conversations.collision).toBeUndefined();
+  expect(
+    store
+      .getConversation(a.sessionId, a)
+      ?.messages.map(row => row.content)
+      .sort()
+  ).toEqual(['A', 'A delayed']);
+});
+
+it('denies a bare alias for colliding agents on the same device and team', () => {
+  const otherAgent = { ...a, agentId: 'other-agent' };
+  mockChats.splice(0, mockChats.length, a, otherAgent);
+  const store = useSessionConversationStore.getState();
+  store.updateConversation(a.sessionId, conversation(a, 'Agent A'));
+  store.updateConversation(a.sessionId, conversation(otherAgent, 'Other agent'));
+  expect(store.getConversation(a.sessionId)).toBeNull();
+  expect(useSessionConversationStore.getState().conversations.collision).toBeUndefined();
+  expect(store.getConversation(a.sessionId, a)?.messages[0].content).toBe('Agent A');
+  expect(store.getConversation(a.sessionId, otherAgent)?.messages[0].content).toBe('Other agent');
+});
+
+it('removes the alias immediately when a colliding dock identity opens before hydration', () => {
+  mockSelection = { enabled: false, deviceId: 'device-a', workspaceId: 'team-a' };
+  mockChats.splice(0, mockChats.length, a);
+  const store = useSessionConversationStore.getState();
+  store.updateConversation(a.sessionId, conversation(a, 'A'));
+  expect(useSessionConversationStore.getState().conversations.collision).toBeDefined();
+  const previous = [...mockChats];
+  mockChats.push(b);
+  mockAccountListener(
+    { accountScopeKey: mockAccount, chats: mockChats },
+    { accountScopeKey: mockAccount, chats: previous }
+  );
+  expect(useSessionConversationStore.getState().conversations.collision).toBeUndefined();
+  expect(store.getConversation(a.sessionId)).toBeNull();
+  expect(store.getConversation(a.sessionId, a)?.messages[0].content).toBe('A');
+});
+
+it('exposes no bare alias to any remote reader even before a second owner hydrates', () => {
+  mockChats.splice(0, mockChats.length, a);
+  const store = useSessionConversationStore.getState();
+  store.updateConversation(a.sessionId, conversation(a, 'A'));
+  expect(useSessionConversationStore.getState().conversations.collision).toBeUndefined();
+  expect(store.getConversation(a.sessionId)).toBeNull();
+  expect(store.getConversation(a.sessionId, a)?.messages[0].content).toBe('A');
 });

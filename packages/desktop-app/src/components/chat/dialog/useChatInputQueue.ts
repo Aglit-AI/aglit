@@ -218,6 +218,15 @@ export const useChatInputQueue = (runtime: any) => {
         showError('Unable to send message because the session agent could not be resolved.');
         return false;
       }
+      const actionWorkspaceId = storeConversation?.sessionContext?.workspaceId ?? workspaceId;
+      const actionCacheKey =
+        actionDeviceId && actionWorkspaceId
+          ? scopedConversationKey(activeSessionId, {
+              deviceId: actionDeviceId,
+              workspaceId: actionWorkspaceId,
+              agentId: activeAgentId,
+            })
+          : activeSessionId;
       // The submission latch above protects one in-flight draft. A new submission gets
       // its own client ID even when its text matches an earlier queued or sent input.
 
@@ -333,12 +342,7 @@ export const useChatInputQueue = (runtime: any) => {
         if (pendingClientMessagesRef.current[activeSessionId]?.length === 0) {
           delete pendingClientMessagesRef.current[activeSessionId];
         }
-        storeState.removeMessageByClientId(
-          conversationScope
-            ? scopedConversationKey(activeSessionId, conversationScope)
-            : activeSessionId,
-          clientMessageId
-        );
+        storeState.removeMessageByClientId(actionCacheKey, clientMessageId);
         setCurrentSession((prev: SessionConversation | null) => {
           if (!prev || prev.id !== activeSessionId) {
             return prev;
@@ -387,7 +391,7 @@ export const useChatInputQueue = (runtime: any) => {
           isStreaming: true,
         });
         updateAwaitingUserMessageState(activeSessionId);
-        useSessionConversationStore.getState().markMessageAsSent(activeSessionId, clientMessageId);
+        useSessionConversationStore.getState().markMessageAsSent(actionCacheKey, clientMessageId);
         lastQueuedMessageRef.current[activeSessionId] = {
           message: trimmed,
           timestamp: Date.now(),

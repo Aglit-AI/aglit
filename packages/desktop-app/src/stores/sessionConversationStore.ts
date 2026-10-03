@@ -43,11 +43,15 @@ export const selectScopedConversation = (
 ): SessionConversation | null => {
   const key = scopedConversationKey(sessionId, scope);
   const scoped = conversations[key];
-  if (scoped?.id === sessionId && scopedConversationKey(sessionId, readConversationScope(scoped)) === key)
+  if (
+    scoped?.id === sessionId &&
+    scopedConversationKey(sessionId, readConversationScope(scoped)) === key
+  )
     return scoped;
   const legacy = conversations[sessionId];
   // Unknown legacy ownership requires hydration, never retargeting.
-  return legacy?.id === sessionId && scopedConversationKey(sessionId, readConversationScope(legacy)) === key
+  return legacy?.id === sessionId &&
+    scopedConversationKey(sessionId, readConversationScope(legacy)) === key
     ? legacy
     : null;
 };
@@ -72,6 +76,35 @@ export const selectEmployeeConversation = (
   }
   return candidates.size === 1 ? [...candidates.values()][0] : null;
 };
+
+const canExposeLegacyConversation = (
+  conversations: Record<string, SessionConversation>,
+  conversation: SessionConversation
+): boolean => {
+  const identities = new Set<string>();
+  for (const cached of Object.values(conversations)) {
+    if (cached.id === conversation.id)
+      identities.add(scopedConversationKey(cached.id, readConversationScope(cached)));
+  }
+  for (const chat of useWebChatDockStore.getState().chats) {
+    if (chat.sessionId === conversation.id)
+      identities.add(scopedConversationKey(chat.sessionId, chat));
+  }
+  if (identities.size > 1) return false;
+  // An unscoped remote reader cannot establish its intended owner, even when only
+  // one snapshot is cached. Remote readers must supply the explicit identity.
+  return !useRemoteScopeStore.getState().enabled;
+};
+
+const removeUnsafeLegacyAliases = (
+  conversations: Record<string, SessionConversation>
+): Record<string, SessionConversation> =>
+  Object.fromEntries(
+    Object.entries(conversations).filter(
+      ([key, conversation]) =>
+        key !== conversation.id || canExposeLegacyConversation(conversations, conversation)
+    )
+  );
 
 const conversationDeviceId = (conversation?: SessionConversation | null): string | undefined => {
   const value = (conversation?.sessionContext as Record<string, unknown> | undefined)?.deviceId;
@@ -258,15 +291,24 @@ const readPersistedConversationCache = (): PersistedConversationCache => {
       const revived = reviveConversation(conversation);
       if (revived && belongsToChatDevice(revived)) {
         conversations[sessionId] = revived;
+        const owner = readConversationScope(revived);
+        if (owner.deviceId && owner.workspaceId && owner.agentId) {
+          conversations[scopedConversationKey(revived.id, owner)] = revived;
+        }
       }
     });
+    const safeConversations = removeUnsafeLegacyAliases(conversations);
     const hydratedAtBySessionId: Record<string, number> = {};
     Object.entries(parsed.hydratedAtBySessionId ?? {}).forEach(([sessionId, timestamp]) => {
-      if (typeof timestamp === 'number' && Number.isFinite(timestamp) && conversations[sessionId]) {
+      if (
+        typeof timestamp === 'number' &&
+        Number.isFinite(timestamp) &&
+        safeConversations[sessionId]
+      ) {
         hydratedAtBySessionId[sessionId] = timestamp;
       }
     });
-    return { conversations, hydratedAtBySessionId };
+    return { conversations: safeConversations, hydratedAtBySessionId };
   } catch {
     return { conversations: {}, hydratedAtBySessionId: {} };
   }
@@ -374,18 +416,31 @@ const upsertConversation = (
   sessionId: string,
   conversation: SessionConversation
 ): Record<string, SessionConversation> => {
+  const scope = readConversationScope(conversation);
+  const explicitScope = Boolean(scope.deviceId && scope.workspaceId && scope.agentId);
+  const key = explicitScope ? scopedConversationKey(conversation.id, scope) : sessionId;
   const nextConversations: Record<string, SessionConversation> = {
     ...conversations,
-    [sessionId]: conversation,
+    [key]: conversation,
   };
-  const scope = readConversationScope(conversation);
-  if (scope.deviceId && scope.workspaceId && scope.agentId) {
-    const key = scopedConversationKey(conversation.id, scope);
-    nextConversations[key] = conversation;
-    const alias = conversations[conversation.id];
-    if (!alias || scopedConversationKey(conversation.id, readConversationScope(alias)) === key) {
-      nextConversations[conversation.id] = conversation;
+  // Preserve the previous owner when migrating a legacy-only cache entry.
+  const alias = conversations[conversation.id];
+  if (alias) {
+    const previousScope = readConversationScope(alias);
+    const previousKey = scopedConversationKey(alias.id, previousScope);
+    if (
+      previousScope.deviceId &&
+      previousScope.workspaceId &&
+      previousScope.agentId &&
+      previousKey !== key
+    ) {
+      nextConversations[previousKey] = alias;
     }
+  }
+  if (canExposeLegacyConversation(nextConversations, conversation)) {
+    nextConversations[conversation.id] = conversation;
+  } else {
+    delete nextConversations[conversation.id];
   }
   const sessionIds = Object.keys(nextConversations);
   if (sessionIds.length <= MAX_CACHED_CONVERSATIONS) {
@@ -1069,10 +1124,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         if (existing && areConversationsEquivalent(existing, nextConversation)) {
           return state;
         }
-        let conversations = upsertConversation(state.conversations, key, nextConversation);
-        // Preserve local consumers' alias without merging different owners.
-        if (explicitScope)
-          conversations = upsertConversation(conversations, sessionId, nextConversation);
+        const conversations = upsertConversation(state.conversations, key, nextConversation);
         const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
         schedulePersistConversationCache(conversations, hydratedAtBySessionId);
         return { conversations, hydratedAtBySessionId };
@@ -1316,7 +1368,10 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
   getConversation: (sessionId, scope) => {
     return scope
       ? selectScopedConversation(get().conversations, sessionId, scope)
-      : (get().conversations[sessionId] ?? null);
+      : (() => {
+          const alias = get().conversations[sessionId];
+          return alias && canExposeLegacyConversation(get().conversations, alias) ? alias : null;
+        })();
   },
   markConversationHydrated: (sessionId, hydratedAt = Date.now()) => {
     const normalizedSessionId = sessionId.trim();
@@ -1393,13 +1448,17 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
 useRemoteScopeStore.subscribe((scope, previous) => {
   if (
     !scope.enabled ||
-    (scope.deviceId === previous.deviceId && scope.workspaceId === previous.workspaceId)
+    (scope.enabled === previous.enabled &&
+      scope.deviceId === previous.deviceId &&
+      scope.workspaceId === previous.workspaceId)
   )
     return;
   const current = useSessionConversationStore.getState();
-  const conversations = Object.fromEntries(
-    Object.entries(current.conversations).filter(([, conversation]) =>
-      belongsToChatDevice(conversation)
+  const conversations = removeUnsafeLegacyAliases(
+    Object.fromEntries(
+      Object.entries(current.conversations).filter(([, conversation]) =>
+        belongsToChatDevice(conversation)
+      )
     )
   );
   const hydratedAtBySessionId = pruneHydratedAt(conversations, current.hydratedAtBySessionId);
@@ -1409,7 +1468,25 @@ useRemoteScopeStore.subscribe((scope, previous) => {
 
 // Account switches invalidate both scoped snapshots and pending persistence work.
 useWebChatDockStore.subscribe?.((state, previous) => {
-  if (state.accountScopeKey === previous.accountScopeKey) return;
+  if (state.accountScopeKey === previous.accountScopeKey) {
+    const identityChanged =
+      state.chats.length !== previous.chats.length ||
+      state.chats.some((chat, index) => {
+        const old = previous.chats[index];
+        return (
+          !old ||
+          scopedConversationKey(chat.sessionId, chat) !== scopedConversationKey(old.sessionId, old)
+        );
+      });
+    if (!identityChanged) return;
+    const current = useSessionConversationStore.getState();
+    const conversations = removeUnsafeLegacyAliases(current.conversations);
+    if (Object.keys(conversations).length === Object.keys(current.conversations).length) return;
+    const hydratedAtBySessionId = pruneHydratedAt(conversations, current.hydratedAtBySessionId);
+    useSessionConversationStore.setState({ conversations, hydratedAtBySessionId });
+    schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+    return;
+  }
   if (persistConversationCacheTimer) clearTimeout(persistConversationCacheTimer);
   persistConversationCacheTimer = null;
   pendingConversationCache = null;

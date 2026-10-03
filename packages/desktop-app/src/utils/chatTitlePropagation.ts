@@ -18,13 +18,15 @@ export function propagateChatTitle(
   );
   if (owners.length > 1) return;
   const owner = owners[0];
+  const targetScope =
+    scope ?? (owner ? { deviceId: owner.deviceId, workspaceId: owner.workspaceId } : undefined);
   const relatedChats =
-    taskId && owner?.deviceId && owner.workspaceId
+    taskId && targetScope?.deviceId && targetScope.workspaceId
       ? dock.chats.filter(
           chat =>
             chat.taskId === taskId &&
-            chat.deviceId === owner.deviceId &&
-            chat.workspaceId === owner.workspaceId
+            chat.deviceId === targetScope.deviceId &&
+            chat.workspaceId === targetScope.workspaceId
         )
       : [];
   const targets = new Set([
@@ -37,9 +39,9 @@ export function propagateChatTitle(
     context?: { deviceId?: unknown; workspaceId?: unknown }
   ) =>
     targets.has(JSON.stringify([id, ownerId])) &&
-    (!owner ||
-      !context?.deviceId ||
-      (context.deviceId === owner.deviceId && context.workspaceId === owner.workspaceId));
+    (!targetScope ||
+      ((context?.deviceId ?? null) === (targetScope.deviceId ?? null) &&
+        (context?.workspaceId ?? null) === (targetScope.workspaceId ?? null)));
   const patchContext = <T extends object>(context?: T) => ({
     ...context,
     titleSource: 'explicit' as const,

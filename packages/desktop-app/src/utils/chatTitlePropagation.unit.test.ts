@@ -75,7 +75,11 @@ describe('immediate canonical title propagation', () => {
           agentId: chat.agentId,
           title: chat.title,
           messages: ['keep'],
-          sessionContext: { taskId: 'task' },
+          sessionContext: {
+            taskId: 'task',
+            deviceId: chat.deviceId,
+            workspaceId: chat.workspaceId,
+          },
         },
       ])
     );
@@ -134,4 +138,29 @@ it('renames only the specified scope when the same agent/session exists on anoth
   expect(mockChats.map(chat => chat.title)).toEqual(['Renamed', 'B']);
   expect(mockSummaries.map(chat => chat.title)).toEqual(['Renamed', 'B']);
   expect(mockConversations.b.title).toBe('B');
+});
+
+it('honors explicit scope without an expanded chat dock entry', () => {
+  mockChats = [];
+  mockConversations = {
+    own: {
+      id: 'same',
+      agentId: 'owner',
+      title: 'A',
+      sessionContext: { deviceId: 'device', workspaceId: 'one' },
+    },
+    other: {
+      id: 'same',
+      agentId: 'owner',
+      title: 'B',
+      sessionContext: { deviceId: 'device', workspaceId: 'two' },
+    },
+    unknown: { id: 'same', agentId: 'owner', title: 'Unknown', sessionContext: {} },
+  };
+  mockSummaries = Object.values(mockConversations);
+  propagateChatTitle('same', 'owner', 'Renamed', null, { deviceId: 'device', workspaceId: 'one' });
+  expect(mockSummaries.map(row => row.title)).toEqual(['Renamed', 'B', 'Unknown']);
+  expect(mockConversations.other.title).toBe('B');
+  expect(mockConversations.unknown.title).toBe('Unknown');
+  expect(mockConversations.same.title).toBe('Renamed');
 });
