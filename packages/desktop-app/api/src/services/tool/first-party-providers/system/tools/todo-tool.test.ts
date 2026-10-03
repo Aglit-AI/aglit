@@ -52,7 +52,7 @@ describe('TodoTool', () => {
     await closeApprovalNotificationCaptureBrowser();
   });
 
-  it('uses media from a completed tool execution as todo proof and notification image', async () => {
+  it('sends the original image while preserving its cropped completion-card thumbnail', async () => {
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-execution-'));
     const imagePath = path.join(sessionPath, 'browser', 'result.png');
     fs.mkdirSync(path.dirname(imagePath), { recursive: true });
@@ -100,7 +100,10 @@ describe('TodoTool', () => {
           action: 'mark_done',
           todoId: item.id,
           completionSummary: 'Inspected the finished browser result.',
-          proof: { toolExecutionId: 'browser-proof-execution' },
+          proof: {
+            toolExecutionId: 'browser-proof-execution',
+            boundingBox: { x: 0, y: 0, width: 0.5, height: 1 },
+          },
         } as any,
         { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
       );
@@ -110,8 +113,22 @@ describe('TodoTool', () => {
         id: 'browser-proof-execution',
         toolName: 'p1_browser',
         assetUri: imageUri,
-        thumbnailAssetUri: imageUri,
       });
+      expect(proof.thumbnailAssetUri).not.toBe(imageUri);
+      const thumbnailPath = path.join(
+        sessionPath,
+        decodeURIComponent(proof.thumbnailAssetUri.split('/session-test/')[1])
+      );
+      expect((await sharp(thumbnailPath).metadata()).width).toBe(40);
+      expect((await sharp(imagePath).metadata()).width).toBe(80);
+      expect(deliverAssistantTimelineMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proof: expect.objectContaining({
+            assetUri: imageUri,
+            thumbnailAssetUri: proof.thumbnailAssetUri,
+          }),
+        })
+      );
       expect(notify).toHaveBeenCalledWith(expect.objectContaining({ imageUrl: imageUri }));
     } finally {
       fs.rmSync(sessionPath, { recursive: true, force: true });
@@ -675,7 +692,10 @@ describe('TodoTool', () => {
         );
         expect((await sharp(thumbnailPath).metadata()).width).toBe(image ? 80 : 780);
         expect(notify).toHaveBeenCalledWith(
-          expect.objectContaining({ assetUri: proof.assetUri, imageUrl: proof.thumbnailAssetUri })
+          expect.objectContaining({
+            assetUri: proof.assetUri,
+            imageUrl: image ? proof.assetUri : proof.thumbnailAssetUri,
+          })
         );
         if (process.env.AGLIT_CAPTURE_NOTIFICATION_PAYLOAD === '1') {
           console.info('Completed todo notification media:', {
