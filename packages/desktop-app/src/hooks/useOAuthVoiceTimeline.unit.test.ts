@@ -69,7 +69,7 @@ describe('one playback per audited outcome', () => {
   const mount = (messages: SessionMessage[] = [], tools: ToolExecutionRecord[] = []) => {
     const speak = jest.fn();
     const hook = renderHook(({ messages, tools }) => useOAuthVoiceTimeline({
-      enabled: true, scope: 'mike:2558', messages, tools, speak,
+      enabled: true, ready: true, scope: 'mike:2558', messages, tools, speak,
     }), { initialProps: { messages, tools } });
     return { ...hook, speak };
   };
@@ -109,6 +109,72 @@ describe('one playback per audited outcome', () => {
     const hook = mount([user(1), historical], [speech('s1', 2)]);
     hook.rerender({ messages: [user(1), { ...historical, content: 'Your corrected plan is ready.' }], tools: [speech('s1', 2)] });
     expect(hook.speak).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+});
+
+describe('voice lifecycle and playback readiness', () => {
+  const mount = () => {
+    const speak = jest.fn();
+    const initialProps = {
+      enabled: false, ready: false, scope: 'agle:chat',
+      messages: [user(1), reply('history', 2)], tools: [] as ToolExecutionRecord[],
+      approval: null as { id: string; text: string } | null,
+    };
+    const hook = renderHook(props => useOAuthVoiceTimeline({ ...props, speak }), { initialProps });
+    return { ...hook, speak, initialProps };
+  };
+
+  it('buffers fresh employee output during connection and plays it once on readiness', () => {
+    const hook = mount();
+    const connecting = { ...hook.initialProps, enabled: true };
+    hook.rerender(connecting);
+    const fresh = { ...connecting, messages: [...connecting.messages, user(3), reply('fresh', 4, 's2')], tools: [speech('s2', 4)] };
+    hook.rerender(fresh);
+    expect(hook.speak).not.toHaveBeenCalled();
+    hook.rerender({ ...fresh, ready: true });
+    hook.rerender({ ...fresh, ready: false });
+    hook.rerender({ ...fresh, ready: true });
+    expect(hook.speak.mock.calls).toEqual([['Your plan is ready.']]);
+    hook.unmount();
+  });
+
+  it('discards pending speech on Stop and baselines it as history on the next Start', () => {
+    const hook = mount();
+    const connecting = { ...hook.initialProps, enabled: true };
+    hook.rerender(connecting);
+    const fresh = { ...connecting, messages: [...connecting.messages, user(3), reply('fresh', 4)] };
+    hook.rerender(fresh);
+    hook.rerender({ ...fresh, enabled: false });
+    hook.rerender({ ...fresh, ready: true });
+    expect(hook.speak).not.toHaveBeenCalled();
+    hook.rerender({ ...fresh, ready: true, messages: [...fresh.messages, user(5), reply('new-turn', 6)] });
+    expect(hook.speak).toHaveBeenCalledTimes(1);
+    hook.unmount();
+  });
+
+  it('drops the previous chat queue on a deliberate scope change', () => {
+    const hook = mount();
+    const connecting = { ...hook.initialProps, enabled: true };
+    hook.rerender(connecting);
+    hook.rerender({ ...connecting, messages: [...connecting.messages, user(3), reply('old-chat', 4)] });
+    const otherChat = { ...connecting, scope: 'agle:other-chat', messages: [user(5)], ready: true };
+    hook.rerender(otherChat);
+    expect(hook.speak).not.toHaveBeenCalled();
+    hook.rerender({ ...otherChat, messages: [...otherChat.messages, reply('other-reply', 6)] });
+    expect(hook.speak).toHaveBeenCalledTimes(1);
+    hook.unmount();
+  });
+
+  it('queues a pending approval during connection without replaying it on readiness changes', () => {
+    const hook = mount();
+    const connecting = { ...hook.initialProps, enabled: true, approval: { id: 'approval-one', text: 'Review this action.' } };
+    hook.rerender(connecting);
+    expect(hook.speak).not.toHaveBeenCalled();
+    hook.rerender({ ...connecting, ready: true });
+    hook.rerender({ ...connecting, ready: false });
+    hook.rerender({ ...connecting, ready: true });
+    expect(hook.speak.mock.calls).toEqual([['Approval needed. Review this action.']]);
     hook.unmount();
   });
 });

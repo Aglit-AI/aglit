@@ -5198,7 +5198,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
   ]);
   useOAuthVoiceTimeline({
-    enabled: isVoiceMode && isWebSocketConnected,
+    enabled: isVoiceMode && (recordingState === 'connecting' || isWebSocketConnected),
+    ready: isWebSocketConnected,
     scope: `${agentId}:${sessionIdForStreams ?? ''}`,
     messages: sessionForTimeline.messages ?? [],
     tools: sessionForTimeline.toolExecutions ?? [],

@@ -2,6 +2,7 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import {
   ActivityIndicator,
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -14,6 +15,7 @@ import {
 import WebView, { type WebViewProps } from 'react-native-webview';
 
 import { buildMobileWebViewInstanceKey, isMobileWebViewDocumentHttpError } from '../../utils/mobileWebViewRuntimeRecovery';
+import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
 
 type WebViewSource = WebViewProps['source'];
 type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
@@ -76,6 +78,39 @@ export function MobileAuthenticatedWebViewPage({
   );
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   const [webViewFailed, setWebViewFailed] = useState(false);
+  const recoveryInputs = useRef({ onRetry, ready, source });
+  recoveryInputs.current = { onRetry, ready, source };
+  const recoveryRef = useRef<ReturnType<typeof createMobileWebViewLivenessRecovery> | null>(null);
+  useEffect(() => {
+    const recovery = createMobileWebViewLivenessRecovery({
+      inject: script => {
+        if (!webViewRef.current) throw new Error('WebView unavailable');
+        webViewRef.current.injectJavaScript(script);
+      },
+      recover: () => recoveryInputs.current.onRetry(),
+      exhausted: () => setWebViewFailed(true),
+    });
+    recoveryRef.current = recovery;
+    let previousState = AppState.currentState;
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active' && previousState !== 'active') {
+        const current = recoveryInputs.current;
+        recovery.foreground(current.ready && Boolean(current.source));
+      } else if (nextState !== 'active') {
+        recovery.cancelProbe();
+      }
+      previousState = nextState;
+    });
+    return () => {
+      subscription.remove();
+      recovery.dispose();
+      recoveryRef.current = null;
+    };
+  }, [webViewRef]);
+  useEffect(() => {
+    // A probe for an old document cannot recover a newer route/auth scope.
+    recoveryRef.current?.documentChanged();
+  }, [reloadKey, source]);
   useEffect(() => {
     setLoadTimedOut(false);
     setWebViewFailed(false);
@@ -159,7 +194,11 @@ export function MobileAuthenticatedWebViewPage({
   const handleMessage = (event: WebViewMessageEvent) => {
     if (Platform.OS === 'android' || Platform.OS === 'ios') {
       try {
-        const message = JSON.parse(event.nativeEvent.data) as { type?: string };
+        const message = JSON.parse(event.nativeEvent.data) as { type?: string; token?: unknown };
+        if (message.type === 'mobileWebViewLiveness') {
+          recoveryRef.current?.acknowledge(message.token);
+          return;
+        }
         if (message.type === 'mobileNewChatKeyboardRequest') {
           webViewRef.current?.requestFocus();
           if (Platform.OS === 'android') {
@@ -328,6 +367,12 @@ export function MobileAuthenticatedWebViewPage({
         allowsBackForwardNavigationGestures
         allowsLinkPreview={false}
         onMessage={handleMessage}
+        onContentProcessDidTerminate={() =>
+          recoveryRef.current?.processTerminated(AppState.currentState === 'active')
+        }
+        onRenderProcessGone={() =>
+          recoveryRef.current?.processTerminated(AppState.currentState === 'active')
+        }
         onLoadStart={event => {
           documentUrlRef.current = event.nativeEvent.url;
           onLoadStart?.(event);
@@ -352,7 +397,7 @@ export function MobileAuthenticatedWebViewPage({
           onHttpError?.(event);
         }}
       />
-      {!ready ? (
+      {!ready || webViewFailed ? (
         <View
           pointerEvents={failureMessage ? 'auto' : 'none'}
           style={styles.mobileWebShellLoadingOverlay}
