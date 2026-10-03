@@ -122,7 +122,7 @@ test('registry selector dry run proposes only Agle metadata and no subdomain or 
   fs.writeFileSync(
     preload,
     String.raw`
-    require('node:child_process').execFileSync = (cmd, args) => args.join(' ').includes('USER_TUNNELS') ? JSON.stringify({devices: [{deviceId: '6274c588cc041450', deviceName: 'Agle'}]}) : ''; 
+    require('node:child_process').execFileSync = (cmd, args) => args.join(' ').includes('USER_TUNNELS') ? JSON.stringify({devices: [{deviceId: '6274c588cc041450', deviceName: 'Agle'}]}) : '';
     require('node:module').syncBuiltinESMExports();
     global.fetch = async () => ({ ok: true, json: async () => ({ status: 'ok' }) });
   `
