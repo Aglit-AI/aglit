@@ -7364,7 +7364,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               : sessionForTimeline?.followUpSuggestions,
             prewarmSuggestions: [],
             learnedSuggestions: [],
-            examplePhrases: [],
+            examplePhrases,
             awaitingUserMessage: suppressInputSuggestions ? false : awaitingUserMessage,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
