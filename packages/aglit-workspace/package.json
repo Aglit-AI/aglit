@@ -24,7 +24,9 @@
     "test:e2e:electron-automation": "pnpm exec jest --config ../desktop-app/api/jest.integration.config.js ../desktop-app/api/src/services/tool/first-party-providers/browser/tools/electron-automation.e2e.test.ts"
   },
   "dependencies": {
-    "@aglit-ai/types": "workspace:*"
+    "@aglit-ai/types": "workspace:*",
+    "@aglit-ai/root-workspace": "workspace:*",
+    "@aglit-ai/demo-workspace": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.0.0"

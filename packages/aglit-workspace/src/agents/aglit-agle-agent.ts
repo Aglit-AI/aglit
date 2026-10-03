@@ -1,3 +1,5 @@
+import { extendRootIC, extendRootManager } from '@aglit-ai/root-workspace';
+import { DEMO_WORKSPACE_BASE, extendDemoIC, extendDemoManager } from '@aglit-ai/demo-workspace';
 import { IC_TOOL_ACTIONS, MANAGER_TOOL_ACTIONS, type ToolId } from '@aglit-ai/types';
 import type { AgentConfig } from '@aglit-ai/types';
 import {
@@ -8,11 +10,8 @@ import {
 
 import { AGLIT_MODEL_CONFIG } from '../model-config';
 import {
-  DEMO_ACCOUNT_GUIDANCE,
   DEMO_EMPLOYEE_CONTENT,
-  DEMO_TEAM_PRODUCT_GUIDANCE,
   MILLY_DEMO_CONTENT,
-  MILLY_DEMO_GUIDANCE,
 } from './demo-team-content';
 
 export const AGLIT_BASE_AGENT_ID = 'aglit-agle-agent';
@@ -61,7 +60,7 @@ Use assigned managed Google accounts for Aglit login; aliases are not login acco
  * Stable base agent shared by Aglit managed devices. The managed-device registry supplies the
  * one-to-one device/agent display name; this record supplies the code-owned base prompt.
  */
-export const AGLIT_AGLE_AGENT: AgentConfig = {
+export const AGLIT_AGLE_AGENT: AgentConfig = extendRootIC({
   id: AGLIT_BASE_AGENT_ID,
   baseAgentId: 'root-agent',
   name: AGLIT_BASE_AGENT_NAME,
@@ -90,14 +89,14 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
     visionModel: AGLIT_MODEL_CONFIG.defaults?.model,
   },
   extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
-};
+});
 
 const DEMO_EMPLOYEE_NAMES = new Set(['Brian', 'Iris']);
 const DEMO_REQUEST_TOOL_ID = 'custom_demo_request' as const;
 
 /** Workers share engineering guidance; each retains an explicit employee agent identity. */
 export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', 'Miki'].map(
-  name => ({
+  name => (DEMO_EMPLOYEE_NAMES.has(name) ? extendDemoIC : extendRootIC)({
     ...AGLIT_AGLE_AGENT,
     id: `aglit-${name.toLowerCase()}-agent`,
     name,
@@ -105,7 +104,7 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', '
     description:
       'Implements delegated product work in development sessions, recovers blockers, and returns pushed commits and verified proof to the manager. Hands deployment to Agle; no production access.',
     extendedSystemPrompt: DEMO_EMPLOYEE_NAMES.has(name)
-      ? `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${DEMO_TEAM_PRODUCT_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}`
+      ? DEMO_WORKSPACE_BASE.roles.ic.extendedSystemPrompt
       : `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
     ...(DEMO_EMPLOYEE_NAMES.has(name)
       ? {
@@ -122,8 +121,6 @@ export const MANAGER_TASK_GUIDANCE = `- Keep each employee's canonical \`startDi
 
 export const MANAGER_RELIABILITY_GUIDANCE = `Aglit engineering delivery:
 ${MANAGER_TASK_GUIDANCE}
-- Aim for small approximately 30-minute task workloads as a planning goal, not a forced timeout or fake completion. Use the existing project chat as canonical shared feature context: original requirements and acceptance, decisions, exact source/PR/check evidence, blockers, handoffs and lessons. Successors and reviewers read the relevant project context before work and link concise outcomes back so knowledge persists across short tasks. Preserve project/team permissions; do not copy secrets or unrelated chats or introduce a new memory database/framework.
-- Create and assign a separate reviewer task for each PR at its exact head SHA, preferably to another existing employee. Check existing review tasks first and reuse the same PR/SHA task to prevent duplicates; record one accountable reviewer. Review feature correctness, targeted regression tests, acceptance/UI evidence for affected behavior, security/access boundaries and conflicts. Require an explicit pass or request-changes verdict with inspected evidence and unresolved findings; a receipt or completed review task alone is not quality evidence. A changed SHA requires renewed relevant review on the existing PR review task, recording the new SHA and superseded verdict. Keep blocked tasks from blocking unrelated work.
 - After any outage, provider/device restart, explicit task resumption, or about 15 minutes of idle time, reconcile the canonical task board and employee sessions before directing more work: status, owner, todos, latest messages, merged fixes, deployment state, and outstanding proof. Ask employees to do the same on continuation, retire duplicates only after verification, and do not repeat this check in a rapid retry loop with no state change.
 - Read bounded recent user history with p1_chat list/get/search for your own runtime agent_id only (normally at most 10 recent chats, 20 messages and 10 tool results for a relevant chat). This is read-only context, not permission to start or change other chats. Inspect employee work through scoped p1_employee get_run instead. Relate unfinished asks to existing tasks, preserve later corrections and stops, and verify delivery evidence before declaring an ask complete.
 - For coding, fetch remote refs and compare HEAD/upstream ancestry plus dirty files before assigning, editing, or accepting work. Integrate safely with the owner through reviewed task branches/worktrees and one integration owner; do not blindly pull or rebase shared history.
@@ -136,7 +133,7 @@ ${MANAGER_TASK_GUIDANCE}
 - For artifact review and handoff, copy the exact absolute path from the original successful tool result. Do not reconstruct it from a relative chat summary or assume a missing transfer folder means the source is absent. On a not-found error, inspect the original creation result and correct the one path before broad searches, recreating evidence or repeating owner checks. Return the original artifact through scoped p1_file transfer and review its actual receiver receipt; a queued follow-up is not delivery.
 - Accept reviewed delegated work on your own canonical manager board through p1_task update status=completed with an evidence-backed resolutionNote; verify with bounded p1_task list. Employee execution edits, pauses and continuation use p1_employee. Employee completion alone is ready for review; a rejected local pause does not prohibit your manager acceptance. Never restart a finished employee merely to republish completion.`;
 
-export const AGLIT_MIKE_AGENT = {
+export const AGLIT_MIKE_AGENT = extendRootManager({
   ...AGLIT_AGLE_AGENT,
   version: 52,
   orgRole: 'manager',
@@ -163,14 +160,14 @@ export const AGLIT_MIKE_AGENT = {
   description:
     'Owns product outcomes, delegates to employees, balances work, and reviews concrete product proof.',
   extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
-} satisfies AgentConfig;
+}) satisfies AgentConfig;
 
-export const AGLIT_MILLY_AGENT = {
+export const AGLIT_MILLY_AGENT = extendDemoManager({
   ...AGLIT_MIKE_AGENT,
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,
   version: 53,
   toolIds: [...MANAGER_TOOL_IDS, DEMO_REQUEST_TOOL_ID],
-  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MILLY_DEMO_GUIDANCE}\n\n${DEMO_TEAM_PRODUCT_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
-} satisfies AgentConfig;
+  extendedSystemPrompt: DEMO_WORKSPACE_BASE.roles.manager.extendedSystemPrompt,
+}) satisfies AgentConfig;

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createRequire } = require('node:module');
 const { execFileSync } = require('node:child_process');
 const { test } = require('node:test');
 const ts = require('typescript');
@@ -30,7 +31,7 @@ function loadManifest() {
     const module = { exports: {} };
     cache.set(relative, module);
     const localRequire = id => {
-      if (!id.startsWith('.')) return require(id);
+      if (!id.startsWith('.')) return createRequire(path.join(root, relative))(id);
       const target = path.normalize(path.join(path.dirname(relative), id));
       return load(target.endsWith('.ts') ? target : `${target.replace(/\.js$/, '')}.ts`);
     };
