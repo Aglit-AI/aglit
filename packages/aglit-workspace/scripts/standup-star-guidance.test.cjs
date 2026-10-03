@@ -14,9 +14,10 @@ function load(relative) {
   return context.exports;
 }
 test('standup skill exports the short scoped rotation instruction once', () => {
-  const canonical = fs.readFileSync(path.join(root, 'codex-skills/aglit-team-standup/SKILL.md'), 'utf8').split('---').slice(2).join('---').trim() + '\n';
+  const canonical = fs.readFileSync(path.join(root, 'codex-skills/aglit-team-standup/SKILL.md'), 'utf8').split('---').slice(2).join('---').trim();
   const exported = load('packages/aglit-workspace/src/skills/engineering-delivery.ts').ENGINEERING_DELIVERY_SKILLS.find(skill => skill.name === 'aglit-team-standup');
   assert.equal(exported.content, canonical);
+  assert.deepEqual(Array.from(exported.agentIds), ['aglit-mike-agent', 'aglit-milly-agent']);
   assert.equal(canonical.split(instruction).length - 1, 1);
 });
 test('both default cadence tasks deliver the same bounded instruction without forced stars', () => {
