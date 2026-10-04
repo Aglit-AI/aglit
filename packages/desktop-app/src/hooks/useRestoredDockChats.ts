@@ -19,7 +19,8 @@ import {
 export function useRestoredDockChatState(
   chats: MiniChatDescriptor[],
   accountScopeKey: string | null,
-  authorizedScopes?: AuthorizedRemoteScope[]
+  authorizedScopes?: AuthorizedRemoteScope[],
+  layoutRestoring = false
 ): { authorizedChatKeys: string[]; restoring: boolean } {
   const [verified, setVerified] = useState<{ account: string | null; keys: string[] }>({
     account: null,
@@ -89,7 +90,7 @@ export function useRestoredDockChatState(
     }
     // An optimistic account shell is not a completed remote auth bootstrap.
     // Do not mark saved identities failed before request credentials are available.
-    if (!accountScopeKey || !scopesRef.current?.length) return;
+    if (!accountScopeKey || !scopesRef.current?.length || layoutRestoring) return;
     let cancelled = false;
     const requestGeneration = ++generation.current;
     const current = verifiedRef.current;
@@ -188,7 +189,7 @@ export function useRestoredDockChatState(
     return () => {
       cancelled = true;
     };
-  }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, queue]);
+  }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, queue, layoutRestoring]);
 
   return {
     authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],
