@@ -13,7 +13,7 @@ Defaults:
 Commands:
 
 ```sh
-pnpm run bootstrap:managed-mac -- --target-host <host>
+pnpm run bootstrap:managed-mac -- --host-id <host>
 pnpm --filter @aglit-ai/vms run ensure-bucket
 pnpm --filter @aglit-ai/vms run list
 pnpm --filter @aglit-ai/vms run stage:mac
@@ -49,7 +49,9 @@ Windows bootstrap also sizes VM memory from the physical host's available RAM. I
 
 For large Mac Tart exports, prefer `--via-r2`. It uploads chunks directly from the source host to R2 with the existing Cloudflare API token, downloads those chunks directly on the target host, verifies size and SHA-256, then runs `tart import`. This avoids slow local relay transfers while keeping the workflow in `@aglit-ai/vms`.
 
-From the repo root, `pnpm run bootstrap:managed-mac -- --target-host <host>` is the canonical one-command managed Mac bootstrap. It restores the captured `tahoe-base` Tart image via R2, replaces the target image intentionally, runs the existing bootstrap in direct VM-only mode, and leaves app install/upgrade to the managed deploy path after registry targeting is verified. Physical Mac hosts do not need Xcode Command Line Tools: bootstrap installs a user-space CPython at `~/.local/bin/python3` so Tart fanout never invokes the `/usr/bin/python3` stub. When the image is already in R2, restore onto a new host with `--via-r2 --target-only` so the target downloads chunks itself instead of re-uploading from the capture host.
+From the repo root, `pnpm run bootstrap:managed-mac -- --host-id <host>` bootstraps an existing macOS Tart guest without downloading or restoring an image. Install the OS and prepare guest SSH first, then run bootstrap and a full managed app deploy. For Windows, use `pnpm run bootstrap:managed-windows -- --device-id <device-id>` after OS installation. See [fresh OS setup](../../docs/agent-guidance/fresh-os-bootstrap.md).
+
+Captured images are optional recovery artifacts. An intentional captured Mac restore uses `pnpm run restore:managed-mac -- --target-host <host>`; this replaces the target VM and uses R2. Existing `@aglit-ai/vms` stage/upload/download/restore commands remain available. Physical Mac hosts do not need Xcode Command Line Tools: bootstrap installs a user-space CPython at `~/.local/bin/python3`.
 
 When a managed Mac host owns a configured physical iPhone, the managed deploy also verifies the
 root `ai.aglit.ios-tunneld` LaunchDaemon and the user-level host iOS bridge. Provisioning tunneld is
@@ -69,6 +71,6 @@ Managed Mac bootstrap remains in the deploy tooling:
 scripts/deploy/bootstrap-remote-mac-vm.sh --host-id <host> --skip-app-install
 ```
 
-For pre-registry host setup, `restore:mac -- --target-host <host> --bootstrap` calls bootstrap in direct VM-only mode after restore. Once the restored guest passes health and identity checks, update registry targeting and use the normal managed deploy command for app rollout.
+For pre-registry host setup on an already installed OS, call `bootstrap-remote-mac-vm.sh --ssh-host <user@host> --vm-name <vm-name> --skip-app-install`. Optional `restore:mac -- --target-host <host> --bootstrap` also calls that bootstrap after an intentional captured restore. Once the restored guest passes health and identity checks, update registry targeting and use the normal managed deploy command for app rollout.
 
 If a restore, migration, or image update needs different behavior, update this package or the existing bootstrap/deploy scripts instead of adding a one-off transfer script.
