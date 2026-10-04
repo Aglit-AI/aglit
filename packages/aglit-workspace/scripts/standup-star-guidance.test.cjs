@@ -20,12 +20,17 @@ test('standup skill exports the short scoped rotation instruction once', () => {
   assert.deepEqual(Array.from(exported.agentIds), ['aglit-mike-agent', 'aglit-milly-agent']);
   assert.equal(canonical.split(instruction).length - 1, 1);
 });
-test('both default cadence tasks deliver the same bounded instruction without forced stars', () => {
+test('both default cadence tasks share the outcome prompt and preserve routing, cadence and approval gates', () => {
   const tasks = load('packages/aglit-workspace/src/tasks/manager-cadence-tasks.ts').MANAGER_CADENCE_TASKS;
   assert.equal(tasks.length, 2);
   for (const template of tasks) {
     const message = template.task.sequence.tool.config.arguments.message;
-    assert.equal(message.split(instruction).length - 1, 1);
+    assert.equal(message, tasks[0].task.sequence.tool.config.arguments.message);
+    assert.equal(template.task.sequence.tool.config.arguments.create_session_id, '{{workflow.sessionId}}');
+    assert.equal(template.task.sequence.tool.config.agentId, template.installOnManager.agentId);
+    assert.equal(template.task.sequence.tool.config.metadata.taskExecution.autoApproveTools, false);
+    assert.equal(template.task.trigger[0].cronExpression, '*/30 * * * *');
+    assert.equal(template.task.trigger[0].timezone, 'America/Los_Angeles');
     assert.equal(template.task.reportHandoffPolicy, 'hourly_persistent_chat');
     assert.ok(!JSON.stringify(template).includes('defaultStarred'));
   }
