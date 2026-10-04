@@ -190,6 +190,7 @@ type PersistedChatDispatchEvidence = {
   sessionPresent: boolean;
   hasUserTurn: boolean;
   hasAgentTurn: boolean;
+  taskId?: string;
 };
 
 function readPersistedChatDispatchEvidence(
@@ -204,6 +205,7 @@ function readPersistedChatDispatchEvidence(
     path.join(userDataPath, 'agents', agentId, 'sessions', sessionId),
     path.join(userDataPath, 'sessions', sessionId),
   ];
+  let taskId: string | undefined;
   let sessionPresent = false;
   let hasUserTurn = false;
   let hasAgentTurn = false;
@@ -212,6 +214,18 @@ function readPersistedChatDispatchEvidence(
       continue;
     }
     const hasSessionConfig = fs.existsSync(path.join(sessionPath, 'session-config.json'));
+    if (hasSessionConfig && sessionPath === sessionPaths[0]) {
+      try {
+        const config = JSON.parse(
+          fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')
+        );
+        if (config.agentId === agentId && config.sessionId === sessionId) {
+          taskId = typeof config.taskId === 'string' ? config.taskId : undefined;
+        }
+      } catch {
+        // Malformed bookkeeping cannot establish a task's preallocated chat.
+      }
+    }
     const hasTimeline = hasSessionTimelineEntries(sessionPath);
     // A bare directory is not a chat session. Task/task-preview bookkeeping can leave an empty
     // agent-scoped shell behind before any provider session is created. Treating that shell as a
@@ -238,6 +252,7 @@ function readPersistedChatDispatchEvidence(
     sessionPresent,
     hasUserTurn,
     hasAgentTurn,
+    taskId,
   };
 }
 
@@ -6378,7 +6393,14 @@ export class TaskSchedulerService {
       reusableTaskSessionId && isChatTask && configuredAgentId
         ? readPersistedChatDispatchEvidence(configuredAgentId, reusableTaskSessionId)
         : null;
+    // Creation writes a real task-bound config before the first provider turn.
+    const isPreallocatedTaskChat =
+      !latestRun &&
+      !persistedTask.lastRunAt &&
+      reusableTaskSessionId === persistedTask.chatSessionId &&
+      reusableChatSessionEvidence?.taskId === task.id;
     const reusableChatSessionExists =
+      isPreallocatedTaskChat ||
       (persistentReport && reusableChatSessionEvidence?.sessionPresent === true) ||
       !reusableTaskSessionId ||
       !isChatTask ||
