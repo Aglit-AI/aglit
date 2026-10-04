@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals';
 const mockSavedChatBindings: any[] = [];
+let mockVoiceWorkspaceId: string | null = null;
 jest.mock('../stores/webChatDockStore', () => ({
   useWebChatDockStore: { getState: () => ({ chats: mockSavedChatBindings }) },
 }));
@@ -8,6 +9,7 @@ jest.mock('../stores/sessionConversationStore', () => ({
 }));
 beforeEach(() => {
   mockSavedChatBindings.length = 0;
+  mockVoiceWorkspaceId = null;
 });
 
 jest.mock('../config/api', () => ({
@@ -97,7 +99,7 @@ jest.mock('../stores/remoteScopeStore', () => ({
       const parts = window.location.pathname.split('/').filter(Boolean);
       const workspaceIndex = parts.indexOf('workspaces');
       const pathWorkspaceId = workspaceIndex >= 0 ? (parts[workspaceIndex + 1] ?? null) : null;
-      const workspaceId = queryWorkspaceId ?? pathWorkspaceId;
+      const workspaceId = mockVoiceWorkspaceId ?? queryWorkspaceId ?? pathWorkspaceId;
       return {
         activeContext: workspaceId ? { workspaceId } : null,
         workspaceId,
@@ -275,10 +277,16 @@ describe('RuntimeAPI remote routing', () => {
 
   it('routes scoped approval decisions by device without workspace or agent URL scope', () => {
     window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
+    mockSavedChatBindings.push({
+      sessionId: 'session_demo_123',
+      deviceId: 'device_demo_123',
+      agentId: 'workspace-agent-1',
+    });
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     const url = (api as any).withRemoteApprovalScope(
-      '/remote-access/api/tools/approval/approval_demo_123/reject'
+      '/remote-access/api/tools/approval/approval_demo_123/reject',
+      'session_demo_123'
     );
     expect(String(url)).toContain('/remote-access/api/tools/approval/approval_demo_123/reject');
     expect(String(url)).not.toContain('workspaceId=');
@@ -308,10 +316,15 @@ describe('RuntimeAPI remote routing', () => {
   ])('keeps the exact canonical $label URL when runtime state contains a page base', entry => {
     (window as any).__TEST_REMOTE_API_BASE_PATH__ = '/remote-access';
     window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
+    mockSavedChatBindings.push({
+      sessionId: 'session_demo_123',
+      deviceId: 'device_demo_123',
+      agentId: 'workspace-agent-1',
+    });
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     const routePath = (api as any).getRoutePath(entry.endpoint, entry.params);
-    const rawUrl = (api as any).withRemoteApprovalScope(routePath);
+    const rawUrl = (api as any).withRemoteApprovalScope(routePath, 'session_demo_123');
     const url = new URL(String(rawUrl), window.location.origin);
 
     expect(url.pathname).toBe(entry.pathname);
@@ -376,6 +389,38 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).toContain('/remote-access/api/chats/stream');
     expect(String(url)).not.toContain('workspaceId=');
     expect(String(url)).not.toContain('agentId=');
+  });
+
+  it('keeps workspace scope on remote voice streams', () => {
+    mockVoiceWorkspaceId = 'ws_demo_123';
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats');
+    const api = new RuntimeAPI({ context: 'remote' });
+    const url = new URL(api.getStreamUrl('/voice/ws'));
+    expect(url.pathname).toBe('/remote-access/api/voice/ws');
+    expect(url.searchParams.get('workspaceId')).toBe('ws_demo_123');
+    expect(url.searchParams.get('deviceId')).toBe('device_demo_123');
+  });
+
+  it('preserves explicit workspace scope on remote voice streams', () => {
+    mockVoiceWorkspaceId = 'current-workspace';
+    const api = new RuntimeAPI({ context: 'remote' });
+    const url = new URL(api.getStreamUrl('/voice/ws?workspaceId=target-workspace'));
+    expect(url.searchParams.get('workspaceId')).toBe('target-workspace');
+  });
+
+  it('does not invent workspace scope on unscoped remote voice streams', () => {
+    const api = new RuntimeAPI({ context: 'remote' });
+    const url = new URL(api.getStreamUrl('/voice/ws'));
+    expect(url.searchParams.has('workspaceId')).toBe(false);
+  });
+
+  it('leaves desktop voice streams unscoped', () => {
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats?workspaceId=ws_demo_123');
+    const api = new RuntimeAPI({ context: 'desktop' });
+    const url = new URL(api.getStreamUrl('/voice/ws'));
+    expect(url.pathname).toBe('/voice/ws');
+    expect(url.searchParams.has('workspaceId')).toBe(false);
+    expect(url.searchParams.has('deviceId')).toBe(false);
   });
 
   it('builds saved-chat event URLs independently of the employee selector', () => {
