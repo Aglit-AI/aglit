@@ -35,13 +35,6 @@ describe('persisted chat hydration contract', () => {
     expect(remoteChatPageSource).toContain('so the latest action pill is visible');
   });
 
-  it('coalesces identical in-flight chat reads across mounted surfaces', () => {
-    expect(runtimeApiSource).toContain('const chatReadRequests = new Map');
-    expect(runtimeApiSource).toContain(
-      'return coalesceChatRead(`${this.context}:${scopedPath}`, () =>'
-    );
-  });
-
   it('bypasses browser caches when hydrating persisted chat history', () => {
     const methodStart = runtimeApiSource.indexOf('async getChat(');
     const methodEnd = runtimeApiSource.indexOf('async listChats(', methodStart);

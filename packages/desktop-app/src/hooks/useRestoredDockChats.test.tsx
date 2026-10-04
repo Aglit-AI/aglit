@@ -73,7 +73,8 @@ it('restores persisted off-employee chats after reload without selecting their e
     b.agentId,
     { includeMessages: false, includeToolExecutions: false },
     b.workspaceId,
-    b.deviceId
+    b.deviceId,
+    { revalidateAuthorization: true }
   );
   expect(readPersistedChats(account)).toEqual(saved);
 });

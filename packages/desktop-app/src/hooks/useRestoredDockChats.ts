@@ -92,7 +92,8 @@ export function useRestoredDockChats(
                     chat.agentId,
                     { includeMessages: false, includeToolExecutions: false },
                     chat.workspaceId,
-                    chat.deviceId
+                    chat.deviceId,
+                    { revalidateAuthorization: true }
                   )
           );
           if (cancelled || accountRef.current !== accountScopeKey) break;
