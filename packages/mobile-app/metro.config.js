@@ -154,6 +154,9 @@ config.watchFolders = Array.from(
     ...dependencySearchPaths,
     mobileReact.root,
     ...[mobileDependencyModuleMap['react-dom']].filter(Boolean),
+    // React Native resolves its polyfills from sibling packages. Index the
+    // dependency directory as well when the app uses an isolated worktree.
+    path.dirname(reactNativePackageRoot),
     reactNativePackageRoot,
     expoModulesCorePackageRoot,
     // Native WebRTC may be a pnpm/isolated dependency symlink outside this worktree.
