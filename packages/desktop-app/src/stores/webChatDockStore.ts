@@ -588,6 +588,18 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
 }));
 
 if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if (event.storageArea && event.storageArea !== window.localStorage) return;
+    const state = useWebChatDockStore.getState();
+    if (!state.accountScopeKey) return;
+    if (event.key !== null && event.key !== STORAGE_KEY_PREFIX + state.accountScopeKey) return;
+    // Storage only synchronizes presentation. Restored identities still require the same
+    // authenticated server checks as a fresh page; never infer access from a saved descriptor.
+    const chats = readPersistedChats(state.accountScopeKey);
+    if (JSON.stringify(chats) !== JSON.stringify(state.chats)) {
+      useWebChatDockStore.setState({ chats });
+    }
+  });
   window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, () =>
     useWebChatDockStore.getState().invalidateViewedUpdates()
   );

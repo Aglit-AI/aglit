@@ -560,3 +560,42 @@ it('never assigns an unknown persisted identity to a newly authenticated scope',
     workspaceId: null,
   });
 });
+
+describe('account dock synchronization across browser tabs', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    useWebChatDockStore.setState({ accountScopeKey: ACCOUNT_A, chats: [] });
+  });
+
+  const receive = (account: string, chats: MiniChatDescriptor[]) => {
+    const key = `aglit:web-chat-dock:v2:${account}`;
+    localStorage.setItem(key, JSON.stringify(chats));
+    window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }));
+  };
+
+  it('reflects another tab opening, minimizing and closing chats from different computers', () => {
+    const milly = chat('milly-chat', 'milly', 'team');
+    const mike = chat('mike-chat', 'mike', 'team');
+    receive(ACCOUNT_A, [milly, mike]);
+    expect(useWebChatDockStore.getState().chats.map(chat => chat.sessionId)).toEqual([
+      'milly-chat',
+      'mike-chat',
+    ]);
+    receive(ACCOUNT_A, [{ ...milly, minimized: true }, mike]);
+    expect(useWebChatDockStore.getState().chats[0].minimized).toBe(true);
+    receive(ACCOUNT_A, [mike]);
+    expect(useWebChatDockStore.getState().chats.map(chat => chat.sessionId)).toEqual(['mike-chat']);
+    expect(readPersistedChats(ACCOUNT_A)).toEqual(useWebChatDockStore.getState().chats);
+  });
+
+  it('ignores another account and clears layout after shared storage removal', () => {
+    receive(ACCOUNT_A, [chat('mine', 'milly', 'team')]);
+    receive(ACCOUNT_B, [chat('theirs', 'mike', 'team')]);
+    expect(useWebChatDockStore.getState().chats.map(chat => chat.sessionId)).toEqual(['mine']);
+    localStorage.removeItem(DOCK_STORAGE_KEY);
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: DOCK_STORAGE_KEY, storageArea: localStorage })
+    );
+    expect(useWebChatDockStore.getState().chats).toEqual([]);
+  });
+});

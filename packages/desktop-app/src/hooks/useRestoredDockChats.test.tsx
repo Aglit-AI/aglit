@@ -183,3 +183,93 @@ it('revalidates restored identities when signing out and back into the same acco
   await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
   expect(hook.result.current).toEqual([]);
 });
+
+it('retains verified chats during focus revalidation and removes revoked access when answered', async () => {
+  mockGetChat.mockResolvedValue(response(b));
+  const hook = renderHook(() => useRestoredDockChats([a, b], account, scopesA));
+  await waitFor(() => expect(hook.result.current).toEqual([miniChatIdentityKey(b)]));
+  let reject!: (reason: Error) => void;
+  mockGetChat.mockReturnValue(
+    new Promise((_resolve, fail) => {
+      reject = fail;
+    })
+  );
+  act(() => window.dispatchEvent(new Event('focus')));
+  expect(hook.result.current).toEqual([miniChatIdentityKey(b)]);
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
+  await act(async () => reject(new Error('Forbidden')));
+  await waitFor(() => expect(hook.result.current).toEqual([]));
+});
+
+it('reveals freshly authorized saved chats together after a full reload', async () => {
+  const c = { ...b, sessionId: 'third', agentId: 'agent-c' };
+  let finishLast!: (value: unknown) => void;
+  mockGetChat.mockResolvedValueOnce(response(b)).mockReturnValueOnce(
+    new Promise(resolve => {
+      finishLast = resolve;
+    })
+  );
+  const hook = renderHook(() => useRestoredDockChats([a, b, c], account, scopesA));
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
+  expect(hook.result.current).toEqual([]);
+  await act(async () => finishLast(response(c)));
+  await waitFor(() =>
+    expect(hook.result.current).toEqual([miniChatIdentityKey(b), miniChatIdentityKey(c)])
+  );
+});
+
+it('clears prior verification immediately when credentials change', async () => {
+  mockGetChat.mockResolvedValue(response(b));
+  const hook = renderHook(() => useRestoredDockChats([a, b], account, scopesA));
+  await waitFor(() => expect(hook.result.current).toEqual([miniChatIdentityKey(b)]));
+  mockGetChat.mockReturnValue(new Promise(() => {}));
+  act(() => window.dispatchEvent(new Event(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT)));
+  expect(hook.result.current).toEqual([]);
+});
+
+it('does not lose completed checks when the saved layout changes during batch restoration', async () => {
+  const c = { ...b, sessionId: 'third', agentId: 'agent-c' };
+  const d = { ...b, sessionId: 'fourth', agentId: 'agent-d' };
+  let finish!: (value: unknown) => void;
+  mockGetChat
+    .mockResolvedValueOnce(response(b))
+    .mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    )
+    .mockImplementation(async (id: string) =>
+      response(id === 'third' ? c : id === 'fourth' ? d : b)
+    );
+  const hook = renderHook(({ chats }) => useRestoredDockChats(chats, account, scopesA), {
+    initialProps: { chats: [a, b, c] },
+  });
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
+  hook.rerender({ chats: [a, b, c, d] });
+  await act(async () => finish(response(c)));
+  await waitFor(() =>
+    expect(hook.result.current).toEqual([
+      miniChatIdentityKey(b),
+      miniChatIdentityKey(c),
+      miniChatIdentityKey(d),
+    ])
+  );
+});
+
+it('removes a revoked identity without waiting for the remaining background checks', async () => {
+  const c = { ...b, sessionId: 'third', agentId: 'agent-c' };
+  mockGetChat.mockResolvedValueOnce(response(b)).mockResolvedValueOnce(response(c));
+  const hook = renderHook(() => useRestoredDockChats([a, b, c], account, scopesA));
+  await waitFor(() => expect(hook.result.current).toHaveLength(2));
+  let finish!: (value: unknown) => void;
+  mockGetChat.mockRejectedValueOnce(new Error('Forbidden')).mockReturnValueOnce(
+    new Promise(resolve => {
+      finish = resolve;
+    })
+  );
+  act(() => window.dispatchEvent(new Event('focus')));
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(4));
+  expect(hook.result.current).toEqual([miniChatIdentityKey(c)]);
+  await act(async () => finish(response(c)));
+  expect(hook.result.current).toEqual([miniChatIdentityKey(c)]);
+});
