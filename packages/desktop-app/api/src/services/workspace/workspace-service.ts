@@ -6,7 +6,8 @@ import {
 } from '@aglit-ai/types/device-registration';
 import { withManagerRolePrompt } from '../agent/manager-role-prompt';
 import { createHash } from 'crypto';
-import { appendFileSync, mkdirSync, promises as fs } from 'fs';
+import { promises as fs } from 'fs';
+import { logWorkspaceServiceTrace } from './workspace-service-trace';
 import path from 'path';
 import { pathToFileURL } from 'url';
 
@@ -473,42 +474,6 @@ function markPackageReferenceLoadFailed(
   failedReferenceCache.set(storageManager, failedReferences);
 }
 
-function logWorkspaceServiceTrace(event: string, details?: Record<string, unknown>): void {
-  const configuredPath =
-    typeof process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH === 'string'
-      ? process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH.trim()
-      : '';
-  const traceEnabled =
-    process.env.AGLIT_WORKSPACE_SERVICE_TRACE === '1' || configuredPath.length > 0;
-  if (!traceEnabled) {
-    return;
-  }
-
-  const payload = {
-    ts: new Date().toISOString(),
-    source: 'service',
-    event,
-    ...(details ?? {}),
-  };
-  console.info(`[WorkspaceServiceTrace] ${event}`, payload);
-  try {
-    const homeDir = process.env.HOME || process.env.USERPROFILE || process.cwd();
-    const logPath =
-      configuredPath ||
-      path.join(
-        homeDir,
-        'Library',
-        'Application Support',
-        'Aglit AI',
-        'logs',
-        'workspace-route-trace.log'
-      );
-    mkdirSync(path.dirname(logPath), { recursive: true });
-    appendFileSync(logPath, `${JSON.stringify(payload)}\n`, 'utf8');
-  } catch {
-    // Best-effort diagnostics only.
-  }
-}
 
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
   'agents',
