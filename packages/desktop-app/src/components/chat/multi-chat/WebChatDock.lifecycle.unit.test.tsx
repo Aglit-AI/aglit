@@ -671,6 +671,95 @@ describe('saved layout presentation across employee selection and authorization 
     expect(scrollTo).not.toHaveBeenCalled();
     expect(dock.scrollLeft).toBe(240);
   });
+  it('presents thirty saved window shells together before any access check completes', () => {
+    const layout = Array.from({ length: 30 }, (_, index) => ({
+      ...chat,
+      sessionId: `restore-${index}`,
+      title: `Private saved title ${index}`,
+    }));
+    window.sessionStorage.setItem(
+      'aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai',
+      '3600'
+    );
+    const view = render(
+      <WebChatDock
+        chats={[]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    const row = dock.firstElementChild!;
+    expect(row.children).toHaveLength(30);
+    expect(view.getAllByLabelText('Loading saved chat')).toHaveLength(30);
+    expect(view.queryByText('Private saved title 0')).toBeNull();
+    expect(view.queryByTestId('chat-dialog-probe')).toBeNull();
+    expect(row.children[0].className).toContain('h-[min(480px,calc(100dvh-96px))]');
+    expect(dock.scrollLeft).toBe(3600);
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    // Browser-generated clamping events during restore must not replace the old viewport.
+    dock.scrollLeft = 0;
+    fireEvent.scroll(dock);
+    expect(
+      window.sessionStorage.getItem('aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai')
+    ).toBe('3600');
+    view.rerender(
+      <WebChatDock
+        chats={[layout[10]]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(row.children).toHaveLength(30);
+    expect(view.getAllByLabelText('Loading saved chat')).toHaveLength(29);
+    const firstVerifiedWindow = row.children[10];
+    expect(firstVerifiedWindow.getAttribute('data-chat-identity')).toContain('restore-10');
+    expect(dock.scrollLeft).toBe(3600);
+    view.rerender(
+      <WebChatDock chats={layout} layoutChats={layout} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    expect(row.children).toHaveLength(30);
+    expect(row.children[10]).toBe(firstVerifiedWindow);
+    expect(view.queryByLabelText('Loading saved chat')).toBeNull();
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(dock.scrollLeft).toBe(3600);
+  });
+
+  it('does not treat a later saved account snapshot as thirty new open actions', () => {
+    const layout = Array.from({ length: 30 }, (_, index) => ({
+      ...chat,
+      sessionId: `saved-${index}`,
+    }));
+    const view = render(
+      <WebChatDock
+        chats={[chat]}
+        layoutChats={[chat]}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    view.rerender(
+      <WebChatDock
+        chats={[layout[0]]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(dock.firstElementChild!.children).toHaveLength(30);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
   it('reserves pending positions without mounting their runtime, then fills the same slot', () => {
     const second = { ...chat, sessionId: 'session-2' };
     const layout = [chat, second];
