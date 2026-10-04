@@ -25,3 +25,5 @@ Canonical skills live in codex-skills/. The tracked .agents/skills/ links expose
 - [aglit-product-architecture](codex-skills/aglit-product-architecture/SKILL.md): Change Aglit product architecture, authorization, API contracts, tool presentation metadata, or custom-tool execution and proof.
 - [aglit-runtime-operations](codex-skills/aglit-runtime-operations/SKILL.md): Locate Aglit runtime state, adjust voice STT defaults, inspect learning proposals, or select a managed operations runbook.
 - [aglit-tool-preview-design](codex-skills/aglit-tool-preview-design/SKILL.md): consistent file, diff, terminal, and custom-tool preview design.
+
+- [aglit-corporate-email-login](codex-skills/aglit-corporate-email-login/SKILL.md): Complete corporate email-code login for whitelisted accounts, including generated local-development codes and physical mobile identity checks.
