@@ -29,7 +29,7 @@ const MANAGERS: readonly ManagerCadence[] = [
   },
 ];
 
-const HOURLY_STANDUP = `Run this authorized team's standup using aglit-team-standup in this same chat. Verify finished work, mark accepted canonical tasks complete, then assign and advance the next useful authorized outcome through existing employees. Reuse matching tasks; create a small task only when needed. Start from the existing checkpoint and update it with verified results. Reply with 3–5 short bullets, at most 80 words: completed outcomes, next actions/owners, and changed blockers. No table, heading or date preamble. Preserve criteria, permissions, pauses, approvals, release/email/phone holds, chat title and 30-minute cadence; do not duplicate workers or rotate chats.`;
+const HOURLY_STANDUP = `Run this authorized team's standup using aglit-team-standup in this same chat. Verify finished work, mark accepted canonical tasks complete, then assign and advance the next useful authorized outcome through existing employees. Reuse matching tasks; create a small task only when needed. Start from the existing checkpoint and update it with verified results. Reply with 3–5 short bullets, at most 80 words: completed outcomes, next actions/owners, and changed blockers. Lead with a delivered outcome or concrete task action. No table, heading, date preamble or scheduling/checkpoint housekeeping. Preserve criteria, permissions, pauses, approvals, release/email/phone holds, chat title and 30-minute cadence; do not duplicate workers or rotate chats.`;
 
 function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
   // Preserve the existing standup identity and run history as its cadence changes.
