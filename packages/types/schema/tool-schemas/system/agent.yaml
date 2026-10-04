@@ -452,11 +452,6 @@ p1_agent:
             type: number
             minimum: 10
             description: "Seconds to wait before checking results."
-          filterTags:
-            type: array
-            items:
-              type: string
-            description: "Filter example phrases by tags."
           provider:
             type: string
             description: "Provider to use for test."

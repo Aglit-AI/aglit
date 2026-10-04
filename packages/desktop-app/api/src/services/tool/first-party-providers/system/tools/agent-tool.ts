@@ -15,11 +15,12 @@
 
 import {
   AgentConfig,
-  AgentExamplePhrase,
   CallToolResult,
   P1AgentInput,
   Provider,
   TOOL_IDS,
+  examplePhrasesToStrings,
+  normalizeExamplePhraseList,
 } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
@@ -961,7 +962,6 @@ export class AgentTool extends BaseAgentBuilderTool {
       prompts = [],
       maxPrompts = 1,
       waitSeconds,
-      filterTags,
       provider: explicitProvider,
     } = args;
 
@@ -1022,18 +1022,13 @@ export class AgentTool extends BaseAgentBuilderTool {
             })
             .filter((prompt: string | undefined): prompt is string => typeof prompt === 'string')
         : undefined;
-    const collectedPrompts = this.collectPrompts(
-      normalizedPrompts ?? [],
-      resolvedConfig,
-      filterTags
-    );
+    const collectedPrompts = this.collectPrompts(normalizedPrompts ?? [], resolvedConfig);
     if (collectedPrompts.length === 0) {
-      const tagInfo = filterTags?.length ? ` with tags [${filterTags.join(', ')}]` : '';
       return {
         isError: true as const,
         error:
-          `No prompts available to run the agent test${tagInfo}. ` +
-          'Provide prompts explicitly, add example phrases to the agent, or adjust filter tags.',
+          'No prompts available to run the agent test. ' +
+          'Provide prompts explicitly or add example phrases to the agent.',
       };
     }
 
@@ -1097,50 +1092,12 @@ export class AgentTool extends BaseAgentBuilderTool {
     } as AgentConfig;
   }
 
-  /**
-   * Collect prompts from explicit list and agent example phrases.
-   * If filterTags is provided, only include phrases that have ALL the specified tags.
-   */
-  private collectPrompts(explicit: string[], agent: AgentConfig, filterTags?: string[]): string[] {
-    const promptSet = new Set<string>();
-
-    // Explicit prompts are always included (they bypass tag filtering)
-    explicit
-      .filter(value => typeof value === 'string' && value.trim().length > 0)
-      .forEach(prompt => promptSet.add(prompt.trim()));
-
-    const examplePhrases = Array.isArray(agent.examplePhrases)
-      ? (agent.examplePhrases as Array<AgentExamplePhrase | string | null | undefined>)
-      : [];
-
-    for (const phrase of examplePhrases) {
-      if (!phrase) continue;
-
-      if (typeof phrase === 'string') {
-        // String phrases have no tags, skip if filtering by tags
-        if (!filterTags?.length) {
-          const trimmed = phrase.trim();
-          if (trimmed) promptSet.add(trimmed);
-        }
-      } else {
-        const typedPhrase = phrase as AgentExamplePhrase;
-        const phraseText = typedPhrase.phrase?.trim();
-        if (!phraseText) continue;
-
-        // Check if phrase matches all required tags
-        if (filterTags?.length) {
-          const phraseTags = typedPhrase.tags || [];
-          const hasAllTags = filterTags.every(tag => phraseTags.includes(tag));
-          if (hasAllTags) {
-            promptSet.add(phraseText);
-          }
-        } else {
-          promptSet.add(phraseText);
-        }
-      }
-    }
-
-    return Array.from(promptSet);
+  /** Collect explicit prompts and all configured examples, regardless of legacy tags. */
+  private collectPrompts(explicit: string[], agent: AgentConfig): string[] {
+    return Array.from(new Set([
+      ...explicit.filter(value => typeof value === 'string').map(value => value.trim()),
+      ...examplePhrasesToStrings(normalizeExamplePhraseList(agent.examplePhrases)),
+    ].filter(Boolean)));
   }
 
   private async ensureHiddenAgent(
