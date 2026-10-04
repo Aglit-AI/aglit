@@ -65,7 +65,8 @@ describe('navigateToRemoteScopedChatSession', () => {
     });
 
     expect(window.location.pathname).toBe('/employees/device_demo/chats/session_demo');
-    expect(window.location.search).toBe('');
+    expect(new URLSearchParams(window.location.search).get('workspaceId')).toBe('ws_demo');
+    expect(new URLSearchParams(window.location.search).has('agentId')).toBe(false);
     expect(useRemoteRouteStore.getState().sessionInitAgentId).toBe('ws_demo-primary-assistant');
   });
 
@@ -76,7 +77,8 @@ describe('navigateToRemoteScopedChatSession', () => {
     });
 
     expect(window.location.pathname).toBe('/employees/device_demo/chats/session_demo');
-    expect(window.location.search).toBe('');
+    expect(new URLSearchParams(window.location.search).get('workspaceId')).toBe('ws_demo');
+    expect(new URLSearchParams(window.location.search).has('agentId')).toBe(false);
     expect(useRemoteRouteStore.getState().agentId).toBeNull();
     expect(useRemoteRouteStore.getState().sessionInitAgentId).toBe(ROOT_AGENT_ID);
   });

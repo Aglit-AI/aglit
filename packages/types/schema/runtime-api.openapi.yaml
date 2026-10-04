@@ -2081,6 +2081,19 @@ paths:
       operationId: checkAuth
       summary: Check authentication status
       tags: [Auth]
+      parameters:
+        - name: deviceId
+          in: query
+          required: false
+          description: Explicit remote device target; independently authorized by the server.
+          schema:
+            type: string
+        - name: workspaceId
+          in: query
+          required: false
+          description: Explicit remote workspace target; never an authorization grant.
+          schema:
+            type: string
       responses:
         '200':
           description: Auth status
@@ -2108,6 +2121,19 @@ paths:
       operationId: authenticate
       summary: Authenticate with 2FA code or API key
       tags: [Auth]
+      parameters:
+        - name: deviceId
+          in: query
+          required: false
+          description: Explicit remote device target; independently authorized by the server.
+          schema:
+            type: string
+        - name: workspaceId
+          in: query
+          required: false
+          description: Explicit remote workspace target; never an authorization grant.
+          schema:
+            type: string
       requestBody:
         content:
           application/json:
