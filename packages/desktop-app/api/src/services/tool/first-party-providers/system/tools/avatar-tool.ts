@@ -67,7 +67,7 @@ const emitTaskProgressNotification = async (
 
   try {
     const runtime = container.resolve(DurableTaskRuntimeStore);
-    const checkpoint = await resolveTaskProgressCheckpoint(runtime, context);
+    const checkpoint = await resolveTaskProgressCheckpoint(runtime, context, Date.now(), true);
     if (!checkpoint) return false;
 
     const taskService = container.resolve(TaskService);
@@ -75,12 +75,15 @@ const emitTaskProgressNotification = async (
     if (!task) return false;
     const taskRecord = task as typeof task & { ticketId?: string };
     const ticketId = taskRecord.ticketId?.trim() || undefined;
-    const contentEventKey = buildTaskProgressContentEventKey({
-      taskId: checkpoint.taskId,
-      runId: checkpoint.runId,
-      interval: checkpoint.interval,
-      body,
-    });
+    const contentEventKey =
+      checkpoint.interval === 0
+        ? `task-start-speak:${checkpoint.taskId}:${checkpoint.runId}`
+        : buildTaskProgressContentEventKey({
+            taskId: checkpoint.taskId,
+            runId: checkpoint.runId,
+            interval: checkpoint.interval,
+            body,
+          });
     const claimed = await runtime.claimProgressUpdate({
       runId: checkpoint.runId,
       eventKey: contentEventKey,

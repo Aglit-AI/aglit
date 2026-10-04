@@ -2179,7 +2179,9 @@ export class PushNotificationService {
     const title = isCompleted
       ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
       : options.attentionKind === 'speak'
-        ? `${agentLabel} says${taskPublicId ? ` (${taskPublicId})` : ''}`
+        ? options.taskUpdateInterval === 0
+          ? `${agentLabel} has started task (${taskPublicId || taskId})`
+          : `${agentLabel} says${taskPublicId ? ` (${taskPublicId})` : ''}`
         : progressMessage
           ? `${agentLabel} task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
           : taskLabel;
