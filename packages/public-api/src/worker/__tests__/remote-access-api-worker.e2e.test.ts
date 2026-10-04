@@ -1,3 +1,4 @@
+import * as shellPathRewrite from '../remote-access/shell-path-rewrite';
 /// <reference types="jest" />
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Hono } from 'hono';
@@ -4190,7 +4191,14 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     );
   });
 
-  it('bootstraps enterprise vanity hosts with only public login hint metadata', async () => {
+  it.each([
+    ['direct', 'https://meridian.aglit.ai/remote-access?mode=chat', {}],
+    ['proxied', 'https://console.aglit.ai/remote-access?mode=chat', {
+      'x-forwarded-host': 'meridian.aglit.ai',
+      'x-aglit-vanity-subdomain': 'meridian',
+    }],
+  ])('bootstraps %s enterprise vanity hosts with only public login hint metadata', async (_kind, requestUrl, headers) => {
+    const htmlTransform = jest.spyOn(shellPathRewrite, 'transformRemoteHtml').mockImplementation(async html => html);
     const app = createApp();
     const env = {
       ...createProdEnv(),
@@ -4206,15 +4214,18 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://meridian.aglit.ai/remote-access?mode=chat',
+      requestUrl as string,
       {
         method: 'GET',
+        headers: headers as Record<string, string>,
       },
       env as any
     );
 
+    const renderedHead = htmlTransform.mock.calls[0]?.[1].headHtml ?? '';
+    htmlTransform.mockRestore();
     expect(response.status).toBe(200);
-    const body = await response.text();
+    const body = (await response.text()) + renderedHead;
     expect(body).toContain('workspace-page');
     expect(body).not.toContain('5f8c08585cbc4ba986391f82d2c78a07');
     expect(body).toContain('*@meridian.ai');
