@@ -2381,6 +2381,33 @@ export class TaskService {
     );
   }
 
+  /** Only an authorized output page: scalar run identity + execution, without detail hydration. */
+  async projectTaskPageExecution(tasks: Task[]): Promise<Task[]> {
+    const runtime = new DurableTaskRuntimeStore(this.storageManager);
+    const runs = new Map<string, TaskRunDetail>();
+    for (let start = 0; start < tasks.length; start += 100) {
+      const rows = await runtime
+        .getLatestRunSummaries(tasks.slice(start, start + 100).map(task => task.id))
+        .catch(() => []);
+      for (const run of rows) runs.set(run.taskId, run);
+    }
+    return this.attachExecutionStates(
+      tasks.map(task => {
+        const run = runs.get(task.id);
+        if (!run) return task;
+        const effectiveRun = getTaskAwareLatestRun(task, run);
+        const sessionId = getLatestRunSessionId(effectiveRun);
+        return {
+          ...task,
+          latestRunId: effectiveRun.id,
+          latestRunStatus: effectiveRun.status,
+          latestRunStartedAt: effectiveRun.startedAt,
+          ...(sessionId ? { latestRunChatSessionId: sessionId } : {}),
+        };
+      })
+    );
+  }
+
   private async attachFastRunStates(tasks: Task[]): Promise<Task[]> {
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const results = new Array<Task>(tasks.length);

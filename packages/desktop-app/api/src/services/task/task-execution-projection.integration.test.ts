@@ -20,7 +20,7 @@ jest.mock('../../../../src/config/api', () => require('../../../../src/testing/m
 jest.mock('../../../../src/components/tasks/TaskBoardPanel', () => ({
   buildTaskIssueKeyMap: (summaries: any[]) =>
     new Map(summaries.map(s => [s.id, s.sessionContext.task.ticketId || s.id])),
-  getTaskTriggerTags: (summary: any) => summary.sessionContext.task.trigger,
+  getTaskTriggerTags: (summary: any) => summary.sessionContext.task.trigger ?? [],
 }));
 jest.mock('../../../../src/components/tasks/TaskCardDetails', () => ({
   TaskCardDetails: () => null,
@@ -33,6 +33,8 @@ const { FileStorageManager } = require('../core/file-storage-manager');
 const { TaskService } = require('./task-service');
 const { DurableTaskRuntimeStore } = require('./durable-task-runtime-store');
 const { TaskSchedulerService } = require('./task-scheduler-service');
+const { TaskTool } = require('../tool/first-party-providers/system/tools/task-tool');
+const { container } = require('tsyringe');
 const { TaskListPanel } = require('../../../../src/components/tasks/TaskListPanel');
 const { getTaskStatusBucket } = require('../../../../src/components/tasks/taskStatus');
 const { isTaskRunActive } = require('../../../../src/components/tasks/taskMetadata');
@@ -227,6 +229,12 @@ async function reply(index = 0) {
   );
   expect(result).toBe('pending');
   return seeded;
+}
+
+async function toolList(args: Record<string, unknown> = {}) {
+  container.registerInstance(FileStorageManager, storage);
+  const tool = new TaskTool(service, {} as any);
+  return (await tool.listTasks({ action: 'list', limit: 100, ...args }))._meta.result;
 }
 
 describe('exact scheduler producer → SQLite → task get/list → task row', () => {
@@ -449,5 +457,95 @@ describe('exact scheduler producer → SQLite → task get/list → task row', (
     await expect(
       runtime.getExecutionRuns(Array.from({ length: 101 }, (_, i) => String(i)))
     ).rejects.toThrow('100 exact runs');
+  });
+});
+
+describe('production p1_task list consumer → shared task row', () => {
+  it.each([0, 1])(
+    'projects affected ordinary reply %i through board and navigation pages',
+    async index => {
+      const { task, run } = await reply(index);
+      const beforeTask = await storage.get('tasks', `task:${task.id}`);
+      const beforeRun = await storage.get(`task-runs/${task.id}`, `run:${run.id}`);
+      const beforeNative = await runtime.get(run.id);
+      const writes = jest.spyOn(storage, 'put');
+      const readOptions = jest.spyOn(service, 'listTasks');
+      const fullRuns = jest.spyOn(service as any, 'listTaskRunsForCanonicalTaskId');
+      const sessionMetadata = jest.spyOn(service as any, 'attachSessionTodoSummary');
+      for (const summary_only of [false, true]) {
+        const result = await toolList({ prioritize_actionable: true, summary_only });
+        const listed = result.tasks.find((candidate: Task) => candidate.id === task.id);
+        expect(listed.latestRunExecution).toMatchObject({
+          runId: run.id,
+          state: 'paused',
+          reason: 'reply',
+          isActive: false,
+        });
+        expect(renderRow(listed)).toContain('aria-label="Awaiting reply"');
+        expect(renderRow(listed)).not.toContain('animate-spin');
+        expect(listed.latestRunStatus).toBe('running');
+        expect(listed.status).toBe('active');
+        if (!summary_only) {
+          expect(listed.trigger).toEqual(task.trigger);
+          expect(listed.nextRunAt).toBe(task.nextRunAt);
+          rememberProof(`Production p1_task list: ${task.name}`, listed);
+        }
+      }
+      expect(readOptions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          includeLatestRuns: false,
+          includeFastRunState: false,
+          includeSessionMetadata: false,
+        })
+      );
+      expect(fullRuns).not.toHaveBeenCalled();
+      expect(sessionMetadata).not.toHaveBeenCalled();
+      expect(writes).not.toHaveBeenCalled();
+      expect(await storage.get('tasks', `task:${task.id}`)).toEqual(beforeTask);
+      expect(await storage.get(`task-runs/${task.id}`, `run:${run.id}`)).toEqual(beforeRun);
+      expect(await runtime.get(run.id)).toEqual(beforeNative);
+    }
+  );
+
+  it('projects a valid owner through board and navigation pages, then refreshes after reply', async () => {
+    const { task, run } = await seed();
+    for (const summary_only of [false, true]) {
+      const result = await toolList({ prioritize_actionable: true, summary_only });
+      const listed = result.tasks.find((candidate: Task) => candidate.id === task.id);
+      expect(listed.latestRunExecution).toMatchObject({
+        runId: run.id,
+        state: 'running',
+        isActive: true,
+      });
+      expect(renderRow(listed)).toContain('aria-label="In Progress"');
+      expect(renderRow(listed)).toContain('animate-spin');
+      if (!summary_only) rememberProof('Production p1_task list: current owner', listed);
+    }
+    await runtime.pause(run.id, 'current-owner');
+    await runtime.appendEvent({
+      runId: run.id,
+      type: 'run.paused_for_input',
+      idempotencyKey: 'production-cache-reply',
+      payload: { taskId: task.id, sessionId: affected[0].sessionId, terminalReason: 'reply' },
+    });
+    const listed = (await toolList()).tasks.find((candidate: Task) => candidate.id === task.id);
+    expect(renderRow(listed)).toContain('aria-label="Awaiting reply"');
+    expect(renderRow(listed)).not.toContain('animate-spin');
+    rememberProof('Production p1_task list: same run after reply', listed);
+  });
+
+  it('reads only authorized paginated run identities and keeps catalogue hydration disabled', async () => {
+    await reply(0);
+    await reply(1);
+    const summaries = jest.spyOn(DurableTaskRuntimeStore.prototype, 'getLatestRunSummaries');
+    const fullRuns = jest.spyOn(service as any, 'listTaskRunsForCanonicalTaskId');
+    const result = await toolList({ search: 'Standard Sprint', limit: 1 });
+    expect(result.tasks).toHaveLength(1);
+    expect(summaries).toHaveBeenCalledTimes(1);
+    expect(summaries).toHaveBeenCalledWith([affected[0].id]);
+    expect(fullRuns).not.toHaveBeenCalled();
+    await expect(
+      runtime.getLatestRunSummaries(Array.from({ length: 101 }, (_, i) => String(i)))
+    ).rejects.toThrow('100 exact tasks');
   });
 });

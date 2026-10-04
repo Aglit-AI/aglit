@@ -175,6 +175,10 @@ runSqliteStartup(`
   );
   CREATE INDEX IF NOT EXISTS storage_entries_namespace_key
     ON storage_entries(namespace, key);
+  CREATE INDEX IF NOT EXISTS storage_entries_latest_task_run
+    ON storage_entries(namespace, json_extract(value, '$.startedAt') DESC, key)
+    WHERE deleted = 0 AND substr(namespace, 1, 10) = 'task-runs/'
+      AND substr(key, 1, 4) = 'run:';
   CREATE TABLE IF NOT EXISTS storage_migrations (
     namespace TEXT PRIMARY KEY,
     legacy_mtime_ms INTEGER NOT NULL,
@@ -1150,6 +1154,27 @@ function executeTaskRuntime(action, payload) {
          LIMIT ?`
       )
       .all(limit);
+  }
+  if (action === 'run.get-latest-summaries') {
+    const taskIds = Array.isArray(payload.taskIds) ? [...new Set(payload.taskIds)] : [];
+    if (taskIds.length > 100) throw new Error('Execution reads are limited to 100 exact tasks');
+    const latest = database.prepare(`
+      SELECT json_extract(value, '$.id') AS id,
+        json_extract(value, '$.taskId') AS taskId,
+        json_extract(value, '$.status') AS status,
+        json_extract(value, '$.startedAt') AS startedAt,
+        json_extract(value, '$.finishedAt') AS finishedAt,
+        json_extract(value, '$.chatSessionId') AS chatSessionId,
+        json_extract(value, '$.sessionId') AS sessionId
+      FROM storage_entries
+      WHERE namespace = ? AND deleted = 0 AND substr(namespace, 1, 10) = 'task-runs/'
+        AND substr(key, 1, 4) = 'run:'
+      ORDER BY json_extract(value, '$.startedAt') DESC, key LIMIT 1
+    `);
+    return taskIds.flatMap(taskId => {
+      const row = latest.get(`task-runs/${String(taskId)}`);
+      return row && row.taskId === taskId ? [row] : [];
+    });
   }
   if (action === 'run.get-execution') {
     const runIds = Array.isArray(payload.runIds) ? [...new Set(payload.runIds)] : [];
