@@ -714,6 +714,7 @@ export function WebChatDock({
   );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const hasPresentedChatsRef = useRef(false);
+  const hasUserScrollIntentRef = useRef(false);
   const previousChatIdsRef = useRef(new Set(layoutChats.map(miniChatIdentityKey)));
   const previousLastChatIdRef = useRef(
     layoutChats.length ? miniChatIdentityKey(layoutChats[layoutChats.length - 1]) : null
@@ -777,8 +778,10 @@ export function WebChatDock({
     }
     if (!hasPresentedChatsRef.current || reservePendingPositions) {
       hasPresentedChatsRef.current = true;
-      const savedScrollLeft = readPersistedDockScrollLeft(accountScopeKey);
-      if (savedScrollLeft !== null) scrollContainer.scrollLeft = savedScrollLeft;
+      if (!hasUserScrollIntentRef.current) {
+        const savedScrollLeft = readPersistedDockScrollLeft(accountScopeKey);
+        if (savedScrollLeft !== null) scrollContainer.scrollLeft = savedScrollLeft;
+      }
       return;
     }
     if (!hasNewChat && !hasReorderedRightmostChat && !restoredChat) {
@@ -830,10 +833,16 @@ export function WebChatDock({
       ref={scrollContainerRef}
       className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME}
       aria-label="Open chats"
+      onWheelCapture={() => {
+        hasUserScrollIntentRef.current = true;
+      }}
+      onPointerDownCapture={() => {
+        hasUserScrollIntentRef.current = true;
+      }}
       onScroll={event => {
         // During restoration Chromium clamps the scroll offset as the saved row grows.
         // Those automatic events must not overwrite the offset from the previous page.
-        if (!reservePendingPositions)
+        if (!reservePendingPositions || hasUserScrollIntentRef.current)
           persistDockScrollLeft(event.currentTarget.scrollLeft, accountScopeKey);
       }}
     >

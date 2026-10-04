@@ -730,6 +730,43 @@ describe('saved layout presentation across employee selection and authorization 
     expect(dock.scrollLeft).toBe(3600);
   });
 
+  it('lets an intentional scroll replace the saved viewport while checks are pending', () => {
+    window.sessionStorage.setItem(
+      'aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai',
+      '3600'
+    );
+    const layout = Array.from({ length: 30 }, (_, index) => ({
+      ...chat,
+      sessionId: `saved-${index}`,
+    }));
+    const view = render(
+      <WebChatDock
+        chats={[]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    fireEvent.wheel(dock, { deltaX: 100 });
+    dock.scrollLeft = 3700;
+    fireEvent.scroll(dock);
+    view.rerender(
+      <WebChatDock
+        chats={[layout[0]]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(dock.scrollLeft).toBe(3700);
+    expect(
+      window.sessionStorage.getItem('aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai')
+    ).toBe('3700');
+  });
+
   it('does not treat a later saved account snapshot as thirty new open actions', () => {
     const layout = Array.from({ length: 30 }, (_, index) => ({
       ...chat,
