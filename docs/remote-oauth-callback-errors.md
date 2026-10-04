@@ -7,6 +7,13 @@ failure visible and block automatic workspace bootstrap and background/retry aut
 checks. A successful normal login clears the failure guard and follows the existing
 authorization path. The guard grants no device or workspace access.
 
+The callback error page offers **Sign in again**, rather than a connection retry
+that cannot authenticate. Only the user's recovery action opens the existing normal
+homepage sign-in entry, with a clean console root as its return route. Never carry
+the failed callback's query or fragment into that destination or replay its OAuth
+code. Until normal authentication succeeds, the specific failure remains visible
+and protected device checks remain blocked. Other errors retain Retry connection.
+
 ```mermaid
 flowchart LR
   Callback --> Validation
@@ -15,6 +22,8 @@ flowchart LR
   Exchange -->|failure| Error
   Exchange -->|success| Bootstrap[Existing authorized device/workspace bootstrap]
   Error --> Hold[No automatic device lookup]
+  Error -->|User selects Sign in again| SignIn[Normal homepage login]
+  SignIn -->|New callback| Validation
 ```
 
 AGLI-2643's original owned browser tab showed `/oauth/callback`, with `code` and

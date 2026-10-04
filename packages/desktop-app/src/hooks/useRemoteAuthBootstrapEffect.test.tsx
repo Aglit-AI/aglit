@@ -1,6 +1,9 @@
 import { renderHook } from '@testing-library/react';
 
-import { useRemoteAuthBootstrapEffect } from './useRemoteAuthBootstrapEffect';
+import {
+  useRemoteAuthBootstrapEffect,
+  useRemoteAuthRecoveryAction,
+} from './useRemoteAuthBootstrapEffect';
 
 describe('remote bootstrap after an OAuth callback', () => {
   const initialOptions = (runAuthCheck: () => Promise<void>) => ({
@@ -51,6 +54,73 @@ describe('remote bootstrap after an OAuth callback', () => {
     });
     hook.rerender({ ...options, isOAuthCallbackPending: false });
     expect(devicesRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens normal sign-in after failure and waits for successful authentication before devices', () => {
+    let authenticated = false;
+    let visibleError: string | null = 'The OAuth login state did not match. Please sign in again.';
+    const devicesRequest = jest.fn(async () => {
+      expect(authenticated).toBe(true);
+      visibleError = null;
+    });
+    const openNormalSignIn = jest.fn();
+    const setIsInitializing = jest.fn();
+    const setIsRemoteScopeSwitching = jest.fn();
+    const options = {
+      ...initialOptions(devicesRequest),
+      isOAuthCallbackPending: false,
+      hasOAuthCallbackFailed: true,
+    };
+    const hook = renderHook(
+      props => {
+        useRemoteAuthBootstrapEffect(props);
+        return useRemoteAuthRecoveryAction({
+          hasOAuthCallbackFailed: props.hasOAuthCallbackFailed,
+          openNormalSignIn,
+          runAuthCheck: devicesRequest,
+          setIsInitializing,
+          setIsRemoteScopeSwitching,
+        });
+      },
+      { initialProps: options }
+    );
+
+    expect(hook.result.current.retryLabel).toBe('Sign in again');
+    hook.result.current.onRetry();
+    expect(openNormalSignIn).toHaveBeenCalledTimes(1);
+    expect(devicesRequest).not.toHaveBeenCalled();
+    expect(setIsInitializing).not.toHaveBeenCalled();
+    expect(setIsRemoteScopeSwitching).not.toHaveBeenCalled();
+    expect(visibleError).toBe('The OAuth login state did not match. Please sign in again.');
+
+    hook.rerender({ ...options, isOAuthCallbackPending: true });
+    expect(devicesRequest).not.toHaveBeenCalled();
+    authenticated = true;
+    hook.rerender({ ...options, hasOAuthCallbackFailed: false });
+    expect(devicesRequest).toHaveBeenCalledTimes(1);
+    expect(visibleError).toBeNull();
+    expect(hook.result.current.retryLabel).toBe('Retry connection');
+  });
+
+  it('keeps normal connection recovery working outside callback failure', () => {
+    const runAuthCheck = jest.fn(async () => undefined);
+    const openNormalSignIn = jest.fn();
+    const setIsInitializing = jest.fn();
+    const setIsRemoteScopeSwitching = jest.fn();
+    const hook = renderHook(() =>
+      useRemoteAuthRecoveryAction({
+        hasOAuthCallbackFailed: false,
+        openNormalSignIn,
+        runAuthCheck,
+        setIsInitializing,
+        setIsRemoteScopeSwitching,
+      })
+    );
+    hook.result.current.onRetry();
+    expect(setIsInitializing).toHaveBeenCalledWith(true);
+    expect(setIsRemoteScopeSwitching).toHaveBeenCalledWith(false);
+    expect(runAuthCheck).toHaveBeenCalledTimes(1);
+    expect(openNormalSignIn).not.toHaveBeenCalled();
   });
 
   it('preserves the existing mobile readiness gate for ordinary bootstrap', () => {

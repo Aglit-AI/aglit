@@ -1,4 +1,39 @@
-import { useEffect, type MutableRefObject } from 'react';
+import { useCallback, useEffect, type MutableRefObject } from 'react';
+
+export function useRemoteAuthRecoveryAction(options: {
+  hasOAuthCallbackFailed: boolean;
+  openNormalSignIn: () => void;
+  runAuthCheck: () => Promise<void>;
+  setIsInitializing: (value: boolean) => void;
+  setIsRemoteScopeSwitching: (value: boolean) => void;
+}): { onRetry: () => void; retryLabel: string } {
+  const {
+    hasOAuthCallbackFailed,
+    openNormalSignIn,
+    runAuthCheck,
+    setIsInitializing,
+    setIsRemoteScopeSwitching,
+  } = options;
+  const onRetry = useCallback(() => {
+    if (hasOAuthCallbackFailed) {
+      openNormalSignIn();
+      return;
+    }
+    setIsInitializing(true);
+    setIsRemoteScopeSwitching(false);
+    void runAuthCheck();
+  }, [
+    hasOAuthCallbackFailed,
+    openNormalSignIn,
+    runAuthCheck,
+    setIsInitializing,
+    setIsRemoteScopeSwitching,
+  ]);
+  return {
+    onRetry,
+    retryLabel: hasOAuthCallbackFailed ? 'Sign in again' : 'Retry connection',
+  };
+}
 
 export function useRemoteAuthBootstrapEffect(options: {
   deviceId: string | null | undefined;

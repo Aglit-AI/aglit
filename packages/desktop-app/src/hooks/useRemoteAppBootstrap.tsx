@@ -92,6 +92,7 @@ import {
 } from '../utils/remoteSurfaceAuthApi';
 import { shouldRetryRemoteAuthCheckWithoutSession } from '../utils/remoteSurfaceAuthPayload';
 import {
+  buildRemoteOAuthRecoveryLoginUrl,
   isRemoteWorkspaceLoginEntry,
   resolveRemoteWorkspaceLoginRedirect,
 } from '../utils/remoteWorkspaceAuthRedirect';
@@ -101,7 +102,10 @@ import {
   resolveRemoteEmployeeSelectionView,
 } from './remoteDeviceWorkspaceSelection';
 import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
-import { useRemoteAuthBootstrapEffect } from './useRemoteAuthBootstrapEffect';
+import {
+  useRemoteAuthBootstrapEffect,
+  useRemoteAuthRecoveryAction,
+} from './useRemoteAuthBootstrapEffect';
 
 const clearStaleRemoteWorkspaceSessionState = (
   options: { clearPublicAuth?: boolean } = {}
@@ -1449,6 +1453,7 @@ export interface RemoteAppBootstrapState {
   onLoginSuccess: (payload?: CompanyEmailLoginSuccessPayload) => void;
   onTwoFactorComplete: () => void;
   onRetry: () => void;
+  retryLabel: string;
   error: string | null;
 }
 
@@ -3761,11 +3766,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     void runAuthCheck();
   }, [runAuthCheck]);
 
-  const handleRetry = useCallback(() => {
-    setIsInitializing(true);
-    setIsRemoteScopeSwitching(false);
-    void runAuthCheck();
-  }, [runAuthCheck]);
+  const openNormalSignIn = useCallback(() => {
+    window.location.assign(buildRemoteOAuthRecoveryLoginUrl(window.location.href));
+  }, []);
+  const { onRetry: handleRetry, retryLabel } = useRemoteAuthRecoveryAction({
+    hasOAuthCallbackFailed,
+    openNormalSignIn,
+    runAuthCheck,
+    setIsInitializing,
+    setIsRemoteScopeSwitching,
+  });
 
   useEffect(() => {
     setRemoteBootstrapState({
@@ -3787,6 +3797,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,
       onRefreshRemoteHeaderDevices: refreshRemoteHeaderDevices,
       onRetry: handleRetry,
+      retryLabel,
       onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
       onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
       onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,
@@ -3814,6 +3825,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     handleRemoteHeaderWorkspaceSelect,
     refreshRemoteHeaderDevices,
     handleRetry,
+    retryLabel,
     handleTwoFactorComplete,
     hasAuthorizedWorkspaceShell,
     hasOptimisticRemoteShellContext,
@@ -3858,6 +3870,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onLoginSuccess: handleLoginSuccess,
     onTwoFactorComplete: handleTwoFactorComplete,
     onRetry: handleRetry,
+    retryLabel,
     error,
   };
 }
