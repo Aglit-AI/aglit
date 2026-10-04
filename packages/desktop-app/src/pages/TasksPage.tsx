@@ -1879,6 +1879,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   const isBusy = busyAction != null;
   const taskLabel = issueKey || summary.id;
   const taskRecord = getTaskSettingsRecord(summary);
+  const settingsLabel = taskRecord.kind === 'project' ? 'Project settings' : 'Task settings';
   const isSystemTask = taskRecord.isSystemTask === true;
   const triggers = Array.isArray(taskRecord.trigger)
     ? taskRecord.trigger.filter(
@@ -1914,7 +1915,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
               id="task-settings-dialog-title"
               className="text-lg font-semibold leading-6 sm:text-xl"
             >
-              Task settings
+              {settingsLabel}
             </h2>
             <p className="mt-1 text-xs font-medium text-neutral-500 sm:text-sm">
               Configure {taskLabel}. Changes are saved to the task definition and its audit history.
@@ -1925,7 +1926,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
             onClick={onClose}
             disabled={isBusy}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50"
-            aria-label="Close task settings"
+            aria-label={`Close ${settingsLabel.toLowerCase()}`}
           >
             <X className="h-4 w-4" />
           </button>
@@ -3155,7 +3156,7 @@ export const TasksPage = React.memo(function TasksPage() {
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
-        showSuccess('Task settings saved.');
+        showSuccess(taskRecord.kind === 'project' ? 'Project settings saved.' : 'Task settings saved.');
       } catch (error) {
         showError(error instanceof Error ? error.message : 'Failed to save task settings.');
       } finally {

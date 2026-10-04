@@ -19,11 +19,12 @@ export function ChatNameEditor({ chat }: { chat: MiniChatDescriptor }) {
       ? { deviceId: chat.deviceId, workspaceId: chat.workspaceId, agentId: chat.agentId }
       : undefined
   );
-  const label = metadata.data?.project?.isSelf
-    ? 'Project name'
-    : chat.taskId
-      ? 'Task name'
-      : 'Chat name';
+  const label =
+    metadata.data?.kind === 'project' || metadata.data?.project?.isSelf
+      ? 'Project name'
+      : metadata.data?.kind === 'task' || chat.taskId
+        ? 'Task name'
+        : 'Chat name';
   useEffect(() => setName(chat.title), [chat.title, chat.sessionId]);
   const save = async () => {
     const title = name.trim();

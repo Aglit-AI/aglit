@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 
 import { buildRemoteAccessViewPath } from '../../../config/api';
+import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import {
@@ -39,6 +40,7 @@ import { participantsFromSession } from '../../../utils/sessionParticipants';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { Dialog } from '../../Dialog';
 import { SecureImage } from '../../shared/SecureMedia';
+import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
 import { TaskProjectSettingsCard } from '../TaskProjectSettingsCard';
 import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 import { ChatNameEditor } from './ChatNameEditor';
@@ -49,7 +51,7 @@ type Props = {
   children: ReactNode;
   buttonClassName: string;
 };
-type Tab = 'participants' | 'task' | 'audit' | 'models' | 'permissions' | 'approvals';
+type Tab = 'participants' | 'tasks' | 'task' | 'audit' | 'models' | 'permissions' | 'approvals';
 type AgentConfig = {
   model?: string;
   provider?: string;
@@ -146,6 +148,7 @@ function ActionHistory({
 }
 
 export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Props) {
+  const identity = useChatSettingsIdentity(chat);
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const conversation = useSessionConversationStore(state =>
     selectScopedConversation(state.conversations, chat.sessionId, chat)
@@ -334,7 +337,10 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
 
   const tabs: Array<{ id: Tab; label: string; Icon: typeof UserPlus }> = [
     { id: 'participants', label: 'Participants', Icon: UserPlus },
-    ...(chat.taskId ? [{ id: 'task' as const, label: 'Task', Icon: CalendarClock }] : []),
+    { id: 'task', label: identity.label, Icon: CalendarClock },
+    ...(identity.kind === 'project'
+      ? [{ id: 'tasks' as const, label: 'Tasks', Icon: CalendarClock }]
+      : []),
     { id: 'audit', label: 'Audit history', Icon: History },
     { id: 'models', label: 'Models', Icon: Bot },
     { id: 'permissions', label: 'Permissions', Icon: LockKeyhole },
@@ -347,19 +353,19 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
         type="button"
         onClick={() => setOpen(true)}
         className={buttonClassName}
-        aria-label="Chat settings"
+        aria-label={identity.settingsLabel}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title="Chat settings"
+        title={identity.settingsLabel}
       >
         {children}
       </button>
       <Dialog
         isOpen={open}
         onClose={() => setOpen(false)}
-        title="Chat settings"
+        title={identity.settingsLabel}
         description={chat.title || 'Manage this chat and its employee'}
-        maxWidth="3xl"
+        maxWidth={tab === 'tasks' ? '5xl' : '3xl'}
         zIndex={100015}
       >
         <div className="grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
@@ -386,28 +392,45 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                 {notice}
               </div>
             ) : null}
-            {tab === 'task' && chat.taskId ? (
+            {tab === 'tasks' && identity.kind === 'project' ? (
+              <ProjectSettingsTasksTab
+                projectId={identity.taskId}
+                agentId={chat.agentId}
+                deviceId={chat.deviceId}
+                workspaceId={chat.workspaceId}
+                onClose={() => setOpen(false)}
+              />
+            ) : null}
+            {tab === 'task' ? (
               <div className="space-y-3">
                 <header>
-                  <h3 className="text-sm font-semibold">Task settings</h3>
+                  <h3 className="text-sm font-semibold">{identity.settingsLabel}</h3>
                   <p className="mt-1 text-[11px] text-neutral-500">
-                    Review this chat’s Project, planning cycle, and scheduled triggers.
+                    {identity.kind === 'project'
+                      ? 'Review this project’s planning cycle and settings.'
+                      : identity.kind === 'task'
+                        ? 'Review this task’s Project, planning cycle, and scheduled triggers.'
+                        : 'Manage this chat’s name and settings.'}
                   </p>
                 </header>
-                <TaskProjectSettingsCard
-                  taskId={chat.taskId}
-                  sessionId={chat.sessionId}
-                  agentId={chat.agentId}
-                  deviceId={chat.deviceId}
-                  workspaceId={chat.workspaceId}
-                />
-                <TaskTriggerSettingsCard
-                  taskId={chat.taskId}
-                  sessionId={chat.sessionId}
-                  agentId={chat.agentId}
-                  deviceId={chat.deviceId}
-                  workspaceId={chat.workspaceId}
-                />
+                {identity.taskId ? (
+                  <>
+                    <TaskProjectSettingsCard
+                      taskId={identity.taskId}
+                      sessionId={chat.sessionId}
+                      agentId={chat.agentId}
+                      deviceId={chat.deviceId}
+                      workspaceId={chat.workspaceId}
+                    />
+                    <TaskTriggerSettingsCard
+                      taskId={identity.taskId}
+                      sessionId={chat.sessionId}
+                      agentId={chat.agentId}
+                      deviceId={chat.deviceId}
+                      workspaceId={chat.workspaceId}
+                    />
+                  </>
+                ) : null}
               </div>
             ) : null}
             {tab === 'participants' ? (
