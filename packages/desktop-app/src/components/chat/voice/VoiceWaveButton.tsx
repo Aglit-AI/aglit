@@ -11,6 +11,8 @@ interface VoiceWaveButtonProps {
   audioLevel: number; // 0-1 normalized audio level
   size?: number;
   label?: string;
+  /** Keep the label accessible while rendering only the waveform icon. */
+  iconOnly?: boolean;
   className?: string;
   /** When true, button stays in active (red) state even if not recording - for voice mode mute */
   isVoiceMode?: boolean;
@@ -84,6 +86,7 @@ export function VoiceWaveButton({
   audioLevel,
   size = 32,
   label,
+  iconOnly = false,
   className = '',
   isVoiceMode = false,
 }: VoiceWaveButtonProps) {
@@ -149,7 +152,7 @@ export function VoiceWaveButton({
   }, [isActive]);
 
   const buttonSize = size;
-  const hasLabel = typeof label === 'string' && label.trim().length > 0;
+  const hasLabel = !iconOnly && typeof label === 'string' && label.trim().length > 0;
   const barWidth = size * 0.08;
   const barGap = size * 0.06;
   const maxBarHeight = size * 0.5;
@@ -195,6 +198,7 @@ export function VoiceWaveButton({
 
   return (
     <button
+      data-icon-only={iconOnly ? 'true' : undefined}
       onClick={handleClick}
       disabled={disabled}
       className={`
