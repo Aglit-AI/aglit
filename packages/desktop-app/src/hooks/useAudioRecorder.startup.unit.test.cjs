@@ -5,9 +5,13 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const ts = require('typescript');
 
-// Execute the production hook with controlled browser boundaries. Effects are
-// omitted: these cases exercise the public start/connect/cancel/stop methods.
-function harness({ encryption, media, worklet } = {}) {
+// Execute the production hook with controlled browser/media boundaries. Mount
+// effects run once; state changes and unmount cleanup are observed without UI.
+// A hidden document models socket callbacks during backgrounding; it does not
+// emulate iOS suspension or native audio-session interruptions.
+function harness({ encryption, media, worklet, hidden = false } = {}) {
+  const effects = [];
+  const audioContexts = [];
   const states = [];
   const sockets = [];
   const messages = [];
@@ -48,7 +52,7 @@ function harness({ encryption, media, worklet } = {}) {
   };
   const react = {
     useCallback: fn => fn,
-    useEffect: () => {},
+    useEffect: fn => effects.push(fn),
     useRef: current => ({ current }),
     useState: value => {
       const state = { value };
@@ -70,6 +74,7 @@ function harness({ encryption, media, worklet } = {}) {
       encryption ? encryption() : { ready: true, e2eEnabled: false },
   };
   const context = {
+    document: { hidden },
     exports: {},
     console: { log() {}, warn() {}, error() {} },
     URL,
@@ -94,9 +99,12 @@ function harness({ encryption, media, worklet } = {}) {
     },
     AudioContext: class {
       constructor() {
+        this.closed = false;
+        audioContexts.push(this);
         this.audioWorklet = { addModule: async () => worklet?.() };
       }
       close() {
+        this.closed = true;
         return Promise.resolve();
       }
       createAnalyser() {
@@ -143,6 +151,7 @@ function harness({ encryption, media, worklet } = {}) {
     sessionId: '',
     transcriptionOnly: true,
   });
+  const effectCleanups = effects.map(fn => fn()).filter(fn => typeof fn === 'function');
   const flush = async () => {
     for (let i = 0; i < 30; i++) await Promise.resolve();
   };
@@ -159,6 +168,8 @@ function harness({ encryption, media, worklet } = {}) {
     sockets,
     messages,
     tracks,
+    audioContexts,
+    unmount: () => effectCleanups.forEach(fn => fn()),
     stream,
     flush,
     tickShortTimers,
@@ -230,6 +241,7 @@ test('failed socket attempts release the connection lock for retry', async () =>
     await h.tickShortTimers();
   }
   await first;
+  assert.equal(h.micRequests(), 0);
   const retry = h.hook.connectWebSocket();
   await h.flush();
   assert.equal(h.sockets.length, 5);
@@ -314,4 +326,130 @@ test('an earlier Stop completion cannot clean up a newer Speak', async () => {
   assert.equal(h.state(), 'recording');
   assert.equal(h.tracks[0].stopped, true);
   assert.equal(h.tracks[1].stopped, false);
+});
+
+async function beginCapture(h) {
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.sockets.at(-1).open();
+  await start;
+  assert.equal(h.state(), 'recording');
+  assert.equal(h.tracks.at(-1).stopped, false);
+}
+
+for (const code of [4402, 4000, 1006]) {
+  test(`socket close ${code} immediately releases capture even while backgrounded`, async () => {
+    const h = harness({ hidden: true });
+    await beginCapture(h);
+    h.sockets[0].readyState = 3;
+    h.sockets[0].onclose({ code });
+    assert.equal(h.tracks[0].stopped, true);
+    assert.equal(h.audioContexts[0].closed, true);
+    assert.equal(h.state(), 'idle');
+    if (code === 4402) assert.match(h.error(), /Voice encryption failed/);
+    h.unmount();
+  });
+}
+
+test('established socket error releases capture without waiting for close or composer cancellation', async () => {
+  const h = harness();
+  await beginCapture(h);
+  h.sockets[0].onerror();
+  assert.equal(h.tracks[0].stopped, true);
+  assert.equal(h.audioContexts[0].closed, true);
+  assert.equal(h.state(), 'idle');
+  assert.equal(h.error(), 'WebSocket connection error');
+  h.unmount();
+});
+
+test('socket close during pending microphone permission stops late tracks', async () => {
+  const pending = deferred();
+  const h = harness({ media: () => pending.promise });
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.sockets[0].open();
+  await h.flush();
+  assert.equal(h.micRequests(), 1);
+  h.sockets[0].readyState = 3;
+  h.sockets[0].onclose({ code: 4402 });
+  pending.resolve(h.stream());
+  await start;
+  assert.equal(h.tracks[0].stopped, true);
+  assert.equal(h.pipelines(), 0);
+  assert.equal(h.state(), 'idle');
+  assert.match(h.error(), /Voice encryption failed/);
+});
+
+test('socket error during worklet startup cannot revive capture', async () => {
+  const pending = deferred();
+  const h = harness({ worklet: () => pending.promise });
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.sockets[0].open();
+  await h.flush();
+  h.sockets[0].onerror();
+  pending.resolve();
+  await start;
+  assert.equal(h.tracks[0].stopped, true);
+  assert.equal(h.audioContexts[0].closed, true);
+  assert.equal(h.pipelines(), 0);
+  assert.equal(h.state(), 'idle');
+  h.unmount();
+});
+
+test('stale socket callbacks cannot stop a newer Speak after reconnect', async () => {
+  const h = harness();
+  await beginCapture(h);
+  const old = h.sockets[0];
+  old.readyState = 3;
+  old.onclose({ code: 4000 });
+  await beginCapture(h);
+  old.onerror();
+  old.onclose({ code: 4402 });
+  assert.equal(h.tracks[1].stopped, false);
+  assert.equal(h.state(), 'recording');
+  h.unmount();
+  assert.equal(h.tracks[1].stopped, true);
+});
+
+test('assistant interruption keeps listening until capture is cancelled', async () => {
+  const h = harness();
+  await beginCapture(h);
+  h.sockets[0].onmessage({ data: JSON.stringify({ type: 'interrupt' }) });
+  assert.equal(h.tracks[0].stopped, false);
+  assert.equal(h.state(), 'recording');
+  h.hook.cancelRecording();
+  assert.equal(h.tracks[0].stopped, true);
+  assert.equal(h.audioContexts[0].closed, true);
+  assert.equal(h.state(), 'idle');
+  h.unmount();
+});
+
+test('unmount during pending microphone startup stops late tracks', async () => {
+  const pending = deferred();
+  const h = harness({ media: () => pending.promise });
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.sockets[0].open();
+  await h.flush();
+  h.unmount();
+  pending.resolve(h.stream());
+  await start;
+  assert.equal(h.tracks[0].stopped, true);
+  assert.equal(h.pipelines(), 0);
+});
+
+test('microphone rejection after socket open requests permission once and creates no pipeline', async () => {
+  const denial = Object.assign(new Error('Denied'), { name: 'NotAllowedError' });
+  const h = harness({ media: () => Promise.reject(denial) });
+  const start = h.hook.startRecording();
+  const rejected = assert.rejects(start, /Denied/);
+  await h.flush();
+  assert.equal(h.micRequests(), 0);
+  h.sockets[0].open();
+  await rejected;
+  assert.equal(h.micRequests(), 1);
+  assert.equal(h.pipelines(), 0);
+  assert.equal(h.error(), 'Microphone permission denied');
+  h.unmount();
 });
