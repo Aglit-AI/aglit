@@ -1,3 +1,5 @@
+import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
+
 const normalizeDeviceId = (value: string | null | undefined): string | null => {
   const normalized = typeof value === 'string' ? value.trim() : '';
   return normalized || null;
@@ -20,4 +22,18 @@ export const resolveRecentChatSourceScope = (
   const deviceId = typeof record.deviceId === 'string' ? record.deviceId.trim() : '';
   const workspaceId = typeof record.workspaceId === 'string' ? record.workspaceId.trim() : '';
   return { ...(deviceId ? { deviceId } : {}), ...(workspaceId ? { workspaceId } : {}) };
+};
+
+export const buildRecentChatSourceHref = (summary: {
+  id: string;
+  sessionContext?: unknown;
+}): string | undefined => {
+  const { deviceId, workspaceId } = resolveRecentChatSourceScope(summary.sessionContext);
+  const sessionId = summary.id?.trim();
+  if (!deviceId || !sessionId) return undefined;
+  const path = buildRemoteBrowserRoutePath('deviceChatSession', {
+    employeeId: deviceId,
+    sessionId,
+  });
+  return workspaceId ? `${path}?${new URLSearchParams({ workspaceId })}` : path;
 };

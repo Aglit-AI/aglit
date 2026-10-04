@@ -1,11 +1,20 @@
-import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
+import type {
+  DurableObjectNamespace,
+  DurableObjectState,
+  KVNamespace,
+} from '@cloudflare/workers-types';
 import type { PushNotificationAuditRecord } from '@aglit-ai/types';
 
 const RETENTION_MS = 10 * 60_000;
+const AUDIT_RETENTION_MS = 30 * 24 * 60 * 60_000;
+export const NOTIFICATION_AUDIT_PREFIX = 'push-notification-audit:';
+export const NOTIFICATION_AUDIT_FALLBACK_PREFIX = 'push-notification-audit-fallback:';
 const CONNECTION_MS = 4 * 60_000;
 const encoder = new TextEncoder();
 
-export type NotificationEventEnv = { USER_NOTIFICATION_EVENTS?: DurableObjectNamespace };
+export type NotificationEventEnv = {
+  USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
+};
 
 // Private binding only. The public worker selects the object from the verified principal.
 export const notificationEventStub = (env: NotificationEventEnv, userId: string) =>
@@ -14,27 +23,53 @@ export const notificationEventStub = (env: NotificationEventEnv, userId: string)
 /** Per-user bounded replay and live fanout. Idle clients perform no KV reads or lists. */
 export class UserNotificationEventState {
   private history: PushNotificationAuditRecord[] = [];
+  private auditHistory: PushNotificationAuditRecord[] = [];
   private listeners = new Set<(event: PushNotificationAuditRecord) => void>();
 
-  constructor(private readonly ctx: DurableObjectState) {
+  constructor(
+    private readonly ctx: DurableObjectState,
+    private readonly env: { PUSH_DEVICES?: KVNamespace } = {}
+  ) {
     ctx.blockConcurrencyWhile(async () => {
       this.history = (await ctx.storage.get<PushNotificationAuditRecord[]>('events')) ?? [];
+      // Keep the canonical audit separate from the legacy ten-minute stream key,
+      // which an overlapping old Worker version can still prune or delete.
+      this.auditHistory =
+        (await ctx.storage.get<PushNotificationAuditRecord[]>('audit')) ?? this.history;
     });
   }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/history' && request.method === 'GET') {
+      const userId = url.searchParams.get('userId');
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      if (!userId || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return new Response('Invalid history query', { status: 400 });
+      }
+      // Only the authenticated Worker can reach this private binding. It derives
+      // both the object name and this legacy migration scope from the principal.
+      await this.ctx.blockConcurrencyWhile(() => this.importLegacyHistory(userId));
+      return Response.json({
+        notifications: this.retained().slice(-limit).reverse(),
+      });
+    }
+    if (url.pathname !== '/events') return new Response(null, { status: 404 });
     if (request.method === 'POST') {
       const record = (await request.json()) as PushNotificationAuditRecord;
       if (!record.id || !Number.isFinite(Date.parse(record.createdAt))) {
         return new Response('Invalid notification event', { status: 400 });
       }
       await this.ctx.blockConcurrencyWhile(async () => {
-        if (this.history.some(event => event.id === record.id)) return;
-        this.history = [...this.recent(), record].slice(-100);
-        await this.ctx.storage.put('events', this.history);
-        await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
-        for (const listener of this.listeners) listener(record);
+        if (this.auditHistory.some(event => event.id === record.id)) return;
+        this.auditHistory = [...this.retained(), record].slice(-100);
+        await this.ctx.storage.put('audit', this.auditHistory);
+        if (record.attention) {
+          this.history = [...this.recent(), record].slice(-100);
+          await this.ctx.storage.put('events', this.history);
+          for (const listener of this.listeners) listener(record);
+        }
+        await this.ctx.storage.setAlarm(Date.now() + AUDIT_RETENTION_MS);
       });
       return new Response(null, { status: 204 });
     }
@@ -108,14 +143,58 @@ export class UserNotificationEventState {
     return this.history.filter(event => Date.parse(event.createdAt) >= cutoff);
   }
 
+  private retained(): PushNotificationAuditRecord[] {
+    const cutoff = Date.now() - AUDIT_RETENTION_MS;
+    return this.auditHistory.filter(event => Date.parse(event.createdAt) >= cutoff);
+  }
+
+  private async importLegacyHistory(userId: string): Promise<void> {
+    if (!this.env.PUSH_DEVICES) return;
+    const marker =
+      (await this.env.PUSH_DEVICES.get(`${NOTIFICATION_AUDIT_FALLBACK_PREFIX}${userId}`)) ?? '';
+    const imported = await this.ctx.storage.get<string>('legacy-audit-marker-v2');
+    if (imported === marker) return;
+    const listed = await this.env.PUSH_DEVICES.list({
+      prefix: `${NOTIFICATION_AUDIT_PREFIX}${userId}:`,
+      limit: 100,
+    });
+    const records = await Promise.all(
+      listed.keys.map(async key => {
+        const stored = await this.env.PUSH_DEVICES!.get(key.name);
+        if (!stored) return null;
+        try {
+          const record = JSON.parse(stored) as PushNotificationAuditRecord;
+          return typeof record.id === 'string' && Number.isFinite(Date.parse(record.createdAt))
+            ? record
+            : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    const merged = new Map(this.retained().map(record => [record.id, record]));
+    for (const record of records)
+      if (record && !merged.has(record.id)) merged.set(record.id, record);
+    this.auditHistory = [...merged.values()]
+      .filter(record => Date.parse(record.createdAt) >= Date.now() - AUDIT_RETENTION_MS)
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .slice(-100);
+    await this.ctx.storage.put('audit', this.auditHistory);
+    await this.ctx.storage.put('legacy-audit-marker-v2', marker);
+    if (this.auditHistory.length) await this.ctx.storage.setAlarm(Date.now() + AUDIT_RETENTION_MS);
+  }
+
   async alarm(): Promise<void> {
     await this.ctx.blockConcurrencyWhile(async () => {
+      this.auditHistory = this.retained();
       this.history = this.recent();
-      if (this.history.length) {
-        await this.ctx.storage.put('events', this.history);
-        await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
+      if (this.history.length) await this.ctx.storage.put('events', this.history);
+      else await this.ctx.storage.delete('events');
+      if (this.auditHistory.length) {
+        await this.ctx.storage.put('audit', this.auditHistory);
+        await this.ctx.storage.setAlarm(Date.now() + AUDIT_RETENTION_MS);
       } else {
-        await this.ctx.storage.delete('events');
+        await this.ctx.storage.delete('audit');
       }
     });
   }

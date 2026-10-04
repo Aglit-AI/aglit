@@ -43,11 +43,15 @@ class DefaultStorePolicyTests(unittest.TestCase):
         paths = list(snippets())
         self.assertEqual(len(paths), 6)  # Mac bootstrap, two deploys, helper; two Linux paths.
         for name, original, mac in paths:
-            for state in ('fresh', 'existing', 'occupied', 'malformed'):
+            for state in ('fresh', 'existing', 'occupied', 'malformed', 'managed_malformed'):
+                if state == 'managed_malformed' and not mac:
+                    continue
                 with self.subTest(path=name, state=state), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
                     policy = root / 'policy.plist'
                     output = root / 'output.plist'
+                    managed_policy = root / 'managed-policy.plist'
+                    managed_output = root / 'managed-output.plist'
                     code = original.replace(
                         'policy_path = "/Library/Preferences/com.google.Chrome.plist"',
                         f'policy_path = {str(policy)!r}',
@@ -55,9 +59,16 @@ class DefaultStorePolicyTests(unittest.TestCase):
                         'tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"',
                         f'tmp_path = {str(output)!r}',
                     )
+                    code = code.replace(
+                        'managed_policy_path = "/Library/Managed Preferences/com.google.Chrome.plist"',
+                        f'managed_policy_path = {str(managed_policy)!r}',
+                    ).replace(
+                        'managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"',
+                        f'managed_tmp_path = {str(managed_output)!r}',
+                    )
                     for directory in LINUX_DIRS:
                         code = code.replace('"' + directory + '"', repr(str(root / directory[1:])))
-                    files = [policy] if mac else [
+                    files = [policy, managed_policy] if mac else [
                         root / directory[1:] / 'aglit-extension-file-url-policy.json'
                         for directory in LINUX_DIRS
                     ]
@@ -70,7 +81,7 @@ class DefaultStorePolicyTests(unittest.TestCase):
                                     'unrelated': {'installation_mode': 'blocked'},
                                     AGLIT: {'toolbar_pin': 'force_pinned'},
                                 },
-                                'ExtensionInstallForcelist': 'invalid' if state == 'malformed' else (
+                                'ExtensionInstallForcelist': 'invalid' if (state == 'malformed' or (state == 'managed_malformed' and file == managed_policy)) else (
                                     ['unrelated;https://example.invalid/update', STORE_ENTRY]
                                     if state == 'existing' else ['unrelated;https://example.invalid/update']
                                 ),
@@ -80,8 +91,8 @@ class DefaultStorePolicyTests(unittest.TestCase):
 
                     def run_command(args, **kwargs):
                         if args[:3] == ['sudo', '-n', 'cp']:
-                            self.assertEqual(args[3:], [str(output), str(policy)])
-                            shutil.copyfile(output, policy)
+                            self.assertIn(args[3:], ([str(output), str(policy)], [str(managed_output), str(managed_policy)]))
+                            shutil.copyfile(args[3], args[4])
                         else:
                             self.assertIn(args[2], ('mkdir', 'chmod', 'chown'))
 
@@ -90,7 +101,7 @@ class DefaultStorePolicyTests(unittest.TestCase):
                     }), patch('os.path.expanduser', side_effect=lambda value: str(root / value.removeprefix('~/'))), patch(
                         'subprocess.run', side_effect=run_command
                     ), patch('builtins.print'):
-                        if state == 'malformed':
+                        if state in ('malformed', 'managed_malformed'):
                             with self.assertRaises(ValueError):
                                 exec(compile(code, name, 'exec'), {})
                             self.assertEqual(before, {file: file.read_bytes() for file in files})
@@ -102,8 +113,11 @@ class DefaultStorePolicyTests(unittest.TestCase):
                     for index, file in enumerate(files):
                         result = plistlib.loads(file.read_bytes()) if mac else json.loads(file.read_text())
                         self.assertEqual(result['ExtensionInstallForcelist'].count(STORE_ENTRY), 1)
-                        self.assertNotIn(NOPECHA, result['ExtensionSettings'])
-                        self.assertTrue(result['ExtensionSettings'][AGLIT]['file_url_navigation_allowed'])
+                        self.assertNotIn(NOPECHA, result.get('ExtensionSettings', {}))
+                        if file != managed_policy:
+                            self.assertTrue(result['ExtensionSettings'][AGLIT]['file_url_navigation_allowed'])
+                        else:
+                            self.assertNotIn('file_url_navigation_allowed', result.get('ExtensionSettings', {}).get(AGLIT, {}))
                         if state != 'fresh':
                             self.assertEqual(result['UnrelatedPolicy'], index)
                             self.assertEqual(result['ExtensionSettings']['unrelated'], {'installation_mode': 'blocked'})

@@ -2484,13 +2484,21 @@ export function RemoteChatPage({
     const params = new URLSearchParams(window.location.search);
     const authQuery = new URLSearchParams(
       buildRemoteDeviceAuthQuery({
-        deviceId: getRemoteDeviceId(),
+        deviceId: remoteRouteDeviceId || getRemoteDeviceId(),
+        workspaceId: remoteRouteWorkspaceId || remoteScopeWorkspaceId,
         loginToken: params.get('loginToken')?.trim() || null,
       })
     );
     const queryString = authQuery.toString();
     return `${remoteRuntimeApiBasePath}/auth${queryString ? `?${queryString}` : ''}`;
-  }, [remoteRuntimeApiBasePath, remoteScopeWorkspaceId, sessionIdParam, urlRewriteRevision]);
+  }, [
+    remoteRuntimeApiBasePath,
+    remoteRouteDeviceId,
+    remoteRouteWorkspaceId,
+    remoteScopeWorkspaceId,
+    sessionIdParam,
+    urlRewriteRevision,
+  ]);
 
   const shouldPreserveVerifiedWorkspaceSession = useCallback((): boolean => {
     return isScopedRemoteChatReady();
@@ -5538,6 +5546,19 @@ export function RemoteChatPage({
             throw new Error('conversation_identity_mismatch: missing or changed primary agent');
           }
           if (remoteRouteDeviceId && authenticatedConversationWorkspaceId) {
+            const pendingLayout = useWebChatDockStore
+              .getState()
+              .chats.find(
+                chat =>
+                  chat.sessionId === loadedSessionId &&
+                  chat.agentId === ownerAgentId &&
+                  chat.deviceId === remoteRouteDeviceId &&
+                  !chat.workspaceId
+              );
+            if (pendingLayout)
+              useWebChatDockStore.getState().updateChat(pendingLayout, {
+                workspaceId: authenticatedConversationWorkspaceId,
+              });
             setHydratedConversationIdentity({
               sessionId: loadedSessionId,
               agentId: ownerAgentId,

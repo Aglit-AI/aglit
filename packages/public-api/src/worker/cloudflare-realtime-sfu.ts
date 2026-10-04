@@ -20,6 +20,19 @@ const REALTIME_KV_METRIC_SAMPLE_RATE = 0.01;
 const REALTIME_READ_CACHE_TTL_SECONDS = 15;
 const REALTIME_SCOPE_READ_LIMIT = 32;
 const REALTIME_MEMBERSHIP_TIME_CEILING = 9_999_999_999_999;
+// Suppress repeated legacy-index scans only. Always read the current snapshot
+// first, so a newly published session is visible without waiting for this TTL.
+const EMPTY_SCOPE_LIST_TTL_MS = 5_000;
+const EMPTY_SCOPE_LIST_MAX_ENTRIES = 512;
+const emptyScopeLists = new WeakMap<object, Map<string, number>>();
+const getEmptyScopeLists = (env: CloudflareRealtimeEnv): Map<string, number> => {
+  let cache = emptyScopeLists.get(env.USER_SESSIONS);
+  if (!cache) {
+    cache = new Map();
+    emptyScopeLists.set(env.USER_SESSIONS, cache);
+  }
+  return cache;
+};
 
 type RealtimeReadCache = {
   match(request: Request): Promise<Response | undefined>;
@@ -286,6 +299,7 @@ const writeRealtimeScopeState = async (
     JSON.stringify({ records: bounded }),
     { expirationTtl: REALTIME_SESSION_TTL_SECONDS }
   );
+  getEmptyScopeLists(env).delete(buildCloudflareRealtimeScopeStateKey(scope));
 };
 
 const upsertRealtimeScopeState = async (
@@ -468,9 +482,16 @@ export const createCloudflareRealtimeSession = async (
       { expirationTtl: REALTIME_SESSION_TTL_SECONDS }
     ),
   ];
-  // Creating an SFU publisher session does not make it viewable. The active source index is
-  // promoted only by storeCloudflareRealtimeSession after a local video track is registered, so
-  // a half-started replacement can never hide the last ready publisher during a deploy.
+  // Signed publisher replicas can arrive with an already registered local video track.
+  // Promote those in this write, without rewriting the session and scope snapshot again.
+  // A half-started replacement still cannot hide the last ready publisher.
+  if (hasReadyLocalPublisherTrack(record)) {
+    writes.push(
+      env.USER_SESSIONS.put(buildCloudflareRealtimeSourceActiveKey(record), serialized, {
+        expirationTtl: REALTIME_SESSION_TTL_SECONDS,
+      })
+    );
+  }
   await completeRealtimeSessionMirrors(
     env,
     record,
@@ -572,6 +593,7 @@ export const listCloudflareRealtimeSessionsForScope = async (
   const stateKey = buildCloudflareRealtimeScopeStateKey(scope);
   const snapshotRaw = await env.USER_SESSIONS.get(stateKey, 'text');
   if (snapshotRaw !== null) {
+    getEmptyScopeLists(env).delete(stateKey);
     const records = parseRealtimeScopeState(snapshotRaw).filter(record =>
       scopeMatches(record, scope)
     );
@@ -586,6 +608,12 @@ export const listCloudflareRealtimeSessionsForScope = async (
     return records;
   }
 
+  const emptyLists = getEmptyScopeLists(env);
+  const emptyAt = emptyLists.get(stateKey);
+  if (emptyAt !== undefined && Date.now() - emptyAt < EMPTY_SCOPE_LIST_TTL_MS) {
+    return [];
+  }
+  emptyLists.delete(stateKey);
   const prefix = buildCloudflareRealtimeScopePrefix(scope);
   const listed = await env.USER_SESSIONS.list({ prefix, limit: 1000 });
   const page = await Promise.all(
@@ -604,6 +632,11 @@ export const listCloudflareRealtimeSessionsForScope = async (
   );
   if (records.length > 0) {
     await writeRealtimeScopeState(env, scope, records);
+  } else {
+    emptyLists.set(stateKey, Date.now());
+    while (emptyLists.size > EMPTY_SCOPE_LIST_MAX_ENTRIES) {
+      emptyLists.delete(emptyLists.keys().next().value!);
+    }
   }
   logRealtimeKvMetric({
     caller: 'realtime-scope-query',

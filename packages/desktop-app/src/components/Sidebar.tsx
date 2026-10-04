@@ -60,6 +60,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { findManagedAgentByIdentity } from '../utils/aglitWorkspace';
 import { openExternalUrl } from '../utils/externalLinks';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
@@ -75,7 +76,10 @@ import { stripPastedTags } from './chat/PastedContentInput';
 import { SettingsDialog } from './settings/SettingsDialog';
 import { SettingsLoginDialog } from './settings/SettingsLoginDialog';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
-import { resolveRecentChatSourceScope } from './sidebar/remoteSidebarRouting';
+import {
+  buildRecentChatSourceHref,
+  resolveRecentChatSourceScope,
+} from './sidebar/remoteSidebarRouting';
 import { resolveRemoteSidebarDeviceId } from './sidebar/remoteSidebarRouting';
 
 interface SidebarProps {
@@ -402,19 +406,10 @@ export const Sidebar = memo(function Sidebar({
   );
   const getRecentConversationHref = React.useCallback(
     (summary: P1ChatConversationSummary) => {
-      const { deviceId, workspaceId } = resolveRecentChatSourceScope(summary.sessionContext);
-      if (deviceId && summary.id?.trim()) {
-        return workspaceId
-          ? buildRemoteAccessViewPath(deviceId, workspaceId, {
-              page: 'chat',
-              sessionId: summary.id.trim(),
-            })
-          : buildRemoteBrowserRoutePath('deviceChatSession', {
-              employeeId: deviceId,
-              sessionId: summary.id.trim(),
-            });
-      }
-      return buildRemoteSidebarHref('chat', summary.id?.trim() || null);
+      return (
+        buildRecentChatSourceHref(summary) ??
+        buildRemoteSidebarHref('chat', summary.id?.trim() || null)
+      );
     },
     [buildRemoteSidebarHref]
   );
@@ -482,6 +477,19 @@ export const Sidebar = memo(function Sidebar({
 
       if (remoteScoped) {
         const sourceScope = resolveRecentChatSourceScope(summary.sessionContext);
+        const route = useRemoteRouteStore.getState();
+        const deviceId = sourceScope.deviceId || route.deviceId;
+        if (deviceId) {
+          useWebChatDockStore.getState().openChat({
+            sessionId,
+            agentId,
+            deviceId,
+            workspaceId:
+              sourceScope.workspaceId || (route.deviceId === deviceId ? route.workspaceId : null),
+            title: summary.title || t('common.sidebar.activeSession'),
+            participants: [{ id: agentId, name: resolvedAgentName }],
+          });
+        }
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
           agentId,
