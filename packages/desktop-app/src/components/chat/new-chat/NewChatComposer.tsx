@@ -662,6 +662,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             audioLevel={recorder.audioLevel}
             size={40}
             label={listening ? 'Cancel listening' : 'Speak'}
+            iconOnly
             className="aglit-new-chat-speak-action shrink-0"
             isVoiceMode={listening || launchingVoice}
           />

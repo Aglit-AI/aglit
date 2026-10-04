@@ -30,6 +30,13 @@ jest.mock('@/stores/attachmentStore', () => ({
       removePendingAttachment: jest.fn(),
     }),
 }));
+jest.mock('../shared/chatInputAttachmentUtils', () => ({
+  buildAttachmentFromFile: jest.fn(),
+  dataTransferHasFiles: () => false,
+  formatFileSize: () => '',
+  getFilesFromFileList: () => [],
+  resolveAttachmentPreview: () => null,
+}));
 jest.mock('../PastedContentInput', () => ({ PastedContentInput: () => null }));
 jest.mock('../shared/ChatAttachmentControls', () => ({ ChatAttachmentControls: () => null }));
 jest.mock('./NewChatAttachmentChip', () => ({ NewChatAttachmentChip: () => null }));
@@ -37,9 +44,9 @@ jest.mock('../../../config/app-execution-context', () => ({
   isElectronDesktopContext: () => false,
 }));
 jest.mock('../voice/VoiceWaveButton', () => ({
-  VoiceWaveButton: ({ onClick, disabled, label }: any) => (
-    <button onClick={onClick} disabled={disabled}>
-      {label}
+  VoiceWaveButton: ({ onClick, disabled, label, iconOnly }: any) => (
+    <button onClick={onClick} disabled={disabled} aria-label={label}>
+      {iconOnly ? null : label}
     </button>
   ),
 }));
@@ -84,9 +91,14 @@ describe('new-chat voice capture', () => {
       expect(button).not.toBeNull();
       button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
+  it('shows an icon-only Speak action with an accessible label', () => {
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Speak');
+    expect(host.textContent).not.toContain('Speak');
+  });
   it('stays on the composer during silence and ignores finals after cancel', async () => {
     await click();
-    expect(host.textContent).toContain('Cancel listening');
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Cancel listening');
+    expect(host.textContent).not.toContain('Cancel listening');
     expect(mockCapture.sessionId).toBe('');
     expect(mockCapture.transcriptionOnly).toBe(true);
     await act(async () => mockCapture.onTranscription('   '));

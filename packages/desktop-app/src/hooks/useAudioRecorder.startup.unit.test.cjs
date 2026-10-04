@@ -9,7 +9,17 @@ const ts = require('typescript');
 // effects run once; state changes and unmount cleanup are observed without UI.
 // A hidden document models socket callbacks during backgrounding; it does not
 // emulate iOS suspension or native audio-session interruptions.
-function harness({ encryption, media, worklet, hidden = false } = {}) {
+function harness({
+  encryption,
+  media,
+  worklet,
+  hidden = false,
+  nativePermission,
+  userRemote = false,
+  signing,
+} = {}) {
+  const nativeRequests = [];
+  const nativeListeners = new Map();
   const effects = [];
   const audioContexts = [];
   const states = [];
@@ -67,9 +77,9 @@ function harness({ encryption, media, worklet, hidden = false } = {}) {
   };
   const runtimeAPI = {
     isRemote: () => true,
-    isUserRemoteContext: () => false,
+    isUserRemoteContext: () => userRemote,
     getStreamUrl: () => 'https://example.test/voice/ws',
-    signSecurityUrl: async url => url,
+    signSecurityUrl: async url => (signing ? signing(url) : url),
     ensureRemoteSessionEncryptionReady: async () =>
       encryption ? encryption() : { ready: true, e2eEnabled: false },
   };
@@ -139,6 +149,31 @@ function harness({ encryption, media, worklet, hidden = false } = {}) {
       throw new Error(`Unexpected import: ${name}`);
     },
   };
+  if (nativePermission !== undefined) {
+    context.CustomEvent = class {
+      constructor(type, options) {
+        this.type = type;
+        this.detail = options.detail;
+      }
+    };
+    context.window = {
+      location: { origin: 'https://example.test' },
+      __AGLIT_MOBILE_CLIENT__: true,
+      setTimeout: context.setTimeout,
+      clearTimeout: context.clearTimeout,
+      addEventListener: (type, fn) => nativeListeners.set(type, fn),
+      dispatchEvent: event => nativeListeners.get(event.type)?.(event),
+      ReactNativeWebView: {
+        postMessage: value => {
+          nativeRequests.push(JSON.parse(value));
+          if (typeof nativePermission === 'boolean')
+            nativeListeners.get('aglit-native-microphone-permission')?.({
+              detail: { granted: nativePermission },
+            });
+        },
+      },
+    };
+  }
   const source = fs.readFileSync(path.join(__dirname, 'useAudioRecorder.ts'), 'utf8');
   vm.runInNewContext(
     ts.transpileModule(source, {
@@ -166,6 +201,9 @@ function harness({ encryption, media, worklet, hidden = false } = {}) {
   return {
     hook,
     sockets,
+    nativeRequests,
+    nativePermissionResponse: granted =>
+      nativeListeners.get('aglit-native-microphone-permission')?.({ detail: { granted } }),
     messages,
     tracks,
     audioContexts,
@@ -451,5 +489,92 @@ test('microphone rejection after socket open requests permission once and create
   assert.equal(h.micRequests(), 1);
   assert.equal(h.pipelines(), 0);
   assert.equal(h.error(), 'Microphone permission denied');
+  h.unmount();
+});
+
+test('mobile Speak does not request native or WebView microphone permission until socket open', async () => {
+  const h = harness({ nativePermission: true });
+  const start = h.hook.startRecording();
+  await h.flush();
+  assert.equal(h.nativeRequests.length, 0);
+  assert.equal(h.micRequests(), 0);
+  h.sockets[0].open();
+  await start;
+  assert.equal(h.nativeRequests[0].type, 'requestMicrophonePermission');
+  assert.equal(h.micRequests(), 1);
+  assert.equal(h.state(), 'recording');
+  h.unmount();
+});
+
+test('native bridge denial stops mobile startup before getUserMedia', async () => {
+  const h = harness({ nativePermission: false });
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.sockets[0].open();
+  await start;
+  assert.equal(h.nativeRequests.length, 1);
+  assert.equal(h.micRequests(), 0);
+  assert.equal(h.error(), 'Microphone permission denied');
+  h.unmount();
+});
+
+test('native bridge response is awaited and cancellation prevents late capture', async () => {
+  const h = harness({ nativePermission: 'pending' });
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.sockets[0].open();
+  await h.flush();
+  assert.equal(h.nativeRequests.length, 1);
+  assert.equal(h.micRequests(), 0);
+  h.hook.cancelRecording();
+  h.nativePermissionResponse(true);
+  await start;
+  assert.equal(h.micRequests(), 0);
+  assert.equal(h.state(), 'idle');
+  h.unmount();
+});
+
+test('mobile encryption bootstrap failure reaches neither socket nor native microphone bridge', async () => {
+  const h = harness({
+    nativePermission: true,
+    encryption: () => ({ ready: false, e2eEnabled: true }),
+  });
+  await h.hook.startRecording();
+  assert.equal(h.sockets.length, 0);
+  assert.equal(h.nativeRequests.length, 0);
+  assert.equal(h.micRequests(), 0);
+  assert.match(h.error(), /Voice encryption not ready/);
+  h.unmount();
+});
+
+test('signed socket URL failure reaches neither socket nor native microphone bridge', async () => {
+  const h = harness({
+    nativePermission: true,
+    userRemote: true,
+    signing: () => {
+      throw new Error('Signing unavailable');
+    },
+  });
+  await h.hook.startRecording();
+  assert.equal(h.sockets.length, 0);
+  assert.equal(h.nativeRequests.length, 0);
+  assert.equal(h.micRequests(), 0);
+  assert.equal(h.error(), 'Signing unavailable');
+  h.unmount();
+});
+
+test('all mobile socket attempts failing prevents native permission and WebView capture', async () => {
+  const h = harness({ nativePermission: true });
+  const start = h.hook.startRecording();
+  await h.flush();
+  for (let i = 0; i < 4; i++) {
+    h.sockets[i].onerror();
+    await h.flush();
+    await h.tickShortTimers();
+  }
+  await start;
+  assert.equal(h.nativeRequests.length, 0);
+  assert.equal(h.micRequests(), 0);
+  assert.match(h.error(), /WebSocket connection failed/);
   h.unmount();
 });
