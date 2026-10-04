@@ -19,7 +19,14 @@ function load(name, doubles = {}) {
   instance.filename = filename;
   instance.paths = Module._nodeModulePaths(path.dirname(filename));
   const originalRequire = instance.require.bind(instance);
-  instance.require = id => Object.hasOwn(doubles, id) ? doubles[id] : originalRequire(id);
+  instance.require = id => {
+    if (Object.hasOwn(doubles, id)) return doubles[id];
+    const dependency = path.resolve(path.dirname(filename), id) + '.ts';
+    if (id.startsWith('.') && fs.existsSync(dependency)) {
+      return load(path.relative(path.join(root, devices), dependency).slice(0, -3), doubles);
+    }
+    return originalRequire(id);
+  };
   instance._compile(compiled.outputText, filename);
   return instance.exports;
 }
@@ -60,19 +67,48 @@ test('a user-completed sign-in does not make unrelated or completed task owners 
 });
 test('local login UUID and ticket without a manager receipt give a precise blocker', async () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'login-owner-benchmark-'));
-  const local = {id:'59cf906c-b735-4d88-8d67-c8df8372a036', ticketId:'AGLI-2643'};
+  const local = {id:'59cf906c-b735-4d88-8d67-c8df8372a036', ticketId:'AGLI-2643',
+    workspaceId:'workspace', sequence:{tool:{config:{agentId:'manager'}}}};
   const source = load('employee-task-receipts', {
     tsyringe: {container:{resolve:()=>({getTaskForExecution:async()=>local})}},
     '../task/task-service': {TaskService:class {}},
   });
   try {
     for (const id of [local.id, local.ticketId]) {
-      await assert.rejects(source.resolveEmployeeTaskReceiptId({userDataPath}, 'manager', id, 'agle'),
+      await assert.rejects(source.resolveEmployeeTaskReceiptId({userDataPath}, 'manager', id, 'agle', 'workspace'),
         /No manager outbound delegation receipt matches this exact task/);
     }
     assert.deepEqual(fs.readdirSync(userDataPath), []);
   } finally { fs.rmSync(userDataPath, {recursive:true, force:true}); }
 });
+for (const [label, taskWorkspace, taskAgent, callerWorkspace] of [
+  ['foreign workspace', 'foreign-workspace', 'manager', 'workspace'],
+  ['foreign agent', 'workspace', 'foreign-agent', 'workspace'],
+  ['missing authenticated workspace', 'workspace', 'manager', undefined],
+]) {
+  test(`a resolved local task in a ${label} is indistinguishable from a missing task`, async () => {
+    const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'login-owner-benchmark-'));
+    const local = {id:'foreign-local-task', ticketId:'AGLI-999', workspaceId:taskWorkspace,
+      sequence:{tool:{config:{agentId:taskAgent}}}};
+    const source = load('employee-task-receipts', {
+      tsyringe: {container:{resolve:()=>({getTaskForExecution:async()=>local})}},
+      '../task/task-service': {TaskService:class {}},
+    });
+    const missing = load('employee-task-receipts', {
+      tsyringe: {container:{resolve:()=>({getTaskForExecution:async()=>null})}},
+      '../task/task-service': {TaskService:class {}},
+    });
+    try {
+      let missingMessage;
+      try { await missing.resolveEmployeeTaskReceiptId({userDataPath}, 'manager', local.id, 'agle', callerWorkspace); }
+      catch (error) { missingMessage = error.message; }
+      assert.match(missingMessage, /^Invalid employee task reference:/);
+      await assert.rejects(source.resolveEmployeeTaskReceiptId({userDataPath}, 'manager', local.id, 'agle', callerWorkspace),
+        error => error.message === missingMessage);
+      assert.deepEqual(fs.readdirSync(userDataPath), []);
+    } finally { fs.rmSync(userDataPath, {recursive:true, force:true}); }
+  });
+}
 test('an inaccessible local task never discloses its owner or supplies a replacement', async () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'login-owner-benchmark-'));
   const source = load('employee-task-receipts', {
