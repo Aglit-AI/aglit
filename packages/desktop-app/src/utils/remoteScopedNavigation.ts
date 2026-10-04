@@ -358,9 +358,15 @@ export function navigateToRemoteScopedChatSession(
   const optionWorkspaceId =
     typeof options?.workspaceId === 'string' ? options.workspaceId.trim() : '';
   const optionDeviceId = typeof options?.deviceId === 'string' ? options.deviceId.trim() : '';
-  const workspaceId = optionWorkspaceId || state.workspaceId || selection.workspaceId;
   const deviceId = optionDeviceId || state.deviceId || selection.deviceId;
-  if (!workspaceId || !deviceId) {
+  const workspaceId =
+    optionWorkspaceId ||
+    (state.deviceId === deviceId ? state.workspaceId : null) ||
+    (selection.deviceId === deviceId ? selection.workspaceId : null) ||
+    null;
+  // Employee routes are device-centric. The authenticated bootstrap can resolve a
+  // missing workspace; never drop a recent click or borrow another device's team.
+  if (!deviceId) {
     return;
   }
 

@@ -90,8 +90,8 @@ Common options:
   --bootstrap
   --via-r2
 
-Managed Mac one-command bootstrap from repo root:
-  pnpm run bootstrap:managed-mac -- --target-host <host>
+Bootstrap an existing Mac guest from repo root (no image restore):
+  pnpm run bootstrap:managed-mac -- --host-id <host>
 
 Managed Mac restore command:
   pnpm --filter @aglit-ai/vms run restore:mac -- --target-host <host> --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2`);

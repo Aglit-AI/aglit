@@ -149,6 +149,8 @@ id = "f32cf82978244297becfaa91f60f542b"
 # Enable observability logs
 [observability]
 enabled = true
+# Persistent product audit records remain complete; sample diagnostic logs.
+head_sampling_rate = 0.1
 
 # Session handshakes require read-after-write consistency across worker colos.
 [[durable_objects.bindings]]
@@ -175,3 +177,8 @@ class_name = "UserNotificationEventState"
 [[migrations]]
 tag = "user-notification-events-v1"
 new_sqlite_classes = ["UserNotificationEventState"]
+
+# Opened-window layouts have separate retention from notification audit/delivery.
+[[kv_namespaces]]
+binding = "USER_OPENED_CHATS"
+id = "0dc03583264848d3b0971246fa33c05a"

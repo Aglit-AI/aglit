@@ -9,7 +9,7 @@ jest.mock('../config/api', () => ({
     workspaceId: string,
     options?: { page?: string; sessionId?: string | null }
   ) =>
-    `/employees/${deviceId}/${options?.page === 'new-chat' ? 'chats' : (options?.page ?? 'chats')}${
+    `/employees/${deviceId}/${options?.page === 'new-chat' || options?.page === 'chat' ? 'chats' : (options?.page ?? 'chats')}${
       options?.sessionId ? `/${options.sessionId}` : ''
     }`,
 }));
@@ -223,7 +223,7 @@ describe('useRemoteRouteStore', () => {
     expect(routedUrl.searchParams.has('sessionInitAgentId')).toBe(false);
   });
 
-  it('keeps employee identity in memory while reload resolves it from the backend', () => {
+  it('keeps the explicit team on reload while backend authentication resolves the employee', () => {
     window.history.replaceState(null, '', '/employees/6274c588cc041450/chats?client=mobile');
     useRemoteRouteStore.setState({
       deviceId: '6274c588cc041450',
@@ -245,7 +245,7 @@ describe('useRemoteRouteStore', () => {
     expect(new URL(window.location.href).searchParams.has('agentId')).toBe(false);
     expect(parseRemoteRouteFromWindow()).toMatchObject({
       deviceId: '6274c588cc041450',
-      workspaceId: null,
+      workspaceId: 'workspace-1',
       agentId: null,
       sessionInitAgentId: null,
     });
@@ -293,4 +293,40 @@ describe('useRemoteRouteStore', () => {
     expect(listener).toHaveBeenCalledTimes(1);
     window.removeEventListener(REMOTE_ROUTE_CHANGED_EVENT, listener);
   });
+});
+
+it('retains a cross-team recent chat identity across refresh and history restoration', () => {
+  window.history.replaceState({}, '', '/employees/6ff440cb793a8849/chats');
+  useRemoteRouteStore.getState().hydrateFromLocation();
+  useRemoteRouteStore.getState().pushRoute({
+    deviceId: '17c125cde5b5f413',
+    workspaceId: 'other-team',
+    view: 'chat',
+    sessionId: '257aa601-bbf8-4797-9797-62650e8a09cd',
+    agentId: 'mike-agent',
+    sessionInitAgentId: 'mike-agent',
+  });
+  expect(parseRemoteRouteFromWindow()).toMatchObject({
+    deviceId: '17c125cde5b5f413',
+    workspaceId: 'other-team',
+    sessionId: '257aa601-bbf8-4797-9797-62650e8a09cd',
+    view: 'chat',
+  });
+  useRemoteRouteStore.getState().hydrateFromLocation();
+  expect(useRemoteRouteStore.getState().workspaceId).toBe('other-team');
+  const savedHref = window.location.href;
+  useRemoteRouteStore.getState().pushRoute({
+    deviceId: '6ff440cb793a8849',
+    workspaceId: 'milly-team',
+    view: 'new-chat',
+    sessionId: null,
+  });
+  window.history.replaceState({}, '', savedHref);
+  useRemoteRouteStore.getState().hydrateFromLocation();
+  expect(useRemoteRouteStore.getState()).toMatchObject({
+    deviceId: '17c125cde5b5f413',
+    workspaceId: 'other-team',
+    sessionId: '257aa601-bbf8-4797-9797-62650e8a09cd',
+  });
+  expect(new URLSearchParams(window.location.search).has('agentId')).toBe(false);
 });

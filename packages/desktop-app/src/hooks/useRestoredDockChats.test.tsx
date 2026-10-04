@@ -8,7 +8,7 @@ import {
   readPersistedChats,
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
-import { useRestoredDockChats } from './useRestoredDockChats';
+import { useRestoredDockChatState, useRestoredDockChats } from './useRestoredDockChats';
 
 jest.mock('../config/api-auth-storage', () => ({
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'aglit:test-credentials-changed',
@@ -182,4 +182,122 @@ it('revalidates restored identities when signing out and back into the same acco
   hook.rerender({ key: account });
   await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
   expect(hook.result.current).toEqual([]);
+});
+
+it('retains verified chats during focus revalidation and removes revoked access when answered', async () => {
+  mockGetChat.mockResolvedValue(response(b));
+  const hook = renderHook(() => useRestoredDockChats([a, b], account, scopesA));
+  await waitFor(() => expect(hook.result.current).toEqual([miniChatIdentityKey(b)]));
+  let reject!: (reason: Error) => void;
+  mockGetChat.mockReturnValue(
+    new Promise((_resolve, fail) => {
+      reject = fail;
+    })
+  );
+  act(() => window.dispatchEvent(new Event('focus')));
+  expect(hook.result.current).toEqual([miniChatIdentityKey(b)]);
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
+  await act(async () => reject(new Error('Forbidden')));
+  await waitFor(() => expect(hook.result.current).toEqual([]));
+});
+
+it('reveals freshly authorized saved chats together after a full reload', async () => {
+  const c = { ...b, sessionId: 'third', agentId: 'agent-c' };
+  let finishLast!: (value: unknown) => void;
+  mockGetChat.mockResolvedValueOnce(response(b)).mockReturnValueOnce(
+    new Promise(resolve => {
+      finishLast = resolve;
+    })
+  );
+  const hook = renderHook(() => useRestoredDockChats([a, b, c], account, scopesA));
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
+  expect(hook.result.current).toEqual([]);
+  await act(async () => finishLast(response(c)));
+  await waitFor(() =>
+    expect(hook.result.current).toEqual([miniChatIdentityKey(b), miniChatIdentityKey(c)])
+  );
+});
+
+it('clears prior verification immediately when credentials change', async () => {
+  mockGetChat.mockResolvedValue(response(b));
+  const hook = renderHook(() => useRestoredDockChats([a, b], account, scopesA));
+  await waitFor(() => expect(hook.result.current).toEqual([miniChatIdentityKey(b)]));
+  mockGetChat.mockReturnValue(new Promise(() => {}));
+  act(() => window.dispatchEvent(new Event(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT)));
+  expect(hook.result.current).toEqual([]);
+});
+
+it('does not lose completed checks when the saved layout changes during batch restoration', async () => {
+  const c = { ...b, sessionId: 'third', agentId: 'agent-c' };
+  const d = { ...b, sessionId: 'fourth', agentId: 'agent-d' };
+  let finish!: (value: unknown) => void;
+  mockGetChat
+    .mockResolvedValueOnce(response(b))
+    .mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    )
+    .mockImplementation(async (id: string) =>
+      response(id === 'third' ? c : id === 'fourth' ? d : b)
+    );
+  const hook = renderHook(({ chats }) => useRestoredDockChats(chats, account, scopesA), {
+    initialProps: { chats: [a, b, c] },
+  });
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
+  hook.rerender({ chats: [a, b, c, d] });
+  await act(async () => finish(response(c)));
+  await waitFor(() =>
+    expect(hook.result.current).toEqual([
+      miniChatIdentityKey(b),
+      miniChatIdentityKey(c),
+      miniChatIdentityKey(d),
+    ])
+  );
+});
+
+it('removes a revoked identity without waiting for the remaining background checks', async () => {
+  const c = { ...b, sessionId: 'third', agentId: 'agent-c' };
+  mockGetChat.mockResolvedValueOnce(response(b)).mockResolvedValueOnce(response(c));
+  const hook = renderHook(() => useRestoredDockChats([a, b, c], account, scopesA));
+  await waitFor(() => expect(hook.result.current).toHaveLength(2));
+  let finish!: (value: unknown) => void;
+  mockGetChat.mockRejectedValueOnce(new Error('Forbidden')).mockReturnValueOnce(
+    new Promise(resolve => {
+      finish = resolve;
+    })
+  );
+  act(() => window.dispatchEvent(new Event('focus')));
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(4));
+  expect(hook.result.current).toEqual([miniChatIdentityKey(c)]);
+  await act(async () => finish(response(c)));
+  expect(hook.result.current).toEqual([miniChatIdentityKey(c)]);
+});
+
+it('finishes a cold restore before presenting any selected-employee subset', async () => {
+  let finish!: (value: unknown) => void;
+  mockGetChat.mockReturnValue(
+    new Promise(resolve => {
+      finish = resolve;
+    })
+  );
+  const hook = renderHook(() => useRestoredDockChatState([a, b], account, scopesB));
+  expect(hook.result.current.restoring).toBe(true);
+  await act(async () => finish(response(a)));
+  await waitFor(() => expect(hook.result.current.restoring).toBe(false));
+  expect(visible([a, b], scopesB, hook.result.current.authorizedChatKeys)).toEqual([a, b]);
+});
+
+it('waits for authenticated bootstrap before checking saved Mike team chats on Milly refresh', async () => {
+  mockGetChat.mockImplementation(async (_id, agent) => response(agent === a.agentId ? a : b));
+  const chats = [a, b];
+  const hook = renderHook(({ scopes }) => useRestoredDockChatState(chats, account, scopes), {
+    initialProps: { scopes: [] as typeof scopesA },
+  });
+  expect(hook.result.current.restoring).toBe(true);
+  expect(mockGetChat).not.toHaveBeenCalled();
+  hook.rerender({ scopes: scopesB });
+  await waitFor(() => expect(hook.result.current.restoring).toBe(false));
+  expect(mockGetChat).toHaveBeenCalledTimes(1);
+  expect(visible(chats, scopesB, hook.result.current.authorizedChatKeys)).toEqual(chats);
 });

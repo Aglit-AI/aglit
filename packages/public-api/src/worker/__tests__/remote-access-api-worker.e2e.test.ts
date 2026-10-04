@@ -3624,8 +3624,8 @@ describe('Remote chat proxy session sync security', () => {
     fetchSpy.mockRestore();
   });
 
-  it('uses local KV device-session mapping for explicit auth-device switch', async () => {
-    const env = createEnv();
+  it('isolates explicit device switches and coalesces repeated auth response mapping writes', async () => {
+    const env = await createEnvWithRemoteWorkerIdentity();
     await env.USER_REGISTRY.put(
       'user:google_123',
       JSON.stringify({
@@ -3690,8 +3690,8 @@ describe('Remote chat proxy session sync security', () => {
       const url = typeof input === 'string' ? input : (request?.url ?? '');
 
       if (
-        url.includes('win-tunnel.example.com') &&
-        url.includes('/remote-access/user/api/chats/auth')
+        request?.headers.get('x-aglit-proxy-target-host') === 'device-win-api.aglit.app' &&
+        new URL(url).pathname.endsWith('/auth')
       ) {
         authRoutedToWinTunnel = true;
         forwardedRemoteSessionHeader =
@@ -3718,9 +3718,10 @@ describe('Remote chat proxy session sync security', () => {
       });
     });
 
+    const mappingWrites = jest.spyOn(env.USER_SESSIONS, 'put');
     const app = createApp();
     const response = await app.request(
-      '/remote-access/user/api/chats/auth?deviceId=device-win',
+      '/remote-access/api/auth?deviceId=device-win',
       {
         method: 'GET',
         headers: {
@@ -3734,7 +3735,23 @@ describe('Remote chat proxy session sync security', () => {
 
     expect(response.status).toBe(200);
     expect(authRoutedToWinTunnel).toBe(true);
-    expect(forwardedRemoteSessionHeader).toBe(targetWinToken);
+    // A token from another device is stripped; a KV routing hint never grants authentication.
+    expect(forwardedRemoteSessionHeader).toBeNull();
+    expect(mappingWrites).toHaveBeenCalledTimes(2);
+    const repeated = await app.request(
+      '/remote-access/api/auth?deviceId=device-win',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+          'X-Aglit-Remote-Session': staleMacToken,
+        },
+      },
+      env
+    );
+    expect(repeated.status).toBe(200);
+    expect(mappingWrites).toHaveBeenCalledTimes(2);
     fetchSpy.mockRestore();
   });
 

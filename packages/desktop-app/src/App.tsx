@@ -48,11 +48,13 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
+import { useOpenedChatLayout } from './hooks/useOpenedChatLayout';
 import {
   RemoteMobileAppDownloadHint,
   isSelectedDeviceUnavailableError,
   useRemoteAppBootstrap,
 } from './hooks/useRemoteAppBootstrap';
+import { useRestoredDockChatState } from './hooks/useRestoredDockChats';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
@@ -90,7 +92,6 @@ import {
   filterUniversalDockChats,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
-import { useRestoredDockChats } from './hooks/useRestoredDockChats';
 import './utils/debugHelpers';
 import { type AuthorizedRemoteScope } from './utils/remoteBootstrapFailurePolicy';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
@@ -443,6 +444,7 @@ function UniversalChatDock({
   authorizedScopes?: AuthorizedRemoteScope[];
   accountScopeKey: string | null;
 }) {
+  useOpenedChatLayout(accountScopeKey);
   const dockChats = useWebChatDockStore(state => state.chats);
   const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
@@ -455,7 +457,7 @@ function UniversalChatDock({
       chat.workspaceId === routeWorkspaceId
   );
   const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
-  const authorizedChatKeys = useRestoredDockChats(
+  const { authorizedChatKeys } = useRestoredDockChatState(
     dockChats,
     activeAccountScopeKey === accountScopeKey ? accountScopeKey : null,
     authorizedScopes
@@ -482,6 +484,7 @@ function UniversalChatDock({
     <WebChatDock
       key={accountScopeKey ?? 'unscoped'}
       chats={visibleDockChats}
+      layoutChats={dockChats}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}
     />

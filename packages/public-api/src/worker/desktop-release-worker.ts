@@ -32,6 +32,7 @@ type DesktopReleaseTarget = {
 
 type DesktopReleaseWorkerEnv = ThirdPartyDeviceAuthEnv & {
   AGLIT_ARTIFACTS?: R2Bucket;
+  PUBLIC_API_DESKTOP_RELEASE_STORAGE?: string;
   PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK?: string;
   PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_DEFAULT?: string;
   PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_MAC?: string;
@@ -213,7 +214,8 @@ const buildR2Key = (prefix: string, ...parts: string[]): string =>
     .join('/');
 
 const shouldAllowGitHubFallback = (env: DesktopReleaseWorkerEnv): boolean =>
-  env.PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK === '1';
+  env.PUBLIC_API_DESKTOP_RELEASE_STORAGE !== 'r2' &&
+  env.PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK !== '0';
 
 const EMPTY_BODY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
@@ -283,7 +285,7 @@ const fetchR2Object = async (
   env: DesktopReleaseWorkerEnv,
   key: string
 ): Promise<R2ObjectBody | null> => {
-  if (!env.AGLIT_ARTIFACTS) {
+  if (env.PUBLIC_API_DESKTOP_RELEASE_STORAGE === 'github' || !env.AGLIT_ARTIFACTS) {
     return null;
   }
   return await env.AGLIT_ARTIFACTS.get(key);
@@ -565,10 +567,10 @@ const createAssetProxyResponse = async (
   asset: GitHubReleaseAsset
 ): Promise<Response> => {
   const downloadUrl =
-    typeof asset.browser_download_url === 'string' && asset.browser_download_url
-      ? asset.browser_download_url
-      : typeof asset.url === 'string'
-        ? asset.url
+    typeof asset.url === 'string' && asset.url
+      ? asset.url
+      : typeof asset.browser_download_url === 'string'
+        ? asset.browser_download_url
         : null;
 
   if (!downloadUrl) {
@@ -818,10 +820,10 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
     }
 
     const downloadUrl =
-      typeof asset.browser_download_url === 'string' && asset.browser_download_url
-        ? asset.browser_download_url
-        : typeof asset.url === 'string'
-          ? asset.url
+      typeof asset.url === 'string' && asset.url
+        ? asset.url
+        : typeof asset.browser_download_url === 'string'
+          ? asset.browser_download_url
           : null;
     if (!downloadUrl) {
       return c.json({ error: 'Not Found', message: 'Release manifest has no download URL' }, 404);

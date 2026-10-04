@@ -1379,6 +1379,14 @@ function handleMessage(message) {
       });
       break;
 
+    case 'credentialAutofill':
+      forwardMessage({
+        type: 'credentialAutofill', tabId: message.tabId, origin: message.origin,
+        username: message.username, password: message.password, submit: message.submit,
+        requestId: message.requestId, auth: createMessageAuth('credentialAutofill'),
+      });
+      break;
+
     case 'executeScript':
       // Forward to extension
       forwardMessage({

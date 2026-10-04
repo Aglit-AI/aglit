@@ -24,3 +24,16 @@ it('opens global recents using persisted source device and workspace', () => {
   });
   expect(resolveRecentChatSourceScope(undefined)).toEqual({});
 });
+
+import { buildRecentChatSourceHref } from './remoteSidebarRouting';
+it('keeps the source team on recent chat links opened in another tab', () => {
+  const href = buildRecentChatSourceHref({
+    id: ' saved ',
+    sessionContext: { deviceId: 'mike', workspaceId: 'other team' },
+  });
+  const url = new URL(href!, 'https://console.aglit.ai');
+  expect(url.pathname).toBe('/employees/mike/chats/saved');
+  expect(url.searchParams.get('workspaceId')).toBe('other team');
+  expect(url.searchParams.has('agentId')).toBe(false);
+  expect(buildRecentChatSourceHref({ id: 'saved' })).toBeUndefined();
+});
