@@ -24,3 +24,13 @@ describe('buildRemoteDeviceAuthQuery', () => {
     });
   });
 });
+
+it('includes an explicit source team for remote auth without inventing one', () => {
+  expect(buildRemoteDeviceAuthQuery({ deviceId: ' mike ', workspaceId: ' other-team ' })).toEqual({
+    deviceId: 'mike',
+    workspaceId: 'other-team',
+  });
+  expect(buildRemoteDeviceAuthQuery({ deviceId: 'mike', workspaceId: ' ' })).toEqual({
+    deviceId: 'mike',
+  });
+});

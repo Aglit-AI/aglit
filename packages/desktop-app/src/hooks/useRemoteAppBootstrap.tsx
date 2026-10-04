@@ -100,6 +100,7 @@ import {
   hasExplicitRemoteDeviceRoute,
   resolveRemoteDeviceSelectionAfterRefresh,
   resolveRemoteEmployeeSelectionView,
+  resolveRemoteWorkspaceAuthReference,
 } from './remoteDeviceWorkspaceSelection';
 import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
 import {
@@ -1527,11 +1528,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     typeof requestedSessionId === 'string' &&
     requestedSessionId.trim().length > 0 &&
     !effectiveRouteWorkspaceId;
-  const workspaceReferenceId =
+  const workspaceReferenceId = resolveRemoteWorkspaceAuthReference(
+    effectiveRouteWorkspaceId,
+    scopedWorkspaceIdFromAgent ?? remoteScopeWorkspaceId,
     isCanonicalDeviceSurface ||
-    (isConcreteChatSessionWithoutWorkspace && detectMobileEmbed() && !effectiveRouteWorkspaceId)
-      ? null
-      : (effectiveRouteWorkspaceId ?? scopedWorkspaceIdFromAgent ?? remoteScopeWorkspaceId);
+      (isConcreteChatSessionWithoutWorkspace && detectMobileEmbed() && !effectiveRouteWorkspaceId)
+  );
   const hasConcreteChatIdentity = routeView === 'chat' && Boolean(requestedSessionId);
   const explicitRouteAgentId = normalizeExplicitRemoteAgentId(
     routeAgentId,

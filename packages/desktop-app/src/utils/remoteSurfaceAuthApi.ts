@@ -118,6 +118,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
       params: {},
       query: buildRemoteDeviceAuthQuery({
         deviceId: options.deviceId ?? undefined,
+        workspaceId: options.workspaceId ?? undefined,
       }),
       headers: buildRemoteSurfaceAuthHeaders({
         ...options,

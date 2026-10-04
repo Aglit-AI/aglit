@@ -2484,13 +2484,21 @@ export function RemoteChatPage({
     const params = new URLSearchParams(window.location.search);
     const authQuery = new URLSearchParams(
       buildRemoteDeviceAuthQuery({
-        deviceId: getRemoteDeviceId(),
+        deviceId: remoteRouteDeviceId || getRemoteDeviceId(),
+        workspaceId: remoteRouteWorkspaceId || remoteScopeWorkspaceId,
         loginToken: params.get('loginToken')?.trim() || null,
       })
     );
     const queryString = authQuery.toString();
     return `${remoteRuntimeApiBasePath}/auth${queryString ? `?${queryString}` : ''}`;
-  }, [remoteRuntimeApiBasePath, remoteScopeWorkspaceId, sessionIdParam, urlRewriteRevision]);
+  }, [
+    remoteRuntimeApiBasePath,
+    remoteRouteDeviceId,
+    remoteRouteWorkspaceId,
+    remoteScopeWorkspaceId,
+    sessionIdParam,
+    urlRewriteRevision,
+  ]);
 
   const shouldPreserveVerifiedWorkspaceSession = useCallback((): boolean => {
     return isScopedRemoteChatReady();
