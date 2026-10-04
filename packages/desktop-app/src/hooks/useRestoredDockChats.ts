@@ -19,7 +19,8 @@ import {
 export function useRestoredDockChatState(
   chats: MiniChatDescriptor[],
   accountScopeKey: string | null,
-  authorizedScopes?: AuthorizedRemoteScope[]
+  authorizedScopes?: AuthorizedRemoteScope[],
+  layoutRestoring = false
 ): { authorizedChatKeys: string[]; restoring: boolean } {
   const [verified, setVerified] = useState<{ account: string | null; keys: string[] }>({
     account: null,
@@ -168,6 +169,12 @@ export function useRestoredDockChatState(
             continue;
           }
           keys.add(key);
+          checkedKeys.add(key);
+          // Publish each authenticated identity without waiting for another
+          // employee's slow request. The dock reserves pending layout positions.
+          const next = { account: accountScopeKey, keys: [...keys] };
+          verifiedRef.current = next;
+          setVerified(next);
         } catch {
           if (cancelled || accountRef.current !== accountScopeKey) break;
           checkedKeys.add(key);
@@ -188,7 +195,7 @@ export function useRestoredDockChatState(
     return () => {
       cancelled = true;
     };
-  }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, queue]);
+  }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, queue, layoutRestoring]);
 
   return {
     authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],

@@ -671,6 +671,35 @@ describe('saved layout presentation across employee selection and authorization 
     expect(scrollTo).not.toHaveBeenCalled();
     expect(dock.scrollLeft).toBe(240);
   });
+  it('reserves pending positions without mounting their runtime, then fills the same slot', () => {
+    const second = { ...chat, sessionId: 'session-2' };
+    const layout = [chat, second];
+    const view = render(
+      <WebChatDock
+        chats={[second]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const row = view.getByRole('region', { name: 'Open chats' }).firstElementChild!;
+    expect(row.children[0].getAttribute('data-pending-chat-position')).toBe('true');
+    expect(row.children[0].hasAttribute('data-chat-identity')).toBe(false);
+    const mountedSecond = row.children[1];
+    expect(mountedSecond.getAttribute('data-chat-identity')).toContain('session-2');
+    view.rerender(
+      <WebChatDock
+        chats={layout}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(row.children[1]).toBe(mountedSecond);
+    expect(row.children[0].getAttribute('data-pending-chat-position')).toBeNull();
+  });
   it('still reveals an explicitly opened new window with a filtered layout', () => {
     const second = { ...chat, sessionId: 'session-2' };
     const third = { ...chat, sessionId: 'session-3' };

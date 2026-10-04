@@ -123,6 +123,7 @@ type WebChatDockProps = {
   chats: MiniChatDescriptor[];
   /** Complete saved layout: authorization and expanded-route filtering are not open actions. */
   layoutChats?: MiniChatDescriptor[];
+  reservePendingPositions?: boolean;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
 };
@@ -696,7 +697,13 @@ const MiniChat = memo(function MiniChat({
   );
 });
 
-export function WebChatDock({ chats, layoutChats = chats, onClose, onExpand }: WebChatDockProps) {
+export function WebChatDock({
+  chats,
+  layoutChats = chats,
+  reservePendingPositions = false,
+  onClose,
+  onExpand,
+}: WebChatDockProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const [hydrationQueue] = useState(() => new IdentityBoundedQueue(2));
@@ -798,6 +805,17 @@ export function WebChatDock({ chats, layoutChats = chats, onClose, onExpand }: W
     return null;
   }
 
+  const visibleKeys = new Set(chats.map(miniChatIdentityKey));
+  const positionedChats = reservePendingPositions
+    ? [
+        ...layoutChats,
+        ...chats.filter(
+          chat =>
+            !layoutChats.some(saved => miniChatIdentityKey(saved) === miniChatIdentityKey(chat))
+        ),
+      ]
+    : chats;
+
   return (
     <section
       ref={scrollContainerRef}
@@ -806,20 +824,30 @@ export function WebChatDock({ chats, layoutChats = chats, onClose, onExpand }: W
       onScroll={event => persistDockScrollLeft(event.currentTarget.scrollLeft, accountScopeKey)}
     >
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
-        {chats.map(chat => (
-          <MiniChat
-            key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
-            chat={chat}
-            hydrationQueue={hydrationQueue}
-            viewportRootRef={scrollContainerRef}
-            virtualizeRuntime={virtualizeRuntime}
-            minimized={chat.minimized === true}
-            onClose={onClose}
-            onExpand={onExpand}
-            onMinimize={handleMinimize}
-            onRestore={handleRestore}
-          />
-        ))}
+        {positionedChats.map(chat =>
+          !visibleKeys.has(miniChatIdentityKey(chat)) ? (
+            <div
+              key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
+              aria-hidden="true"
+              data-pending-chat-position="true"
+              style={{ zoom: 0.9 }}
+              className={`shrink-0 ${chat.minimized ? 'w-[280px]' : 'w-[360px]'}`}
+            />
+          ) : (
+            <MiniChat
+              key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
+              chat={chat}
+              hydrationQueue={hydrationQueue}
+              viewportRootRef={scrollContainerRef}
+              virtualizeRuntime={virtualizeRuntime}
+              minimized={chat.minimized === true}
+              onClose={onClose}
+              onExpand={onExpand}
+              onMinimize={handleMinimize}
+              onRestore={handleRestore}
+            />
+          )
+        )}
       </div>
     </section>
   );

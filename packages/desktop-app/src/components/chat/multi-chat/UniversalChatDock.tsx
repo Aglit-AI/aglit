@@ -1,0 +1,69 @@
+import { useCallback, useMemo } from 'react';
+
+import { useOpenedChatLayout } from '../../../hooks/useOpenedChatLayout';
+import { useRestoredDockChatState } from '../../../hooks/useRestoredDockChats';
+import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
+import {
+  type MiniChatDescriptor,
+  filterUniversalDockChats,
+  useWebChatDockStore,
+} from '../../../stores/webChatDockStore';
+import type { AuthorizedRemoteScope } from '../../../utils/remoteBootstrapFailurePolicy';
+import { WebChatDock } from './WebChatDock';
+import { closeMiniChat, expandMiniChat } from './miniChatNavigation';
+
+export function UniversalChatDock({
+  authorizedScopes,
+  accountScopeKey,
+}: {
+  authorizedScopes?: AuthorizedRemoteScope[];
+  accountScopeKey: string | null;
+}) {
+  const layoutRestoring = useOpenedChatLayout(accountScopeKey);
+  const dockChats = useWebChatDockStore(state => state.chats);
+  const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
+  const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const expandedChat = dockChats.filter(
+    chat =>
+      chat.sessionId === remoteRouteSessionId &&
+      chat.deviceId === routeDeviceId &&
+      chat.workspaceId === routeWorkspaceId
+  );
+  const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
+  const { authorizedChatKeys, restoring } = useRestoredDockChatState(
+    dockChats,
+    activeAccountScopeKey === accountScopeKey ? accountScopeKey : null,
+    authorizedScopes,
+    layoutRestoring
+  );
+  const visibleDockChats = useMemo(
+    () =>
+      filterUniversalDockChats(dockChats, {
+        excludeIdentity: excludedIdentity,
+        authorizedScopes,
+        authorizedChatKeys,
+      }),
+    [authorizedScopes, authorizedChatKeys, dockChats, excludedIdentity]
+  );
+  const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
+    closeMiniChat(chat);
+  }, []);
+  const handleExpandDockChat = useCallback((chat: MiniChatDescriptor) => {
+    expandMiniChat(chat);
+  }, []);
+
+  if (activeAccountScopeKey !== accountScopeKey) return null;
+
+  return (
+    <WebChatDock
+      key={accountScopeKey ?? 'unscoped'}
+      chats={visibleDockChats}
+      reservePendingPositions={restoring || layoutRestoring}
+      layoutChats={dockChats}
+      onClose={handleCloseDockChat}
+      onExpand={handleExpandDockChat}
+    />
+  );
+}

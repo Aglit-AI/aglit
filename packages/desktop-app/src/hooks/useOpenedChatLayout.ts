@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { getRemotePublicApiAuthHeaders } from '../config/api';
@@ -54,6 +54,7 @@ export function reconcileOpenedChatLayout(
 }
 
 export function useOpenedChatLayout(accountScopeKey: string | null) {
+  const [restoredAccount, setRestoredAccount] = useState<string | null>(null);
   useEffect(() => {
     if (!accountScopeKey || !/^https?:$/.test(window.location.protocol)) return;
     const acknowledgementKey = 'aglit:opened-chat-layout-ack:v1:' + accountScopeKey;
@@ -159,6 +160,8 @@ export function useOpenedChatLayout(accountScopeKey: string | null) {
           schedule();
       } catch (error) {
         console.warn('[OpenedChats] Layout restore failed; local cache retained', error);
+      } finally {
+        if (active()) setRestoredAccount(accountScopeKey);
       }
     })();
     return () => {
@@ -167,4 +170,10 @@ export function useOpenedChatLayout(accountScopeKey: string | null) {
       unsubscribe();
     };
   }, [accountScopeKey]);
+  return Boolean(
+    accountScopeKey &&
+    typeof window !== 'undefined' &&
+    /^https?:$/.test(window.location.protocol) &&
+    restoredAccount !== accountScopeKey
+  );
 }
