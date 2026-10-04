@@ -531,6 +531,12 @@ if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" != "1" && ! -d "$SOURCE_APP/Contents/Resour
   echo "Build/package the managed macOS app with bundled workspaces before signing; deploy must not mutate the signed app bundle." >&2
   exit 1
 fi
+if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" && "$SIGN_STAGED_APP" == "0" ]]; then
+  test -x "$SOURCE_APP/Contents/MacOS/Aglit AI"
+  test -f "$SOURCE_APP/Contents/Info.plist"
+  test -f "$SOURCE_APP/Contents/_CodeSignature/CodeResources"
+  /usr/bin/codesign --verify --deep --strict "$SOURCE_APP"
+fi
 host_payload_rsync_target="${TAILSCALE_HOST}:$(printf '%q' "$host_payload_root")/"
 host_endpoint="${TAILSCALE_HOST#*@}"
 local_tailscale_dns="$(
@@ -1417,6 +1423,15 @@ else
       "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
         "$SOURCE_APP/Contents/_CodeSignature/" \
         "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app/Contents/_CodeSignature")/"
+      # CodeResources is bound by the CodeDirectory embedded in the signed launcher.
+      # Transfer both from the sealed source; retaining the old launcher breaks --no-sign.
+      run_host_shell "mkdir -p $(shell_quote "$host_payload_app/Contents/MacOS")" >/dev/null
+      "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
+        "$SOURCE_APP/Contents/MacOS/Aglit AI" \
+        "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app/Contents/MacOS")/"
+      "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
+        "$SOURCE_APP/Contents/Info.plist" \
+        "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app/Contents")/"
       if [[ -f "$SOURCE_APP/Contents/CodeResources" ]]; then
         "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
           "$SOURCE_APP/Contents/CodeResources" \
@@ -2962,6 +2977,24 @@ def resolve_host_runtime_root():
         'managed host payload is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app'
     )
 
+def build_http_signature_payload():
+    if os.path.exists(http_signature_archive_path):
+        os.remove(http_signature_archive_path)
+    if not delta_unpacked_runtime_only:
+        return
+    app_path = os.path.join(host_payload_root, host_payload_name)
+    entries = ['Contents/_CodeSignature', 'Contents/MacOS/Aglit AI', 'Contents/Info.plist']
+    required = ['Contents/_CodeSignature/CodeResources', *entries[1:]]
+    if not all(os.path.isfile(os.path.join(app_path, entry)) for entry in required):
+        if not sign_staged_app:
+            raise RuntimeError('Deployer-sealed runtime delta is missing its signed outer closure')
+        return
+    run(
+        ['tar', '--no-mac-metadata', '-cf', http_signature_archive_path, '-C', app_path, *entries],
+        timeout=120,
+    )
+
+
 def build_http_payload():
     os.makedirs(http_payload_dir, exist_ok=True)
     http_bundle_link = os.path.join(http_payload_dir, host_payload_name)
@@ -3045,24 +3078,7 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
-    signature_dir = os.path.join(
-        host_payload_root, host_payload_name, 'Contents', '_CodeSignature'
-    )
-    if os.path.exists(http_signature_archive_path):
-        os.remove(http_signature_archive_path)
-    if delta_unpacked_runtime_only and os.path.isdir(signature_dir):
-        run(
-            [
-                'tar',
-                '--no-mac-metadata',
-                '-cf',
-                http_signature_archive_path,
-                '-C',
-                signature_dir,
-                '.',
-            ],
-            timeout=120,
-        )
+    build_http_signature_payload()
     if os.path.isdir(temp_workspace_entry):
         shutil.rmtree(temp_workspace_entry)
     if os.path.isdir(temp_action_tools_entry):
@@ -3666,6 +3682,9 @@ test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/C
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
+if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+  codesign --verify --deep --strict "$stage_app"
+fi
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
 ''',
@@ -4024,20 +4043,22 @@ fi
 COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
-  signature_dir="$target_app_path/Contents/_CodeSignature"
-  mkdir -p "$signature_dir"
   fetched_signature=0
   for host_ip in {host_candidates}; do
     if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
       curl --noproxy '*' --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
-      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$signature_dir"
+      # Apply the resource seal and its embedded CodeDirectory together to the isolated stage.
+      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$target_app_path"
       rm -f "$temp_unpack_root/.code-signature.tar"
       fetched_signature=1
       break
     fi
   done
   if [ "$fetched_signature" != "1" ]; then
-    echo "warning: deployer-sealed CodeSignature was not in the runtime delta; guest signature may need a later full bundle" >&2
+    if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+      echo "deployer-sealed runtime delta is missing its signed outer closure" >&2
+      exit 1
+    fi
   fi
   # Preserve native/runtime subtrees that runtime deltas do not own.
   for preserved_path in runtime desktop-app/scripts/vendor; do
@@ -8026,6 +8047,24 @@ def resolve_host_runtime_root():
         'managed host payload is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app'
     )
 
+def build_http_signature_payload():
+    if os.path.exists(http_signature_archive_path):
+        os.remove(http_signature_archive_path)
+    if not delta_unpacked_runtime_only:
+        return
+    app_path = os.path.join(host_payload_root, host_payload_name)
+    entries = ['Contents/_CodeSignature', 'Contents/MacOS/Aglit AI', 'Contents/Info.plist']
+    required = ['Contents/_CodeSignature/CodeResources', *entries[1:]]
+    if not all(os.path.isfile(os.path.join(app_path, entry)) for entry in required):
+        if not sign_staged_app:
+            raise RuntimeError('Deployer-sealed runtime delta is missing its signed outer closure')
+        return
+    run(
+        ['tar', '--no-mac-metadata', '-cf', http_signature_archive_path, '-C', app_path, *entries],
+        timeout=120,
+    )
+
+
 def build_http_payload():
     os.makedirs(http_payload_dir, exist_ok=True)
     http_bundle_link = os.path.join(http_payload_dir, host_payload_name)
@@ -8109,24 +8148,7 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
-    signature_dir = os.path.join(
-        host_payload_root, host_payload_name, 'Contents', '_CodeSignature'
-    )
-    if os.path.exists(http_signature_archive_path):
-        os.remove(http_signature_archive_path)
-    if delta_unpacked_runtime_only and os.path.isdir(signature_dir):
-        run(
-            [
-                'tar',
-                '--no-mac-metadata',
-                '-cf',
-                http_signature_archive_path,
-                '-C',
-                signature_dir,
-                '.',
-            ],
-            timeout=120,
-        )
+    build_http_signature_payload()
     if os.path.isdir(temp_workspace_entry):
         shutil.rmtree(temp_workspace_entry)
     if os.path.isdir(temp_action_tools_entry):
@@ -8730,6 +8752,9 @@ test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/C
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
+if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+  codesign --verify --deep --strict "$stage_app"
+fi
 ''',
         timeout=30,
     )
@@ -9086,20 +9111,22 @@ fi
 COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
-  signature_dir="$target_app_path/Contents/_CodeSignature"
-  mkdir -p "$signature_dir"
   fetched_signature=0
   for host_ip in {host_candidates}; do
     if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
       curl --noproxy '*' --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
-      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$signature_dir"
+      # Apply the resource seal and its embedded CodeDirectory together to the isolated stage.
+      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$target_app_path"
       rm -f "$temp_unpack_root/.code-signature.tar"
       fetched_signature=1
       break
     fi
   done
   if [ "$fetched_signature" != "1" ]; then
-    echo "warning: deployer-sealed CodeSignature was not in the runtime delta; guest signature may need a later full bundle" >&2
+    if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+      echo "deployer-sealed runtime delta is missing its signed outer closure" >&2
+      exit 1
+    fi
   fi
   # Preserve native/runtime subtrees that runtime deltas do not own.
   for preserved_path in runtime desktop-app/scripts/vendor; do
