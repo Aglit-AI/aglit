@@ -18,3 +18,4 @@ sequenceDiagram
   Chat-->>Scheduler: Persist successful respond_to_user
   Scheduler->>TaskService: Succeed occurrence and advance timer
 ```
+The executable sequence message is authoritative for each occurrence. The display description is metadata and cannot substitute older instructions or checkpoints for the simplified standup entry prompt. Manager standups continue in the same chat every 30 minutes; their skill preserves that binding and maintains the short delivery checkpoint there.
