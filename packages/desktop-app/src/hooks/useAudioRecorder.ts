@@ -698,8 +698,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             break;
 
           case 'config_ack':
+            // Server readiness does not confirm local microphone capture.
             log('Config acknowledged');
-            setRecordingState('recording');
             break;
 
           case 'vad_start':
@@ -806,7 +806,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           case 'interrupt':
             // User interrupted the assistant - notify callback to stop TTS playback
             onEvent?.({ type: 'interrupt', timestamp: msg.timestamp });
-            setRecordingState('recording');
             break;
 
           case 'session_stop_command':

@@ -690,3 +690,21 @@ test('explicit Speak retries successfully after terminal server 4401', async () 
   assert.equal(h.error(), null);
   h.unmount();
 });
+
+for (const type of ['config_ack', 'interrupt']) {
+  test(`${type} cannot confirm capture while native permission is pending`, async () => {
+    const h = harness({ nativePermission: 'pending' });
+    const start = h.hook.startRecording();
+    await h.flush();
+    h.sockets[0].open();
+    await h.flush();
+    h.sockets[0].onmessage({ data: JSON.stringify({ type }) });
+    const phase = h.state();
+    h.hook.cancelRecording();
+    h.nativePermissionResponse(true);
+    await start;
+    assert.equal(phase, 'connecting');
+    assert.equal(h.micRequests(), 0);
+    h.unmount();
+  });
+}
