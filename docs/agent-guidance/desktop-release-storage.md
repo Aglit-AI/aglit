@@ -27,6 +27,9 @@ reference, never by a blanket expiration of active release uploads.
 
 Set Worker configuration `PUBLIC_API_DESKTOP_RELEASE_STORAGE=github` to bypass
 R2, `r2` to serve R2 only, or leave it unset for automatic R2-first selection.
+Production currently pins this setting to `github` in `packages/public-api/wrangler.toml`.
+For an R2 release, publish the R2 installers first, then deploy the Worker setting
+`PUBLIC_API_DESKTOP_RELEASE_STORAGE=r2` to serve them.
 When changing an existing release from R2 back to GitHub, set the Worker to
 `github` after the GitHub release is published.
 

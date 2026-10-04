@@ -43,6 +43,9 @@ run_worker_first = true
 # Environment variables for main API worker
 [vars]
 ENVIRONMENT = "production"
+# Full app downloads: github bypasses R2; r2 serves only R2; unset reads R2 first.
+PUBLIC_API_DESKTOP_RELEASE_STORAGE = "github"
+PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK = "1"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
 GOOGLE_IOS_CLIENT_ID = "457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com"
 GOOGLE_ANDROID_CLIENT_ID = "457287340016-3omr0jf3lfoeja2164ismgq2974531dg.apps.googleusercontent.com"
