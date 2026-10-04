@@ -10889,6 +10889,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             '@aglit-ai/desktop-app...',
             '--filter',
             '@aglit-ai/public-api...',
+            // These default exporters are build prerequisites rather than desktop runtime
+            // dependencies, so include their workspace dependency closures explicitly.
+            '--filter',
+            '@aglit-ai/aglit-workspace...',
+            '--filter',
+            '@aglit-ai/enterprise-workspace...',
             ...installPlatformArgs,
             '--store-dir',
             disposableStoreRoot,
