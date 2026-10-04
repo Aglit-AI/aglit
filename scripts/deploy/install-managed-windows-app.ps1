@@ -345,11 +345,30 @@ function Install-ManagedChromeFileUrlPolicy {
     New-Item -Path $policyPath -Force | Out-Null
     $forceListPath = Join-Path $policyPath 'ExtensionInstallForcelist'
     New-Item -Path $forceListPath -Force | Out-Null
-    Set-ItemProperty `
-      -Path $forceListPath `
-      -Name '1' `
-      -Type String `
-      -Value 'bbobmchijgohbkajmidhccpdgmdfinno;https://clients2.google.com/service/update2/crx'
+    # Default Store extensions. Keep third-party installs out of $ids: that set
+    # grants Aglit's file:// navigation permission, not installation defaults.
+    # NopeCHA identity/source/permissions: docs/managed-default-chrome-extensions.md.
+    $defaultStoreExtensions = @(
+      'bbobmchijgohbkajmidhccpdgmdfinno',
+      'dknlfmjaanfblgfdfebhijalfmhmjjjo'
+    )
+    $existingForceList = Get-ItemProperty -Path $forceListPath -ErrorAction Stop
+    $occupiedNames = [System.Collections.Generic.HashSet[string]]::new()
+    $installedIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($property in $existingForceList.PSObject.Properties) {
+      if ($property.Name -notmatch '^\d+$') { continue }
+      [void]$occupiedNames.Add($property.Name)
+      [void]$installedIds.Add(([string]$property.Value).Split(';')[0])
+    }
+    foreach ($extensionId in $defaultStoreExtensions) {
+      if ($installedIds.Contains($extensionId)) { continue }
+      $slot = 1
+      while ($occupiedNames.Contains([string]$slot)) { $slot++ }
+      Set-ItemProperty -Path $forceListPath -Name ([string]$slot) -Type String `
+        -Value "$extensionId;https://clients2.google.com/service/update2/crx"
+      [void]$occupiedNames.Add([string]$slot)
+      [void]$installedIds.Add($extensionId)
+    }
     $settings = @{}
     try {
       $existingValue = (Get-ItemProperty -Path $policyPath -Name ExtensionSettings -ErrorAction Stop).ExtensionSettings

@@ -1322,6 +1322,15 @@ for extension_id in extension_ids:
         record["blocked_install_message"] = "This managed employee uses the deployed Aglit extension instead."
     settings[extension_id] = record
 payload["ExtensionSettings"] = settings
+# Default Store install; deliberately separate from Aglit file URL grants.
+# Official identity/permission review: docs/managed-default-chrome-extensions.md.
+nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
+force_list = payload.get("ExtensionInstallForcelist", [])
+if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
+    raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
+    force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+payload["ExtensionInstallForcelist"] = force_list
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
 with open(tmp_path, "wb") as handle:
     plistlib.dump(payload, handle, sort_keys=True)
