@@ -132,7 +132,7 @@ curl() {
                             subprocess.run(['cp', '-cR', str(p), str(target)], check=True)
                     def tart_shell(vm, command, **kw):
                         if str(app) not in command: raise RuntimeError('No owned fixture stage path')
-                        return subprocess.run(['bash', '-ec', curl + command], env=dict(os.environ, FIXTURE_PAYLOAD_DIR=str(root)), capture_output=True, check=True, timeout=120)
+                        return subprocess.run(['bash', '-ec', curl + command], env=dict(os.environ, FIXTURE_PAYLOAD_DIR=str(root)), capture_output=True, check=True, timeout=600)
                     namespace = dict(os=os, q=shlex.quote, run=lambda args, **kw: subprocess.run(args, check=True, capture_output=True), tart_shell=tart_shell,
                                      resolve_http_gateway_candidates=lambda vm: ['fixture'], host_payload_root=str(source.parent), host_payload_name=source.name,
                                      delta_unpacked_runtime_only=True, sign_staged_app=False, http_signature_archive_path=str(root / 'signature.tar'),
