@@ -1,0 +1,13 @@
+# Cloudflare cost controls
+
+Production notification attention uses authenticated user-global SSE, not five-second KV polling. Preserve that path and its reconnect replay and visibility cleanup when deploying.
+
+Optional signed-in name/photo enrichment uses a bounded 30-second cache keyed by the USER_REGISTRY binding, shared across request-local service instances. Profiles do not grant access: session validation, CSRF, revocation and route authorization still execute independently. Another isolate may show updated profile presentation earlier; all isolates refresh within the existing profile TTL.
+
+Realtime scope reads always fetch the current snapshot. When it is absent and the legacy index is empty, suppress repeat legacy lists for five seconds in a bounded namespace-specific isolate cache. Successful scope writes invalidate that marker. No empty KV snapshot is persisted, avoiding an empty-reader write racing with a new publisher. A legacy-only change from another isolate is discovered after at most five seconds, subject to KV's existing consistency behavior.
+
+Public API and subdomain Workers retain ten percent of diagnostic invocations/logs. Persistent product audit records and notification history remain complete. Do not use sampled diagnostic logs as an exhaustive audit trail.
+
+Replay nonces are atomically claimed in R2 with onlyIf. Signature verification accepts at most five minutes of clock skew; even a future-dated request becomes invalid within ten minutes of its first possible acceptance. Keep nonce objects for a full day, then expire only the managed-model/nonces/ and employee-delegation/nonces/ prefixes. Lifecycle cleanup is asynchronous. Package artifacts and VM images retain their existing policies.
+
+Preview lifecycle changes with `node scripts/deploy/cloudflare-nonce-retention.cjs`; apply only in an authorized production release with `--apply`. The script preserves existing rules, rejects conflicts and verifies readback. Worker releases must use an isolated output directory, preserve the current notification bindings/migrations, and pass focused profile-cache, realtime-scope and authentication checks before upload.
