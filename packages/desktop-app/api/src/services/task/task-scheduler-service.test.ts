@@ -4197,6 +4197,259 @@ describe('TaskSchedulerService polling interval', () => {
   });
 });
 
+describe('TaskSchedulerService refreshed due-time admission', () => {
+  const now = '2026-10-04T00:00:34.612Z';
+  const overdue = '2026-10-04T00:00:00.000Z';
+  const future = '2026-10-04T00:30:00.000Z';
+  const sessionId = 'd89d0edc-3301-4677-bd85-cb9157f82347';
+  let tempUserData: string;
+  const originalDisableTaskResumption = process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    jest.useFakeTimers().setSystemTime(new Date(now));
+    delete process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+    tempUserData = writeDispatchedChatFixture('root-agent', sessionId);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempUserData, { recursive: true, force: true });
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+    if (originalDisableTaskResumption === undefined) {
+      delete process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+    } else {
+      process.env.AGLIT_DISABLE_TASK_RESUMPTION = originalDisableTaskResumption;
+    }
+  });
+
+  const createAdmission = (nextRunAt: string | null = overdue, triggerless = false) => {
+    const service = createService() as any;
+    let task = {
+      id: 'task-due-time',
+      name: 'Due-time admission',
+      status: 'active',
+      chatSessionId: sessionId,
+      nextRunAt,
+      reportHandoffPolicy: triggerless ? undefined : 'hourly_persistent_chat',
+      trigger: triggerless
+        ? []
+        : [
+            {
+              type: 'time',
+              frequency: 'custom',
+              cronExpression: '*/30 * * * *',
+              timezone: 'America/Los_Angeles',
+              runOnNextAvailability: true,
+            },
+          ],
+      sequence: {
+        tool: {
+          id: 'chat',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'root-agent',
+            arguments: { action: 'send_message', create_session_id: '{{workflow.sessionId}}' },
+          },
+        },
+      },
+    } as any;
+    service.scheduledTaskSnapshot = [{ ...task, nextRunAt: overdue }];
+    service.scheduledTaskSnapshotAt = Date.now();
+    service.taskService.getTask.mockImplementation(async () => task);
+    service.taskService.getTaskForExecution.mockImplementation(async () => task);
+    service.taskService.updateTask.mockImplementation(async (_id: string, updates: any) => {
+      task = { ...task, ...updates };
+      return task;
+    });
+    service.getActiveRunCount = jest.fn(async () => 0);
+    service.hasActiveProviderForTask = jest.fn(async () => false);
+    service.waitForProviderStartupOrTerminalRun = jest.fn(async () => {});
+    service.leaseOwnerId = 'due-time-owner';
+    let durableRun: any;
+    service.taskRunEnqueue = {
+      enqueue: jest.fn(async (input: any) => {
+        durableRun = {
+          id: input.runId,
+          taskId: input.taskId,
+          sessionId: input.sessionId,
+          state: 'waiting',
+          ownerId: null,
+        };
+        return { run: durableRun, deduplicated: false };
+      }),
+    };
+    Object.assign(service.durableRuntime, {
+      claim: jest.fn(async () => {
+        durableRun = { ...durableRun, state: 'starting', ownerId: service.leaseOwnerId };
+        return durableRun;
+      }),
+      get: jest.fn(async () => durableRun ?? null),
+      appendEvent: jest.fn(async () => ({})),
+      finish: jest.fn(async () => true),
+    });
+    service.executeTask = jest.fn(async () => 'pending');
+    return { service, getTask: () => task };
+  };
+
+  it.each([false, true])(
+    'defers a cached due occurrence refreshed into the future (triggerless: %s)',
+    async triggerless => {
+      const { service, getTask } = createAdmission(future, triggerless);
+
+      await service.tick();
+
+      expect(service.taskRunEnqueue.enqueue).not.toHaveBeenCalled();
+      expect(service.taskService.listTasks).not.toHaveBeenCalled();
+      expect(service.taskService.getTask).toHaveBeenCalledWith(getTask().id);
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(chatOrchestratorModule.reserveAutomaticProviderStart).not.toHaveBeenCalled();
+      expect(service.taskService.updateTask).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+      expect(service.hasActiveRun(getTask().id)).toBe(false);
+      expect(getTask().nextRunAt).toBe(future);
+
+      jest.setSystemTime(new Date(future));
+      // Keep the original cached overdue occurrence to exercise re-admission at the boundary.
+      service.scheduledTaskSnapshotAt = Date.now();
+      await service.tick();
+
+      expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledTimes(1);
+      expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trigger: expect.objectContaining({ kind: 'time', key: `time:${future}` }),
+        })
+      );
+      expect(service.executeTask).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('rechecks occurrence time when another admission finishes during the dependency check', async () => {
+    const { service: first, getTask } = createAdmission();
+    const { service: concurrent } = createAdmission();
+    concurrent.taskService = first.taskService;
+    let unblock: () => void;
+    let entered: () => void;
+    const blocked = new Promise<void>(resolve => {
+      unblock = resolve;
+    });
+    const atDependencyCheck = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    first.taskService.getIncompleteDependencyIds.mockImplementationOnce(async () => {
+      entered();
+      await blocked;
+      return [];
+    });
+    let finished: () => void;
+    const firstFinished = new Promise<void>(resolve => {
+      finished = resolve;
+    });
+    first.executeTask.mockImplementation(async () => {
+      await first.taskService.updateTask(getTask().id, { nextRunAt: future });
+      return 'succeeded';
+    });
+    first.durableRuntime.finish.mockImplementation(async () => {
+      finished();
+      return true;
+    });
+
+    const concurrentTick = concurrent.tick();
+    await atDependencyCheck;
+    await first.tick();
+    await firstFinished;
+    unblock!();
+    await concurrentTick;
+
+    expect(first.taskRunEnqueue.enqueue).toHaveBeenCalledTimes(1);
+    expect(first.taskRunEnqueue.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: expect.objectContaining({ key: `time:${overdue}` }),
+      })
+    );
+    expect(concurrent.taskRunEnqueue.enqueue).not.toHaveBeenCalled();
+    expect(concurrent.durableRuntime.claim).not.toHaveBeenCalled();
+    expect(concurrent.executeTask).not.toHaveBeenCalled();
+    expect(chatOrchestratorModule.reserveAutomaticProviderStart).toHaveBeenCalledTimes(1);
+    expect(getTask().nextRunAt).toBe(future);
+  });
+
+  it.each([
+    ['recurring boundary', now, false],
+    ['recurring catch-up', overdue, false],
+    ['triggerless continuation', now, true],
+    ['triggerless catch-up', overdue, true],
+  ])('admits normal due execution: %s', async (_label, dueAt, triggerless) => {
+    const { service } = createAdmission(dueAt as string, triggerless as boolean);
+
+    await service.tick();
+
+    expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledTimes(1);
+    expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId,
+        trigger: expect.objectContaining({ kind: 'time', key: `time:${dueAt}` }),
+      })
+    );
+    expect(service.durableRuntime.claim).toHaveBeenCalledTimes(1);
+    expect(service.executeTask).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ sessionId, triggerSource: 'time' }),
+      expect.any(Date),
+      expect.objectContaining({ triggerSource: 'time' })
+    );
+  });
+
+  it('preserves triggerless P0 admission without a persisted due time', async () => {
+    const { service } = createAdmission(null, true);
+    service.taskService.getTask.mockResolvedValue({
+      ...(await service.taskService.getTask()),
+      priority: 'p0',
+    });
+    service.scheduledTaskSnapshot = [{ ...(await service.taskService.getTask()), nextRunAt: null }];
+
+    await service.tick();
+
+    expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledTimes(1);
+    expect(service.executeTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows explicit manual continuation before a future occurrence with the same run and chat', async () => {
+    const { service, getTask } = createAdmission(future);
+    service.prepareTaskForContinuation = jest.fn(async () => {});
+    const runId = 'manual-continuation-run';
+
+    await expect(
+      service.runTaskNow(getTask().id, {
+        triggerSource: 'manual',
+        runtime: { runId, sessionId },
+      })
+    ).resolves.toEqual({ runId, sessionId, agentId: 'root-agent' });
+
+    expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId,
+        sessionId,
+        trigger: expect.objectContaining({ kind: 'manual', key: `manual:${runId}` }),
+      })
+    );
+    expect(service.durableRuntime.claim).toHaveBeenCalledWith(
+      runId,
+      'due-time-owner',
+      expect.any(Number)
+    );
+    expect(service.executeTask).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ runId, sessionId, triggerSource: 'manual' }),
+      expect.any(Date),
+      expect.objectContaining({ triggerSource: 'manual' })
+    );
+  });
+});
+
 describe('TaskSchedulerService chat task session routing', () => {
   const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
   const originalEmailTaskTriggersEnabled = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;

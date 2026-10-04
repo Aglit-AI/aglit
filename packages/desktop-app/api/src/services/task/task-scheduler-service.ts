@@ -5990,6 +5990,12 @@ export class TaskSchedulerService {
         dueCandidates[dueCandidates.length - 1].reason = 'scheduling_disabled_refresh';
         continue;
       }
+      // A completed occurrence may advance the canonical schedule while the cached task is
+      // still overdue. Do not admit the refreshed future occurrence using that stale due decision.
+      if (launchTask.nextRunAt && Date.parse(launchTask.nextRunAt) > now.getTime()) {
+        dueCandidates[dueCandidates.length - 1].reason = 'not_due_refresh';
+        continue;
+      }
 
       try {
         await this.assertTaskAgentAvailable(launchTask);
