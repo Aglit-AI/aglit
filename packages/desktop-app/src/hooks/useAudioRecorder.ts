@@ -1028,14 +1028,24 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
         ws.onerror = () => {
           if (wsRef.current !== ws) return;
+          // Release capture immediately; close may arrive later or while backgrounded.
+          cleanupMic();
+          setRecordingState('idle');
+          setIsSpeaking(false);
+          setAudioLevel(0);
           setError('WebSocket connection error');
           setIsWebSocketConnected(false);
-          // Note: onclose will also be called after onerror, which handles state reset
         };
 
         ws.onclose = (event: CloseEvent) => {
           if (wsRef.current !== ws) return;
           log('WebSocket closed');
+          // No live transport can consume this capture. Also invalidate pending
+          // permission/worklet startup so it cannot revive a closed session.
+          cleanupMic();
+          setRecordingState('idle');
+          setIsSpeaking(false);
+          setAudioLevel(0);
           setIsWebSocketConnected(false);
 
           if (event.code === 4402) {
@@ -1109,6 +1119,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     log,
     getWebSocketUrl,
     handleWebSocketMessage,
+    cleanupMic,
   ]);
 
   // Disconnect WebSocket (call when exiting avatar mode)
