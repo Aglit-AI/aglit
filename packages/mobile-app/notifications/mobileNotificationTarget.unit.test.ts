@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { parseDeepLink } from '../links/mobileDeepLinks';
 
 import {
   buildMobileNotificationDeepLink,
@@ -179,3 +180,21 @@ test('does not treat legacy suggested follow-ups as native replies', () => {
     undefined
   );
 });
+
+for (const type of ['todo_completed', 'session_completed', 'tool_approval_required']) {
+  test(`${type} notification tap resolves to its exact employee session`, () => {
+    const deepLink = buildMobileNotificationResponseDeepLink({
+      type,
+      deviceId: 'employee device',
+      workspaceId: 'workspace-1',
+      sessionId: 'session/1',
+      agentId: 'employee-agent',
+    });
+    assert.ok(deepLink);
+    const target = parseDeepLink(deepLink);
+    assert.equal(target?.type, 'session');
+    if (target?.type !== 'session') assert.fail('Expected session target');
+    assert.equal(target.deviceId, 'employee device');
+    assert.equal(target.sessionId, 'session/1');
+  });
+}
