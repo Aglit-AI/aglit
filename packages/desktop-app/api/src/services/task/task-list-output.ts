@@ -33,7 +33,7 @@ export function summarizeTaskForNavigation(task: Task): Record<string, unknown> 
   const summary: Record<string, unknown> = {};
   for (const key of ['id', 'ticketId', 'name', 'kind', 'status', 'workspaceId',
     'requestedByEmail', 'parentTaskId', 'priority', 'resolution', 'chatSessionId',
-    'latestRunChatSessionId', 'latestRunStatus', 'latestRunStartedAt',
+    'latestRunId', 'latestRunExecution', 'latestRunChatSessionId', 'latestRunStatus', 'latestRunStartedAt',
     'latestRunFinishedAt', 'createdAt', 'updatedAt', 'nextRunAt',
     'projectReference', 'chatTarget']) {
     const value = (task as unknown as Record<string, unknown>)[key];

@@ -5966,6 +5966,28 @@ components:
           type: string
         workspaceId:
           type: string
+    TaskRunExecution:
+      type: object
+      additionalProperties: false
+      readOnly: true
+      required: [runId, state, isActive]
+      description: Exact durable execution evidence for the latest run. Independent of task/run lifecycle and never persisted by this read projection.
+      properties:
+        runId:
+          type: string
+        state:
+          type: string
+          enum: [waiting, starting, running, paused, succeeded, failed, cancelled, unavailable]
+        isActive:
+          type: boolean
+          description: Starting/running with a current owner and unexpired durable lease. A retained provider PID alone is not execution evidence.
+        reason:
+          type: string
+          description: Durable wait reason, or reply from the matching current paused-for-input event.
+        updatedAt:
+          type: string
+          format: date-time
+
     Task:
       type: object
       additionalProperties: true
@@ -6036,6 +6058,12 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        latestRunId:
+          type: string
+          readOnly: true
+        latestRunExecution:
+          readOnly: true
+          $ref: '#/components/schemas/TaskRunExecution'
         reportHandoffPolicy:
           type: string
           enum: [hourly_persistent_chat]

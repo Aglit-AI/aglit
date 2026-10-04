@@ -17,7 +17,7 @@ import {
 import { isTaskSummaryFocused } from './taskFocus';
 import { isTaskRunActive } from './taskMetadata';
 import { resolveTaskRecordProofPath } from './taskProofPreview';
-import { getTaskDependencyIds } from './taskStatus';
+import { getTaskDependencyIds, getTaskExecutionLabel } from './taskStatus';
 
 type TaskListPanelProps = {
   onTaskClick?: (summary: P1ChatConversationSummary, context: RecentConversationContext) => void;
@@ -247,16 +247,7 @@ export function TaskListPanel({
               taskId => issueKeyBySummaryId.get(taskId) ?? taskId
             );
             if (compactRows) {
-              const status =
-                task?.status === 'paused'
-                  ? 'Paused'
-                  : task?.status === 'completed'
-                    ? 'Completed'
-                    : task?.latestRunStatus === 'running'
-                      ? 'In Progress'
-                      : task?.latestRunStatus === 'pending'
-                        ? 'Queued'
-                        : 'Not Started';
+              const status = getTaskExecutionLabel(summary);
               const openChat = () =>
                 onTaskClick?.(summary, {
                   isActive: false,
@@ -278,7 +269,7 @@ export function TaskListPanel({
                   className={`group flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${focused ? 'bg-cyan-50/70' : 'bg-transparent'}`}
                 >
                   <span title={status} aria-label={status} className="shrink-0 text-neutral-500">
-                    {status === 'Paused' ? (
+                    {status === 'Paused' || status === 'Awaiting reply' ? (
                       <PauseCircle className="h-4 w-4" />
                     ) : status === 'Completed' ? (
                       <CheckCircle2 className="h-4 w-4" />

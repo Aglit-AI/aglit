@@ -35,6 +35,12 @@ export type DurableTaskRun = {
   updatedAt: number;
 };
 
+export type DurableTaskExecutionEvidence = {
+  run: DurableTaskRun;
+  pausePayload: Record<string, unknown> | null;
+  pauseCreatedAt: number | null;
+};
+
 export type DurableTaskFinishResult = {
   changed: boolean;
   row: RuntimeRunRow;
@@ -439,6 +445,23 @@ export class DurableTaskRuntimeStore {
     });
     return rows.map(row => mapRun(row)!);
   }
+  /** One indexed, read-only batch of exact latest-run identities; never scans native runs. */
+  async getExecutionRuns(runIds: string[]): Promise<DurableTaskExecutionEvidence[]> {
+    const rows = await this.storage.taskRuntime<
+      Array<
+        RuntimeRunRow & {
+          pause_payload: string | null;
+          pause_created_at: number | null;
+        }
+      >
+    >('run.get-execution', { runIds });
+    return rows.map(row => ({
+      run: mapRun(row)!,
+      pausePayload: row.pause_payload ? JSON.parse(row.pause_payload) : null,
+      pauseCreatedAt: row.pause_created_at,
+    }));
+  }
+
   async get(runId: string): Promise<DurableTaskRun | null> {
     const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.get', { runId });
     return mapRun(row);

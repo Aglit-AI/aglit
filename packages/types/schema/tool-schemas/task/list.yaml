@@ -117,6 +117,9 @@ $defs:
       resolution: { type: string }
       chatSessionId: { type: string }
       latestRunChatSessionId: { type: string }
+      latestRunId: { type: string }
+      latestRunExecution:
+        $ref: '#/$defs/TaskRunExecution'
       latestRunStatus: { type: string }
       latestRunStartedAt: { type: string }
       latestRunFinishedAt: { type: string }

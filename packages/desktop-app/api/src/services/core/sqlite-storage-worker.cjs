@@ -213,6 +213,8 @@ runSqliteStartup(`
     ON task_runtime_events(type, created_at, sequence);
   CREATE INDEX IF NOT EXISTS task_runtime_events_run
     ON task_runtime_events(run_id, sequence);
+  CREATE INDEX IF NOT EXISTS task_runtime_events_run_type_sequence
+    ON task_runtime_events(run_id, type, sequence);
   CREATE TABLE IF NOT EXISTS task_runtime_leases (
     resource_key TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL,
@@ -1148,6 +1150,21 @@ function executeTaskRuntime(action, payload) {
          LIMIT ?`
       )
       .all(limit);
+  }
+  if (action === 'run.get-execution') {
+    const runIds = Array.isArray(payload.runIds) ? [...new Set(payload.runIds)] : [];
+    if (runIds.length > 100) throw new Error('Execution reads are limited to 100 exact runs');
+    if (runIds.length === 0) return [];
+    return database.prepare(`
+      SELECT r.*, e.payload AS pause_payload, e.created_at AS pause_created_at
+      FROM task_runtime_runs r
+      LEFT JOIN task_runtime_events e ON e.sequence = (
+        SELECT sequence FROM task_runtime_events
+        WHERE run_id = r.id AND type = 'run.paused_for_input'
+        ORDER BY sequence DESC LIMIT 1
+      )
+      WHERE r.id IN (${runIds.map(() => '?').join(',')})
+    `).all(...runIds.map(String));
   }
   if (action === 'run.get') {
     return database
