@@ -10,6 +10,7 @@
  */
 
 const fs = require('fs');
+const { randomUUID } = require('crypto');
 const os = require('os');
 const path = require('path');
 
@@ -17,6 +18,8 @@ const DEFAULT_DEVELOPER_ID = '6130251203413683381';
 const DEFAULT_CONSOLE_APP_ID = '4974019664912457771';
 const DEFAULT_TIMEOUT_MS = 120_000;
 const POLL_INTERVAL_MS = 2_000;
+// Keep browser ownership in one auditable SDK session across this helper's calls.
+const browserToolSessionId = process.env.AGLIT_SESSION_ID?.trim() || `play-review-${randomUUID()}`;
 const TRACK_PATHS = {
   closed: 'tracks/closed-testing',
   internal: 'tracks/internal-testing',
@@ -159,12 +162,20 @@ function parseMaybeJson(text) {
 }
 
 function unwrapBrowserPayload(toolResult) {
-  const text = extractToolText(toolResult, toolResult ? JSON.stringify(toolResult) : '');
-  const parsed = parseMaybeJson(text);
-  if (parsed && typeof parsed === 'object' && parsed.result !== undefined) {
-    return parsed.result;
+  const metadata = toolResult?._meta;
+  let value;
+  if (metadata && Object.prototype.hasOwnProperty.call(metadata, 'returnValue')) {
+    value = metadata.returnValue;
+  } else {
+    value = toolResult?.structuredContent ?? metadata?.structuredResponse;
+    if (value === undefined) {
+      value = parseMaybeJson(extractToolText(toolResult, toolResult ? JSON.stringify(toolResult) : ''));
+    }
   }
-  return parsed;
+  while (value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'result')) {
+    value = value.result;
+  }
+  return value;
 }
 
 function pickBrowserTarget(value) {
@@ -193,6 +204,7 @@ function pickBrowserTarget(value) {
 
 async function executeBrowserTool(sdk, args, timeoutMs) {
   const keepAlive = setInterval(() => {}, 1_000);
+  let timeout;
   try {
     const response = await Promise.race([
       sdk.executeTool({
@@ -203,18 +215,17 @@ async function executeBrowserTool(sdk, args, timeoutMs) {
             name: 'p1_browser',
             arguments: {
               ...args,
-              browserId: args.browserId || 'chrome',
               x_aglit_ai_tool_reason:
                 args.x_aglit_ai_tool_reason || 'Automate Google Play Console review submission',
               x_aglit_ai_risk_score: args.x_aglit_ai_risk_score ?? 85,
             },
           },
-          _meta: { sessionId: 'hidden' },
+          _meta: { sessionId: browserToolSessionId },
         },
         timeoutMs,
       }),
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`p1_browser timed out after ${timeoutMs}ms`)), timeoutMs)
+        timeout = setTimeout(() => reject(new Error(`p1_browser timed out after ${timeoutMs}ms`)), timeoutMs)
       ),
     ]);
     const toolResult = response?.data?.result ?? response?.data ?? null;
@@ -232,6 +243,7 @@ async function executeBrowserTool(sdk, args, timeoutMs) {
     };
   } finally {
     clearInterval(keepAlive);
+    clearTimeout(timeout);
   }
 }
 
@@ -386,10 +398,11 @@ async function navigateToUrl(sdk, config, url, reason) {
     sdk,
     {
       action: 'navigate',
+      runtime: 'chrome',
       url,
-      active: true,
-      background: false,
-      openInBackground: false,
+      ...(config.windowId ? { windowId: config.windowId } : {}),
+      ...(config.tabId ? { tabId: config.tabId } : {}),
+      openInBackground: true,
       x_aglit_ai_tool_reason: reason,
       x_aglit_ai_risk_score: 15,
     },
@@ -474,7 +487,6 @@ async function fillField(sdk, config, label, value) {
       action: 'execute_javascript',
       code: fieldFillScript(label, value),
       ...(config.tabId ? { tabId: config.tabId } : {}),
-      ...(config.windowId ? { windowId: config.windowId } : {}),
       x_aglit_ai_tool_reason: `Populate Google Play Console field: ${label}`,
       x_aglit_ai_risk_score: 65,
     },
@@ -492,7 +504,6 @@ async function selectBundleFromLibrary(sdk, config, versionCode) {
       action: 'execute_javascript',
       code: selectBundleFromLibraryScript(versionCode),
       ...(config.tabId ? { tabId: config.tabId } : {}),
-      ...(config.windowId ? { windowId: config.windowId } : {}),
       x_aglit_ai_tool_reason: `Select Play Console bundle ${versionCode} from library`,
       x_aglit_ai_risk_score: 70,
     },
@@ -503,15 +514,14 @@ async function selectBundleFromLibrary(sdk, config, versionCode) {
   }
 }
 
-async function selectFile(sdk, config, filePath, selector = 'input[type="file"]') {
+async function selectFile(sdk, config, filePath) {
   const result = await executeBrowserTool(
     sdk,
     {
       action: 'select_file',
       filePath,
-      selector,
-      ...(config.tabId ? { tabId: config.tabId } : {}),
       ...(config.windowId ? { windowId: config.windowId } : {}),
+      ...(config.tabId ? { tabId: config.tabId } : {}),
       x_aglit_ai_tool_reason: 'Upload Android app bundle to Google Play Console',
       x_aglit_ai_risk_score: 70,
     },
@@ -536,7 +546,6 @@ async function snapshot(sdk, config) {
       action: 'execute_javascript',
       code: pageSnapshotScript(),
       ...(config.tabId ? { tabId: config.tabId } : {}),
-      ...(config.windowId ? { windowId: config.windowId } : {}),
       x_aglit_ai_tool_reason: 'Read Google Play Console publishing status',
       x_aglit_ai_risk_score: 15,
     },
@@ -569,7 +578,6 @@ async function clickLabels(sdk, config, labels, options = {}) {
       action: 'execute_javascript',
       code: clickControlScript(labels, options),
       ...(config.tabId ? { tabId: config.tabId } : {}),
-      ...(config.windowId ? { windowId: config.windowId } : {}),
       x_aglit_ai_tool_reason: options.reason || 'Click Google Play Console control',
       x_aglit_ai_risk_score: options.riskScore ?? 85,
     },
@@ -849,8 +857,12 @@ async function main() {
   }
 }
 
-main()
-  .then(() => process.exit(0))
-  .catch(err => {
-    fail(err?.message || String(err));
-  });
+if (require.main === module) {
+  main()
+    .then(() => process.exit(0))
+    .catch(err => {
+      fail(err?.message || String(err));
+    });
+}
+
+module.exports = { navigateToUrl, snapshot, selectFile };
