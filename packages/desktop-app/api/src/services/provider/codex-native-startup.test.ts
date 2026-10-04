@@ -77,6 +77,7 @@ it('keeps the 30-second deadline for RPCs after initialization', async () => {
   });
   try {
     const started = conversation.start();
+    await jest.advanceTimersByTimeAsync(0);
     await jest.advanceTimersByTimeAsync(30_000);
     await started;
     expect(events).toContainEqual({
