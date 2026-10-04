@@ -186,3 +186,7 @@ new_sqlite_classes = ["UserNotificationEventState"]
 [[kv_namespaces]]
 binding = "USER_OPENED_CHATS"
 id = "0dc03583264848d3b0971246fa33c05a"
+
+# Never overwrite merged fixes from an outdated task checkout.
+[build]
+command = "node ../../scripts/deploy/verify-public-api-release-source.cjs"
