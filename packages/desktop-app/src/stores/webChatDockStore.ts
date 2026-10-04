@@ -198,12 +198,14 @@ export const filterUniversalDockChats = (
     excludeSessionId?: string | null;
     excludeIdentity?: MiniChatIdentity | null;
     authorizedScopes?: AuthorizedRemoteScope[];
+    authorizedChatKeys?: string[];
   }
 ): MiniChatDescriptor[] => {
   return chats.filter(
     chat =>
       (!options?.excludeIdentity || !sameChat(chat, options.excludeIdentity)) &&
       (!options?.authorizedScopes ||
+        options.authorizedChatKeys?.includes(miniChatIdentityKey(chat)) ||
         options.authorizedScopes.some(scope =>
           isAuthorizedRemoteScope(scope, {
             deviceId: chat.deviceId ?? null,
