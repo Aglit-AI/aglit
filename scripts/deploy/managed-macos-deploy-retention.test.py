@@ -382,6 +382,38 @@ class RetentionTest(unittest.TestCase):
                 checked += 1
         self.assertEqual(checked, 2)
 
+    def test_retired_backup_uses_live_session_and_recheck_guards(self):
+        backup = self.root / 'backups' / 'Aglit AI-deploy-20260901-120000-dev-base.app'
+        (backup / 'Contents/Resources').mkdir(parents=True)
+        (backup / 'Contents/Resources/app.asar').write_bytes(b'archive')
+        os.utime(backup, (1, 1))
+        for refs in ('n' + str(backup) + '/mapped-binary', str(backup) + '/cwd'):
+            self.run_prune(include_retired_artifacts=True, get_references=lambda: refs)
+            self.assertTrue(backup.exists())
+        refs = iter(['', str(backup) + '/new-bridge'])
+        self.run_prune(include_retired_artifacts=True, get_references=lambda: next(refs))
+        self.assertTrue(backup.exists())
+        link = self.history.parents[1] / 'native-runtime'
+        link.symlink_to(backup / 'Contents/Resources/app.asar')
+        self.run_prune(include_retired_artifacts=True)
+        self.assertTrue(backup.exists())
+        link.unlink()
+        self.run_prune(include_retired_artifacts=True)
+        self.assertFalse(backup.exists())
+        self.assertTrue(self.active.exists())
+
+    def test_retired_artifacts_preserve_deploy_locks_and_embedded_history(self):
+        stage = self.root / 'deploy-20260901-120000-dev-base.stage'
+        (stage / 'Aglit AI.app/Contents/MacOS/.codex-home').mkdir(parents=True)
+        (stage / 'Aglit AI.app/Contents/MacOS/.codex-home/history.jsonl').write_text('keep')
+        os.utime(stage, (1, 1))
+        self.run_prune(include_retired_artifacts=True)
+        self.assertTrue(stage.exists())
+        (self.root / '.guest-deploy-lock-fixture').mkdir()
+        with self.assertRaisesRegex(RuntimeError, 'deployment in progress'):
+            self.run_prune(include_retired_artifacts=True)
+        self.assertTrue(stage.exists())
+
     def test_both_deploy_branches_generate_valid_cleanup_shells(self):
         script = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
         helper = Path(__file__).with_name('managed-macos-deploy-retention.py').read_bytes()
