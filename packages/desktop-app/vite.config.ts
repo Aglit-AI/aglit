@@ -415,7 +415,9 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           // Isolated checkouts can reuse dependencies through a symlink. Vite
           // resolves asset requests to the real directory before checking access.
           fs.realpathSync(monorepoNodeModulesPath),
-          fs.realpathSync(path.resolve(__dirname, 'node_modules')),
+          ...(fs.existsSync(path.resolve(__dirname, 'node_modules'))
+            ? [fs.realpathSync(path.resolve(__dirname, 'node_modules'))]
+            : []),
         ],
       },
       proxy: {
