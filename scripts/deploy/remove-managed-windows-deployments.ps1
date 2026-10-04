@@ -100,6 +100,14 @@ function Get-ProtectedDeploymentPaths {
       }
     }
   }
+  # Supervisor and rollback paths can use a mixture of long and 8.3 ancestors
+  # too (for example TEMP under a shortened user profile). Keep literal and
+  # expanded references; comparing only a fully short candidate misses mixtures.
+  foreach ($reference in @($paths)) {
+    if ($reference -match '^(?:[A-Za-z]:\\|\\\\)') {
+      $paths += [Aglit.DeploymentTreeRemovalV2]::LongPath([string]$reference)
+    }
+  }
   return $paths
 }
 
@@ -143,7 +151,7 @@ namespace Aglit {
       using (var handle = CreateFile(entry.FullName, 0x10000, 0, IntPtr.Zero, 3,
           0x02000000 | 0x00200000, IntPtr.Zero)) {
         if (handle.IsInvalid)
-          throw new IOException("Deployment has a locked or inaccessible dependency; preserving the bundle.");
+          throw new IOException("Deployment has a locked or inaccessible dependency; preserving the bundle. Path: " + entry.FullName + "; Win32 error: " + Marshal.GetLastWin32Error());
       }
     }
     private static void ValidateDirectory(DirectoryInfo directory) {

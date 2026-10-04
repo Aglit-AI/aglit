@@ -14,7 +14,7 @@ function global:Invoke-RestMethod {
   param($Uri,$Headers,$TimeoutSec)
   $global:cleanupFixturereads++
   if($global:cleanupFixturefailStatus){throw 'status unavailable'}
-  if($global:cleanupFixturerace -and $global:cleanupFixturereads -ge 3){$global:cleanupFixturestatus.supervisor.process.appPath=Join-Path $global:cleanupFixturedead 'Aglit AI.exe'}
+  if($global:cleanupFixturerace -and $global:cleanupFixturereads -ge 2){$global:cleanupFixturestatus.supervisor.process.appPath=Join-Path $global:cleanupFixturedead 'Aglit AI.exe'}
   return $global:cleanupFixturestatus
 }
 function global:Get-CimInstance { param($ClassName,$Filter,$ErrorAction) return @([pscustomobject]@{ExecutablePath=$global:cleanupFixtureprocessPath;CommandLine='fixture'}) }
@@ -75,6 +75,15 @@ try {
   & $helper -AppRoot $root -SdkConfigPath $config -RollbackAppPaths $rollbackExe -ObservedBefore ((Get-Date).AddSeconds(1))|Out-Null
   if(-not(Test-Path (Join-Path $shortOwned 'Aglit AI.exe'))){throw 'Removed provider bundle referenced through an 8.3 alias'}
   $global:cleanupFixtureprocessPath=Join-Path $owned 'Aglit AI.exe'
+  # Supervisor ownership may mix short and long path components.
+  $statusOwned=New-Bundle 'generations' '77777777'
+  & fsutil.exe file setshortname $statusOwned OWNER~1 | Out-Null
+  if($LASTEXITCODE -ne 0){throw 'Could not create the supervisor 8.3 fixture alias'}
+  $mixedStatusPath=Join-Path (Join-Path (Split-Path $statusOwned) 'OWNER~1') 'Aglit AI.exe'
+  $global:cleanupFixturestatus.supervisor.generations | Add-Member -NotePropertyName reserved -NotePropertyValue ([pscustomobject]@{appPath=$mixedStatusPath;status='ready'})
+  & $helper -AppRoot $root -SdkConfigPath $config -RollbackAppPaths $rollbackExe -ObservedBefore ((Get-Date).AddSeconds(1))|Out-Null
+  if(-not(Test-Path (Join-Path $statusOwned 'Aglit AI.exe'))){throw 'Removed supervisor-owned bundle referenced through mixed 8.3 ancestors'}
+  $global:cleanupFixturestatus.supervisor.generations.PSObject.Properties.Remove('reserved')
   # A lock discovered late in a bundle must preserve its earlier files too.
   $locked=New-Bundle 'generations' '55555555'
   $first=Join-Path $locked 'A-first.txt'
@@ -82,7 +91,10 @@ try {
   Set-Content $first 'preserve';Set-Content $last 'locked'
   $handle=[IO.File]::Open($last,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
   try {
-    & $helper -AppRoot $root -SdkConfigPath $config -RollbackAppPaths $rollbackExe -ObservedBefore ((Get-Date).AddSeconds(1))|Out-Null
+    $lockedResult = & $helper -AppRoot $root -SdkConfigPath $config -RollbackAppPaths $rollbackExe -ObservedBefore ((Get-Date).AddSeconds(1)) | ConvertFrom-Json
+    $blocked = @($lockedResult | Where-Object {[Aglit.DeploymentTreeRemovalV2]::LongPath([string]$_.path) -eq [Aglit.DeploymentTreeRemovalV2]::LongPath($locked)})
+    if($blocked.Count -ne 1 -or $blocked[0].status -ne 'preserved' -or
+       $blocked[0].reason -notlike '*Z-locked.bin*' -or $blocked[0].reason -notlike '*Win32 error: 32*') {throw 'Cleanup did not report the exact sharing violation'}
     if(-not(Test-Path $first) -or -not(Test-Path (Join-Path $locked 'Aglit AI.exe'))){throw 'Partially deleted a bundle with a locked dependency'}
   } finally {$handle.Dispose()}
   $embedded=New-Bundle 'generations' '66666666'
