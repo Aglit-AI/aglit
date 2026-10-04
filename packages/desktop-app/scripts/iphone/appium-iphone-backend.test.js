@@ -18,6 +18,16 @@ test('derives stable per-device proxy ports', () => {
   assert.ok(first >= 18100 && first < 18600);
 });
 
+test('a different app hint preserves the live native session and does not bootstrap', async () => {
+  const backend = new AppiumIphoneBackend({ client: {} });
+  const existing = { sessionId: 'live-session', bundleId: 'com.apple.Preferences' };
+  backend.sessions.set('phone', existing);
+  backend.startSession = async () => { throw new Error('must not replace the live session'); };
+  assert.equal(await backend.ensureSession('phone', 'ai.aglit.mobile'), existing);
+  assert.equal(await backend.ensureSession('phone', 'com.apple.springboard'), existing);
+  clearInterval(backend.keepAliveTimer);
+});
+
 test('selector lookup and tap consume one action deadline', async () => {
   let now = 0;
   const calls = [];

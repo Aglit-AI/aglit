@@ -324,10 +324,10 @@ class AppiumIphoneBackend {
 
   async ensureSession(udid, requestedBundleId) {
     const existing = this.sessions.get(udid);
-    if (
-      existing &&
-      (!requestedBundleId || !existing.bundleId || existing.bundleId === requestedBundleId)
-    ) {
+    // The native session follows the foreground app. A bundle hint must not
+    // replace it or relaunch an app while inspecting a notification transition.
+    // Explicit launch owns foregrounding; rejected sessions own recovery.
+    if (existing) {
       return existing;
     }
     if (this.startPromises.has(udid)) return await this.startPromises.get(udid);
