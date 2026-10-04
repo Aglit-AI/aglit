@@ -62,10 +62,15 @@ export class CodexNativeConversation {
     if (this.stopped) return Promise.reject(new Error('Native conversation closed'));
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error('Codex native request timed out: ' + method));
-      }, 30_000);
+      // First startup can backfill the session database. Killing it at the ordinary
+      // RPC deadline leaves a migration lease that blocks subsequent launches.
+      const timeout = setTimeout(
+        () => {
+          this.pending.delete(id);
+          reject(new Error('Codex native request timed out: ' + method));
+        },
+        method === 'initialize' ? 120_000 : 30_000
+      );
       this.pending.set(id, { resolve, reject, timeout });
       try {
         this.options.write({ id, method, params });
@@ -398,6 +403,8 @@ export const spawnCodexNativeInvocation = (options: {
   const stderr = new EventEmitter();
   const exits = new EventEmitter();
   const buffered: string[] = [];
+  let bufferedStderr = '';
+  const maxBufferedStderrChars = 16 * 1024;
   let failed = false;
   let closed: { code: number | null; signal: NodeJS.Signals | null } | null = null;
   let cleaned = false;
@@ -415,6 +422,13 @@ export const spawnCodexNativeInvocation = (options: {
     if (event === 'data' && buffered.length) {
       const lines = buffered.splice(0);
       setImmediate(() => lines.forEach(line => stdout.emit('data', line)));
+    }
+  });
+  stderr.on('newListener', event => {
+    if (event === 'data' && bufferedStderr) {
+      const chunk = bufferedStderr;
+      bufferedStderr = '';
+      setImmediate(() => stderr.emit('data', chunk));
     }
   });
   exits.on('newListener', event => {
@@ -486,7 +500,10 @@ export const spawnCodexNativeInvocation = (options: {
     }
   });
   nativeStderr.setEncoding('utf8');
-  nativeStderr.on('data', chunk => stderr.emit('data', chunk));
+  nativeStderr.on('data', chunk => {
+    if (stderr.listenerCount('data')) stderr.emit('data', chunk);
+    else bufferedStderr = (bufferedStderr + chunk).slice(-maxBufferedStderrChars);
+  });
   child.on('error', error => {
     conversation.stop();
     exits.emit('error', error);
