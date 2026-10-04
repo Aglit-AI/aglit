@@ -1,5 +1,6 @@
 import { createGenerationProxyAgent } from './generation-proxy-agent';
 import { readProviderInvocationRegistry } from './provider-invocation-registry';
+import { CoalescedStateWriter } from './coalesced-state-writer';
 import { createLocalClient, resolveLocalSdkConfigPath } from '@aglit-ai/sdk';
 import {
   getProcessStartupReadiness,
@@ -2063,6 +2064,9 @@ export class RuntimeGenerationSupervisor {
   };
   private stateLoadPromise: Promise<void> = Promise.resolve();
   private stateWriteTail: Promise<void> = Promise.resolve();
+  private readonly stateWriter = new CoalescedStateWriter<SupervisorState>(snapshot =>
+    this.writeStateSnapshot(snapshot)
+  );
   private latestQueuedStateRevision = 0;
   private latestCommittedStateRevision = 0;
   private readonly inFlightVolatileInputKeys = new Set<string>();
@@ -3036,7 +3040,7 @@ export class RuntimeGenerationSupervisor {
       return this.stateWriteTail;
     }
     this.latestQueuedStateRevision = stateSnapshot.revision;
-    const write = this.stateWriteTail.then(() => this.writeStateSnapshot(stateSnapshot));
+    const write = this.stateWriter.enqueue(stateSnapshot);
     this.stateWriteTail = write.catch(() => undefined);
     return write;
   }

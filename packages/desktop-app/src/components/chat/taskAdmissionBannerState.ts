@@ -2,7 +2,7 @@ export type TaskAdmissionBannerState = {
   visible: boolean;
   title: string;
   description?: string;
-  kind?: 'queued' | 'paused' | 'retrying' | 'continuing';
+  kind?: 'not-started' | 'queued' | 'paused' | 'retrying' | 'continuing';
 };
 
 const TERMINAL_TASK_STATUSES = new Set([
@@ -53,6 +53,7 @@ export const resolveTaskAdmissionRunActivity = ({
 
 export const resolveTaskAdmissionBannerState = ({
   executionStatus,
+  hasRun,
   taskStatus,
   taskPaused,
   queued,
@@ -68,6 +69,7 @@ export const resolveTaskAdmissionBannerState = ({
   pausedBy,
 }: {
   executionStatus?: string | null;
+  hasRun?: boolean;
   taskStatus?: string | null;
   taskPaused?: boolean;
   queued: boolean;
@@ -126,6 +128,14 @@ export const resolveTaskAdmissionBannerState = ({
   }
   if (paused || normalizedStatus === 'paused') return { visible: false, title: '' };
   if (!queued) {
+    if (hasRun === false && normalizedTaskStatus && !hasStartedRun) {
+      return {
+        visible: true,
+        title: 'Task has not started yet',
+        description: 'Send a message here to start this task.',
+        kind: 'not-started',
+      };
+    }
     return { visible: false, title: '' };
   }
   if (retryingAfterFailure) {

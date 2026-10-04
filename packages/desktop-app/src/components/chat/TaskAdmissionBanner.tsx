@@ -126,6 +126,7 @@ export function TaskAdmissionBanner({
         task,
         durableState,
         latestRunId: latestRun?.id ? String(latestRun.id) : null,
+        hasRun: runs.length > 0 || task.source === 'chat-session' || Boolean(task.lastRunAt),
         hasPreviousRun: runs.length > 1,
         ...resolveTaskAdmissionRunActivity({
           activity,
@@ -243,6 +244,7 @@ export function TaskAdmissionBanner({
 
   const bannerState = resolveTaskAdmissionBannerState({
     executionStatus,
+    hasRun: query.data?.hasRun,
     taskStatus,
     taskPaused,
     queued,

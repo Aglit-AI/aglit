@@ -3667,7 +3667,7 @@ export class TaskService {
     }
     const projectColor = kind === 'project' ? (requestedProjectColor ?? '#6366F1') : undefined;
     const suppliedChatSessionId = toTrimmedString(payloadRecord.chatSessionId);
-    const chatSessionId = suppliedChatSessionId ?? (kind === 'project' ? randomUUID() : null);
+    const chatSessionId = suppliedChatSessionId ?? randomUUID();
     const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
     if (kind === 'project' && parentTaskId) {
       throw new Error('Projects cannot be child tasks');
@@ -3760,8 +3760,8 @@ export class TaskService {
     }
     const provisionedTask = await this.provisionHourlyReportChat(admission.task);
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), provisionedTask);
-    if (kind === 'project' && !suppliedChatSessionId) {
-      await this.ensureProjectChatSession(admission.task);
+    if (!suppliedChatSessionId && provisionedTask.reportHandoffPolicy !== 'hourly_persistent_chat') {
+      await this.ensureTaskChatSession(provisionedTask);
     }
     this.clearTaskListCache();
     return provisionedTask;
@@ -3800,9 +3800,9 @@ export class TaskService {
     return ready;
   }
 
-  private async ensureProjectChatSession(task: Task): Promise<void> {
+  private async ensureTaskChatSession(task: Task): Promise<void> {
     const agentId = getTaskDefinitionAgentId(task);
-    if (!agentId || !task.chatSessionId) throw new Error('Project chat needs an owning agent');
+    if (!agentId || !task.chatSessionId) throw new Error('Task chat needs an owning agent');
     const sessionPath = getAgentSessionPath(this.storageManager, agentId, task.chatSessionId, {
       ensureDirectory: true,
     });
@@ -3830,7 +3830,7 @@ export class TaskService {
       if (task.chatSessionId) return task;
       if (await isManagedTaskId(this.storageManager, taskId)) {
         const updated = await this.updateTask(taskId, { chatSessionId: randomUUID() });
-        await this.ensureProjectChatSession(updated);
+        await this.ensureTaskChatSession(updated);
         return updated;
       }
       return this.updateTask(taskId, { kind: 'project' });
@@ -4568,7 +4568,7 @@ export class TaskService {
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), ready);
     if (kind === 'project' && !existing.chatSessionId) {
-      await this.ensureProjectChatSession(ready);
+      await this.ensureTaskChatSession(ready);
     }
     this.clearTaskListCache();
     return ready;

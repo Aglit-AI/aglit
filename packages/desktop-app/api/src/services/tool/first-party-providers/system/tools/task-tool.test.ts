@@ -668,6 +668,7 @@ describe('TaskTool', () => {
         id: 'task-123',
         status: payload.status || 'draft',
         ...payload,
+        chatSessionId: 'new-task-session',
       })),
     };
 
@@ -706,7 +707,6 @@ describe('TaskTool', () => {
         description: 'Continue the mobile QA work.',
         requestedByEmail: 'owner@aglit.ai',
         workspaceId: 'workspace-agent-home',
-        chatSessionId: 'creating-session',
         source: 'workspace:workspace-agent-home',
         sequence: expect.objectContaining({
           tool: expect.objectContaining({
@@ -727,8 +727,10 @@ describe('TaskTool', () => {
             }),
           }),
         }),
-      })
+      }),
+      undefined
     );
+    expect(taskService.createTask.mock.calls[0]?.[0]).not.toHaveProperty('chatSessionId');
     expect(sendTaskCreatedPushNotification).toHaveBeenCalledWith(
       'workspace-agent',
       'Aglit AI',
@@ -736,7 +738,7 @@ describe('TaskTool', () => {
       'Agent-created task',
       expect.objectContaining({
         workspaceId: 'workspace-agent-home',
-        sessionId: 'creating-session',
+        sessionId: 'new-task-session',
         toolReason: 'Track the requested mobile QA follow-up.',
         allowedNotificationRecipientEmails: ['owner@aglit.ai'],
         accessToken: 'create-request-token',

@@ -280,6 +280,35 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.getTaskForExecution(task.id))?.icon).toBeUndefined();
   });
 
+  it('creates a persisted chat for a draft task without starting a run', async () => {
+    const task = await taskService.createTask({ name: 'Prepare proposal', status: 'draft' } as any);
+    expect(task.chatSessionId).toBeTruthy();
+    expect((await taskService.getTaskForExecution(task.id))?.chatSessionId).toBe(
+      task.chatSessionId
+    );
+    const config = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          tempRoot,
+          'agents',
+          'root-agent',
+          'sessions',
+          task.chatSessionId!,
+          'session-config.json'
+        ),
+        'utf8'
+      )
+    );
+    expect(config).toMatchObject({
+      sessionId: task.chatSessionId,
+      taskId: task.id,
+      agentId: 'root-agent',
+      title: task.name,
+    });
+    expect(await taskService.listTaskRuns(task.id)).toEqual([]);
+    expect(task.lastRunAt).toBeUndefined();
+  });
+
   it('persists project identity and keeps child association separate from the project chat', async () => {
     const project = await taskService.createTask({
       name: 'Improve onboarding',
@@ -316,7 +345,8 @@ describe('TaskService email trigger runtime state', () => {
       parentTaskId: project.id,
     } as any);
     expect(child.parentTaskId).toBe(project.id);
-    expect(child.chatSessionId).toBeUndefined();
+    expect(child.chatSessionId).toBeTruthy();
+    expect(child.chatSessionId).not.toBe(project.chatSessionId);
     await taskService.updateTask(child.id, { parentTaskId: null } as any);
     expect((await taskService.getTaskForExecution(child.id))?.parentTaskId).toBeUndefined();
     expect((await taskService.getTaskForExecution(project.id))?.chatSessionId).toBe(
@@ -386,14 +416,14 @@ describe('TaskService email trigger runtime state', () => {
     ).rejects.toThrow('Projects cannot belong to a cycle');
   });
 
-  it('allocates a persistent project chat on promotion without replacing an existing chat', async () => {
+  it('preserves the preallocated task chat on project promotion', async () => {
     const task = await taskService.createTask({
       name: 'Plan onboarding',
       workspaceId: 'ws_one',
     } as any);
-    expect(task.chatSessionId).toBeUndefined();
+    expect(task.chatSessionId).toBeTruthy();
     const project = await taskService.updateTask(task.id, { kind: 'project' });
-    expect(project.chatSessionId).toBeTruthy();
+    expect(project.chatSessionId).toBe(task.chatSessionId);
     expect(
       fs.existsSync(
         path.join(
@@ -1693,6 +1723,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('links scheduler-created chat sessions to the source task instead of creating a duplicate task', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'scheduled-chat-session',
       name: 'Fix focused live stream selection',
       status: 'active',
       workspaceId: 'ws_aglit',
@@ -1728,6 +1759,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('completes a linked chat task on final response and reopens it on new user input', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'tracked-chat-lifecycle-session',
       name: 'Fix tracked chat lifecycle',
       status: 'active',
       workspaceId: 'ws_aglit',
@@ -1781,6 +1813,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('preserves an explicit task objective when chat progress text changes', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'explicit-objective-session',
       name: 'Preserve managed rollover safety',
       description: 'Require healthy main, remote, capture, identity, and public alias gates.',
       status: 'active',
@@ -1810,6 +1843,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('atomically completes the linked task on the exact respond_to_user handoff', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'tracked-chat-response-session',
       name: 'Fix tracked chat completion semantics',
       status: 'active',
       workspaceId: 'ws_aglit',
@@ -1840,6 +1874,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('keeps an email-triggered task active after the agent replies', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'email-response-session',
       name: 'Handle Milly email',
       status: 'active',
       workspaceId: 'ws_aglit',
@@ -1872,6 +1907,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('does not reopen a completed task for an ordinary chat follow-up', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'completed-chat-follow-up-session',
       name: 'Keep terminal chat task closed',
       status: 'active',
       workspaceId: 'ws_aglit',
@@ -1905,6 +1941,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('reopens a terminal chat task for an explicit resumed provider turn', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'explicit-resumed-chat-session',
       name: 'Continue the original Codex session',
       status: 'active',
       workspaceId: 'ws_aglit',
@@ -1944,12 +1981,13 @@ describe('TaskService email trigger runtime state', () => {
   ] as const)(
     'reopens a terminal chat task when %s proves work is still unfinished',
     async (event, latestUpdate) => {
+      const sessionId = `reactivate-completed-task-${event}`;
       const sourceTask = await taskService.createTask({
+        chatSessionId: sessionId,
         name: 'Finish the corrected browser-control task',
         status: 'active',
         workspaceId: 'ws_aglit',
       } as any);
-      const sessionId = `reactivate-completed-task-${event}`;
       await taskService.ensureTaskForChatSession({
         taskId: sourceTask.id,
         sessionId,
@@ -1982,6 +2020,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('pauses a chat task when clarification is requested', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'clarification-chat-session',
       name: 'Wait for deployment scope',
       status: 'active',
       workspaceId: 'ws_aglit',
@@ -2012,6 +2051,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('closes a manually stopped chat-session task as cancelled instead of leaving it active', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'manually-stopped-chat-session',
       name: 'Run bounded native search probe',
       status: 'active',
       workspaceId: 'ws_aglit',
@@ -2040,6 +2080,7 @@ describe('TaskService email trigger runtime state', () => {
   });
   it('preserves a paused task when provider teardown reports session stopped', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'paused-provider-session',
       name: 'Verify physical stream control',
       status: 'active',
       workspaceId: 'ws_aglit',
@@ -2516,6 +2557,7 @@ describe('TaskService email trigger runtime state', () => {
     invalidateManagedResourcesSnapshotCache(storageManager);
 
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'repaired-aglit-chat-session',
       name: 'Debug mobile app',
       status: 'active',
     } as any);
@@ -2549,6 +2591,7 @@ describe('TaskService email trigger runtime state', () => {
 
   it('preserves an existing ticket when managed workspace metadata is temporarily unavailable', async () => {
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'stable-ticket-chat-session',
       name: 'Preserve stable workspace ticket',
       status: 'active',
     } as any);
@@ -2595,6 +2638,7 @@ describe('TaskService email trigger runtime state', () => {
     invalidateManagedResourcesSnapshotCache(storageManager);
 
     const sourceTask = await taskService.createTask({
+      chatSessionId: 'malformed-ticket-repaired-aglit-chat-session',
       name: 'Debug malformed ticket repair',
       status: 'active',
     } as any);

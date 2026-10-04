@@ -8997,6 +8997,93 @@ describe('TaskSchedulerService chat task session routing', () => {
     }
   );
 
+  it.each(['task-empty-chat-shell', 'other-task'])(
+    'reuses only the preallocated chat bound to this task (%s)',
+    async boundTaskId => {
+      const service = createService();
+      const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-empty-chat-shell-'));
+      jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+      const emptySessionId = 'empty-task-chat-shell';
+      fs.mkdirSync(path.join(tempUserData, 'agents', 'root-agent', 'sessions', emptySessionId), {
+        recursive: true,
+      });
+      fs.writeFileSync(
+        path.join(
+          tempUserData,
+          'agents',
+          'root-agent',
+          'sessions',
+          emptySessionId,
+          'session-config.json'
+        ),
+        JSON.stringify({
+          taskId: boundTaskId,
+          agentId: 'root-agent',
+          sessionId: emptySessionId,
+        })
+      );
+      const task = {
+        id: 'task-empty-chat-shell',
+        name: 'Replace Empty Chat Shell',
+        chatSessionId: emptySessionId,
+        trigger: [],
+        sequence: {
+          tool: {
+            id: 'node-empty-chat-shell',
+            type: 'call-tool',
+            config: {
+              toolId: 'p1_chat',
+              agentId: 'root-agent',
+              arguments: {
+                action: 'send_message',
+                message: 'Run task',
+                create_session_id: '{{workflow.sessionId}}',
+              },
+            },
+          },
+        },
+      } as any;
+      service.taskService.getTaskForExecution.mockResolvedValue(task);
+      service.taskService.listTaskRuns.mockResolvedValue([]);
+      service.taskService.getTaskRun = jest.fn().mockResolvedValue({ status: 'succeeded' });
+      let durableRun: any;
+      (service as any).leaseOwnerId = 'test-owner';
+      (service as any).taskRunEnqueue = {
+        enqueue: jest.fn(async input => {
+          durableRun = {
+            id: input.runId,
+            taskId: input.taskId,
+            sessionId: input.sessionId,
+            state: 'starting',
+          };
+          return { run: durableRun, deduplicated: false };
+        }),
+      };
+      (service as any).durableRuntime = {
+        list: jest.fn(async () => []),
+        get: jest.fn(async () => durableRun),
+        claim: jest.fn(async () => durableRun),
+        appendEvent: jest.fn(async () => ({})),
+        finish: jest.fn(async () => true),
+      };
+      jest.spyOn(service as any, 'executeTask').mockResolvedValue(undefined);
+
+      const run = await (service as any).startTaskExecution(task, { triggerSource: 'manual' });
+      await run.completion;
+
+      if (boundTaskId === task.id) {
+        expect(run.sessionId).toBe(emptySessionId);
+      } else {
+        expect(run.sessionId).not.toBe(emptySessionId);
+      }
+      expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+        task.id,
+        expect.objectContaining({ chatSessionId: run.sessionId })
+      );
+      fs.rmSync(tempUserData, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
+  );
+
   it('starts manual create-chat tasks with fresh run sessions instead of stale task chat sessions', async () => {
     const service = createService();
     const task = {

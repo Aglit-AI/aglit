@@ -27,6 +27,17 @@ const buildNotificationUrl = data => {
         .split('/')
         .filter(Boolean)
         .map(part => decodeURIComponent(part));
+      if (parsed.hostname === 'employees' && pathParts[1] === 'chats') {
+        const scopedUrl = buildScopedChatUrl(
+          pathParts[0],
+          data.workspaceId,
+          pathParts[2],
+          parsed.search
+        );
+        if (scopedUrl) {
+          return scopedUrl;
+        }
+      }
       if (
         parsed.hostname === 'devices' &&
         pathParts[1] === 'workspaces' &&

@@ -1367,11 +1367,11 @@ function execute(message) {
     return !row || row.deleted ? null : row.value;
   }
   if (operation === 'put') {
-    putEntry.run(namespace, message.key, message.value, message.updatedAt);
+    runWithSqliteBusyRetry(() => putEntry.run(namespace, message.key, message.value, message.updatedAt));
     return null;
   }
   if (operation === 'delete') {
-    deleteEntry.run(namespace, message.key, message.updatedAt);
+    runWithSqliteBusyRetry(() => deleteEntry.run(namespace, message.key, message.updatedAt));
     return null;
   }
   if (operation === 'list') {

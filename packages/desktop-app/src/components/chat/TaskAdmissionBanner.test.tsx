@@ -22,6 +22,20 @@ jest.mock('../../hooks/useToolsAPI', () => ({
 }));
 
 describe('TaskAdmissionBanner', () => {
+  it('shows the full not-started banner for a task with a chat and no runs', () => {
+    const { useQuery } = jest.requireMock('@tanstack/react-query');
+    useQuery.mockReturnValueOnce({
+      isLoading: false,
+      data: { task: { status: 'draft' }, hasRun: false, durableState: {}, activeTasks: [] },
+    });
+    render(
+      <TaskAdmissionBanner taskId="draft-task" sessionId="reserved-chat" agentId="root-agent" />
+    );
+    expect(screen.getByText('Task has not started yet')).toBeInTheDocument();
+    expect(screen.getByText('Send a message here to start this task.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument();
+  });
+
   it('hides paused tasks in the chat even when the execution is interrupted', () => {
     const { useQuery } = jest.requireMock('@tanstack/react-query');
     useQuery.mockReturnValueOnce({
