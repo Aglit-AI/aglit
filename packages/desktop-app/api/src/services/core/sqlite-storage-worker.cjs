@@ -535,6 +535,17 @@ const finishRuntimeRun = runTransaction(
 
 function executeTaskRuntime(action, payload) {
   const now = Number(payload.now || Date.now());
+  if (action === 'task.advance-next-run') {
+    if (!['tasks', 'managed-task-runtime'].includes(payload.namespace)) {
+      throw new Error('Conditional task cursor write requires a task namespace');
+    }
+    // Full-record comparison closes races across hydration and every await before this write.
+    // Existing revision triggers commit the namespace notification with this single statement.
+    return database.prepare(`
+      UPDATE storage_entries SET value = ?, updated_at = ?
+      WHERE namespace = ? AND key = ? AND deleted = 0 AND value = ?
+    `).run(payload.value, now, payload.namespace, payload.key, payload.expectedValue).changes === 1;
+  }
   if (action === 'lease.acquire') {
     return acquireRuntimeLease(
       String(payload.resourceKey),

@@ -6468,6 +6468,24 @@ export class TaskSchedulerService {
           } else {
             await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
           }
+        } else if (triggerSource === 'time' && durableRun.state === 'succeeded') {
+          // The completed row has already consumed this recurring occurrence. Advance the
+          // still-overdue canonical cursor without replaying it or overwriting a new hold/schedule.
+          const currentTask = await this.taskService.getTask(task.id);
+          const timeTrigger = currentTask && getTimeTrigger(currentTask.trigger);
+          const now = new Date();
+          if (
+            currentTask &&
+            !isTaskSchedulingDisabled(currentTask) &&
+            !isTaskTerminalForAutomaticScheduling(currentTask) &&
+            timeTrigger &&
+            timeTrigger.frequency !== 'once' &&
+            currentTask.nextRunAt === task.nextRunAt &&
+            Date.parse(currentTask.nextRunAt ?? '') <= now.getTime()
+          ) {
+            const nextRunAt = computeNextRunAt(timeTrigger, now)?.toISOString() ?? null;
+            await this.taskService.advanceTaskNextRunIfCurrent(currentTask, nextRunAt);
+          }
         }
         appendTaskSchedulerDebugLog('durable_runtime.single_flight_reused', {
           taskId: task.id,

@@ -4216,6 +4216,41 @@ export class TaskService {
     return updates.find(task => task.id === root.id) ?? root;
   }
 
+  /** Advance a consumed occurrence only while its persisted definition/runtime is unchanged. */
+  async advanceTaskNextRunIfCurrent(task: Task, nextRunAt: string | null): Promise<boolean> {
+    const taskId = await this.resolveCanonicalTaskId(task.id);
+    const managed = await isManagedTaskId(this.storageManager, taskId);
+    const namespace = managed ? MANAGED_TASK_RUNTIME_DATABASE : TASK_DATABASE;
+    const key = managed ? this.getManagedTaskRuntimeKey(taskId) : this.getTaskKey(taskId);
+    // This bounded read also imports a legacy namespace before the conditional SQLite write.
+    const stored = await this.storageManager.get<Task>(namespace, key);
+    if (!stored) return false;
+    const current = managed ? this.applyManagedTaskRuntimeState(task, stored) : normalizeTask(stored);
+    if (
+      current.nextRunAt !== task.nextRunAt ||
+      current.status !== task.status ||
+      current.delegatedExecution?.role === 'manager' ||
+      ['paused', 'draft', 'completed', 'cancelled'].includes(current.status) ||
+      JSON.stringify(current.trigger) !== JSON.stringify(task.trigger)
+    ) {
+      return false;
+    }
+    const updated = {
+      ...stored,
+      nextRunAt: nextRunAt ?? undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    const advanced = await this.storageManager.taskRuntime<boolean>('task.advance-next-run', {
+      namespace,
+      key,
+      expectedValue: JSON.stringify(stored),
+      value: JSON.stringify(updated),
+      now: Date.now(),
+    });
+    if (advanced) this.clearTaskListCache();
+    return advanced;
+  }
+
   async updateTask(
     taskId: string,
     updates: UpdateTaskRequest,

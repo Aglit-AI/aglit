@@ -4265,6 +4265,10 @@ describe('TaskSchedulerService refreshed due-time admission', () => {
       task = { ...task, ...updates };
       return task;
     });
+    service.taskService.advanceTaskNextRunIfCurrent = jest.fn(async (expected: any, nextRunAt: string) => {
+      await service.taskService.updateTask(expected.id, { nextRunAt });
+      return true;
+    });
     service.getActiveRunCount = jest.fn(async () => 0);
     service.hasActiveProviderForTask = jest.fn(async () => false);
     service.waitForProviderStartupOrTerminalRun = jest.fn(async () => {});
@@ -4294,6 +4298,316 @@ describe('TaskSchedulerService refreshed due-time admission', () => {
     service.executeTask = jest.fn(async () => 'pending');
     return { service, getTask: () => task };
   };
+
+  const createConsumedOccurrence = (state = 'succeeded') => {
+    jest.setSystemTime(new Date('2026-10-04T03:48:20.204Z'));
+    const fixture = createAdmission(future);
+    const { service, getTask } = fixture;
+    service.scheduledTaskSnapshot = [{ ...getTask() }];
+    const consumed = {
+      id: '6975adb8-2ba3-4e63-854c-a6c179a3b662',
+      taskId: getTask().id,
+      sessionId,
+      triggerKind: 'time',
+      triggerKey: `${getTask().id}:time:${future}`,
+      state,
+      finishedAt: Date.parse('2026-10-04T00:01:04.505Z'),
+      attempt: 1,
+    };
+    const enqueueFresh = service.taskRunEnqueue.enqueue.getMockImplementation();
+    service.taskRunEnqueue.enqueue.mockImplementation(async (input: any) =>
+      input.trigger.key === `time:${future}`
+        ? { run: consumed, deduplicated: true }
+        : enqueueFresh(input)
+    );
+    return { ...fixture, consumed };
+  };
+
+  const createPersistentConsumedOccurrence = async () => {
+    // Keep the test clock deterministic while real SQLite workers and subscriptions use real timers.
+    jest.useFakeTimers({
+      doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+        'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance'],
+    });
+    const { FileStorageManager } = require('../core/file-storage-manager');
+    const { SqliteStorageBackend } = require('../core/sqlite-storage-backend');
+    const { TaskService } = require('./task-service');
+    const workspace = require('../workspace/workspace-service');
+    jest.spyOn(workspace, 'isManagedTaskId').mockResolvedValue(false);
+    const fixture = createConsumedOccurrence();
+    const storage = new FileStorageManager();
+    const writer = new SqliteStorageBackend(tempUserData);
+    const reader = new TaskService(storage) as any;
+    const task = {
+      ...fixture.getTask(),
+      ticketId: 'AGLI-2615',
+      workspaceId: 'scheduler-race-workspace',
+      categories: [],
+      createdAt: overdue,
+      updatedAt: overdue,
+      note: 'Preserve unrelated task fields',
+      sequence: {
+        ...fixture.getTask().sequence,
+        tool: {
+          ...fixture.getTask().sequence.tool,
+          config: {
+            ...fixture.getTask().sequence.tool.config,
+            arguments: { action: 'send_message', message: 'Report progress' },
+          },
+        },
+      },
+    };
+    const key = `task:${task.id}`;
+    await storage.put('tasks', key, task);
+    reader.resolveCanonicalTaskId = jest.fn(async (id: string) => id);
+    reader.getTaskForExecution = jest.fn(async () => storage.get('tasks', key));
+    reader.getTaskForLifecycle = reader.getTaskForExecution;
+    reader.assignTaskTicketFields = jest.fn(async (snapshot: any) => snapshot);
+    reader.shouldAttachLatestRun = jest.fn(() => true);
+    reader.attachSessionTodoSummary = jest.fn((snapshot: any) => snapshot);
+    reader.attachDelegatedRepairMonitor = jest.fn((snapshot: any) => snapshot);
+    reader.listTaskRunsForCanonicalTaskId = jest.fn(async () => []);
+    fixture.service.taskService = reader;
+    fixture.service.getLatestTaskRun = jest.fn(async () => null);
+    fixture.service.isTaskSessionShared = jest.fn(async () => false);
+    const change = async (updates: any) => {
+      const current = await writer.get('tasks', key);
+      await writer.put('tasks', key, { ...current, ...updates });
+    };
+    const close = async () => {
+      reader.dispose();
+      await storage.dispose();
+      await writer.close();
+    };
+    return { ...fixture, storage, writer, reader, task, key, change, close };
+  };
+
+  it('reviewer preserves concurrent cursor edit during hydrated canonical reread', async () => {
+    const { service, reader, writer, task, key, change, close } =
+      await createPersistentConsumedOccurrence();
+    const newer = '2026-10-04T05:30:00.000Z';
+    // Actual getTask/attachLatestRun awaits a second SQLite connection's committed cursor edit.
+    reader.listTaskRunsForCanonicalTaskId.mockImplementation(async () => {
+      await change({ nextRunAt: newer });
+      return [];
+    });
+    try {
+      await service.startTaskExecution(task, { triggerSource: 'time' });
+
+      expect((await writer.get('tasks', key)).nextRunAt).toBe(newer);
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it.each([
+    ['cursor', { nextRunAt: '2026-10-04T05:30:00.000Z' }],
+    ['pause', { status: 'paused' }],
+    ['cadence', { trigger: [{ type: 'time', frequency: 'custom', cronExpression: '30 * * * *' }] }],
+    ['metadata', { note: 'Concurrent user edit' }],
+  ])('preserves concurrent %s edits during the persistence write', async (_kind, updates) => {
+    const { service, storage, writer, task, key, change, close } =
+      await createPersistentConsumedOccurrence();
+    const put = storage.put.bind(storage);
+    const transaction = storage.taskRuntime.bind(storage);
+    // Inject the same writer at the old unconditional put or the corrected conditional request.
+    jest.spyOn(storage, 'put').mockImplementation(async (database: string, entry: string, value: any) => {
+      await change(updates);
+      return put(database, entry, value);
+    });
+    jest.spyOn(storage, 'taskRuntime').mockImplementation(async (action: string, payload: any) => {
+      if (action === 'task.advance-next-run') await change(updates);
+      return transaction(action, payload);
+    });
+    try {
+      await service.startTaskExecution(task, { triggerSource: 'time' });
+
+      expect(await writer.get('tasks', key)).toMatchObject({ ...updates });
+      expect((await writer.get('tasks', key)).nextRunAt).toBe(
+        (updates as any).nextRunAt ?? future
+      );
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it('advances an unchanged persisted cursor atomically without duplicate execution', async () => {
+    const { service, writer, task, key, close } = await createPersistentConsumedOccurrence();
+    try {
+      await service.startTaskExecution(task, { triggerSource: 'time' });
+
+      expect(await writer.get('tasks', key)).toMatchObject({
+        nextRunAt: '2026-10-04T04:00:00.000Z',
+        status: 'active',
+        trigger: task.trigger,
+        note: task.note,
+      });
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it('advances a completed recurring occurrence once without replay, then admits the next boundary', async () => {
+    const { service, getTask, consumed } = createConsumedOccurrence();
+    const originalRun = { ...consumed };
+    const originalTrigger = getTask().trigger;
+    const nextBoundary = '2026-10-04T04:00:00.000Z';
+
+    await service.tick();
+
+    expect(getTask().nextRunAt).toBe(nextBoundary);
+    expect(getTask().trigger).toEqual(originalTrigger);
+    expect(getTask().status).toBe('active');
+    expect(getTask().chatSessionId).toBe(sessionId);
+    expect(service.taskService.updateTask).toHaveBeenCalledTimes(1);
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(getTask().id, {
+      nextRunAt: nextBoundary,
+    });
+    expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledTimes(1);
+    expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+    expect(service.executeTask).not.toHaveBeenCalled();
+    expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
+    expect(consumed).toEqual(originalRun);
+
+    // Leave the consumed occurrence in the cached list: PR115 must stop another enqueue.
+    await service.tick();
+    expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledTimes(1);
+    expect(service.taskService.updateTask).toHaveBeenCalledTimes(1);
+
+    jest.setSystemTime(new Date(nextBoundary));
+    service.scheduledTaskSnapshotAt = Date.now();
+    await service.tick();
+
+    expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledTimes(2);
+    expect(service.taskRunEnqueue.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sessionId,
+        trigger: expect.objectContaining({ kind: 'time', key: `time:${nextBoundary}` }),
+      })
+    );
+    expect(service.durableRuntime.claim).toHaveBeenCalledTimes(1);
+    expect(service.executeTask).toHaveBeenCalledTimes(1);
+    expect(consumed).toEqual(originalRun);
+  });
+
+  it.each(['paused', 'draft', 'completed', 'cancelled'])(
+    'preserves a %s task changed while the completed occurrence is being enqueued',
+    async status => {
+      const { service, getTask } = createConsumedOccurrence();
+      service.taskRunEnqueue.enqueue.mockImplementation(async () => {
+        await service.taskService.updateTask(getTask().id, { status });
+        service.taskService.updateTask.mockClear();
+        return {
+          run: { id: 'consumed-held-run', taskId: getTask().id, sessionId, state: 'succeeded' },
+          deduplicated: true,
+        };
+      });
+
+      await service.startTaskExecution(getTask(), { triggerSource: 'time' });
+
+      expect(getTask().status).toBe(status);
+      expect(getTask().nextRunAt).toBe(future);
+      expect(service.taskService.updateTask).not.toHaveBeenCalled();
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+    }
+  );
+
+  it('preserves a newer schedule written during completed-occurrence deduplication', async () => {
+    const { service, getTask, consumed } = createConsumedOccurrence();
+    const newer = '2026-10-04T05:30:00.000Z';
+    service.taskRunEnqueue.enqueue.mockImplementation(async () => {
+      await service.taskService.updateTask(getTask().id, { nextRunAt: newer });
+      service.taskService.updateTask.mockClear();
+      return { run: consumed, deduplicated: true };
+    });
+
+    await service.startTaskExecution(getTask(), { triggerSource: 'time' });
+
+    expect(getTask().nextRunAt).toBe(newer);
+    expect(service.taskService.updateTask).not.toHaveBeenCalled();
+    expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+    expect(service.executeTask).not.toHaveBeenCalled();
+  });
+
+  it.each(['failed', 'paused', 'cancelled'])(
+    'preserves existing %s duplicate semantics',
+    async state => {
+      const { service, getTask } = createConsumedOccurrence(state);
+
+      await service.startTaskExecution(getTask(), { triggerSource: 'time' });
+
+      if (state === 'cancelled') {
+        expect(getTask().nextRunAt).toBe('2026-10-04T04:00:00.000Z');
+      } else {
+        expect(getTask().nextRunAt).toBe(future);
+        expect(service.taskService.updateTask).not.toHaveBeenCalled();
+      }
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['once', 'triggerless', 'manual'])(
+    'preserves completed %s occurrence semantics',
+    async kind => {
+      const { service, getTask, consumed } = createConsumedOccurrence();
+      if (kind === 'once') {
+        await service.taskService.updateTask(getTask().id, {
+          trigger: [{ type: 'time', frequency: 'once', timezone: 'America/Los_Angeles' }],
+        });
+      } else if (kind === 'triggerless') {
+        await service.taskService.updateTask(getTask().id, { trigger: [] });
+      }
+      service.taskService.updateTask.mockClear();
+      service.taskRunEnqueue.enqueue.mockResolvedValue({ run: consumed, deduplicated: true });
+
+      await service.startTaskExecution(getTask(), {
+        triggerSource: kind === 'manual' ? 'manual' : 'time',
+      });
+
+      expect(getTask().nextRunAt).toBe(future);
+      expect(service.taskService.updateTask).not.toHaveBeenCalled();
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+    }
+  );
+
+  it('preserves an existing resource wait without dispatching or consuming its next occurrence', async () => {
+    const { service, getTask } = createConsumedOccurrence('waiting');
+    const waitingRun = {
+      id: 'waiting-resource-run',
+      taskId: getTask().id,
+      sessionId,
+      state: 'waiting',
+      resourceKey: 'physical_iphone:owned-device',
+    };
+    service.taskRunEnqueue.enqueue.mockResolvedValue({ run: waitingRun, deduplicated: true });
+    service.durableRuntime.claim.mockResolvedValue(null);
+    service.durableRuntime.waitForResource = jest.fn(async () => true);
+
+    const result = await service.startTaskExecution(getTask(), { triggerSource: 'time' });
+    await result.completion;
+
+    expect(result.waitingForResource).toBe(waitingRun.resourceKey);
+    expect(getTask().waitingCondition).toEqual({
+      type: 'resource_available',
+      resource_key: waitingRun.resourceKey,
+    });
+    expect(getTask().status).toBe('active');
+    expect(getTask().nextRunAt).toBeNull();
+    expect(getTask().trigger[0].cronExpression).toBe('*/30 * * * *');
+    expect(service.durableRuntime.waitForResource).toHaveBeenCalledTimes(1);
+    expect(service.executeTask).not.toHaveBeenCalled();
+    expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
+    expect(waitingRun.state).toBe('waiting');
+  });
 
   it.each([false, true])(
     'defers a cached due occurrence refreshed into the future (triggerless: %s)',
