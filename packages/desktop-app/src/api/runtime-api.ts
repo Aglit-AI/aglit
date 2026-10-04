@@ -3142,7 +3142,8 @@ export class RuntimeAPI {
     agentId?: string | null,
     options?: GetChatOptions,
     workspaceId?: string | null,
-    deviceId?: string | null
+    deviceId?: string | null,
+    readPolicy?: { revalidateAuthorization?: boolean }
   ): Promise<GetChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
@@ -3203,15 +3204,18 @@ export class RuntimeAPI {
       });
     }
 
-    return coalesceChatRead(`${this.context}:${scopedPath}`, () =>
+    const request = () =>
       makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
         // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
         // caches can otherwise replay a successful but old transcript long after new messages
         // were committed, which makes the chat appear to jump back in time after refresh.
         cache: 'no-store',
-      })
-    );
+      });
+    // Permission checks must neither join an older in-flight read nor replay its
+    // short-lived result, even when credentials rotate without changing account.
+    if (readPolicy?.revalidateAuthorization) return request();
+    return coalesceChatRead(`${this.context}:${scopedPath}`, request);
   }
 
   /**

@@ -178,6 +178,9 @@ jest.mock('../stores/remoteResolvedContextStore', () => ({
   applyRemoteResolvedContextPayload: jest.fn(),
 }));
 jest.mock('../stores/webChatDockStore', () => ({
+  miniChatIdentityKey: (
+    jest.requireActual('../stores/webChatDockStore') as typeof import('../stores/webChatDockStore')
+  ).miniChatIdentityKey,
   useWebChatDockStore: { getState: () => ({ chats: mockOpenChats }) },
 }));
 jest.mock('../stores/sessionConversationStore', () => ({
@@ -200,6 +203,10 @@ jest.mock('../utils/symmetricCrypto', () => ({
   decryptBody: jest.fn(),
   isEncryptedPayload: jest.fn(() => false),
 }));
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+import * as runtimeApiModule from './runtime-api';
+import { useRestoredDockChats } from '../hooks/useRestoredDockChats';
 
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
@@ -245,11 +252,105 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     mockRemoteRuntimeEnabled = true;
     mockRemoteScopeDeviceId = 'device-test';
     mockOpenChats.length = 0;
-    mockOpenChats.push({ sessionId: 'session-test', deviceId: 'device-test', agentId: 'agent-test' });
+    mockOpenChats.push({
+      sessionId: 'session-test',
+      deviceId: 'device-test',
+      agentId: 'agent-test',
+    });
     (detectMobileEmbed as jest.Mock).mockReturnValue(false);
     (hasMobileRemoteAuthMaterial as jest.Mock).mockReturnValue(false);
     delete (window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView;
     window.history.replaceState({}, '', '/employees/device-test/chats/session-test');
+  });
+
+  it.each(['aglit:remote-session-credentials-changed', 'focus'])(
+    'makes a fresh authorization read after %s despite the real chat cache',
+    async (event) => {
+      const chat = {
+        sessionId: 'restored-session',
+        agentId: 'agent-test',
+        title: 'Saved chat',
+        participants: [],
+        deviceId: 'device-test',
+        workspaceId: 'workspace-test',
+      };
+      const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+      const runtime = jest.spyOn(runtimeApiModule, 'getRuntimeAPI').mockReturnValue(api);
+      let permitted = true;
+      global.fetch = jest.fn(async () => {
+        if (!permitted) throw new Error('Forbidden');
+        return createMockResponse(200, {
+          success: true,
+          conversation: {
+            id: chat.sessionId,
+            agentId: chat.agentId,
+            sessionContext: {
+              deviceId: chat.deviceId,
+              workspaceId: chat.workspaceId,
+            },
+          },
+        });
+      }) as unknown as typeof fetch;
+      // Populate the real coalescing cache through an ordinary caller first.
+      await api.getChat(
+        chat.sessionId,
+        chat.agentId,
+        { includeMessages: false, includeToolExecutions: false },
+        chat.workspaceId,
+        chat.deviceId
+      );
+      const hook = renderHook(() => useRestoredDockChats([chat], 'email:qa@example.com', []));
+      try {
+        await waitFor(() => expect(hook.result.current).toHaveLength(1));
+        permitted = false;
+        if (event !== 'focus') mockRemoteSessionToken = 'revoked-token';
+        await act(async () => {
+          window.dispatchEvent(new CustomEvent(event));
+          await Promise.resolve();
+        });
+        await waitFor(() =>
+          expect(
+            (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+              String(url).includes('/chats/restored-session?')
+            )
+          ).toHaveLength(3)
+        );
+        expect(hook.result.current).toEqual([]);
+      } finally {
+        hook.unmount();
+        runtime.mockRestore();
+      }
+    }
+  );
+
+  it('does not join an older in-flight chat read during authorization revalidation', async () => {
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    let finishOldRead!: (response: Response) => void;
+    (global.fetch as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finishOldRead = resolve;
+        })
+    );
+    const read = (revalidateAuthorization = false) =>
+      api.getChat(
+        'pending-session',
+        'agent-test',
+        { includeMessages: false, includeToolExecutions: false },
+        'workspace-test',
+        'device-test',
+        { revalidateAuthorization }
+      );
+    const oldRead = read();
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
+    (global.fetch as jest.Mock).mockResolvedValueOnce(createMockResponse(200, { success: false }));
+    try {
+      await expect(read(true)).resolves.toEqual({ success: false });
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      finishOldRead(createMockResponse(200, { success: true }));
+      await oldRead;
+    }
   });
 
   it('keeps scoped remote routes on the remote API while runtime bootstrap is hydrating', () => {
@@ -580,7 +681,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
   it('clears only corrupt remote session state when a token has no signing key', async () => {
     mockSecurity.hasSigningKey.mockResolvedValueOnce(false);
     const authRequiredEvents: unknown[] = [];
-    window.addEventListener('remoteSessionAuthRequired', event => {
+    window.addEventListener('remoteSessionAuthRequired', (event) => {
       authRequiredEvents.push((event as CustomEvent).detail);
     });
     (global.fetch as jest.Mock).mockImplementation(async (url: string) => {

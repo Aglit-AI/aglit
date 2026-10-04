@@ -90,6 +90,7 @@ import {
   filterUniversalDockChats,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
+import { useRestoredDockChats } from './hooks/useRestoredDockChats';
 import './utils/debugHelpers';
 import { type AuthorizedRemoteScope } from './utils/remoteBootstrapFailurePolicy';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
@@ -454,13 +455,19 @@ function UniversalChatDock({
       chat.workspaceId === routeWorkspaceId
   );
   const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
+  const authorizedChatKeys = useRestoredDockChats(
+    dockChats,
+    activeAccountScopeKey === accountScopeKey ? accountScopeKey : null,
+    authorizedScopes
+  );
   const visibleDockChats = useMemo(
     () =>
       filterUniversalDockChats(dockChats, {
         excludeIdentity: excludedIdentity,
         authorizedScopes,
+        authorizedChatKeys,
       }),
-    [authorizedScopes, dockChats, excludedIdentity]
+    [authorizedScopes, authorizedChatKeys, dockChats, excludedIdentity]
   );
   const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
     closeMiniChat(chat);
