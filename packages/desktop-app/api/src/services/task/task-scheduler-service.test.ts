@@ -1018,7 +1018,7 @@ describe('cross-generation task process discovery', () => {
     }
   );
 
-  it('uses the current description for a persistent hourly report prompt', async () => {
+  it('uses the configured simplified prompt instead of a stale report description', async () => {
     const service = createService() as any;
     const task = {
       id: 'hourly-report',
@@ -1033,7 +1033,7 @@ describe('cross-generation task process discovery', () => {
           config: {
             toolId: 'p1_chat',
             agentId: 'manager-agent',
-            arguments: { action: 'send_message', message: 'Outdated prompt.' },
+            arguments: { action: 'send_message', message: 'Run standup using aglit-team-standup.' },
           },
         },
       },
@@ -1060,12 +1060,12 @@ describe('cross-generation task process discovery', () => {
       task,
       expect.objectContaining({
         config: expect.objectContaining({
-          arguments: expect.objectContaining({ message: task.description }),
+          arguments: expect.objectContaining({ message: task.sequence.tool.config.arguments.message }),
         }),
       }),
       context
     );
-    expect(task.sequence.tool.config.arguments.message).toBe('Outdated prompt.');
+    expect(task.sequence.tool.config.arguments.message).toBe('Run standup using aglit-team-standup.');
   });
 
   it.each(['claim', 'dispatch'])(

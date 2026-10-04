@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '../../..');
-const instruction = 'Read the verified previous standup; when appropriate, use supported star controls in the verified user/chat scope to star the current standup and unstar only its predecessor, preserving unrelated user stars and history.';
+const instruction = 'Keep the single standup chat starred through supported controls in the verified user/chat scope; preserve unrelated user stars and history.';
 function load(relative) {
   const context = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, relative), 'utf8'), {
@@ -13,7 +13,7 @@ function load(relative) {
   }).outputText, context);
   return context.exports;
 }
-test('standup skill exports the short scoped rotation instruction once', () => {
+test('standup skill preserves its scoped export', () => {
   const canonical = fs.readFileSync(path.join(root, 'codex-skills/aglit-team-standup/SKILL.md'), 'utf8').split('---').slice(2).join('---').trim();
   const exported = load('packages/aglit-workspace/src/skills/engineering-delivery.ts').ENGINEERING_DELIVERY_SKILLS.find(skill => skill.name === 'aglit-team-standup');
   assert.equal(exported.content, canonical);

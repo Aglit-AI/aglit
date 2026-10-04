@@ -201,6 +201,12 @@ for (const pattern of sqliteStorageWorkerPatterns) {
   }
 }
 
+// Native tools launch standalone Node, which cannot load the Chat SDK or its
+// HTTP transport through Electron's virtual app.asar filesystem.
+for (const pattern of ['node_modules/@aglit-ai/sdk/**', 'node_modules/undici/**']) {
+  if (!config.asarUnpack.includes(pattern)) config.asarUnpack.push(pattern);
+}
+
 // The storage worker runs on standalone Node, which cannot read JS helpers from
 // app.asar. Keep `bindings` next to unpacked better-sqlite3 so older packaged
 // copies that still `require('bindings')` can load the native addon.

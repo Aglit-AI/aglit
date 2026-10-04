@@ -192,6 +192,9 @@ type ManagedTaskRuntimeState = {
   complexity?: Task['complexity'];
   resolution?: Task['resolution'];
   resolutionNote?: string;
+  waitingReason?: Task['waitingReason'];
+  waitingResourceKey?: Task['waitingResourceKey'];
+  waitingCondition?: Task['waitingCondition'];
   updatedAt: string;
 };
 type EmailTriggerRuntimeState = {
@@ -2200,6 +2203,9 @@ export class TaskService {
         : {}),
       ...(runtime.resolution !== undefined ? { resolution: runtime.resolution } : {}),
       ...(runtime.resolutionNote !== undefined ? { resolutionNote: runtime.resolutionNote } : {}),
+      ...(runtime.waitingReason !== undefined ? { waitingReason: runtime.waitingReason } : {}),
+      ...(runtime.waitingResourceKey !== undefined ? { waitingResourceKey: runtime.waitingResourceKey } : {}),
+      ...(runtime.waitingCondition !== undefined ? { waitingCondition: runtime.waitingCondition } : {}),
       ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
       ...(runtime.lastRunAt !== undefined ? { lastRunAt: runtime.lastRunAt } : {}),
       ...(runtime.latestRunStatus !== undefined
@@ -4278,12 +4284,27 @@ export class TaskService {
           key !== 'priority' &&
           key !== 'complexity' &&
           key !== 'resolution' &&
-          key !== 'resolutionNote'
+          key !== 'resolutionNote' &&
+          key !== 'waitingReason' &&
+          key !== 'waitingResourceKey' &&
+          key !== 'waitingCondition'
       );
       if (disallowed.length > 0) {
         throw new Error(
           `Task "${taskId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
         );
+      }
+
+      for (const key of ['waitingReason', 'waitingResourceKey'] as const) {
+        const value = updateRecord[key];
+        if (value !== undefined && value !== null && typeof value !== 'string') {
+          throw new Error(`Invalid task ${key}`);
+        }
+      }
+      const waitingCondition = updateRecord.waitingCondition;
+      if (waitingCondition !== undefined && waitingCondition !== null &&
+          (typeof waitingCondition !== 'object' || Array.isArray(waitingCondition))) {
+        throw new Error('Invalid task waitingCondition');
       }
 
       const existing = await this.getTaskForLifecycle(canonicalTaskId);
@@ -4322,6 +4343,11 @@ export class TaskService {
         ...(updateRecord.chatSessionId !== undefined
           ? { chatSessionId: chatSessionId ?? undefined }
           : {}),
+        // Waiting state belongs to this device's run, not the immutable source task.
+        // Keep explicit nulls so continuation clears any previously projected wait.
+        ...(updates.waitingReason !== undefined ? { waitingReason: toTrimmedString(updates.waitingReason) ?? null } : {}),
+        ...(updates.waitingResourceKey !== undefined ? { waitingResourceKey: toTrimmedString(updates.waitingResourceKey) ?? null } : {}),
+        ...(updates.waitingCondition !== undefined ? { waitingCondition: waitingCondition as Task['waitingCondition'] } : {}),
         updatedAt: now,
       };
       if (nextStatus !== 'completed' && updateRecord.resolution === undefined) {
