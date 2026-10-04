@@ -636,13 +636,30 @@ run_host_shell() {
   fi
 }
 
+# Sum logical bytes in the sealed app only; allocated du blocks undercount sparse
+# files and APFS clones that will be materialized by the guest tar extraction.
+source_bundle_kib="$(python3 - "$SOURCE_APP" <<'PY_BUNDLE_SIZE'
+import os, stat, sys
+size = 0
+def fail_inventory(error):
+    raise error
+for root, dirs, files in os.walk(sys.argv[1], followlinks=False, onerror=fail_inventory):
+    for name in dirs + files:
+        info = os.lstat(os.path.join(root, name))
+        size += 4096
+        if stat.S_ISREG(info.st_mode):
+            size += (info.st_size + 4095) // 4096 * 4096
+print(max(1, (size + 1023) // 1024))
+PY_BUNDLE_SIZE
+)"
+
 ensure_remote_host_disk_headroom() {
   local budget_script="$ROOT_DIR/scripts/deploy/managed-host-disk-budget.sh"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
-    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT" "$DELTA_UNPACKED_RUNTIME_ONLY"
+    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT" "$DELTA_UNPACKED_RUNTIME_ONLY" "$source_bundle_kib"
   else
     ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" \
-      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT") $(printf '%q' "$DELTA_UNPACKED_RUNTIME_ONLY")" \
+      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT") $(printf '%q' "$DELTA_UNPACKED_RUNTIME_ONLY") $(printf '%q' "$source_bundle_kib")" \
       < "$budget_script"
   fi
 }
