@@ -188,6 +188,9 @@ export function MobileAuthenticatedWebViewPage({
     <>
       <ActivityIndicator color="#111827" />
       <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
+      <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 16 }}>
+        <Text style={{ color: '#0369a1' }}>Return to sign in</Text>
+      </Pressable>
     </>
   );
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
@@ -399,7 +402,7 @@ export function MobileAuthenticatedWebViewPage({
       />
       {!ready || webViewFailed ? (
         <View
-          pointerEvents={failureMessage ? 'auto' : 'none'}
+          pointerEvents="auto"
           style={styles.mobileWebShellLoadingOverlay}
         >
           {loadingContent}
