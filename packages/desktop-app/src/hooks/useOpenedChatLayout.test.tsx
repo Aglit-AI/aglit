@@ -54,8 +54,7 @@ it('migrates a surviving local layout once and debounces subsequent changes', as
   await waitFor(
     () =>
       expect(mockInvoke).toHaveBeenCalledWith('/users/me/opened-chats', {
-        method: 'PUT',
-        body: { chats: openedChatLayout([a]) },
+        chats: openedChatLayout([a]),
       }),
     { timeout: 2000 }
   );
@@ -111,8 +110,7 @@ it('flushes a locally cached close after refresh before the debounce had written
   await waitFor(
     () =>
       expect(mockInvoke).toHaveBeenCalledWith('/users/me/opened-chats', {
-        method: 'PUT',
-        body: { chats: [] },
+        chats: [],
       }),
     { timeout: 2000 }
   );
