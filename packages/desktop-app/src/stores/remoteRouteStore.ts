@@ -338,6 +338,9 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   } else if (nextState.view === 'tasks') {
     url.pathname = '/tasks';
   }
+  // Canonical employee paths omit the team; keep the explicit request target across
+  // refresh/back/new-tab navigation without exposing agent identity or granting access.
+  if (deviceId && workspaceId) url.searchParams.set('workspaceId', workspaceId);
   const currentViewParam = sourceUrl.searchParams.get('view');
   if (nextState.view === 'tasks' && currentViewParam === 'board') {
     url.searchParams.set('view', 'board');
