@@ -418,7 +418,7 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     }
   });
 
-  it('preserves an already mounted runtime across a hidden-tab idle lease', async () => {
+  it('preserves visible runtimes among dozens of chats across repeated browser tab switches', async () => {
     mockDock.mockConversation = {
       id: 'session-1',
       agentId: 'agent-1',
@@ -454,39 +454,49 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     try {
-      act(() => {
-        observed[0].callback(
-          [{ isIntersecting: true, target: observed[0].target } as IntersectionObserverEntry],
-          {} as IntersectionObserver
-        );
-      });
-      await waitFor(() => expect(view.getByTestId('chat-dialog-probe')).toBeTruthy());
+      const visibleEntries = [observed[0], observed[2], observed[4]];
+      const notifyVisibleChats = (isIntersecting: boolean) => {
+        visibleEntries.forEach(({ callback, target }) => {
+          callback(
+            [{ isIntersecting, target } as IntersectionObserverEntry],
+            {} as IntersectionObserver
+          );
+        });
+      };
+      act(() => notifyVisibleChats(true));
+      await waitFor(() => expect(view.getAllByTestId('chat-dialog-probe')).toHaveLength(3));
+      const originalDialogs = view.getAllByTestId('chat-dialog-probe');
 
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      for (let tabSwitch = 0; tabSwitch < 3; tabSwitch += 1) {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        // Exercise delivery both before React receives visibilitychange and after it.
+        act(() => {
+          notifyVisibleChats(false);
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        act(() => notifyVisibleChats(false));
+        expect(view.getAllByTestId('chat-dialog-probe')).toEqual(originalDialogs);
 
-      expect(view.getByTestId('chat-dialog-probe')).toBeTruthy();
-      expect(mockDock.mockDialogUnmountCount).toBe(0);
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+        act(() => document.dispatchEvent(new Event('visibilitychange')));
+        expect(view.getAllByTestId('chat-dialog-probe')).toEqual(originalDialogs);
+        expect(mockDock.mockDialogMountCount).toBe(3);
+        expect(mockDock.mockDialogUnmountCount).toBe(0);
+        expect(observed).toHaveLength(42);
+      }
 
+      // Actual foreground scrolling must still virtualize a card that leaves the viewport.
       act(() => {
         observed[0].callback(
           [{ isIntersecting: false, target: observed[0].target } as IntersectionObserverEntry],
           {} as IntersectionObserver
         );
       });
-      expect(view.getByTestId('chat-dialog-probe')).toBeTruthy();
-      expect(mockDock.mockDialogUnmountCount).toBe(0);
 
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
-      act(() => document.dispatchEvent(new Event('visibilitychange')));
-      act(() => {
-        observed[0].callback(
-          [{ isIntersecting: false, target: observed[0].target } as IntersectionObserverEntry],
-          {} as IntersectionObserver
-        );
-      });
-
-      await waitFor(() => expect(view.queryByTestId('chat-dialog-probe')).toBeNull());
+      await waitFor(() => expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(2));
       expect(mockDock.mockDialogUnmountCount).toBe(1);
     } finally {
       view.unmount();
@@ -631,5 +641,59 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     rerender(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+describe('saved layout presentation across employee selection and authorization restore', () => {
+  beforeEach(resetWebChatDockTestState);
+  it('keeps scroll fixed as saved windows return from route exclusion and permission checks', () => {
+    const second = { ...chat, sessionId: 'session-2' };
+    const third = { ...chat, sessionId: 'session-3' };
+    const layout = [chat, second, third];
+    const view = render(
+      <WebChatDock chats={[second]} layoutChats={layout} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    dock.scrollLeft = 240;
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    view.rerender(
+      <WebChatDock
+        chats={[chat, second]}
+        layoutChats={layout}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    view.rerender(
+      <WebChatDock chats={layout} layoutChats={layout} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(dock.scrollLeft).toBe(240);
+  });
+  it('still reveals an explicitly opened new window with a filtered layout', () => {
+    const second = { ...chat, sessionId: 'session-2' };
+    const third = { ...chat, sessionId: 'session-3' };
+    const view = render(
+      <WebChatDock
+        chats={[second]}
+        layoutChats={[chat, second]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollWidth', { configurable: true, value: 900 });
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    view.rerender(
+      <WebChatDock
+        chats={[second, third]}
+        layoutChats={[chat, second, third]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(scrollTo).toHaveBeenCalledWith({ left: 900, behavior: 'smooth' });
   });
 });

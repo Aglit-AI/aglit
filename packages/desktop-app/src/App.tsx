@@ -53,6 +53,7 @@ import {
   isSelectedDeviceUnavailableError,
   useRemoteAppBootstrap,
 } from './hooks/useRemoteAppBootstrap';
+import { useRestoredDockChatState } from './hooks/useRestoredDockChats';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
@@ -90,7 +91,6 @@ import {
   filterUniversalDockChats,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
-import { useRestoredDockChats } from './hooks/useRestoredDockChats';
 import './utils/debugHelpers';
 import { type AuthorizedRemoteScope } from './utils/remoteBootstrapFailurePolicy';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
@@ -455,7 +455,7 @@ function UniversalChatDock({
       chat.workspaceId === routeWorkspaceId
   );
   const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
-  const authorizedChatKeys = useRestoredDockChats(
+  const { authorizedChatKeys, restoring } = useRestoredDockChatState(
     dockChats,
     activeAccountScopeKey === accountScopeKey ? accountScopeKey : null,
     authorizedScopes
@@ -481,7 +481,8 @@ function UniversalChatDock({
   return (
     <WebChatDock
       key={accountScopeKey ?? 'unscoped'}
-      chats={visibleDockChats}
+      chats={restoring ? [] : visibleDockChats}
+      layoutChats={dockChats}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}
     />

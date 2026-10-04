@@ -7,6 +7,8 @@ import {
   selectEmployeeInventoryAssignments,
 } from '../../../../devices/registered-device-service';
 import { resolveWorkspaceScope } from './workspace-scope';
+import { ChromeExtensionService } from '../../../../core/browser/chrome-extension-service';
+import { autologinScope, exactHttpsOrigin, selectAutologinCredential } from './managed-autologin';
 import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
@@ -362,14 +364,76 @@ export class PasswordsTool extends BaseTool {
     return 'p1_passwords';
   }
 
-  get isReadOnly(): boolean {
-    return true;
+  get isReadOnly(): string[] {
+    return ['get'];
+  }
+
+  private async executeAutologin(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const origin = exactHttpsOrigin(args.website);
+    const username = toNonEmptyString(args.username) ?? '';
+    const tabId = args.tab_id;
+    const action = args.action as 'autofill' | 'login';
+    const result: Record<string, unknown> = {
+      success: false, action, website: origin ?? '', username,
+      ...(Number.isInteger(tabId) ? { tab_id: tabId } : {}),
+    };
+    const finish = (reason: string) => {
+      result.reason = reason;
+      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+        isError: false, _meta: { toolName: this.name, result } };
+    };
+    if (!origin || !username || !Number.isSafeInteger(tabId) || tabId < 1) return finish('invalid_login_target');
+    if (context?.approvedExecution !== true || context.abortSignal?.aborted ||
+        !context.agentId || !context.sessionId) return finish('credential_consumption_not_approved');
+    try {
+      const storage = container.resolve(FileStorageManager);
+      const sessionPath = storage.getFullFilePath([
+        'agents', context.agentId, 'sessions', context.sessionId, 'session-config.json',
+      ], { ensureParent: false });
+      const scope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
+      if (!scope) return finish('authenticated_credential_scope_required');
+      const deviceId = resolveDeviceId();
+      const accountsPath = resolveAccountsPath(deviceId);
+      const credential = accountsPath ? selectAutologinCredential(
+        JSON.parse(fs.readFileSync(accountsPath, 'utf8')), deviceId, scope, username, origin, action === 'login'
+      ) : null;
+      if (!credential) return finish('credential_policy_denied');
+      const bridge = container.resolve(ChromeExtensionService);
+      const authorize = () => {
+        if (context.abortSignal?.aborted || !accountsPath) return false;
+        const currentScope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
+        if (!currentScope || currentScope.userEmail !== scope.userEmail || currentScope.workspaceId !== scope.workspaceId) return false;
+        const current = selectAutologinCredential(JSON.parse(fs.readFileSync(accountsPath, 'utf8')),
+          deviceId, currentScope, username, origin, action === 'login');
+        return current?.username === credential.username && current.password === credential.password;
+      };
+      const outcome = await bridge.autofillManagedLogin({
+        tabId, origin, username: credential.username, password: credential.password, submit: action === 'login',
+      }, authorize);
+      // Copy an explicit result allowlist; never trust arbitrary page/transport output.
+      result.success = outcome.success === true;
+      result.filled_username = outcome.filledUsername === true;
+      result.filled_password = outcome.filledPassword === true;
+      result.submitted = outcome.submitted === true;
+      return finish(outcome.success ? 'form_step_completed' : 'login_form_unavailable_or_unsafe');
+    } catch {
+      // Exception messages can contain page content or credentials. Keep them local.
+      return finish('local_autologin_unavailable');
+    }
   }
 
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const permittedKeys = new Set(['action', 'website', 'username', 'tab_id',
+      'x_aglit_ai_tool_reason', 'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
+    if (Object.keys(args).some(key => !permittedKeys.has(key)) ||
+        (args.action !== undefined && !['get', 'autofill', 'login'].includes(args.action)) ||
+        ((args.action === undefined || args.action === 'get') && args.tab_id !== undefined)) {
+      return this.createErrorResult('Invalid password tool input');
+    }
+    if (args.action === 'autofill' || args.action === 'login') return this.executeAutologin(args, context);
     const website = normalizeWebsite(args.website);
     if (!website) {
       const username = toNonEmptyString(args.username) ?? DEFAULT_IPHONE_USERNAME;

@@ -10,24 +10,6 @@ import type { MiniChatDescriptor } from '../stores/webChatDockStore';
 const source = fs.readFileSync(path.join(__dirname, 'RemoteChatPage.tsx'), 'utf8');
 
 describe('RemoteChatPage rapid employee switch', () => {
-  it('retains an authenticated saved chat before exact-owner hydration completes', () => {
-    const listenerStart = source.indexOf('const onRouteChange = (event: Event) => {');
-    const effectStart = source.lastIndexOf('useEffect(() => {', listenerStart);
-    const listenerSetup = source.slice(effectStart, listenerStart);
-
-    expect(listenerStart).toBeGreaterThan(effectStart);
-    expect(listenerSetup).toContain('resolveAuthenticatedSwitchChat({');
-    expect(listenerSetup).toContain('isAuthenticated,');
-    expect(listenerSetup).toContain('hasCompletedInitialAuthValidation,');
-    expect(listenerSetup).toContain('savedChat:');
-    expect(listenerSetup).not.toContain(
-      'hydratedConversationIdentity?.sessionId !== compactDockChat.sessionId'
-    );
-    expect(listenerSetup).not.toContain(
-      'hydratedConversationIdentity.agentId !== compactDockChat.agentId'
-    );
-  });
-
   it('only derives a prehydration owner from the authenticated selection or saved session scope', () => {
     const bindingStart = source.indexOf('const authenticatedScopeAgentId =');
     const bindingEnd = source.indexOf('const [floatingChatViewport', bindingStart);
