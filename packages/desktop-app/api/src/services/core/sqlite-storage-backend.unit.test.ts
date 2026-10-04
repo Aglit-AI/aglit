@@ -227,6 +227,32 @@ describe('SqliteStorageBackend', () => {
     }
   }, 15_000);
 
+  it('preserves supervisor snapshots and deletions across a draining writer lock', async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-state-busy-'));
+    const backend = createBackend(userData);
+    await backend.put('deploy', 'runtime-generations', { revision: 1 });
+    const writer = new DatabaseSync(path.join(userData, 'storage-v2.sqlite'));
+    try {
+      for (const operation of [
+        () => backend.put('deploy', 'runtime-generations', { revision: 2 }),
+        () => backend.delete('deploy', 'runtime-generations'),
+      ]) {
+        writer.exec('BEGIN IMMEDIATE');
+        let released = false;
+        const release = setTimeout(() => { writer.exec('COMMIT'); released = true; }, 5200);
+        try {
+          await expect(operation()).resolves.toBeUndefined();
+        } finally {
+          clearTimeout(release);
+          if (!released) writer.exec('ROLLBACK');
+        }
+      }
+      await expect(backend.get('deploy', 'runtime-generations')).resolves.toBeNull();
+    } finally {
+      writer.close();
+    }
+  }, 30_000);
+
   it('migrates legacy task-run arrays into run-keyed entries', async () => {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-task-runs-'));
     const namespace = 'task-runs/task-1';
