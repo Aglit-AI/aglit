@@ -1049,6 +1049,13 @@ export class BrowserProvider {
           toolArgs.windowId = target.windowId;
         }
       }
+      if (normalizedRequestedAction === 'discover_capabilities') {
+        if (!Number.isSafeInteger(toolArgs.tab_id) || toolArgs.tab_id < 0 ||
+            Object.keys(toolArgs).some(key => !['action', 'tab_id', 'reason', 'x_aglit_ai_tool_reason', 'x_aglit_ai_tool_approval_image'].includes(key))) {
+          throw new Error('discover_capabilities accepts only action and tab_id');
+        }
+        toolArgs.tabId = toolArgs.tab_id;
+      }
       const suppliedTabIdRaw = toolArgs.tabId;
       const suppliedTabIdText =
         suppliedTabIdRaw === undefined || suppliedTabIdRaw === null

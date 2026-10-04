@@ -1,6 +1,6 @@
 p1_browser:
   displayName: Browser
-  description: Automate browser sessions. Use run_sequence to batch proven fill/click/assert/screenshot steps with persistent named tabs and per-step timings; never use it for credentials. If page HTML is captured (index.html), use core file reader tools to inspect layout.
+  description: Automate browser sessions. Use discover_capabilities for read-only site capability discovery before automation; candidates never grant execution authority. Use run_sequence to batch proven fill/click/assert/screenshot steps with persistent named tabs and per-step timings; never use it for credentials. If page HTML is captured (index.html), use core file reader tools to inspect layout.
   x_aglit_ai_autoexecute:
     - list
     - diagnostics
@@ -23,6 +23,7 @@ p1_browser:
       - $ref: ./list.yaml#/$defs/P1BrowserListInput
       - $ref: ./view.yaml#/$defs/P1BrowserViewInput
       - $ref: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptInput
+      - $ref: ./discover_capabilities.yaml#/$defs/P1BrowserDiscoverCapabilitiesInput
       - $ref: ./query_dom.yaml#/$defs/P1BrowserQueryDomInput
       - $ref: ./get_state.yaml#/$defs/P1BrowserGetStateInput
       - $ref: ./add_script.yaml#/$defs/P1BrowserAddScriptInput
@@ -57,6 +58,7 @@ p1_browser:
         list: ./list.yaml#/$defs/P1BrowserListInput
         view: ./view.yaml#/$defs/P1BrowserViewInput
         execute_javascript: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptInput
+        discover_capabilities: ./discover_capabilities.yaml#/$defs/P1BrowserDiscoverCapabilitiesInput
         query_dom: ./query_dom.yaml#/$defs/P1BrowserQueryDomInput
         get_state: ./get_state.yaml#/$defs/P1BrowserGetStateInput
         add_script: ./add_script.yaml#/$defs/P1BrowserAddScriptInput
@@ -90,6 +92,7 @@ p1_browser:
       - $ref: ./list.yaml#/$defs/P1BrowserListOutput
       - $ref: ./view.yaml#/$defs/P1BrowserViewOutput
       - $ref: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptOutput
+      - $ref: ./discover_capabilities.yaml#/$defs/P1BrowserDiscoverCapabilitiesOutput
       - $ref: ./query_dom.yaml#/$defs/P1BrowserQueryDomOutput
       - $ref: ./get_state.yaml#/$defs/P1BrowserGetStateOutput
       - $ref: ./add_script.yaml#/$defs/P1BrowserAddScriptOutput

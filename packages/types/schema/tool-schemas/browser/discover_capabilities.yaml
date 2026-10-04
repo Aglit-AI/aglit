@@ -1,0 +1,39 @@
+$defs:
+  P1BrowserDiscoverCapabilitiesInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: discover_capabilities
+      tab_id:
+        type: integer
+        minimum: 0
+        description: Exact owned tab ID returned by open_tab or list_tabs. Discovery never opens or adopts a tab.
+    required: [action, tab_id]
+    additionalProperties: false
+  P1BrowserDiscoverCapabilitiesOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: discover_capabilities
+      success:
+        type: boolean
+      origin:
+        type: string
+      candidates:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+      stages:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+      fallback:
+        type: array
+        items:
+          type: string
+    required: [action, success, origin, candidates, stages, fallback]
+    additionalProperties: true
