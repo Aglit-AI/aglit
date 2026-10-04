@@ -4265,6 +4265,10 @@ describe('TaskSchedulerService refreshed due-time admission', () => {
       task = { ...task, ...updates };
       return task;
     });
+    service.taskService.advanceTaskNextRunIfCurrent = jest.fn(async (expected: any, nextRunAt: string) => {
+      await service.taskService.updateTask(expected.id, { nextRunAt });
+      return true;
+    });
     service.getActiveRunCount = jest.fn(async () => 0);
     service.hasActiveProviderForTask = jest.fn(async () => false);
     service.waitForProviderStartupOrTerminalRun = jest.fn(async () => {});
@@ -4318,6 +4322,136 @@ describe('TaskSchedulerService refreshed due-time admission', () => {
     );
     return { ...fixture, consumed };
   };
+
+  const createPersistentConsumedOccurrence = async () => {
+    // Keep the test clock deterministic while real SQLite workers and subscriptions use real timers.
+    jest.useFakeTimers({
+      doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+        'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance'],
+    });
+    const { FileStorageManager } = require('../core/file-storage-manager');
+    const { SqliteStorageBackend } = require('../core/sqlite-storage-backend');
+    const { TaskService } = require('./task-service');
+    const workspace = require('../workspace/workspace-service');
+    jest.spyOn(workspace, 'isManagedTaskId').mockResolvedValue(false);
+    const fixture = createConsumedOccurrence();
+    const storage = new FileStorageManager();
+    const writer = new SqliteStorageBackend(tempUserData);
+    const reader = new TaskService(storage) as any;
+    const task = {
+      ...fixture.getTask(),
+      ticketId: 'AGLI-2615',
+      workspaceId: 'scheduler-race-workspace',
+      categories: [],
+      createdAt: overdue,
+      updatedAt: overdue,
+      note: 'Preserve unrelated task fields',
+      sequence: {
+        ...fixture.getTask().sequence,
+        tool: {
+          ...fixture.getTask().sequence.tool,
+          config: {
+            ...fixture.getTask().sequence.tool.config,
+            arguments: { action: 'send_message', message: 'Report progress' },
+          },
+        },
+      },
+    };
+    const key = `task:${task.id}`;
+    await storage.put('tasks', key, task);
+    reader.resolveCanonicalTaskId = jest.fn(async (id: string) => id);
+    reader.getTaskForExecution = jest.fn(async () => storage.get('tasks', key));
+    reader.getTaskForLifecycle = reader.getTaskForExecution;
+    reader.assignTaskTicketFields = jest.fn(async (snapshot: any) => snapshot);
+    reader.shouldAttachLatestRun = jest.fn(() => true);
+    reader.attachSessionTodoSummary = jest.fn((snapshot: any) => snapshot);
+    reader.attachDelegatedRepairMonitor = jest.fn((snapshot: any) => snapshot);
+    reader.listTaskRunsForCanonicalTaskId = jest.fn(async () => []);
+    fixture.service.taskService = reader;
+    fixture.service.getLatestTaskRun = jest.fn(async () => null);
+    fixture.service.isTaskSessionShared = jest.fn(async () => false);
+    const change = async (updates: any) => {
+      const current = await writer.get('tasks', key);
+      await writer.put('tasks', key, { ...current, ...updates });
+    };
+    const close = async () => {
+      reader.dispose();
+      await storage.dispose();
+      await writer.close();
+    };
+    return { ...fixture, storage, writer, reader, task, key, change, close };
+  };
+
+  it('reviewer preserves concurrent cursor edit during hydrated canonical reread', async () => {
+    const { service, reader, writer, task, key, change, close } =
+      await createPersistentConsumedOccurrence();
+    const newer = '2026-10-04T05:30:00.000Z';
+    // Actual getTask/attachLatestRun awaits a second SQLite connection's committed cursor edit.
+    reader.listTaskRunsForCanonicalTaskId.mockImplementation(async () => {
+      await change({ nextRunAt: newer });
+      return [];
+    });
+    try {
+      await service.startTaskExecution(task, { triggerSource: 'time' });
+
+      expect((await writer.get('tasks', key)).nextRunAt).toBe(newer);
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it.each([
+    ['cursor', { nextRunAt: '2026-10-04T05:30:00.000Z' }],
+    ['pause', { status: 'paused' }],
+    ['cadence', { trigger: [{ type: 'time', frequency: 'custom', cronExpression: '30 * * * *' }] }],
+    ['metadata', { note: 'Concurrent user edit' }],
+  ])('preserves concurrent %s edits during the persistence write', async (_kind, updates) => {
+    const { service, storage, writer, task, key, change, close } =
+      await createPersistentConsumedOccurrence();
+    const put = storage.put.bind(storage);
+    const transaction = storage.taskRuntime.bind(storage);
+    // Inject the same writer at the old unconditional put or the corrected conditional request.
+    jest.spyOn(storage, 'put').mockImplementation(async (database: string, entry: string, value: any) => {
+      await change(updates);
+      return put(database, entry, value);
+    });
+    jest.spyOn(storage, 'taskRuntime').mockImplementation(async (action: string, payload: any) => {
+      if (action === 'task.advance-next-run') await change(updates);
+      return transaction(action, payload);
+    });
+    try {
+      await service.startTaskExecution(task, { triggerSource: 'time' });
+
+      expect(await writer.get('tasks', key)).toMatchObject({ ...updates });
+      expect((await writer.get('tasks', key)).nextRunAt).toBe(
+        (updates as any).nextRunAt ?? future
+      );
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it('advances an unchanged persisted cursor atomically without duplicate execution', async () => {
+    const { service, writer, task, key, close } = await createPersistentConsumedOccurrence();
+    try {
+      await service.startTaskExecution(task, { triggerSource: 'time' });
+
+      expect(await writer.get('tasks', key)).toMatchObject({
+        nextRunAt: '2026-10-04T04:00:00.000Z',
+        status: 'active',
+        trigger: task.trigger,
+        note: task.note,
+      });
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.executeTask).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
 
   it('advances a completed recurring occurrence once without replay, then admits the next boundary', async () => {
     const { service, getTask, consumed } = createConsumedOccurrence();

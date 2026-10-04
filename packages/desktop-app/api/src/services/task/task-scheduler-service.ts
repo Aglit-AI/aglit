@@ -6484,7 +6484,7 @@ export class TaskSchedulerService {
             Date.parse(currentTask.nextRunAt ?? '') <= now.getTime()
           ) {
             const nextRunAt = computeNextRunAt(timeTrigger, now)?.toISOString() ?? null;
-            await this.taskService.updateTask(task.id, { nextRunAt });
+            await this.taskService.advanceTaskNextRunIfCurrent(currentTask, nextRunAt);
           }
         }
         appendTaskSchedulerDebugLog('durable_runtime.single_flight_reused', {
