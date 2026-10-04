@@ -3771,7 +3771,20 @@ export class RuntimeAPI {
    * @param path - The path (e.g., '/voice/ws')
    */
   getStreamUrl(path: string): string {
-    return buildUrlForContext(this.context, path);
+    const url = buildUrlForContext(this.context, path);
+    if (this.context !== 'remote') return url;
+    const target = new URL(url);
+    if (target.pathname.endsWith('/api/voice/ws') && !target.searchParams.has('workspaceId')) {
+      // Voice upgrades must carry the same workspace routing context as chat.
+      // The gateway still authenticates and authorizes that workspace before
+      // forwarding the connection; the identifier itself grants no access.
+      const workspaceId = getScopedAglitReferenceId();
+      if (workspaceId) {
+        target.searchParams.set('workspaceId', workspaceId);
+        return target.toString();
+      }
+    }
+    return url;
   }
 
   async ensureRemoteSessionEncryptionReady(options?: {
