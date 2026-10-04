@@ -163,6 +163,15 @@ for (const pattern of [
   if (!config.files.includes(pattern)) config.files.push(pattern);
 }
 
+// The inlined root-workspace module eagerly reads this Markdown resource next
+// to main.js. A separate file set preserves it despite the general *.md exclusion.
+const rootAgentSkillDirectory = 'dist-electron/desktop-app/electron/skills/agent-configuration';
+config.files.push({
+  from: rootAgentSkillDirectory,
+  to: rootAgentSkillDirectory,
+  filter: ['SKILL.md'],
+});
+
 // The managed supervisor verifies a candidate bundle before replacing the
 // canonical app. Keep the generated identity manifest explicit: broad
 // directory globs can omit root-level files when electron-builder merges
