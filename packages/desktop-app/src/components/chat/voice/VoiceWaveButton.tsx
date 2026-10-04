@@ -13,6 +13,8 @@ interface VoiceWaveButtonProps {
   label?: string;
   /** Keep the label accessible while rendering only the waveform icon. */
   iconOnly?: boolean;
+  /** When supplied, active styling reflects confirmed microphone capture only. */
+  captureConfirmed?: boolean;
   className?: string;
   /** When true, button stays in active (red) state even if not recording - for voice mode mute */
   isVoiceMode?: boolean;
@@ -87,6 +89,7 @@ export function VoiceWaveButton({
   size = 32,
   label,
   iconOnly = false,
+  captureConfirmed,
   className = '',
   isVoiceMode = false,
 }: VoiceWaveButtonProps) {
@@ -94,8 +97,8 @@ export function VoiceWaveButton({
   const isConnecting = recordingState === 'connecting' || recordingState === 'starting';
   const isProcessing = recordingState === 'processing';
   const isIdle = recordingState === 'idle';
-  // Show active state when recording OR connecting OR in voice mode (even if muted)
-  const isActive = isRecording || isConnecting || isVoiceMode;
+  // Explicit capture confirmation keeps startup neutral; other callers retain their active mode.
+  const isActive = captureConfirmed ?? (isRecording || isConnecting || isVoiceMode);
   // Detect when user is actually speaking (audio above threshold)
   const isDetectingAudio = isRecording && audioLevel > AUDIO_DETECTION_THRESHOLD;
 

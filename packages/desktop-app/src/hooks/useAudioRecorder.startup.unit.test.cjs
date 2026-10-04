@@ -578,3 +578,115 @@ test('all mobile socket attempts failing prevents native permission and WebView 
   assert.match(h.error(), /WebSocket connection failed/);
   h.unmount();
 });
+
+test('composer cancel and disconnect immediately abort pending socket startup without retries', async () => {
+  const h = harness({ nativePermission: true });
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.hook.cancelRecording();
+  h.hook.disconnectWebSocket();
+  await h.flush();
+  await h.tickShortTimers();
+  assert.equal(h.sockets[0].readyState, 3);
+  await start;
+  assert.equal(h.sockets.length, 1);
+  assert.equal(h.nativeRequests.length, 0);
+  assert.equal(h.micRequests(), 0);
+  assert.equal(h.state(), 'idle');
+  assert.equal(h.error(), null);
+});
+
+test('cancel during socket retry delay prevents another connection attempt', async () => {
+  const h = harness();
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.sockets[0].onerror();
+  await h.flush();
+  h.hook.cancelRecording();
+  h.hook.disconnectWebSocket();
+  await h.tickShortTimers();
+  assert.equal(h.sockets.length, 1);
+  await start;
+  assert.equal(h.micRequests(), 0);
+  assert.equal(h.error(), null);
+});
+
+test('terminal server 4401 during native startup stops reconnect and reports encryption failure', async () => {
+  const h = harness({ nativePermission: 'pending' });
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.sockets[0].open();
+  await h.flush();
+  h.sockets[0].readyState = 3;
+  h.sockets[0].onclose({ code: 4401 });
+  await h.tickShortTimers();
+  await start;
+  assert.equal(h.micRequests(), 0);
+  assert.equal(h.sockets.length, 1);
+  assert.equal(h.state(), 'idle');
+  assert.match(h.error(), /Voice encryption not ready/);
+});
+
+test('late cancelled encryption bootstrap cannot replace or unlock a newer pending connection', async () => {
+  const pending = deferred();
+  let calls = 0;
+  const h = harness({
+    encryption: () => (++calls === 1 ? pending.promise : { ready: true, e2eEnabled: false }),
+  });
+  const old = h.hook.connectWebSocket();
+  await h.flush();
+  h.hook.disconnectWebSocket();
+  const current = h.hook.connectWebSocket();
+  await h.flush();
+  assert.equal(h.sockets.length, 1);
+  pending.resolve({ ready: true, e2eEnabled: false });
+  await old;
+  const shared = h.hook.connectWebSocket();
+  await h.flush();
+  assert.equal(h.sockets.length, 1);
+  h.sockets[0].open();
+  await Promise.all([current, shared]);
+  await h.hook.startRecording();
+  assert.equal(h.micRequests(), 1);
+  assert.equal(h.state(), 'recording');
+  h.unmount();
+});
+
+test('cancel immediately after socket open closes it before connection publication', async () => {
+  const h = harness();
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.sockets[0].open();
+  h.hook.cancelRecording();
+  h.hook.disconnectWebSocket();
+  await start;
+  assert.equal(h.sockets[0].readyState, 3);
+  assert.equal(h.micRequests(), 0);
+  assert.equal(h.state(), 'idle');
+  assert.equal(h.error(), null);
+});
+
+test('unmount immediately aborts pending socket without requesting the microphone', async () => {
+  const h = harness();
+  const start = h.hook.startRecording();
+  await h.flush();
+  h.unmount();
+  assert.equal(h.sockets[0].readyState, 3);
+  await start;
+  assert.equal(h.micRequests(), 0);
+  assert.equal(h.error(), null);
+});
+
+test('explicit Speak retries successfully after terminal server 4401', async () => {
+  const h = harness();
+  await beginCapture(h);
+  h.sockets[0].readyState = 3;
+  h.sockets[0].onclose({ code: 4401 });
+  assert.equal(h.tracks[0].stopped, true);
+  assert.match(h.error(), /Voice encryption not ready/);
+  await beginCapture(h);
+  assert.equal(h.sockets.length, 2);
+  assert.equal(h.tracks[1].stopped, false);
+  assert.equal(h.error(), null);
+  h.unmount();
+});

@@ -10,13 +10,13 @@ const { test, expect } = require('@playwright/test');
 
 // Isolated browser regression: actual component markup and production parent CSS.
 // No server, authenticated browser/profile, remote page, microphone or network.
-function markup(recordingState = 'idle', iconOnly = true) {
+function markup(recordingState = 'idle', iconOnly = true, captureConfirmed) {
   const context = {
     exports: {},
     require: name => {
       if (name === 'react') return React;
       if (name === 'react/jsx-runtime') return require('react/jsx-runtime');
-      if (name === 'lucide-react') return { Loader2: () => React.createElement('svg') };
+      if (name === 'lucide-react') return require('lucide-react');
       throw new Error(`Unexpected import: ${name}`);
     },
   };
@@ -37,7 +37,13 @@ function markup(recordingState = 'idle', iconOnly = true) {
       audioLevel: 0,
       size: 40,
       iconOnly,
-      label: recordingState === 'idle' ? 'Speak' : 'Cancel listening',
+      captureConfirmed,
+      label:
+        captureConfirmed === false
+          ? 'Cancel voice startup'
+          : recordingState === 'idle'
+            ? 'Speak'
+            : 'Cancel listening',
       className: 'aglit-new-chat-speak-action shrink-0',
     })
   );
@@ -94,4 +100,21 @@ test('mobile labeled callers retain their wide action', async ({ page }) => {
   const rect = await button.boundingBox();
   expect(rect.width).toBeGreaterThanOrEqual(80);
   expect(rect.height).toBe(32);
+});
+
+test('unconfirmed startup uses a neutral loading icon inside the mobile composer', async ({
+  page,
+}) => {
+  await page.route('**/*', route => route.abort());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setContent(
+    `<style>${await utilityCss}${css}</style>${markup('connecting', true, false)}`
+  );
+  const button = page.getByRole('button', { name: 'Cancel voice startup', exact: true });
+  await expect(button).toHaveText('');
+  expect(await button.evaluate(element => getComputedStyle(element).backgroundImage)).toBe('none');
+  const rect = await button.boundingBox();
+  expect(rect.width).toBe(40);
+  expect(rect.height).toBe(40);
+  await page.screenshot({ path: test.info().outputPath('pending-startup-composer.png') });
 });

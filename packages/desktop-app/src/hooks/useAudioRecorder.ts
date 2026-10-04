@@ -316,6 +316,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
   // Refs for cleanup
   const wsRef = useRef<WebSocket | null>(null);
+  const connectionGenerationRef = useRef(0);
+  const cancelPendingConnectionRef = useRef<(() => void) | null>(null);
+  const connectionPromiseRef = useRef<Promise<void> | null>(null);
+  const connectionErrorRef = useRef<string | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
@@ -545,6 +549,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Clean up WebSocket only
   const cleanupWebSocket = useCallback(() => {
     log('Cleaning up WebSocket...');
+    shouldReconnectRef.current = false;
+    connectionGenerationRef.current++;
+    cancelPendingConnectionRef.current?.();
+    cancelPendingConnectionRef.current = null;
+    connectionPromiseRef.current = null;
 
     // Clear reconnect timeout
     if (reconnectTimeoutRef.current) {
@@ -897,10 +906,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
   }, [agentId]);
 
-  // All callers await the same connection attempt, including its failures.
-  const connectionPromiseRef = useRef<Promise<void> | null>(null);
-  const connectionErrorRef = useRef<string | null>(null);
-
   // Connect WebSocket (independent of mic)
   // Call this when avatar mode starts, before starting mic capture
   const connectWebSocket = useCallback(async (): Promise<void> => {
@@ -929,6 +934,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     }
 
     connectionErrorRef.current = null;
+    const connectionGeneration = ++connectionGenerationRef.current;
+    const isCurrentConnection = () => connectionGenerationRef.current === connectionGeneration;
     const connection = Promise.resolve().then(async () => {
       try {
         log('Connecting WebSocket...');
@@ -937,6 +944,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           const encryptionStatus = await runtimeAPI.ensureRemoteSessionEncryptionReady({
             source: 'audio-recorder',
           });
+          if (!isCurrentConnection()) return;
           e2eEnabledRef.current = encryptionStatus.e2eEnabled;
           if (!encryptionStatus.ready) {
             throw new Error(
@@ -949,7 +957,9 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           e2eEnabledRef.current = false;
         }
 
+        if (!isCurrentConnection()) return;
         const wsUrl = await getWebSocketUrl();
+        if (!isCurrentConnection()) return;
         const maxRetries = 3;
         const retryDelays = [1000, 2000, 4000];
 
@@ -958,22 +968,34 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             const ws = new WebSocket(wsUrl);
             ws.binaryType = 'arraybuffer';
 
-            const connectionTimeout = setTimeout(() => {
-              if (ws.readyState === WebSocket.CONNECTING) {
-                ws.close();
-                reject(new Error(`Connection timeout (attempt ${attempt + 1})`));
+            let settled = false;
+            let connectionTimeout: ReturnType<typeof setTimeout>;
+            const finish = (error?: Error) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(connectionTimeout);
+              ws.onopen = null;
+              ws.onerror = null;
+              ws.onclose = null;
+              if (cancelPendingConnectionRef.current === cancel) {
+                cancelPendingConnectionRef.current = null;
               }
-            }, 5000);
-
-            ws.onopen = () => {
-              clearTimeout(connectionTimeout);
-              resolve(ws);
+              if (error) {
+                ws.close();
+                reject(error);
+              } else {
+                resolve(ws);
+              }
             };
-
-            ws.onerror = () => {
-              clearTimeout(connectionTimeout);
-              reject(new Error(`WebSocket connection failed (attempt ${attempt + 1})`));
-            };
+            const cancel = () => finish(new Error('Voice connection cancelled'));
+            cancelPendingConnectionRef.current = cancel;
+            connectionTimeout = setTimeout(
+              () => finish(new Error(`Connection timeout (attempt ${attempt + 1})`)),
+              5000
+            );
+            ws.onopen = () => finish();
+            ws.onerror = () =>
+              finish(new Error(`WebSocket connection failed (attempt ${attempt + 1})`));
           });
         };
 
@@ -981,17 +1003,33 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         let lastError: Error | null = null;
 
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          if (!isCurrentConnection()) return;
           try {
             ws = await connectWithRetry(attempt);
             break;
           } catch (err) {
+            if (!isCurrentConnection()) return;
             lastError = err as Error;
             if (attempt < maxRetries) {
-              await new Promise(r => setTimeout(r, retryDelays[attempt] || 4000));
+              await new Promise<void>(resolve => {
+                const finishDelay = () => {
+                  clearTimeout(delay);
+                  if (cancelPendingConnectionRef.current === finishDelay) {
+                    cancelPendingConnectionRef.current = null;
+                  }
+                  resolve();
+                };
+                const delay = setTimeout(finishDelay, retryDelays[attempt] || 4000);
+                cancelPendingConnectionRef.current = finishDelay;
+              });
             }
           }
         }
 
+        if (!isCurrentConnection()) {
+          ws?.close();
+          return;
+        }
         if (!ws) {
           console.error('❌ [connectWebSocket] WebSocket connection failed:', lastError?.message);
           throw new Error(`WebSocket connection failed - ${lastError?.message}`);
@@ -1048,17 +1086,24 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           setAudioLevel(0);
           setIsWebSocketConnected(false);
 
-          if (event.code === 4402) {
+          if (event.code === 4401 || event.code === 4402) {
             if (typeof window !== 'undefined' && runtimeAPI.isRemote()) {
               window.dispatchEvent(
                 new CustomEvent('remoteSessionAuthRequired', {
-                  detail: { source: 'audio-recorder', reason: 'e2e_decrypt_failed' },
+                  detail: {
+                    source: 'audio-recorder',
+                    reason: event.code === 4401 ? 'no_encryption_key' : 'e2e_decrypt_failed',
+                  },
                 })
               );
             }
             shouldReconnectRef.current = false;
             setRecordingState('idle');
-            setError('Voice encryption failed. Please re-authenticate.');
+            setError(
+              event.code === 4401
+                ? 'Voice encryption not ready. Please re-authenticate.'
+                : 'Voice encryption failed. Please re-authenticate.'
+            );
             return;
           }
 
@@ -1096,12 +1141,15 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         reconnectAttemptsRef.current = 0;
         log('WebSocket connected');
       } catch (err: any) {
+        if (!isCurrentConnection()) return;
         console.error('❌ [connectWebSocket] Failed:', err);
         connectionErrorRef.current = err.message || 'Failed to connect WebSocket';
         setError(connectionErrorRef.current);
         setRecordingState('idle'); // Reset so caller can retry
       } finally {
-        connectionPromiseRef.current = null;
+        if (connectionPromiseRef.current === connection) {
+          connectionPromiseRef.current = null;
+        }
       }
     });
     connectionPromiseRef.current = connection;

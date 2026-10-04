@@ -657,14 +657,26 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             }}
             disabled={primaryDisabled}
             recordingState={
-              listening ? recorder.recordingState : launchingVoice ? 'connecting' : 'idle'
+              listening
+                ? startupPending && recorder.recordingState === 'idle'
+                  ? 'connecting'
+                  : recorder.recordingState
+                : launchingVoice
+                  ? 'connecting'
+                  : 'idle'
             }
             audioLevel={recorder.audioLevel}
             size={40}
-            label={listening ? 'Cancel listening' : 'Speak'}
+            label={
+              listening
+                ? recorder.recordingState === 'recording'
+                  ? 'Cancel listening'
+                  : 'Cancel voice startup'
+                : 'Speak'
+            }
             iconOnly
             className="aglit-new-chat-speak-action shrink-0"
-            isVoiceMode={listening || launchingVoice}
+            captureConfirmed={listening && recorder.recordingState === 'recording'}
           />
         ) : (
           <button

@@ -61,3 +61,20 @@ test('existing labeled buttons retain visible text', () => {
 });
 
 module.exports = { renderButton };
+
+test('unconfirmed connecting capture stays neutral with a loading icon', () => {
+  const html = renderButton({
+    recordingState: 'connecting',
+    label: 'Cancel voice startup',
+    iconOnly: true,
+    captureConfirmed: false,
+  });
+  assert.ok(html.includes('<svg'));
+  assert.ok(!html.includes('from-red-500'));
+  assert.ok(html.includes('aria-label="Cancel voice startup"'));
+});
+
+test('legacy connecting callers keep active styling unless capture confirmation is supplied', () => {
+  const html = renderButton({ recordingState: 'connecting', label: 'Connecting' });
+  assert.ok(html.includes('from-red-500'));
+});
