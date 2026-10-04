@@ -255,7 +255,7 @@ def references_path(references, candidate):
 
 def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
           get_references=runtime_references, now=None, source_audit=None,
-          during_deploy=False):
+          during_deploy=False, include_retired_artifacts=False):
     root = Path(root).absolute()
     generations = root / "generations"
     if root.is_symlink() or generations.is_symlink() or root.resolve() != root:
@@ -278,15 +278,15 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
          if not p.is_symlink() and p.is_dir() and GENERATION.fullmatch(p.name)),
         key=lambda p: p.stat().st_mtime, reverse=True,
     )
-    if source_audit is not None:
+    newest = set(candidates[:keep]) if source_audit is None else set()
+    if source_audit is not None or include_retired_artifacts:
         retained_paths = list(generations.iterdir()) + list((root / 'backups').glob('*')) + list(root.glob('deploy-*.stage'))
         if any(p.is_symlink() for p in retained_paths):
-            raise RuntimeError('Symlinked retained artifact; refusing demo cleanup')
+            raise RuntimeError('Symlinked retained artifact; refusing cleanup')
         candidates.extend(p for p in (root / 'backups').glob('Aglit AI-deploy-*.app')
                           if p.is_dir() and not p.is_symlink())
         candidates.extend(p for p in root.glob('deploy-*.stage')
                           if p.is_dir() and not p.is_symlink())
-    newest = set(candidates[:keep]) if source_audit is None else set()
     results = []
     for candidate in candidates:
         reason = None
@@ -356,6 +356,8 @@ def main():
     parser.add_argument("--keep", type=int, default=1)
     parser.add_argument("--min-age-seconds", type=int, default=3600)
     parser.add_argument("--demo-source-audit-base64")
+    parser.add_argument("--include-retired-artifacts", action="store_true",
+                        help="Also collect known retired backups and stage bundles with the same safety checks")
     parser.add_argument(
         "--during-deploy",
         action="store_true",
@@ -369,7 +371,7 @@ def main():
     with (root / ".generation-retention.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.record_current_app:
-            if not args.slug or args.apply or args.during_deploy or args.demo_source_audit_base64:
+            if not args.slug or args.apply or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts:
                 parser.error("--record-current-app requires --slug and cannot prune")
             record_current(root, args.slug, args.record_current_app)
             return
@@ -380,7 +382,8 @@ def main():
             exec(compile(base64.b64decode(args.demo_source_audit_base64), '<demo-audit>', 'exec'), namespace)
             source_audit = namespace['audit_bundle']
         results = prune(root, apply=args.apply, keep=args.keep, min_age_seconds=args.min_age_seconds,
-                        source_audit=source_audit, during_deploy=args.during_deploy)
+                        source_audit=source_audit, during_deploy=args.during_deploy,
+                        include_retired_artifacts=args.include_retired_artifacts)
         if source_audit is not None and any(record['action'] != 'removed' for record in results):
             raise SystemExit('Demo isolation pending: retained source bundle still has protected references or is too recent')
 
