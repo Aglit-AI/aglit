@@ -4087,45 +4087,47 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       fi
     done
   fi
-  # build-info.json is generated before the runtime-only payload intentionally drops unchanged
-  # native helpers. Rebind its native artifact entries to the exact helper bytes merged into this
-  # isolated candidate so the supervisor can verify the final bundle rather than stale build-host
-  # state.
+  # A deployer-sealed candidate must retain its exact build-info bytes. Validate merged native
+  # artifacts without changing the signed manifest; only the guest-signing path may rebind it.
   build_info="$temp_unpack_root/dist-electron/desktop-app/build-info.json"
   native_root="$temp_unpack_root/dist-electron/desktop-app"
-  python3 - "$build_info" "$native_root" <<'AGLIT_NATIVE_MANIFEST_PY'
+  python3 - "$build_info" "$native_root" {q('1' if sign_staged_app else '0')} <<'AGLIT_NATIVE_MANIFEST_PY'
 import hashlib
 import json
 import os
 import sys
 
-build_info_path, native_root = sys.argv[1:3]
+build_info_path, native_root, sign_staged_app = sys.argv[1:4]
 required_paths = [
     "bin/screen-capture-helper",
     "bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper",
 ]
 with open(build_info_path, "r", encoding="utf-8") as handle:
     build_info = json.load(handle)
-files = [
-    entry
-    for entry in (build_info.get("files") or [])
-    if entry.get("path") not in required_paths
-]
+existing_files = build_info.get("files") or []
+native_files = []
 for relative_path in required_paths:
     artifact_path = os.path.join(native_root, *relative_path.split("/"))
     with open(artifact_path, "rb") as handle:
         artifact_bytes = handle.read()
-    files.append({{
+    native_files.append({{
         "path": relative_path,
         "sha256": hashlib.sha256(artifact_bytes).hexdigest(),
         "bytes": len(artifact_bytes),
     }})
-build_info["files"] = sorted(files, key=lambda entry: entry.get("path", ""))
-temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
-with open(temporary_path, "w", encoding="utf-8") as handle:
-    json.dump(build_info, handle, indent=2)
-    handle.write("\\n")
-os.replace(temporary_path, build_info_path)
+if sign_staged_app == "0":
+    for actual in native_files:
+        matches = [entry for entry in existing_files if entry.get("path") == actual["path"]]
+        if len(matches) != 1 or any(matches[0].get(key) != actual[key] for key in ("sha256", "bytes")):
+            raise RuntimeError("Sealed native artifact manifest mismatch: " + actual["path"])
+else:
+    files = [entry for entry in existing_files if entry.get("path") not in required_paths]
+    build_info["files"] = sorted(files + native_files, key=lambda entry: entry.get("path", ""))
+    temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
+    with open(temporary_path, "w", encoding="utf-8") as handle:
+        json.dump(build_info, handle, indent=2)
+        handle.write("\\n")
+    os.replace(temporary_path, build_info_path)
 AGLIT_NATIVE_MANIFEST_PY
 fi
 if [ -d "$target_unpacked_subtree" ]; then
@@ -9155,45 +9157,47 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       fi
     done
   fi
-  # build-info.json is generated before the runtime-only payload intentionally drops unchanged
-  # native helpers. Rebind its native artifact entries to the exact helper bytes merged into this
-  # isolated candidate so the supervisor can verify the final bundle rather than stale build-host
-  # state.
+  # A deployer-sealed candidate must retain its exact build-info bytes. Validate merged native
+  # artifacts without changing the signed manifest; only the guest-signing path may rebind it.
   build_info="$temp_unpack_root/dist-electron/desktop-app/build-info.json"
   native_root="$temp_unpack_root/dist-electron/desktop-app"
-  python3 - "$build_info" "$native_root" <<'AGLIT_NATIVE_MANIFEST_PY'
+  python3 - "$build_info" "$native_root" {q('1' if sign_staged_app else '0')} <<'AGLIT_NATIVE_MANIFEST_PY'
 import hashlib
 import json
 import os
 import sys
 
-build_info_path, native_root = sys.argv[1:3]
+build_info_path, native_root, sign_staged_app = sys.argv[1:4]
 required_paths = [
     "bin/screen-capture-helper",
     "bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper",
 ]
 with open(build_info_path, "r", encoding="utf-8") as handle:
     build_info = json.load(handle)
-files = [
-    entry
-    for entry in (build_info.get("files") or [])
-    if entry.get("path") not in required_paths
-]
+existing_files = build_info.get("files") or []
+native_files = []
 for relative_path in required_paths:
     artifact_path = os.path.join(native_root, *relative_path.split("/"))
     with open(artifact_path, "rb") as handle:
         artifact_bytes = handle.read()
-    files.append({{
+    native_files.append({{
         "path": relative_path,
         "sha256": hashlib.sha256(artifact_bytes).hexdigest(),
         "bytes": len(artifact_bytes),
     }})
-build_info["files"] = sorted(files, key=lambda entry: entry.get("path", ""))
-temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
-with open(temporary_path, "w", encoding="utf-8") as handle:
-    json.dump(build_info, handle, indent=2)
-    handle.write("\\n")
-os.replace(temporary_path, build_info_path)
+if sign_staged_app == "0":
+    for actual in native_files:
+        matches = [entry for entry in existing_files if entry.get("path") == actual["path"]]
+        if len(matches) != 1 or any(matches[0].get(key) != actual[key] for key in ("sha256", "bytes")):
+            raise RuntimeError("Sealed native artifact manifest mismatch: " + actual["path"])
+else:
+    files = [entry for entry in existing_files if entry.get("path") not in required_paths]
+    build_info["files"] = sorted(files + native_files, key=lambda entry: entry.get("path", ""))
+    temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
+    with open(temporary_path, "w", encoding="utf-8") as handle:
+        json.dump(build_info, handle, indent=2)
+        handle.write("\\n")
+    os.replace(temporary_path, build_info_path)
 AGLIT_NATIVE_MANIFEST_PY
 fi
 if [ -d "$target_unpacked_subtree" ]; then
