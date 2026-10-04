@@ -167,3 +167,32 @@ test('IPv6 USB ingress rejects PAC settings that CFNetwork cannot parse', async 
     proxy.stop();
   }
 });
+
+test('USB Metro opt-in forwards only the exact local origin and preserves requests', async () => {
+  const received = [];
+  const upstream = http.createServer((req, res) => {
+    received.push({ method: req.method, url: req.url, host: req.headers.host });
+    res.end('metro-bundle');
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const metroPort = upstream.address().port;
+  const proxy = createDeviceProxy({ listenHost: '::1', deviceAddress: '::2', port: 18889, upstreamPort: 8788, metroPort });
+  proxy.server.listen(0, '::1');
+  await once(proxy.server, 'listening');
+  const request = (path, method = 'GET') => new Promise((resolve, reject) => {
+    const r = http.request({ host: '::1', port: proxy.server.address().port, path, method }, res => {
+      let body = '';res.on('data', c => body += c); res.on('end', () => resolve({ status: res.statusCode, body }));
+    });r.on('error', reject);r.end();
+  });
+  try {
+    assert.deepEqual(await request(`http://[::1]:${metroPort}/index.bundle?platform=ios`), { status: 200, body: 'metro-bundle' });
+    assert.equal((await request(`http://[::1]:${metroPort}/status`, 'HEAD')).status, 200);
+    assert.equal((await request(`http://[::1]:${metroPort}/symbolicate`, 'POST')).status, 200);
+    for (const url of [`http://127.0.0.1:${metroPort}/`, `http://[::2]:${metroPort}/`, `https://[::1]:${metroPort}/`, `http://user@[::1]:${metroPort}/`, 'http://example.com/']) assert.equal((await request(url)).status, 403);
+    assert.equal((await request(`http://[::1]:${metroPort}/`, 'DELETE')).status, 403);
+    assert.equal(received.length, 3);
+    assert.deepEqual(received[0], { method: 'GET', url: '/index.bundle?platform=ios', host: `[::1]:${metroPort}` });
+    assert.throws(() => createDeviceProxy({ listenHost: '127.0.0.1', deviceAddress: '127.0.0.2', port: 18889, upstreamPort: 8788, metroPort }), /IPv6 USB/);
+  } finally { proxy.stop();upstream.close(); }
+});

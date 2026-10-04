@@ -55,7 +55,7 @@ HTTPS stack without terminating TLS. The phone must trust that stack's developme
 CA through normal iOS certificate provisioning.
 
 For a normal Google login through this manual USB proxy, the optional
-`--google-oauth-direct` argument allows only the fixed Google OAuth, token, and
+`--google-oauth-direct --metro-port=8081` argument allows only the fixed Google OAuth, token, and
 login-resource HTTPS authorities declared in the ingress script. Those connections
 go directly to Google with TLS unchanged. The option requires IPv6 ingress and
 defaults off; other destinations, ports, and peers remain rejected. Application
@@ -206,3 +206,5 @@ The canonical iPhone `set_orientation` action adds `LANDSCAPE_RIGHT`; its bridge
 maps that value to the existing WDA opposite-landscape token. Generated runtime
 schema artifacts must be loaded before the SDK accepts the new enum. An older
 runtime must reject it rather than silently choosing another orientation.
+
+For a manual USB proxy, `--metro-port=8081` permits HTTP requests and WebSocket upgrades only to the proxy host’s exact IPv6 Metro origin. This lets the development client load its bundle and Metro updates while all other HTTP destinations remain denied. Restore the original iOS proxy settings after QA.
