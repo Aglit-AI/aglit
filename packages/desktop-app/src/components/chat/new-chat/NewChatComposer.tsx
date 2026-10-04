@@ -101,6 +101,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     setListening(true);
     try {
       await recorder.startRecording();
+    } catch {
+      // The recorder reports startup failures through its error state below.
+      // Keep expected mic failures out of the WebView's global crash recovery.
     } finally {
       // Permission and connection may resolve after cancellation or unmount.
       // Do not allow a new startup until the cancelled startup releases its mic.
