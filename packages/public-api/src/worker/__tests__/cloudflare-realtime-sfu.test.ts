@@ -301,6 +301,34 @@ describe('Cloudflare Realtime SFU adapter', () => {
     );
   });
 
+  it('publishes ready replicas once while retaining an active publisher during half-started replacement', async () => {
+    const env = createEnv();
+    const put = jest.spyOn(env.USER_SESSIONS, 'put');
+    const ready = {
+      realtimeSessionId: 'ready',
+      participantId: 'publisher',
+      participantRole: 'publisher' as const,
+      participantSubject: 'device',
+      deviceId: 'device',
+      workspaceId: 'workspace',
+      chatSessionId: 'chat',
+      agentId: 'agent',
+      streamId: 'display',
+      createdAt: new Date().toISOString(),
+      tracks: [{ location: 'local', trackName: 'video', kind: 'video' }],
+    };
+    await createCloudflareRealtimeSession(env, ready);
+    expect(put).toHaveBeenCalledTimes(5); // Previously create + store required seven writes.
+    const scope = { deviceId: 'device', streamId: 'display' };
+    await expect(listCloudflareRealtimeSessionsForSourceScope(env, scope)).resolves.toEqual([ready]);
+    put.mockClear();
+    await createCloudflareRealtimeSession(env, { ...ready, realtimeSessionId: 'starting', tracks: [] });
+    expect(put).toHaveBeenCalledTimes(4);
+    await expect(listCloudflareRealtimeSessionsForSourceScope(env, scope)).resolves.toEqual([ready]);
+    await deleteCloudflareRealtimeSession(env, 'ready');
+    await expect(loadCloudflareRealtimeSession(env, 'ready')).resolves.toBeNull();
+  });
+
   it('keeps hot-path mutations to one viewer write and two publisher writes', async () => {
     const env = createEnv();
     const putSpy = jest.spyOn(env.USER_SESSIONS, 'put');

@@ -482,9 +482,16 @@ export const createCloudflareRealtimeSession = async (
       { expirationTtl: REALTIME_SESSION_TTL_SECONDS }
     ),
   ];
-  // Creating an SFU publisher session does not make it viewable. The active source index is
-  // promoted only by storeCloudflareRealtimeSession after a local video track is registered, so
-  // a half-started replacement can never hide the last ready publisher during a deploy.
+  // Signed publisher replicas can arrive with an already registered local video track.
+  // Promote those in this write, without rewriting the session and scope snapshot again.
+  // A half-started replacement still cannot hide the last ready publisher.
+  if (hasReadyLocalPublisherTrack(record)) {
+    writes.push(
+      env.USER_SESSIONS.put(buildCloudflareRealtimeSourceActiveKey(record), serialized, {
+        expirationTtl: REALTIME_SESSION_TTL_SECONDS,
+      })
+    );
+  }
   await completeRealtimeSessionMirrors(
     env,
     record,
