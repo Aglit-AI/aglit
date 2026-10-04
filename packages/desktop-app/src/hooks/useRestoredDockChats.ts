@@ -11,18 +11,20 @@ import {
 } from '../utils/remoteBootstrapFailurePolicy';
 
 /** Restoring a saved layout requires a fresh read of each otherwise-unverified chat. */
-export function useRestoredDockChats(
+export function useRestoredDockChatState(
   chats: MiniChatDescriptor[],
   accountScopeKey: string | null,
   authorizedScopes?: AuthorizedRemoteScope[]
-): string[] {
+): { authorizedChatKeys: string[]; restoring: boolean } {
   const [verified, setVerified] = useState<{ account: string | null; keys: string[] }>({
     account: null,
     keys: [],
   });
+  const [restoredAccount, setRestoredAccount] = useState<string | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [queue] = useState(() => new IdentityBoundedQueue(1));
   const generation = useRef(0);
+  const checked = useRef({ account: accountScopeKey, epoch: 0, keys: new Set<string>() });
   const accountRef = useRef(accountScopeKey);
   const chatsRef = useRef(chats);
   const scopesRef = useRef(authorizedScopes);
@@ -36,40 +38,66 @@ export function useRestoredDockChats(
 
   useEffect(() => {
     const refresh = () => {
-      // Prior read results are not durable permissions and never survive revalidation.
-      setVerified({ account: accountRef.current, keys: [] });
-      verifiedRef.current = { account: accountRef.current, keys: [] };
+      // Focus is not a principal change. Keep already verified surfaces mounted while the
+      // server rechecks them; a rejected read removes that identity as soon as it answers.
       setRefreshEpoch(epoch => epoch + 1);
+    };
+    const resetCredentials = () => {
+      const empty = { account: accountRef.current, keys: [] };
+      verifiedRef.current = empty;
+      setVerified(empty);
+      setRestoredAccount(null);
+      refresh();
     };
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh();
     };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, refresh);
+    window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, resetCredentials);
     return () => {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, refresh);
+      window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, resetCredentials);
     };
   }, []);
 
   useEffect(() => {
     if (verifiedRef.current.account !== accountScopeKey) {
+      checked.current = { account: accountScopeKey, epoch: refreshEpoch, keys: new Set() };
       const empty = { account: accountScopeKey, keys: [] };
       verifiedRef.current = empty;
       setVerified(empty);
+      setRestoredAccount(null);
     }
-    if (!accountScopeKey || !scopesRef.current) return;
+    // An optimistic account shell is not a completed remote auth bootstrap.
+    // Do not mark saved identities failed before request credentials are available.
+    if (!accountScopeKey || !scopesRef.current?.length) return;
     let cancelled = false;
     const requestGeneration = ++generation.current;
     const current = verifiedRef.current;
-    const keys = new Set(current.account === accountScopeKey ? current.keys : []);
+    const identities = new Set(chatsRef.current.map(miniChatIdentityKey));
+    const keys = new Set(
+      current.account === accountScopeKey ? current.keys.filter(key => identities.has(key)) : []
+    );
+    if (checked.current.account !== accountScopeKey || checked.current.epoch !== refreshEpoch) {
+      checked.current = { account: accountScopeKey, epoch: refreshEpoch, keys: new Set() };
+    }
+    const checkedKeys = checked.current.keys;
+    const revoke = (key: string) => {
+      keys.delete(key);
+      const latest = verifiedRef.current;
+      if (latest.account === accountScopeKey && latest.keys.includes(key)) {
+        const next = { account: accountScopeKey, keys: latest.keys.filter(value => value !== key) };
+        verifiedRef.current = next;
+        setVerified(next);
+      }
+    };
     const missing = chatsRef.current.filter(
       chat =>
         chat.deviceId &&
         chat.workspaceId &&
-        !keys.has(miniChatIdentityKey(chat)) &&
+        !checkedKeys.has(miniChatIdentityKey(chat)) &&
         !scopesRef.current?.some(scope =>
           isAuthorizedRemoteScope(scope, {
             deviceId: chat.deviceId ?? null,
@@ -97,7 +125,11 @@ export function useRestoredDockChats(
                   )
           );
           if (cancelled || accountRef.current !== accountScopeKey) break;
-          if (!result || result.success === false) continue;
+          if (!result || result.success === false) {
+            checkedKeys.add(key);
+            revoke(key);
+            continue;
+          }
           const conversation = (result.conversation ?? result.chat) as
             | SessionConversation
             | undefined;
@@ -108,15 +140,27 @@ export function useRestoredDockChats(
             conversation.agentId !== chat.agentId ||
             (context?.deviceId && context.deviceId !== chat.deviceId) ||
             (context?.workspaceId && context.workspaceId !== chat.workspaceId)
-          )
+          ) {
+            checkedKeys.add(key);
+            revoke(key);
             continue;
+          }
           keys.add(key);
-          const next = { account: accountScopeKey, keys: [...keys] };
-          verifiedRef.current = next;
-          setVerified(next);
         } catch {
-          // Offline, revoked or deleted chats keep their saved layout, without gaining visibility.
+          if (cancelled || accountRef.current !== accountScopeKey) break;
+          checkedKeys.add(key);
+          // Saved descriptors are layout only. Failed reads never grant or retain visibility.
+          revoke(key);
         }
+      }
+      if (!cancelled && accountRef.current === accountScopeKey) {
+        // A full reload reveals newly verified chats as one batch, rather than opening them
+        // one at a time. These grants remain in memory and are reset on credential changes.
+        keys.forEach(key => checkedKeys.add(key));
+        const next = { account: accountScopeKey, keys: [...keys] };
+        verifiedRef.current = next;
+        setVerified(next);
+        setRestoredAccount(accountScopeKey);
       }
     })();
     return () => {
@@ -124,5 +168,16 @@ export function useRestoredDockChats(
     };
   }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, queue]);
 
-  return verified.account === accountScopeKey ? verified.keys : [];
+  return {
+    authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],
+    restoring: Boolean(authorizedScopes && accountScopeKey && restoredAccount !== accountScopeKey),
+  };
+}
+
+export function useRestoredDockChats(
+  chats: MiniChatDescriptor[],
+  accountScopeKey: string | null,
+  authorizedScopes?: AuthorizedRemoteScope[]
+): string[] {
+  return useRestoredDockChatState(chats, accountScopeKey, authorizedScopes).authorizedChatKeys;
 }

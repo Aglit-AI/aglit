@@ -422,7 +422,7 @@ def find_tart_binary():
 
 tart = find_tart_binary()
 
-def require_restored_guest_vms():
+def require_installed_guest_vms():
     listed = subprocess.run(
         [tart, 'list', '--format', 'json'],
         stdout=subprocess.PIPE,
@@ -449,11 +449,11 @@ def require_restored_guest_vms():
         raise RuntimeError(
             'Tart VM(s) missing on this host: '
             + ', '.join(missing)
-            + '. Restore the Aglit-captured image first: '
-            + 'pnpm run bootstrap:managed-mac -- --target-host <host>'
+            + '. Install macOS into the Tart VM, complete first login, and enable guest SSH before bootstrap. '
+            + 'For an intentional captured-image restore, use pnpm run restore:managed-mac -- --target-host <host>'
         )
 
-require_restored_guest_vms()
+require_installed_guest_vms()
 
 TART_LOCKED_SUBCOMMANDS = {'exec', 'get', 'set', 'stop'}
 
@@ -1513,6 +1513,39 @@ rm -rf "$rollback_dir"
     )
     print(f'  codex proxy wrapper installed for {vm_name}')
 
+def seed_guest_identity(target):
+    vm_name = target.get('vmName')
+    identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
+    encoded = (identity.get('privateKeyBase64') or '').strip()
+    expected = (identity.get('publicKeyFingerprint') or identity.get('fingerprint') or '').strip()
+    if not target.get('deviceId'):
+        return  # Pre-registry setup; identity is installed by the registered deploy.
+    if not encoded or not re.fullmatch(r'[0-9a-fA-F]{64}', expected):
+        raise RuntimeError('Registered fresh guest requires seeded identity and fingerprint')
+    key_bytes = base64.b64decode(encoded, validate=True)
+    script = r'''
+set -eu
+umask 077
+root="$HOME/Library/Application Support/Aglit AI"
+mkdir -p "$root"
+key="$root/app-rsa-key.pem"
+staged="$(mktemp "$root/.identity.XXXXXX")"
+trap 'rm -f "$staged"' EXIT
+cat > "$staged"
+actual="$(openssl pkey -in "$staged" -pubout -outform DER 2>/dev/null | shasum -a 256 | awk '{print $1}')"
+[ "$actual" = EXPECTED_FINGERPRINT ] || { echo 'Seeded identity fingerprint mismatch' >&2; exit 65; }
+if [ -e "$key" ]; then
+  [ ! -L "$key" ] || { echo 'Runtime identity must not be a symlink' >&2; exit 65; }
+  existing="$(openssl pkey -in "$key" -pubout -outform DER 2>/dev/null | shasum -a 256 | awk '{print $1}')"
+  [ "$existing" = "$actual" ] || { echo 'Existing runtime identity differs; preserved' >&2; exit 65; }
+else
+  # Hard-link installation cannot overwrite a concurrently created identity.
+  ln "$staged" "$key"
+fi
+chmod 600 "$key"
+'''.replace('EXPECTED_FINGERPRINT', shlex.quote(expected.lower()))
+    tart_shell_input(vm_name, script, input_bytes=key_bytes, timeout=30)
+
 def verify_guest_identity(target):
     vm_name = target.get('vmName')
     device_id = target.get('deviceId') or ''
@@ -1647,6 +1680,7 @@ for target in guest_targets:
     bootstrap_guest_policy(vm_name)
     unlock_guest_login_keychain(vm_name)
     stage_chrome_enrollment(vm_name)
+    seed_guest_identity(target)
     install_guest_codex_proxy(target)
     verify_guest_identity(target)
     verify_guest_runtime_state(target)

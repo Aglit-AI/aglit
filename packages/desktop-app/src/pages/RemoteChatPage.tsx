@@ -12,17 +12,10 @@ import {
   useState,
 } from 'react';
 
-import type {
-  AgentScenario,
-  ChatUIMode,
-  LiveStream,
-  RemoteRouteChangedEventDetail,
-  VisualFrame,
-} from '@aglit-ai/types';
+import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
   Provider,
   REMOTE_ACCESS_ERRORS,
-  REMOTE_ROUTE_CHANGED_EVENT,
   SessionConversation,
   normalizeChatModeParam,
 } from '@aglit-ai/types';
@@ -111,8 +104,8 @@ import {
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
-import { publishRemoteChatSessionId } from '../utils/publishRemoteChatSessionId';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import { publishRemoteChatSessionId } from '../utils/publishRemoteChatSessionId';
 import {
   conflictsWithConcreteRemoteChatSession,
   resolveRemoteChatSessionId,
@@ -128,10 +121,6 @@ import {
   readPreferredRemoteChatSurface,
 } from '../utils/remoteScopedNavigation';
 import { buildRemoteDeviceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
-import {
-  resolveAuthenticatedSwitchChat,
-  retainChatOnEmployeeSwitch,
-} from '../utils/retainChatOnEmployeeSwitch';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
@@ -1534,53 +1523,6 @@ export function RemoteChatPage({
     floatingChatViewport,
   ]);
   const compactViewedUpdate = useChatViewedUpdate(compactDockChat);
-  useEffect(() => {
-    const retained = resolveAuthenticatedSwitchChat({
-      chat: compactDockChat,
-      activeSessionId: sessionIdParam,
-      routeDeviceId: remoteRouteDeviceId,
-      workspaceId: authenticatedConversationWorkspaceId,
-      authenticatedAgentId: authenticatedScopeAgentId,
-      isAuthenticated,
-      hasCompletedInitialAuthValidation,
-      savedChat:
-        dockChats.find(
-          chat =>
-            chat.sessionId === sessionIdParam &&
-            chat.deviceId === remoteRouteDeviceId &&
-            chat.workspaceId === authenticatedConversationWorkspaceId &&
-            chat.agentId === authenticatedScopeAgentId
-        ) ?? null,
-      hydratedIdentity: hydratedConversationIdentity,
-    });
-    if (!retained) return;
-    const onRouteChange = (event: Event) => {
-      const nextRoute = (event as CustomEvent<RemoteRouteChangedEventDetail>).detail?.route;
-      const nextDeviceId = nextRoute?.deviceId;
-      retainChatOnEmployeeSwitch(
-        retained.chat,
-        sessionIdParam,
-        nextDeviceId,
-        chat =>
-          useWebChatDockStore
-            .getState()
-            .openChat(chat, { authenticatedOwner: retained.authenticatedOwner }),
-        nextRoute?.workspaceId
-      );
-    };
-    window.addEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange);
-    return () => window.removeEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange);
-  }, [
-    compactDockChat,
-    authenticatedConversationWorkspaceId,
-    authenticatedScopeAgentId,
-    dockChats,
-    hasCompletedInitialAuthValidation,
-    hydratedConversationIdentity,
-    isAuthenticated,
-    remoteRouteDeviceId,
-    sessionIdParam,
-  ]);
   const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
     minimizeMiniChatSession(chat);
   }, []);

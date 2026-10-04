@@ -26,8 +26,8 @@ import {
   useRemoteNewChatLaunchStore,
 } from '../../../stores/remoteNewChatLaunchStore';
 import {
-  selectScopedConversation,
   scopedConversationKey,
+  selectScopedConversation,
   useSessionConversationStore,
 } from '../../../stores/sessionConversationStore';
 import {
@@ -36,8 +36,8 @@ import {
 } from '../../../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
-  resolveMiniChatTitle,
   miniChatIdentityKey,
+  resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
@@ -121,6 +121,8 @@ export const resolveMiniChatAgentName = (options: {
 
 type WebChatDockProps = {
   chats: MiniChatDescriptor[];
+  /** Complete saved layout: authorization and expanded-route filtering are not open actions. */
+  layoutChats?: MiniChatDescriptor[];
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
 };
@@ -694,7 +696,7 @@ const MiniChat = memo(function MiniChat({
   );
 });
 
-export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
+export function WebChatDock({ chats, layoutChats = chats, onClose, onExpand }: WebChatDockProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const [hydrationQueue] = useState(() => new IdentityBoundedQueue(2));
@@ -703,12 +705,12 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const hasPresentedChatsRef = useRef(false);
-  const previousChatIdsRef = useRef(new Set(chats.map(miniChatIdentityKey)));
+  const previousChatIdsRef = useRef(new Set(layoutChats.map(miniChatIdentityKey)));
   const previousLastChatIdRef = useRef(
-    chats.length ? miniChatIdentityKey(chats[chats.length - 1]) : null
+    layoutChats.length ? miniChatIdentityKey(layoutChats[layoutChats.length - 1]) : null
   );
   const previousMinimizedRef = useRef(
-    new Map(chats.map(chat => [miniChatIdentityKey(chat), chat.minimized === true]))
+    new Map(layoutChats.map(chat => [miniChatIdentityKey(chat), chat.minimized === true]))
   );
   const virtualizeRuntime = chats.length > MAX_UNVIRTUALIZED_CHATS;
 
@@ -736,21 +738,23 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
 
   useLayoutEffect(() => {
     const previousChatIds = previousChatIdsRef.current;
-    const hasNewChat = chats.some(chat => !previousChatIds.has(miniChatIdentityKey(chat)));
-    const lastChatId = chats.length ? miniChatIdentityKey(chats[chats.length - 1]) : null;
+    const hasNewChat = layoutChats.some(chat => !previousChatIds.has(miniChatIdentityKey(chat)));
+    const lastChatId = layoutChats.length
+      ? miniChatIdentityKey(layoutChats[layoutChats.length - 1])
+      : null;
     const hasReorderedRightmostChat =
-      chats.length === previousChatIds.size && lastChatId !== previousLastChatIdRef.current;
-    const restoredChat = [...chats]
+      layoutChats.length === previousChatIds.size && lastChatId !== previousLastChatIdRef.current;
+    const restoredChat = [...layoutChats]
       .reverse()
       .find(
         chat =>
           previousMinimizedRef.current.get(miniChatIdentityKey(chat)) === true &&
           chat.minimized !== true
       );
-    previousChatIdsRef.current = new Set(chats.map(miniChatIdentityKey));
+    previousChatIdsRef.current = new Set(layoutChats.map(miniChatIdentityKey));
     previousLastChatIdRef.current = lastChatId;
     previousMinimizedRef.current = new Map(
-      chats.map(chat => [miniChatIdentityKey(chat), chat.minimized === true])
+      layoutChats.map(chat => [miniChatIdentityKey(chat), chat.minimized === true])
     );
 
     const scrollContainer = scrollContainerRef.current;
@@ -788,7 +792,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
       if (delta)
         scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
     }
-  }, [accountScopeKey, chats, floatingChatViewport]);
+  }, [accountScopeKey, chats, layoutChats, floatingChatViewport]);
 
   if (chats.length === 0 || !floatingChatViewport) {
     return null;

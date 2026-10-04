@@ -643,3 +643,57 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 });
+
+describe('saved layout presentation across employee selection and authorization restore', () => {
+  beforeEach(resetWebChatDockTestState);
+  it('keeps scroll fixed as saved windows return from route exclusion and permission checks', () => {
+    const second = { ...chat, sessionId: 'session-2' };
+    const third = { ...chat, sessionId: 'session-3' };
+    const layout = [chat, second, third];
+    const view = render(
+      <WebChatDock chats={[second]} layoutChats={layout} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    dock.scrollLeft = 240;
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    view.rerender(
+      <WebChatDock
+        chats={[chat, second]}
+        layoutChats={layout}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    view.rerender(
+      <WebChatDock chats={layout} layoutChats={layout} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(dock.scrollLeft).toBe(240);
+  });
+  it('still reveals an explicitly opened new window with a filtered layout', () => {
+    const second = { ...chat, sessionId: 'session-2' };
+    const third = { ...chat, sessionId: 'session-3' };
+    const view = render(
+      <WebChatDock
+        chats={[second]}
+        layoutChats={[chat, second]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollWidth', { configurable: true, value: 900 });
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    view.rerender(
+      <WebChatDock
+        chats={[second, third]}
+        layoutChats={[chat, second, third]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(scrollTo).toHaveBeenCalledWith({ left: 900, behavior: 'smooth' });
+  });
+});
