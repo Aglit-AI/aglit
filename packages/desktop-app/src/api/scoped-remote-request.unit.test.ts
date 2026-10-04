@@ -222,3 +222,25 @@ it('does not start auth recovery after the caller cancels', async () => {
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it('authenticates each team explicitly and never borrows another team credential on reload', async () => {
+  fetcher
+    .mockResolvedValueOnce(auth('mike-team-one'))
+    .mockResolvedValueOnce(json({ ok: true }))
+    .mockResolvedValueOnce(auth('mike-team-two'))
+    .mockResolvedValueOnce(json({ ok: true }))
+    .mockResolvedValueOnce(json({ ok: true }));
+  for (const workspaceId of ['team-one', 'team-two', 'team-one']) {
+    await requestScopedRemoteJson(
+      { deviceId: 'mike', workspaceId },
+      `/chats/saved?deviceId=mike&workspaceId=${workspaceId}`,
+      'GET',
+      undefined,
+      { sessionId: 'saved' }
+    );
+  }
+  expect(fetcher).toHaveBeenCalledTimes(5);
+  expect(fetcher.mock.calls[0][0].searchParams.get('workspaceId')).toBe('team-one');
+  expect(fetcher.mock.calls[2][0].searchParams.get('workspaceId')).toBe('team-two');
+  expect(fetcher.mock.calls[4][1].headers['X-Aglit-Remote-Session']).toBe('mike-team-one');
+});

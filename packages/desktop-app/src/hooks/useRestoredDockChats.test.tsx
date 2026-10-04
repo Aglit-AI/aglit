@@ -8,7 +8,7 @@ import {
   readPersistedChats,
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
-import { useRestoredDockChats } from './useRestoredDockChats';
+import { useRestoredDockChatState, useRestoredDockChats } from './useRestoredDockChats';
 
 jest.mock('../config/api-auth-storage', () => ({
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'aglit:test-credentials-changed',
@@ -272,4 +272,32 @@ it('removes a revoked identity without waiting for the remaining background chec
   expect(hook.result.current).toEqual([miniChatIdentityKey(c)]);
   await act(async () => finish(response(c)));
   expect(hook.result.current).toEqual([miniChatIdentityKey(c)]);
+});
+
+it('finishes a cold restore before presenting any selected-employee subset', async () => {
+  let finish!: (value: unknown) => void;
+  mockGetChat.mockReturnValue(
+    new Promise(resolve => {
+      finish = resolve;
+    })
+  );
+  const hook = renderHook(() => useRestoredDockChatState([a, b], account, scopesB));
+  expect(hook.result.current.restoring).toBe(true);
+  await act(async () => finish(response(a)));
+  await waitFor(() => expect(hook.result.current.restoring).toBe(false));
+  expect(visible([a, b], scopesB, hook.result.current.authorizedChatKeys)).toEqual([a, b]);
+});
+
+it('waits for authenticated bootstrap before checking saved Mike team chats on Milly refresh', async () => {
+  mockGetChat.mockImplementation(async (_id, agent) => response(agent === a.agentId ? a : b));
+  const chats = [a, b];
+  const hook = renderHook(({ scopes }) => useRestoredDockChatState(chats, account, scopes), {
+    initialProps: { scopes: [] as typeof scopesA },
+  });
+  expect(hook.result.current.restoring).toBe(true);
+  expect(mockGetChat).not.toHaveBeenCalled();
+  hook.rerender({ scopes: scopesB });
+  await waitFor(() => expect(hook.result.current.restoring).toBe(false));
+  expect(mockGetChat).toHaveBeenCalledTimes(1);
+  expect(visible(chats, scopesB, hook.result.current.authorizedChatKeys)).toEqual(chats);
 });
