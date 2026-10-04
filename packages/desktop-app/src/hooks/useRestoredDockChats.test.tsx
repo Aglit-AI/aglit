@@ -159,6 +159,25 @@ it('never restores a closed chat from an in-flight result or on reload', async (
   expect(mockGetChat).toHaveBeenCalledTimes(1);
 });
 
+it('freshly authorizes a closed off-employee chat when Recents reopens it without a focus change', async () => {
+  mockGetChat.mockResolvedValue(response(b));
+  const hook = renderHook(({ chats }) => useRestoredDockChats(chats, account, scopesA), {
+    initialProps: { chats: [a, b] },
+  });
+  await waitFor(() => expect(hook.result.current).toEqual([miniChatIdentityKey(b)]));
+  hook.rerender({ chats: [a] });
+  await waitFor(() => expect(hook.result.current).toEqual([]));
+  hook.rerender({ chats: [a, b] });
+  await waitFor(() => expect(hook.result.current).toEqual([miniChatIdentityKey(b)]));
+  expect(mockGetChat).toHaveBeenCalledTimes(2);
+  hook.rerender({ chats: [a] });
+  await waitFor(() => expect(hook.result.current).toEqual([]));
+  mockGetChat.mockRejectedValue(new Error('Forbidden'));
+  hook.rerender({ chats: [a, b] });
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(3));
+  expect(hook.result.current).toEqual([]);
+});
+
 it('drops delayed grants on account switching and rechecks after credentials change', async () => {
   let finish!: (value: unknown) => void;
   mockGetChat

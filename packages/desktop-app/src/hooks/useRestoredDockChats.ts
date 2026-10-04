@@ -101,6 +101,11 @@ export function useRestoredDockChatState(
       checked.current = { account: accountScopeKey, epoch: refreshEpoch, keys: new Set() };
     }
     const checkedKeys = checked.current.keys;
+    // Closing a window ends that check's lifetime. Reopening the same identity
+    // must authorize it again, even before the next focus/credential epoch.
+    for (const key of checkedKeys) {
+      if (!identities.has(key)) checkedKeys.delete(key);
+    }
     const revoke = (key: string) => {
       keys.delete(key);
       const latest = verifiedRef.current;
