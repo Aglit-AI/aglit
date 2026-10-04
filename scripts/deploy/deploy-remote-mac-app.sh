@@ -5907,6 +5907,28 @@ if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry 
 if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
     force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
 payload["ExtensionInstallForcelist"] = force_list
+
+# Force installation must be mandatory on macOS. Ordinary /Library/Preferences
+# values are recommended and Chrome rejects recommended force-install policies.
+managed_policy_path = "/Library/Managed Preferences/com.google.Chrome.plist"
+managed_payload = {}
+if os.path.exists(managed_policy_path):
+    with open(managed_policy_path, "rb") as handle:
+        managed_payload = plistlib.load(handle)
+    if not isinstance(managed_payload, dict):
+        raise ValueError("Existing managed Chrome preferences must be an object")
+managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
+if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
+    raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
+if not any(entry.split(";", 1)[0] == nopecha_id for entry in managed_force_list):
+    managed_force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
+with open(managed_tmp_path, "wb") as handle:
+    plistlib.dump(managed_payload, handle, sort_keys=True)
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(managed_policy_path)], check=True)
+subprocess.run(["sudo", "-n", "cp", managed_tmp_path, managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
 with open(tmp_path, "wb") as handle:
     plistlib.dump(payload, handle, sort_keys=True)
@@ -11006,6 +11028,28 @@ if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry 
 if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
     force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
 payload["ExtensionInstallForcelist"] = force_list
+
+# Force installation must be mandatory on macOS. Ordinary /Library/Preferences
+# values are recommended and Chrome rejects recommended force-install policies.
+managed_policy_path = "/Library/Managed Preferences/com.google.Chrome.plist"
+managed_payload = {}
+if os.path.exists(managed_policy_path):
+    with open(managed_policy_path, "rb") as handle:
+        managed_payload = plistlib.load(handle)
+    if not isinstance(managed_payload, dict):
+        raise ValueError("Existing managed Chrome preferences must be an object")
+managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
+if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
+    raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
+if not any(entry.split(";", 1)[0] == nopecha_id for entry in managed_force_list):
+    managed_force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
+with open(managed_tmp_path, "wb") as handle:
+    plistlib.dump(managed_payload, handle, sort_keys=True)
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(managed_policy_path)], check=True)
+subprocess.run(["sudo", "-n", "cp", managed_tmp_path, managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
 with open(tmp_path, "wb") as handle:
     plistlib.dump(payload, handle, sort_keys=True)
