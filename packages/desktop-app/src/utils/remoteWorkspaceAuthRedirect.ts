@@ -140,11 +140,20 @@ export const buildRemoteWorkspaceHomepageLoginUrl = (currentUrl: string): string
   homepage.hostname = homepage.hostname.replace(/^(console|app)\./, '');
   const isLoginEntry = current.pathname === '/' && current.searchParams.get('login') === '1';
   const destination = isLoginEntry
-    ? resolveRemoteWorkspaceLoginRedirect(currentUrl) ?? new URL('/', consoleOrigin).toString()
+    ? (resolveRemoteWorkspaceLoginRedirect(currentUrl) ?? new URL('/', consoleOrigin).toString())
     : normalizeUserFacingRemoteRedirectTarget(currentUrl);
   homepage.searchParams.set('login', '1');
   homepage.searchParams.set('redirectTo', destination);
   return homepage.toString();
+};
+
+/** Start a new login without returning to a failed or consumed OAuth callback. */
+export const buildRemoteOAuthRecoveryLoginUrl = (currentUrl: string): string => {
+  const destination = new URL(currentUrl);
+  destination.pathname = '/';
+  destination.search = '';
+  destination.hash = '';
+  return buildRemoteWorkspaceHomepageLoginUrl(destination.toString());
 };
 
 export const shouldRedirectRemoteWorkspaceAuthToApp = (options: {

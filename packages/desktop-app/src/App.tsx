@@ -370,7 +370,7 @@ function RemoteScopedApp() {
               className="mt-4 rounded-lg bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-700"
               onClick={remote.onRetry}
             >
-              Retry connection
+              {remote.retryLabel}
             </button>
           </div>
         </div>

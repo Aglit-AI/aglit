@@ -92,6 +92,7 @@ import {
 } from '../utils/remoteSurfaceAuthApi';
 import { shouldRetryRemoteAuthCheckWithoutSession } from '../utils/remoteSurfaceAuthPayload';
 import {
+  buildRemoteOAuthRecoveryLoginUrl,
   isRemoteWorkspaceLoginEntry,
   resolveRemoteWorkspaceLoginRedirect,
 } from '../utils/remoteWorkspaceAuthRedirect';
@@ -101,6 +102,10 @@ import {
   resolveRemoteEmployeeSelectionView,
 } from './remoteDeviceWorkspaceSelection';
 import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
+import {
+  useRemoteAuthBootstrapEffect,
+  useRemoteAuthRecoveryAction,
+} from './useRemoteAuthBootstrapEffect';
 
 const clearStaleRemoteWorkspaceSessionState = (
   options: { clearPublicAuth?: boolean } = {}
@@ -1448,6 +1453,7 @@ export interface RemoteAppBootstrapState {
   onLoginSuccess: (payload?: CompanyEmailLoginSuccessPayload) => void;
   onTwoFactorComplete: () => void;
   onRetry: () => void;
+  retryLabel: string;
   error: string | null;
 }
 
@@ -1655,6 +1661,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const [isInitializing, setIsInitializing] = useState(true);
   const [isOAuthCallbackPending, setIsOAuthCallbackPending] = useState(hasHostedOAuthCallback);
+  const [hasOAuthCallbackFailed, setHasOAuthCallbackFailed] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   // Public workspace authorization and selected-device runtime readiness are separate.
   // Preserve the authorized shell while runtime keys or a device recover.
@@ -1934,6 +1941,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   ]);
 
   const runAuthCheck = useCallback(async () => {
+    // A failed callback has not established public authentication. Preserve its
+    // specific error instead of replacing it with a workspace/device lookup failure.
+    if (hasOAuthCallbackFailed) {
+      setIsInitializing(false);
+      return;
+    }
     const authCheckStartedAt = getTimingNow();
     const logHydrationPhase = (phase: string, details: Record<string, unknown> = {}) => {
       console.info('[RemoteSurface] hydration timing', {
@@ -3108,6 +3121,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
   }, [
     bootstrapRouteTarget,
+    hasOAuthCallbackFailed,
     canPromptForRemoteLogin,
     deviceId,
     effectiveRouteWorkspaceId,
@@ -3151,6 +3165,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const state = params.get('state');
       if (providerError || !code || !state) {
         if (!cancelled) {
+          setHasOAuthCallbackFailed(true);
           setError(providerError || 'The OAuth callback was missing required parameters.');
           setIsInitializing(false);
           setIsOAuthCallbackPending(false);
@@ -3161,6 +3176,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const savedState = consumeHostedOAuthState();
       if (!savedState || savedState !== state) {
         if (!cancelled) {
+          setHasOAuthCallbackFailed(true);
           setError('The OAuth login state did not match. Please sign in again.');
           setIsInitializing(false);
           setIsOAuthCallbackPending(false);
@@ -3181,6 +3197,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         if (cancelled) {
           return;
         }
+        setHasOAuthCallbackFailed(false);
         window.history.replaceState(null, '', '/');
         invalidateRemoteUserDeviceListCache();
         rootPublicDevicesAuthMissingRef.current = false;
@@ -3190,6 +3207,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         void runAuthCheckRef.current();
       } catch (oauthError) {
         if (!cancelled) {
+          setHasOAuthCallbackFailed(true);
           setError(
             oauthError instanceof Error && oauthError.message.trim()
               ? oauthError.message
@@ -3207,24 +3225,18 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     };
   }, [isOAuthCallbackPending, publicApiClient]);
 
-  useEffect(() => {
-    if (isOAuthCallbackPending) {
-      return;
-    }
-    if (isMobileEmbed && (!mobileBridgeReady || !mobileAuthBootstrapReady)) {
-      return;
-    }
-    void runAuthCheckRef.current();
-  }, [
+  useRemoteAuthBootstrapEffect({
     deviceId,
     isOAuthCallbackPending,
+    hasOAuthCallbackFailed,
     isMobileEmbed,
     mobileAuthBootstrapReady,
     mobileBridgeReady,
     requestedSessionId,
     routeView,
     workspaceReferenceId,
-  ]);
+    runAuthCheckRef,
+  });
 
   useEffect(() => {
     if (!isDocumentVisible) {
@@ -3452,6 +3464,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const handleLoginSuccess = useCallback(
     (payload?: CompanyEmailLoginSuccessPayload) => {
+      setHasOAuthCallbackFailed(false);
       invalidateRemoteUserDeviceListCache();
       useRemoteScopeStore.getState().bumpCacheEpoch();
       rootPublicDevicesAuthMissingRef.current = false;
@@ -3753,11 +3766,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     void runAuthCheck();
   }, [runAuthCheck]);
 
-  const handleRetry = useCallback(() => {
-    setIsInitializing(true);
-    setIsRemoteScopeSwitching(false);
-    void runAuthCheck();
-  }, [runAuthCheck]);
+  const openNormalSignIn = useCallback(() => {
+    window.location.assign(buildRemoteOAuthRecoveryLoginUrl(window.location.href));
+  }, []);
+  const { onRetry: handleRetry, retryLabel } = useRemoteAuthRecoveryAction({
+    hasOAuthCallbackFailed,
+    openNormalSignIn,
+    runAuthCheck,
+    setIsInitializing,
+    setIsRemoteScopeSwitching,
+  });
 
   useEffect(() => {
     setRemoteBootstrapState({
@@ -3779,6 +3797,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,
       onRefreshRemoteHeaderDevices: refreshRemoteHeaderDevices,
       onRetry: handleRetry,
+      retryLabel,
       onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
       onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
       onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,
@@ -3806,6 +3825,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     handleRemoteHeaderWorkspaceSelect,
     refreshRemoteHeaderDevices,
     handleRetry,
+    retryLabel,
     handleTwoFactorComplete,
     hasAuthorizedWorkspaceShell,
     hasOptimisticRemoteShellContext,
@@ -3850,6 +3870,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onLoginSuccess: handleLoginSuccess,
     onTwoFactorComplete: handleTwoFactorComplete,
     onRetry: handleRetry,
+    retryLabel,
     error,
   };
 }
