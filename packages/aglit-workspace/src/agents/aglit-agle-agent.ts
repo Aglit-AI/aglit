@@ -133,7 +133,7 @@ ${MANAGER_TASK_GUIDANCE}
 
 export const AGLIT_MIKE_AGENT = extendRootManager({
   ...AGLIT_AGLE_AGENT,
-  version: 53,
+  version: 54,
   orgRole: 'manager',
   toolIds: MANAGER_TOOL_IDS,
   providerSettings: {
@@ -165,7 +165,7 @@ export const AGLIT_MILLY_AGENT = extendDemoManager({
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,
-  version: 53,
+  version: 54,
   toolIds: [...MANAGER_TOOL_IDS, DEMO_REQUEST_TOOL_ID],
   extendedSystemPrompt: DEMO_WORKSPACE_BASE.roles.manager.extendedSystemPrompt,
 }) satisfies AgentConfig;

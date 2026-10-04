@@ -4479,6 +4479,29 @@ async function validateManagedMacBundle({ releaseDir }) {
   await assertNoPersonalIdentifiers({ releaseDir });
   assertManagedMacBundlePtySpawns(getManagedMacAppPath(releaseDir));
   assertManagedMacBundleStorageWorkerStarts(getManagedMacAppPath(releaseDir));
+  assertManagedMacBundleSdkLoads(getManagedMacAppPath(releaseDir));
+}
+
+function assertManagedMacBundleSdkLoads(appPath) {
+  const runtime = resolveManagedMacPtyRuntime(appPath);
+  if (!runtime) throw new Error('Managed macOS bundle has no standalone Node runtime');
+  const sdkPath = path.resolve(
+    path.dirname(runtime.nodePath), '../../node_modules/@aglit-ai/sdk/dist/index.js'
+  );
+  const result = spawnSync(runtime.nodePath, [
+    '-e',
+    "const sdk = require(process.argv[1]); if (typeof sdk.executeTool !== 'function') throw new Error('Chat SDK executeTool is unavailable');",
+    sdkPath,
+  ], {
+    encoding: 'utf8',
+    timeout: 10000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, NODE_PATH: '' },
+  });
+  if (result.status !== 0) {
+    throw new Error(`Managed macOS packaged Chat SDK failed: ${String(result.stderr || result.error || result.status).trim()}`);
+  }
+  success('Managed macOS packaged Chat SDK load check passed');
 }
 
 function resolveManagedMacPtyRuntime(appPath) {
@@ -10891,6 +10914,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             '@aglit-ai/desktop-app...',
             '--filter',
             '@aglit-ai/public-api...',
+            // These default exporters are build prerequisites rather than desktop runtime
+            // dependencies, so include their workspace dependency closures explicitly.
+            '--filter',
+            '@aglit-ai/aglit-workspace...',
+            '--filter',
+            '@aglit-ai/enterprise-workspace...',
             ...installPlatformArgs,
             '--store-dir',
             disposableStoreRoot,

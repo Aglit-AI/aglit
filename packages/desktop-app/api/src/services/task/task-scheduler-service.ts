@@ -8242,21 +8242,9 @@ export class TaskSchedulerService {
       scheduledToolId === TOOL_IDS.chat &&
       typeof toolNodeArgs.action === 'string' &&
       toolNodeArgs.action.trim().toLowerCase() === 'send_message';
-    const reportDescription =
-      task.reportHandoffPolicy === 'hourly_persistent_chat' &&
-      isChatSendMessageTask &&
-      typeof task.description === 'string'
-        ? task.description.trim()
-        : '';
-    const entryNode = reportDescription
-      ? {
-          ...toolNode,
-          config: {
-            ...toolNode.config,
-            arguments: { ...toolNodeArgs, message: reportDescription },
-          },
-        }
-      : toolNode;
+    // The executable sequence is authoritative. A report's display description may
+    // contain a historical checkpoint and must not replace its current entry prompt.
+    const entryNode = toolNode;
     // executeToolNode canonicalizes every task chat to durable queued ownership, including legacy
     // records that still advertise await_final_message. Treat all chat launches consistently here
     // so the run remains active until reconciliation sees a terminal handoff.
