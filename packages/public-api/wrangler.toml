@@ -149,6 +149,8 @@ id = "f32cf82978244297becfaa91f60f542b"
 # Enable observability logs
 [observability]
 enabled = true
+# Persistent product audit records remain complete; sample diagnostic logs.
+head_sampling_rate = 0.1
 
 # Session handshakes require read-after-write consistency across worker colos.
 [[durable_objects.bindings]]

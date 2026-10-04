@@ -22,6 +22,45 @@ const createEnv = () => ({
 });
 
 describe('Cloudflare Realtime SFU adapter', () => {
+  it('bounds empty legacy scans while reading snapshots on every request and discovering new sessions immediately', async () => {
+    const env = createEnv();
+    const scope = {
+      deviceId: 'empty-device',
+      workspaceId: 'empty-workspace',
+      chatSessionId: 'empty-chat',
+      agentId: 'empty-agent',
+    };
+    const list = jest.spyOn(env.USER_SESSIONS, 'list');
+    const now = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    try {
+      await expect(listCloudflareRealtimeSessionsForScope(env, scope)).resolves.toEqual([]);
+      await expect(listCloudflareRealtimeSessionsForScope(env, scope)).resolves.toEqual([]);
+      expect(list).toHaveBeenCalledTimes(1);
+      // Another namespace must never inherit this namespace's negative result.
+      const other = createEnv();
+      const otherList = jest.spyOn(other.USER_SESSIONS, 'list');
+      await listCloudflareRealtimeSessionsForScope(other, scope);
+      expect(otherList).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(105_001);
+      await listCloudflareRealtimeSessionsForScope(env, scope);
+      expect(list).toHaveBeenCalledTimes(2);
+      await createCloudflareRealtimeSession(env, {
+        ...scope,
+        realtimeSessionId: 'new-session',
+        participantId: 'p',
+        participantRole: 'viewer',
+        participantSubject: 'viewer',
+        createdAt: new Date().toISOString(),
+      });
+      await expect(listCloudflareRealtimeSessionsForScope(env, scope)).resolves.toEqual([
+        expect.objectContaining({ realtimeSessionId: 'new-session' }),
+      ]);
+      expect(list).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('creates sessions with server-side bearer credentials', async () => {
     const fetchMock = jest.fn<typeof fetch>(async (input, init) => {
       expect(String(input)).toBe(
