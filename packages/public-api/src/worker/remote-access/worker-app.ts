@@ -1,3 +1,4 @@
+import { persistRemoteSessionMapping } from './remote-session-mapping';
 import {
   RemoteAuthenticationUnavailableError,
   remoteAuthenticationUnavailableResponse,
@@ -2455,13 +2456,11 @@ const storeRemoteSessionDeviceMapping = async (
     return;
   }
   try {
-    await env.USER_SESSIONS.put(
+    await persistRemoteSessionMapping(
+      env.USER_SESSIONS,
       buildRemoteSessionDeviceKey(userId, tokenHash),
-      JSON.stringify({
-        deviceId,
-        storedAt: new Date().toISOString(),
-      }),
-      { expirationTtl: REMOTE_SESSION_DEVICE_TTL_SECONDS }
+      { deviceId },
+      REMOTE_SESSION_DEVICE_TTL_SECONDS
     );
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to persist remote-session->device mapping', error);
@@ -2483,13 +2482,11 @@ const storeDeviceSessionTokenMapping = async (
     return;
   }
   try {
-    await env.USER_SESSIONS.put(
+    await persistRemoteSessionMapping(
+      env.USER_SESSIONS,
       buildDeviceSessionTokenKey(userId, normalizedDeviceId),
-      JSON.stringify({
-        sessionToken: normalizedToken,
-        storedAt: new Date().toISOString(),
-      }),
-      { expirationTtl: DEVICE_SESSION_TOKEN_TTL_SECONDS }
+      { sessionToken: normalizedToken },
+      DEVICE_SESSION_TOKEN_TTL_SECONDS
     );
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to persist device->session mapping', error);

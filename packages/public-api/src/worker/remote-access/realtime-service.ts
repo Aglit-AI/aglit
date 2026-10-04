@@ -669,11 +669,6 @@ export const createRemoteDesktopRealtimeHandlers = (
         await createCloudflareRealtimeSession(env, replicaRecord, {
           waitUntil: work => scheduleBackgroundWork(c, work),
         });
-        if (replicaTracks.length > 0) {
-          await storeCloudflareRealtimeSession(env, replicaRecord, {
-            waitUntil: work => scheduleBackgroundWork(c, work),
-          });
-        }
         return respond(
           {
             sessionId: replicaRealtimeSessionId,
