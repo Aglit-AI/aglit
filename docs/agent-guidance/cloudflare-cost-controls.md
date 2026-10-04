@@ -2,6 +2,27 @@
 
 Production notification attention uses authenticated user-global SSE, not five-second KV polling. Preserve that path and its reconnect replay and visibility cleanup when deploying.
 
+Notification audit history shares the existing `USER_NOTIFICATION_EVENTS` Durable Object. Keep at most 100 records per authenticated user for 30 days; SSE replays only the last ten minutes. Normal sends do not duplicate the audit into `PUSH_DEVICES` or list KV records for pruning. The authenticated history endpoint imports the bounded legacy KV history once, then reads only a recovery marker from KV. An object outage writes a legacy audit and updates that marker, so the recovered object imports the missing records without repeating OS push delivery. Legacy data and the seven-day latest-notification compatibility endpoint remain available.
+
+Successful device delivery updates `lastNotificationAt` at most once every five minutes; exact delivery times remain in the audit. Invalid push tokens still expire immediately. Device records and notification preferences remain authoritative KV reads; do not cache them in a way that extends access or delivers to a revoked installation.
+
+```mermaid
+sequenceDiagram
+  participant Sender
+  participant API as Authenticated Worker
+  participant KV
+  participant Events as Per-user Durable Object
+  Sender->>API: Send notification
+  API->>KV: Read authorized recipients, devices and preferences
+  API->>Sender: Deliver OS push
+  API->>Events: Persist bounded audit and fan out SSE
+  Note over API,KV: KV audit write/list only if the object is unavailable
+  Sender->>API: Read notification history
+  API->>Events: History for verified principal
+  Events->>KV: Check recovery marker; bounded import when needed
+  Events-->>Sender: Recent audit records
+```
+
 Optional signed-in name/photo enrichment uses a bounded 30-second cache keyed by the USER_REGISTRY binding, shared across request-local service instances. Profiles do not grant access: session validation, CSRF, revocation and route authorization still execute independently. Another isolate may show updated profile presentation earlier; all isolates refresh within the existing profile TTL.
 
 Realtime scope reads always fetch the current snapshot. When it is absent and the legacy index is empty, suppress repeat legacy lists for five seconds in a bounded namespace-specific isolate cache. Successful scope writes invalidate that marker. No empty KV snapshot is persisted, avoiding an empty-reader write racing with a new publisher. A legacy-only change from another isolate is discovered after at most five seconds, subject to KV's existing consistency behavior.
