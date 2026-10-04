@@ -1,6 +1,9 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
-import { disabledNotificationPreference, resolveVerifiedNotificationSource } from './notification-preference-policy';
+import {
+  disabledNotificationPreference,
+  resolveVerifiedNotificationSource,
+} from './notification-preference-policy';
 import type {
   APNsEnvironment,
   DeviceRegistrationRequest,
@@ -12,7 +15,11 @@ import type {
   RegisteredPushDevice,
 } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
+import {
+  notificationEventStub,
+  NOTIFICATION_AUDIT_FALLBACK_PREFIX,
+  type NotificationEventEnv,
+} from './notification-event-state';
 
 export type PushNotificationManagementWorkerDependencies = {
   requireAuth: MiddlewareHandler;
@@ -32,7 +39,12 @@ export type PushNotificationManagementWorkerDependencies = {
     deviceToken: string,
     apnsPayload: Record<string, unknown>,
     apnsEnvironment?: APNsEnvironment | null
-  ) => Promise<{ success: boolean; apnsId?: string; error?: string; statusCode?: number }>;
+  ) => Promise<{
+    success: boolean;
+    apnsId?: string;
+    error?: string;
+    statusCode?: number;
+  }>;
   sendFcmNotification: (
     env: unknown,
     deviceToken: string,
@@ -64,6 +76,7 @@ const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const PUSH_NOTIFICATION_PREFERENCES_PREFIX = 'push-preferences:';
 const PUSH_NOTIFICATION_AUDIT_PREFIX = 'push-notification-audit:';
 const PUSH_NOTIFICATION_AUDIT_LIMIT = 100;
+const PUSH_DELIVERY_HEARTBEAT_MS = 5 * 60_000;
 export const PUSH_ENCRYPTED_ASSET_PREFIX = 'push-encrypted-asset:';
 const PUSH_ENCRYPTED_ASSET_TTL_SECONDS = 24 * 60 * 60;
 const PUSH_ENCRYPTED_ASSET_MAX_JSON_BYTES = 4 * 1024 * 1024;
@@ -233,8 +246,7 @@ const persistPushNotificationAuditRecord = async (
     16,
     '0'
   );
-  await pushDevices.put(`${prefix}${reverseTimestamp}:${id}`, JSON.stringify(record));
-  const stream = record.attention ? notificationEventStub(env, recipientUserId) : undefined;
+  const stream = notificationEventStub(env, recipientUserId);
   if (stream) {
     // A stream outage must not cause the sender to repeat already-delivered OS pushes.
     try {
@@ -246,12 +258,27 @@ const persistPushNotificationAuditRecord = async (
         ) as unknown as import('@cloudflare/workers-types').AbortSignal,
       });
       if (!response.ok) throw new Error(`Notification stream publish failed (${response.status})`);
+      return;
     } catch (error) {
       console.warn('[Push] Notification stream publish failed', error);
     }
   }
 
-  const listed = await pushDevices.list({ prefix, limit: PUSH_NOTIFICATION_AUDIT_LIMIT + 25 });
+  // Compatibility/outage path only. Mark new fallback records so a recovered
+  // object imports them on the next authenticated history read.
+  await pushDevices.put(`${prefix}${reverseTimestamp}:${id}`, JSON.stringify(record), {
+    expirationTtl: 30 * 24 * 60 * 60,
+  });
+  if (stream) {
+    await pushDevices.put(`${NOTIFICATION_AUDIT_FALLBACK_PREFIX}${recipientUserId}`, id, {
+      expirationTtl: 30 * 24 * 60 * 60,
+    });
+  }
+
+  const listed = await pushDevices.list({
+    prefix,
+    limit: PUSH_NOTIFICATION_AUDIT_LIMIT + 25,
+  });
   const expiredKeys = listed.keys.slice(PUSH_NOTIFICATION_AUDIT_LIMIT);
   if (expiredKeys.length > 0) {
     await Promise.all(expiredKeys.map(entry => pushDevices.delete(entry.name)));
@@ -514,7 +541,10 @@ export const createPushNotificationManagementWorker = (
       }
       if (body.apnsEnvironment !== undefined && !isAPNsEnvironment(body.apnsEnvironment)) {
         return c.json(
-          { success: false, error: 'apnsEnvironment must be development or production' },
+          {
+            success: false,
+            error: 'apnsEnvironment must be development or production',
+          },
           400
         );
       }
@@ -751,7 +781,10 @@ export const createPushNotificationManagementWorker = (
         recipients.map(recipient => recipient.userId)
       );
 
-      return c.json({ success: true, devices: devices.map(entry => entry.device) });
+      return c.json({
+        success: true,
+        devices: devices.map(entry => entry.device),
+      });
     } catch (error) {
       console.error('❌ [Push] List devices error:', error);
       return c.json(
@@ -780,7 +813,9 @@ export const createPushNotificationManagementWorker = (
     if (!stub) return c.json({ error: 'Notification stream unavailable' }, 503);
     const target = new URL('https://notification-events.internal/events');
     if (after) target.searchParams.set('after', after);
-    return stub.fetch(target.toString(), { method: 'GET' }) as unknown as Promise<Response>;
+    return stub.fetch(target.toString(), {
+      method: 'GET',
+    }) as unknown as Promise<Response>;
   });
 
   app.get('/me/push/notifications/latest', deps.requireAuth, async c => {
@@ -814,6 +849,28 @@ export const createPushNotificationManagementWorker = (
       const limit = Number.isFinite(requestedLimit)
         ? Math.min(Math.max(requestedLimit, 1), PUSH_NOTIFICATION_AUDIT_LIMIT)
         : 50;
+      const history = notificationEventStub(c.env as NotificationEventEnv, userId);
+      if (history) {
+        const target = new URL('https://notification-events.internal/history');
+        target.searchParams.set('userId', userId);
+        target.searchParams.set('limit', String(limit));
+        try {
+          const response = await history.fetch(target.toString(), {
+            method: 'GET',
+            signal: AbortSignal.timeout(
+              5_000
+            ) as unknown as import('@cloudflare/workers-types').AbortSignal,
+          });
+          if (!response.ok)
+            throw new Error(`Notification history unavailable (${response.status})`);
+          const result = (await response.json()) as {
+            notifications: PushNotificationAuditRecord[];
+          };
+          return c.json({ success: true, notifications: result.notifications });
+        } catch (error) {
+          console.warn('[Push] Notification history unavailable; using legacy history', error);
+        }
+      }
       const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
       const prefix = `${PUSH_NOTIFICATION_AUDIT_PREFIX}${userId}:`;
       const listed = await pushDevices.list({ prefix, limit });
@@ -902,8 +959,15 @@ export const createPushNotificationManagementWorker = (
 
       const body = await c.req.json<{
         payload?: PushNotificationPayload;
-        perDevicePayloads?: Array<{ deviceId: string; payload: PushNotificationPayload }>;
-        encryptedAssets?: Array<{ assetId: string; token: string; blob: unknown }>;
+        perDevicePayloads?: Array<{
+          deviceId: string;
+          payload: PushNotificationPayload;
+        }>;
+        encryptedAssets?: Array<{
+          assetId: string;
+          token: string;
+          blob: unknown;
+        }>;
         recipientEmails?: string[];
       }>();
 
@@ -911,15 +975,27 @@ export const createPushNotificationManagementWorker = (
         return c.json({ success: false, error: 'payload or perDevicePayloads is required' }, 400);
       }
 
-      const verifiedDevice = (c as Context).get('managedDeviceAuth') as { ok?: boolean; deviceId?: string } | undefined;
+      const verifiedDevice = (c as Context).get('managedDeviceAuth') as
+        | { ok?: boolean; deviceId?: string }
+        | undefined;
       const verifiedDeviceId = verifiedDevice?.ok === true ? verifiedDevice.deviceId : undefined;
       // Validate every source scope before asset writes, audit persistence, or delivery.
       try {
-        for (const payload of [body.payload, ...(body.perDevicePayloads ?? []).map(entry => entry.payload)]) {
-          if (payload) resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.workspaceId);
+        for (const payload of [
+          body.payload,
+          ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
+        ]) {
+          if (payload)
+            resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.workspaceId);
         }
       } catch {
-        return c.json({ success: false, error: 'Notification source workspace is not authorized' }, 403);
+        return c.json(
+          {
+            success: false,
+            error: 'Notification source workspace is not authorized',
+          },
+          403
+        );
       }
 
       const recipientEmails = normalizeNotificationRecipientEmails(body.recipientEmails);
@@ -1008,7 +1084,11 @@ export const createPushNotificationManagementWorker = (
             return c.json({ success: false, error: 'Unreferenced encrypted image' }, 400);
           }
           seenAssetIds.add(asset.assetId);
-          assetsToStore.push({ assetId: asset.assetId, token: asset.token, blob: image });
+          assetsToStore.push({
+            assetId: asset.assetId,
+            token: asset.token,
+            blob: image,
+          });
         }
         // Persist before APNs accepts the push. The notification service
         // extension can then fetch the ciphertext even if the desktop stalls.
@@ -1081,6 +1161,20 @@ export const createPushNotificationManagementWorker = (
         );
       };
       const persistedLatestRecipients = new Set<string>();
+      const persistDeliveryHeartbeat = async (deviceKey: string, device: RegisteredPushDevice) => {
+        const now = Date.now();
+        const previous = Date.parse(device.lastNotificationAt ?? '');
+        // Exact delivery times live in audit history. This diagnostic timestamp
+        // does not authorize delivery or select/expire a device.
+        if (
+          Number.isFinite(previous) &&
+          now >= previous &&
+          now - previous < PUSH_DELIVERY_HEARTBEAT_MS
+        )
+          return;
+        device.lastNotificationAt = new Date(now).toISOString();
+        await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+      };
       const persistLatestNotificationOnce = async (
         recipientUserId: string,
         payload: PushNotificationPayload
@@ -1194,7 +1288,11 @@ export const createPushNotificationManagementWorker = (
           );
 
           if (!hasApnsConfig) {
-            results.push({ deviceId, success: false, error: 'APNs not configured on server' });
+            results.push({
+              deviceId,
+              success: false,
+              error: 'APNs not configured on server',
+            });
             continue;
           }
 
@@ -1211,8 +1309,7 @@ export const createPushNotificationManagementWorker = (
             successCount += 1;
             results.push({ deviceId, success: true });
             await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
-            device.lastNotificationAt = new Date().toISOString();
-            await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+            await persistDeliveryHeartbeat(deviceKey, device);
           } else {
             results.push({ deviceId, success: false, error: result.error });
             if (shouldExpireAPNsDevice(result)) {
@@ -1225,7 +1322,11 @@ export const createPushNotificationManagementWorker = (
 
         if (device.platform === 'android' && device.service === 'fcm') {
           if (!hasFcmConfig) {
-            results.push({ deviceId, success: false, error: 'FCM not configured on server' });
+            results.push({
+              deviceId,
+              success: false,
+              error: 'FCM not configured on server',
+            });
             continue;
           }
 
@@ -1234,8 +1335,7 @@ export const createPushNotificationManagementWorker = (
             successCount += 1;
             results.push({ deviceId, success: true });
             await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
-            device.lastNotificationAt = new Date().toISOString();
-            await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+            await persistDeliveryHeartbeat(deviceKey, device);
           } else {
             results.push({ deviceId, success: false, error: result.error });
             if (result.statusCode === 404) {
@@ -1248,7 +1348,11 @@ export const createPushNotificationManagementWorker = (
 
         if (device.platform === 'web' && device.service === 'webpush') {
           if (!hasWebPushConfig) {
-            results.push({ deviceId, success: false, error: 'Web Push not configured on server' });
+            results.push({
+              deviceId,
+              success: false,
+              error: 'Web Push not configured on server',
+            });
             continue;
           }
 
@@ -1263,8 +1367,7 @@ export const createPushNotificationManagementWorker = (
           if (result.success) {
             successCount += 1;
             results.push({ deviceId, success: true });
-            device.lastNotificationAt = new Date().toISOString();
-            await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+            await persistDeliveryHeartbeat(deviceKey, device);
           } else {
             results.push({ deviceId, success: false, error: result.error });
             if (result.statusCode === 404 || result.statusCode === 410) {
