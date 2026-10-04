@@ -4295,6 +4295,18 @@ export class TaskService {
         );
       }
 
+      for (const key of ['waitingReason', 'waitingResourceKey'] as const) {
+        const value = updateRecord[key];
+        if (value !== undefined && value !== null && typeof value !== 'string') {
+          throw new Error(`Invalid task ${key}`);
+        }
+      }
+      const waitingCondition = updateRecord.waitingCondition;
+      if (waitingCondition !== undefined && waitingCondition !== null &&
+          (typeof waitingCondition !== 'object' || Array.isArray(waitingCondition))) {
+        throw new Error('Invalid task waitingCondition');
+      }
+
       const existing = await this.getTaskForLifecycle(canonicalTaskId);
       if (!existing) {
         throw new Error(`Task not found: ${taskId}`);
@@ -4333,9 +4345,9 @@ export class TaskService {
           : {}),
         // Waiting state belongs to this device's run, not the immutable source task.
         // Keep explicit nulls so continuation clears any previously projected wait.
-        ...(updates.waitingReason !== undefined ? { waitingReason: updates.waitingReason } : {}),
-        ...(updates.waitingResourceKey !== undefined ? { waitingResourceKey: updates.waitingResourceKey } : {}),
-        ...(updates.waitingCondition !== undefined ? { waitingCondition: updates.waitingCondition } : {}),
+        ...(updates.waitingReason !== undefined ? { waitingReason: toTrimmedString(updates.waitingReason) ?? null } : {}),
+        ...(updates.waitingResourceKey !== undefined ? { waitingResourceKey: toTrimmedString(updates.waitingResourceKey) ?? null } : {}),
+        ...(updates.waitingCondition !== undefined ? { waitingCondition: waitingCondition as Task['waitingCondition'] } : {}),
         updatedAt: now,
       };
       if (nextStatus !== 'completed' && updateRecord.resolution === undefined) {

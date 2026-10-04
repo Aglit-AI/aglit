@@ -1031,6 +1031,10 @@ describe('TaskService email trigger runtime state', () => {
       description: 'Replace source criteria', waitingReason: 'Forbidden mixed update',
     } as any)).rejects.toThrow('read-only');
     expect(await storageManager.get('managed-task-runtime', `runtime:${taskId}`)).toEqual(runtimeBefore);
+    await expect(taskService.updateTask(taskId, {
+      status: 'paused', waitingCondition: ['invalid-condition'],
+    } as any)).rejects.toThrow('Invalid task waitingCondition');
+    expect(await storageManager.get('managed-task-runtime', `runtime:${taskId}`)).toEqual(runtimeBefore);
     expect(fs.readFileSync(sourcePath, 'utf8')).toBe(sourceBefore);
     expect(await storageManager.get('tasks', `task:${taskId}`)).toBeFalsy();
   });
