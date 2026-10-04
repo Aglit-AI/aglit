@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
+import type { TaskRunDetail } from '@aglit-ai/types';
 
 export type DurableTaskPriority = 'p0' | 'p1' | 'p2';
 export type DurableTaskRunState =
@@ -33,6 +34,12 @@ export type DurableTaskRun = {
   finishedAt: number | null;
   attempt: number;
   updatedAt: number;
+};
+
+export type DurableTaskExecutionEvidence = {
+  run: DurableTaskRun;
+  pausePayload: Record<string, unknown> | null;
+  pauseCreatedAt: number | null;
 };
 
 export type DurableTaskFinishResult = {
@@ -439,6 +446,28 @@ export class DurableTaskRuntimeStore {
     });
     return rows.map(row => mapRun(row)!);
   }
+  /** Scalar latest-run identities for an authorized page; no run payloads or history writes. */
+  async getLatestRunSummaries(taskIds: string[]): Promise<TaskRunDetail[]> {
+    return this.storage.taskRuntime<TaskRunDetail[]>('run.get-latest-summaries', { taskIds });
+  }
+
+  /** One indexed, read-only batch of exact latest-run identities; never scans native runs. */
+  async getExecutionRuns(runIds: string[]): Promise<DurableTaskExecutionEvidence[]> {
+    const rows = await this.storage.taskRuntime<
+      Array<
+        RuntimeRunRow & {
+          pause_payload: string | null;
+          pause_created_at: number | null;
+        }
+      >
+    >('run.get-execution', { runIds });
+    return rows.map(row => ({
+      run: mapRun(row)!,
+      pausePayload: row.pause_payload ? JSON.parse(row.pause_payload) : null,
+      pauseCreatedAt: row.pause_created_at,
+    }));
+  }
+
   async get(runId: string): Promise<DurableTaskRun | null> {
     const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.get', { runId });
     return mapRun(row);

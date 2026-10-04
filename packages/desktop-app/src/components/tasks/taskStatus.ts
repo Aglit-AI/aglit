@@ -1,4 +1,4 @@
-import type { P1ChatConversationSummary } from '@aglit-ai/types';
+import type { P1ChatConversationSummary, Task } from '@aglit-ai/types';
 
 export type TaskStatusBucket = 'draft' | 'active' | 'paused' | 'completed';
 
@@ -152,7 +152,32 @@ const getTaskRecordStatus = (summary: P1ChatConversationSummary): string => {
 const getSummaryStatus = (summary: P1ChatConversationSummary): string =>
   typeof summary.status === 'string' ? summary.status.trim().toLowerCase() : '';
 
-const hasRunningTaskRun = (summary: P1ChatConversationSummary): boolean => {
+export const getTaskExecution = (summary: P1ChatConversationSummary): Task['latestRunExecution'] => {
+  const context = getSummaryContext(summary);
+  const task = getTaskRecord(summary);
+  const value = task?.latestRunExecution ?? context?.latestRunExecution;
+  return value && typeof value === 'object' ? (value as Task['latestRunExecution']) : undefined;
+};
+
+export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): string => {
+  const task = getTaskRecord(summary);
+  if (task?.status === 'paused') return 'Paused';
+  if (task?.status === 'completed') return 'Completed';
+  const execution = getTaskExecution(summary);
+  if (execution?.state === 'paused') {
+    return execution.reason === 'reply' ? 'Awaiting reply' : 'Paused';
+  }
+  if (execution?.isActive && ['starting', 'running'].includes(execution.state)) {
+    return 'In Progress';
+  }
+  if (execution?.state === 'waiting' || task?.latestRunStatus === 'pending') return 'Queued';
+  if (task?.latestRunStatus === 'running') return 'Execution unavailable';
+  return 'Not Started';
+};
+
+// A reply pause leaves an unfinished run and stays in the active lifecycle bucket.
+// Execution labels/spinners use the separate authoritative projection above.
+const hasUnfinishedTaskRun = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   return [
@@ -320,7 +345,7 @@ export const isOnDemandTaskSummary = (summary: P1ChatConversationSummary): boole
 
 export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   if (isTaskDefinitionSummary(summary)) {
-    return !hasRunningTaskRun(summary) && !isCompletedTaskSummary(summary);
+    return !hasUnfinishedTaskRun(summary) && !isCompletedTaskSummary(summary);
   }
   const context = getSummaryContext(summary);
   const firstMessage =
@@ -484,13 +509,13 @@ export const getTaskStatusBucket = (
     return 'paused';
   }
   if (hasUnresolvedTodos(summary, options?.conversationContext)) {
-    return isTaskDefinition ? (hasRunningTaskRun(summary) ? 'active' : 'draft') : 'active';
+    return isTaskDefinition ? (hasUnfinishedTaskRun(summary) ? 'active' : 'draft') : 'active';
   }
   if (hasTerminalTaskResolution(summary) || isCompletedTaskSummary(summary)) {
     return 'completed';
   }
   if (isTaskDefinition) {
-    return hasRunningTaskRun(summary) ? 'active' : 'draft';
+    return hasUnfinishedTaskRun(summary) ? 'active' : 'draft';
   }
   if (isNotStartedTaskSummary(summary)) {
     return 'draft';

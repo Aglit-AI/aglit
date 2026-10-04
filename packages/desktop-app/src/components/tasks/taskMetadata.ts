@@ -1,4 +1,5 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
+import { getTaskExecution } from './taskStatus';
 
 export type TaskPriority = 'p0' | 'p1' | 'p2';
 
@@ -124,6 +125,12 @@ const ACTIVE_RUN_STATUSES = new Set(['queued', 'pending', 'running', 'in_progres
 export const isTaskRunActive = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
   const task = asRecord(context?.task);
+  if (task?.status === 'paused' || task?.status === 'completed') return false;
+  const execution = getTaskExecution(summary);
+  if (execution) {
+    return execution.isActive && (execution.state === 'starting' || execution.state === 'running');
+  }
+  if (task?.latestRunStatus === 'running') return false;
   const runCandidates = [
     asRecord(context?.run),
     asRecord(context?.currentRun),

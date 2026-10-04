@@ -6,6 +6,7 @@ import { CircleDot, FolderKanban, ListChecks } from 'lucide-react';
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
 import { getTaskDisplayCategories } from './taskDisplayCategories';
+import { getTaskExecutionLabel } from './taskStatus';
 
 type ProjectLabel = { name: string; color: string };
 export type ParentTaskLabel = { name: string; color?: string };
@@ -154,18 +155,7 @@ export function TaskCompactMetadata({
   const requester =
     requesterEmail ??
     (typeof task?.requestedByEmail === 'string' ? task.requestedByEmail.trim() : '');
-  const taskStatus = typeof task?.status === 'string' ? task.status : '';
-  const runStatus = typeof task?.latestRunStatus === 'string' ? task.latestRunStatus : '';
-  const status =
-    taskStatus === 'paused'
-      ? 'Paused'
-      : taskStatus === 'completed'
-        ? 'Completed'
-        : runStatus === 'running'
-          ? 'In Progress'
-          : runStatus === 'pending'
-            ? 'Queued'
-            : 'Not Started';
+  const status = getTaskExecutionLabel(summary);
 
   return (
     <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] font-medium text-neutral-500">
@@ -176,7 +166,7 @@ export function TaskCompactMetadata({
         </TaskMetadataPill>
       ) : null}
       {showStatus && status ? (
-        <span className="inline-flex shrink-0 items-center gap-1 capitalize" title={status}>
+        <span className="inline-flex shrink-0 items-center gap-1" title={status}>
           <CircleDot className="h-3 w-3" aria-hidden="true" />
           {status}
         </span>

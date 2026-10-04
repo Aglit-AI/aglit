@@ -50,6 +50,11 @@ import {
   validateTaskDefinition,
 } from './task-definition-contract';
 import { planTaskProjectAssignment } from './task-project-assignment';
+import {
+  DurableTaskRuntimeStore,
+  type DurableTaskExecutionEvidence,
+} from './durable-task-runtime-store';
+import { projectTaskExecution } from './task-execution-projection';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -444,7 +449,7 @@ const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | 
       : typeof runRecord.sessionId === 'string' && runRecord.sessionId.trim()
         ? runRecord.sessionId.trim()
         : undefined;
-  if (directSessionId && directSessionId !== 'hidden' && !directSessionId.startsWith('task-')) {
+  if (directSessionId && directSessionId !== 'hidden') {
     return directSessionId;
   }
   const actionSnapshot =
@@ -1113,8 +1118,13 @@ function normalizeTaskCategories(categories: unknown): string[] {
 function normalizeTask(task: Task): Task {
   // Run detail belongs to the run store and is hydrated explicitly for detail
   // reads. Legacy task writes sometimes embedded an older hydrated projection.
-  if ('latestRun' in task) {
-    const { latestRun: _storedLatestRun, ...definition } = task;
+  if ('latestRun' in task || 'latestRunExecution' in task || 'latestRunId' in task) {
+    const {
+      latestRun: _storedLatestRun,
+      latestRunExecution: _execution,
+      latestRunId: _runId,
+      ...definition
+    } = task;
     task = definition as Task;
   }
   const rawTriggers = (task as { trigger?: unknown }).trigger;
@@ -2256,7 +2266,7 @@ export class TaskService {
       repairMonitorSummary: repairMonitor.summary,
     } as Task;
   }
-  private async attachLatestRun(task: Task): Promise<Task> {
+  private async attachLatestRun(task: Task, includeExecution = true): Promise<Task> {
     if (!this.shouldAttachLatestRun(task)) {
       return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task));
     }
@@ -2278,6 +2288,7 @@ export class TaskService {
       {
         ...task,
         latestRun: effectiveLatestRun,
+        latestRunId: effectiveLatestRun.id,
         latestRunStatus: effectiveLatestRun.status,
         latestRunStartedAt: effectiveLatestRun.startedAt,
         ...(getTaskRunActivityAt(effectiveLatestRun)
@@ -2299,10 +2310,12 @@ export class TaskService {
       } as Task,
       getTaskRunAgentId(effectiveLatestRun)
     );
-    return this.attachDelegatedRepairMonitor(attached);
+    return includeExecution
+      ? (await this.attachExecutionStates([this.attachDelegatedRepairMonitor(attached)]))[0]
+      : this.attachDelegatedRepairMonitor(attached);
   }
 
-  private async attachFastRunState(task: Task): Promise<Task> {
+  private async attachFastRunState(task: Task, includeExecution = true): Promise<Task> {
     if (!this.shouldAttachFastRunState(task)) {
       return task;
     }
@@ -2321,6 +2334,7 @@ export class TaskService {
     const latestRunRecord = effectiveLatestRun as Record<string, unknown>;
     const attached = {
       ...task,
+      latestRunId: effectiveLatestRun.id,
       latestRunStatus: effectiveLatestRun.status,
       latestRunStartedAt: effectiveLatestRun.startedAt,
       ...(getTaskRunActivityAt(effectiveLatestRun)
@@ -2340,8 +2354,57 @@ export class TaskService {
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
     } as Task;
-    return this.attachDelegatedRepairMonitor(
+    const hydrated = this.attachDelegatedRepairMonitor(
       this.attachSessionTodoSummary(attached, getTaskRunAgentId(effectiveLatestRun))
+    );
+    return includeExecution ? (await this.attachExecutionStates([hydrated]))[0] : hydrated;
+  }
+
+  private async attachExecutionStates(tasks: Task[]): Promise<Task[]> {
+    const runIds = Array.from(
+      new Set(
+        tasks
+          .map(task => task.latestRunId)
+          .filter((id): id is string => typeof id === 'string' && Boolean(id))
+      )
+    );
+    const evidence = new Map<string, DurableTaskExecutionEvidence>();
+    const runtime = new DurableTaskRuntimeStore(this.storageManager);
+    for (let start = 0; start < runIds.length; start += 100) {
+      const rows = await runtime.getExecutionRuns(runIds.slice(start, start + 100)).catch(() => []);
+      for (const row of rows) evidence.set(row.run.id, row);
+    }
+    return tasks.map(task =>
+      task.latestRunId
+        ? { ...task, latestRunExecution: projectTaskExecution(task, evidence.get(task.latestRunId)) }
+        : task
+    );
+  }
+
+  /** Only an authorized output page: scalar run identity + execution, without detail hydration. */
+  async projectTaskPageExecution(tasks: Task[]): Promise<Task[]> {
+    const runtime = new DurableTaskRuntimeStore(this.storageManager);
+    const runs = new Map<string, TaskRunDetail>();
+    for (let start = 0; start < tasks.length; start += 100) {
+      const rows = await runtime
+        .getLatestRunSummaries(tasks.slice(start, start + 100).map(task => task.id))
+        .catch(() => []);
+      for (const run of rows) runs.set(run.taskId, run);
+    }
+    return this.attachExecutionStates(
+      tasks.map(task => {
+        const run = runs.get(task.id);
+        if (!run) return task;
+        const effectiveRun = getTaskAwareLatestRun(task, run);
+        const sessionId = getLatestRunSessionId(effectiveRun);
+        return {
+          ...task,
+          latestRunId: effectiveRun.id,
+          latestRunStatus: effectiveRun.status,
+          latestRunStartedAt: effectiveRun.startedAt,
+          ...(sessionId ? { latestRunChatSessionId: sessionId } : {}),
+        };
+      })
     );
   }
 
@@ -2358,7 +2421,7 @@ export class TaskService {
           const index = nextIndex;
           nextIndex += 1;
           const taskStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-          results[index] = await this.attachFastRunState(tasks[index]);
+          results[index] = await this.attachFastRunState(tasks[index], false);
           if ((results[index] as Record<string, unknown>).latestRunStatus) {
             tasksWithRuns += 1;
           }
@@ -2881,6 +2944,14 @@ export class TaskService {
   }
 
   async listTasks(options?: ListTasksOptions): Promise<Task[]> {
+    const tasks = await this.listTasksWithRunState(options);
+    // Lease/pause evidence is ephemeral. Refresh even when definition/run summaries are cached.
+    return options?.includeLatestRuns !== false || options?.includeFastRunState === true
+      ? this.attachExecutionStates(tasks)
+      : tasks;
+  }
+
+  private async listTasksWithRunState(options?: ListTasksOptions): Promise<Task[]> {
     const cacheKey = this.buildListTasksCacheKey(options);
     const cached = this.taskListCache.get(cacheKey);
     const now = Date.now();
@@ -3115,7 +3186,7 @@ export class TaskService {
       dedupedTaskCount: deduped.length,
     });
     const enriched = includeLatestRuns
-      ? await Promise.all(deduped.map(task => this.attachLatestRun(task)))
+      ? await Promise.all(deduped.map(task => this.attachLatestRun(task, false)))
       : includeFastRunState
         ? await this.attachFastRunStates(deduped)
         : options?.includeSessionMetadata === false
