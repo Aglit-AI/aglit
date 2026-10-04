@@ -6592,6 +6592,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     : canonicalizeRemoteAccessPath(rawPathname);
   if (
     requestHostname === 'console.aglit.ai' &&
+    !buildVanityPublicLoginHintPayload(resolvedVanitySubdomain) &&
     (earlyNormalizedPathname === REMOTE_ACCESS_PAGE_PREFIX ||
       earlyNormalizedPathname === `${REMOTE_ACCESS_PAGE_PREFIX}/`) &&
     SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())
@@ -6891,6 +6892,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     !authenticatedUser &&
     requestHostname === 'console.aglit.ai' &&
     isPageEntryRequest &&
+    !hasVanityPublicLoginHint &&
     !hasScopedAccessContext &&
     !isExplicitPrimaryAppLoginRequest &&
     // Local console.aglit.app is presented to the worker as the production route host.

@@ -41,7 +41,7 @@ describe('VoiceSessionStatus', () => {
           />
         )
       );
-      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Voice interrupted');
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Voice paused');
       expect(host.textContent).not.toContain('Speaking');
       expect(host.textContent).not.toContain('delivery_failed');
       await act(async () => host.querySelector('button')?.click());
