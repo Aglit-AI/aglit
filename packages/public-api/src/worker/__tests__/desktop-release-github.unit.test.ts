@@ -10,7 +10,7 @@ const release = { tag_name: 'v1.2.3', assets: [
   { name: 'App-1.2.3.zip', url: 'https://api.github.com/repos/Aglit-AI/desktop-app-release-mac/releases/assets/2', browser_download_url: 'https://github.com/private/zip' },
   { name: 'latest-mac.yml', url: 'https://api.github.com/repos/Aglit-AI/desktop-app-release-mac/releases/assets/3' },
 ] };
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => { jest.restoreAllMocks(); });
 describe('GitHub release downloads', () => {
   it('uses GitHub by default when R2 has no release', async () => {
     const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(release)));

@@ -141,6 +141,14 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/opened-chats': {
+    input: {} | {
+  "chats": components['schemas']['PublicApiOpenedChat'][];
+};
+    output: components['schemas']['PublicApiOpenedChatLayoutResponse'] | {
+  "saved": boolean;
+};
+  };
   '/users/me/push/devices': {
     input: {} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
     output: components['schemas']['GenericObject'] | components['schemas']['PublicApiPushDeviceRegistrationResponse'];
@@ -670,6 +678,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/users/me/logout',
     method: 'POST',
     methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/opened-chats': {
+    pathTemplate: '/users/me/opened-chats',
+    method: 'GET',
+    methods: ["GET","PUT"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,

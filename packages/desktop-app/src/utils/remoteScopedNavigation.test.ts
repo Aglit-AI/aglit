@@ -58,6 +58,23 @@ describe('navigateToRemoteScopedChatSession', () => {
     });
   });
 
+  it('opens a device-only recent chat before workspace metadata has hydrated', () => {
+    useRemoteRouteStore.setState({ workspaceId: null });
+    useRemoteWorkspaceSelectionStore.setState({ workspaceId: null });
+    navigateToRemoteScopedChatSession('recent-chat', { deviceId: 'device_demo' });
+    expect(window.location.pathname).toBe('/employees/device_demo/chats/recent-chat');
+    expect(useRemoteRouteStore.getState().sessionId).toBe('recent-chat');
+    expect(useRemoteRouteStore.getState().workspaceId).toBeNull();
+  });
+
+  it('does not route another device recent chat into the selected team', () => {
+    useRemoteRouteStore.setState({ workspaceId: 'selected-team' });
+    navigateToRemoteScopedChatSession('other-chat', { deviceId: 'other-device' });
+    expect(window.location.pathname).toBe('/employees/other-device/chats/other-chat');
+    expect(useRemoteRouteStore.getState().workspaceId).toBeNull();
+    expect(window.location.search).toBe('');
+  });
+
   it('preserves a real workspace assistant agent id in route state without adding it to the URL', () => {
     navigateToRemoteScopedChatSession('session_demo', {
       mode: 'chat',

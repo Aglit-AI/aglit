@@ -43,6 +43,56 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /api/users/me/opened-chats:
+    get:
+      operationId: get_user_opened_chats
+      summary: Read the authenticated person's saved chat window layout
+      description: Account preferences only; saved references never grant chat access. No TTL or notification audit retention applies.
+      responses:
+        '200':
+          description: Saved layout, or null before the first migration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiOpenedChatLayoutResponse'
+        '401':
+          description: Authentication required
+        '503':
+          description: Layout storage unavailable
+    put:
+      operationId: put_user_opened_chats
+      summary: Replace only the authenticated person's saved chat window layout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [chats]
+              properties:
+                chats:
+                  type: array
+                  maxItems: 200
+                  items:
+                    $ref: '#/components/schemas/PublicApiOpenedChat'
+      responses:
+        '200':
+          description: Layout saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved:
+                    type: boolean
+        '400':
+          description: Invalid or unknown inputs
+        '401':
+          description: Authentication required
+        '503':
+          description: Layout storage unavailable
   /api/users/me/chat-stars:
     get:
       operationId: get_user_chat_stars
@@ -2456,6 +2506,40 @@ components:
         type: string
         minLength: 1
   schemas:
+    PublicApiOpenedChatLayoutResponse:
+      type: object
+      required: [chats]
+      properties:
+        chats:
+          type: [array, 'null']
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/PublicApiOpenedChat'
+    PublicApiOpenedChat:
+      type: object
+      additionalProperties: false
+      required: [sessionId, agentId, deviceId, workspaceId, title, minimized]
+      properties:
+        sessionId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        agentId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        deviceId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        workspaceId:
+          type: [string, 'null']
+          maxLength: 256
+        title:
+          type: string
+          maxLength: 500
+        minimized:
+          type: boolean
     PublicApiChatStarChoice:
       type: object
       additionalProperties: false
