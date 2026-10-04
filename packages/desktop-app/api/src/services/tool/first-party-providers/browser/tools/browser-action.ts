@@ -23,12 +23,14 @@ import { BrowserTypeTextTool } from './type-text';
 import { BrowserViewTool } from './view';
 import { ViewBrowserLogsTool } from './view-logs';
 import { ViewAssetsTool } from './view-assets';
+import { DiscoverCapabilitiesTool } from './discover-capabilities';
 import { QueryDomTool } from './query-dom';
 import { BrowserGetStateTool } from './get-state';
 import { BrowserVideoRecordingTool } from './browser-video-recording';
 
 type BrowserActionOperation =
   | 'execute_javascript'
+  | 'discover_capabilities'
   | 'query_dom'
   | 'get_state'
   | 'add_script'
@@ -60,6 +62,7 @@ function assertNever(x: never): never {
 @singleton()
 export class BrowserActionTool extends BaseTool {
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
+  private readonly discoverCapabilitiesTool: DiscoverCapabilitiesTool;
   private readonly queryDomTool: QueryDomTool;
   private readonly getStateTool: BrowserGetStateTool;
   private readonly addScriptTool: AddScriptTool;
@@ -86,6 +89,7 @@ export class BrowserActionTool extends BaseTool {
   constructor() {
     super();
     this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
+    this.discoverCapabilitiesTool = container.resolve(DiscoverCapabilitiesTool);
     this.queryDomTool = container.resolve(QueryDomTool);
     this.getStateTool = container.resolve(BrowserGetStateTool);
     this.addScriptTool = container.resolve(AddScriptTool);
@@ -145,6 +149,8 @@ export class BrowserActionTool extends BaseTool {
     switch (action) {
       case 'execute_javascript':
         return await this.runTool(this.executeJavaScriptTool, args, context);
+      case 'discover_capabilities':
+        return await this.runTool(this.discoverCapabilitiesTool, args, context);
       case 'query_dom':
         return await this.runTool(this.queryDomTool, args, context);
       case 'get_state':

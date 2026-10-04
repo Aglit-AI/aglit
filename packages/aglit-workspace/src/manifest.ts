@@ -17,6 +17,7 @@ import { DEMO_TEAM_ACCOUNTING_TASKS } from './tasks/demo-team-accounting-tasks';
 import { MANAGER_CADENCE_TASKS } from './tasks/manager-cadence-tasks';
 import { SPREADSHEET_REPORT_SKILL } from './skills/spreadsheet-report';
 import { PROACTIVE_EMAIL_SKILL } from './skills/proactive-email';
+import { BROWSING_DISCOVERY_SKILL } from './skills/browsing-discovery';
 import { STATE_TAX_EVIDENCE_SKILL } from './skills/state-tax-evidence';
 import { COLORADO_REVENUE_ONLINE_SKILL } from './skills/colorado-revenue-online';
 import { ARIZONA_LICENSE_LOOKUP_SKILL } from './skills/arizona-license-lookup';
@@ -153,6 +154,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       EMPLOYEE_DEVICE_RECOVERY_SKILL,
       SPREADSHEET_REPORT_SKILL,
       PROACTIVE_EMAIL_SKILL,
+      BROWSING_DISCOVERY_SKILL,
       STATE_TAX_EVIDENCE_SKILL,
       COLORADO_REVENUE_ONLINE_SKILL,
       ARIZONA_LICENSE_LOOKUP_SKILL,
