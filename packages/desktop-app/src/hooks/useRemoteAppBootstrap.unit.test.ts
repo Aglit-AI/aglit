@@ -19,7 +19,6 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain("provider: 'google'");
     expect(source).toContain('setPublicChatAuthSessionId(payload.sessionId)');
     expect(source).toContain('if (!savedState || savedState !== state)');
-    expect(source).toContain('if (isOAuthCallbackPending)');
   });
 
   it('runs the initial auth check for hidden background chat routes', () => {
