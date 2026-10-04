@@ -1004,10 +1004,12 @@ export const getRemoteSessionToken = (): string | null => {
     const stored = window.localStorage.getItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
     if (stored && stored.trim()) {
       const trimmed = stored.trim();
+      // Publish the adopted value before notifying synchronous readers. A listener
+      // can read credentials again while refreshing its authenticated requests.
+      (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
       if (cached !== trimmed) {
         notifyRemoteSessionCredentialsChanged(REMOTE_SESSION_TOKEN_STORAGE_KEY);
       }
-      (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
       return trimmed;
     }
   } catch (error) {
@@ -1119,10 +1121,10 @@ export const getRemoteSessionId = (): string | null => {
     const stored = window.localStorage.getItem(REMOTE_SESSION_ID_STORAGE_KEY);
     if (stored && stored.trim()) {
       const trimmed = stored.trim();
+      (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
       if (cached !== trimmed) {
         notifyRemoteSessionCredentialsChanged(REMOTE_SESSION_ID_STORAGE_KEY);
       }
-      (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
       return trimmed;
     }
   } catch (error) {
@@ -1164,11 +1166,10 @@ export const getRemoteSessionClientId = (): string => {
 
   const normalized = sanitizeToken(stored) ?? cached ?? generateClientInstanceId();
 
+  (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
   if (cached && cached !== normalized) {
     notifyRemoteSessionCredentialsChanged(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY);
   }
-
-  (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
 
   try {
     window.localStorage.setItem(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY, normalized);
