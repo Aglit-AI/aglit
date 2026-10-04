@@ -345,3 +345,21 @@ it('waits for authenticated bootstrap before checking saved Mike team chats on M
   expect(mockGetChat).toHaveBeenCalledTimes(1);
   expect(visible(chats, scopesB, hook.result.current.authorizedChatKeys)).toEqual(chats);
 });
+
+it('marks a late saved layout pending even after the initially empty restore finished', async () => {
+  let finish!: (value: unknown) => void;
+  mockGetChat.mockReturnValue(
+    new Promise(resolve => {
+      finish = resolve;
+    })
+  );
+  const hook = renderHook(({ chats }) => useRestoredDockChatState(chats, account, scopesA), {
+    initialProps: { chats: [] as MiniChatDescriptor[] },
+  });
+  await waitFor(() => expect(hook.result.current.restoring).toBe(false));
+  hook.rerender({ chats: [a, b] });
+  expect(hook.result.current.restoring).toBe(true);
+  expect(hook.result.current.authorizedChatKeys).toEqual([]);
+  await act(async () => finish(response(b)));
+  await waitFor(() => expect(hook.result.current.restoring).toBe(false));
+});

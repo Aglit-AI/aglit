@@ -6,6 +6,7 @@ import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import {
   type MiniChatDescriptor,
   filterUniversalDockChats,
+  miniChatIdentityKey,
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
 import type { AuthorizedRemoteScope } from '../../../utils/remoteBootstrapFailurePolicy';
@@ -62,6 +63,7 @@ export function UniversalChatDock({
       chats={visibleDockChats}
       reservePendingPositions={restoring || layoutRestoring}
       layoutChats={dockChats}
+      excludedChatKey={excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}
     />
