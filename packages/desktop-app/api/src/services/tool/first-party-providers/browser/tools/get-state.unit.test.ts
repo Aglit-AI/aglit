@@ -19,6 +19,32 @@ jest.mock('../../../../core/window/window-management-service', () => ({
 }));
 
 describe('BrowserGetStateTool', () => {
+  it.each([
+    [
+      { success: false, error: 'Execution context was destroyed: fixture detail' },
+      'Execution context was destroyed: fixture detail',
+    ],
+    [{ success: true, returnValue: null }, 'Page state evaluation returned null'],
+    [{ success: true }, 'Page state evaluation returned undefined'],
+    [{ success: true, returnValue: {} }, 'invalid snapshot'],
+  ])('reports failed completion precisely without retrying: %j', async (execution, expected) => {
+    const browserService = {
+      getSessionInfo: jest.fn().mockReturnValue(null),
+      ensureSessionForAgent: jest
+        .fn()
+        .mockResolvedValue({ windowId: 'window-1', tabId: 42, runtime: 'extension' }),
+      getAllPages: jest.fn().mockResolvedValue([{ tabId: 42, isActive: true }]),
+      executeJavaScript: jest.fn().mockResolvedValue(execution),
+    };
+    const run = await (new BrowserGetStateTool(browserService as any) as any).executeWithBrowser(
+      { action: 'get_state' },
+      { agentId: 'agent-1', sessionId: 'session-1', windowId: 'window-1' }
+    );
+    expect(run.result.isError).toBe(true);
+    expect(run.result.content[0].text).toContain(expected);
+    expect(run.skipAutomaticCapture).toBe(true);
+    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(1);
+  });
   it('returns compact control IDs for the active owned tab and keeps frame capture enabled', async () => {
     const browserService = {
       getSessionInfo: jest.fn().mockReturnValue(null),

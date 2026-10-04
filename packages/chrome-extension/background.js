@@ -841,8 +841,26 @@ async function executeScriptViaDebuggerWithResult(tabId, expression) {
         error: describeDebuggerException(result.exceptionDetails),
       };
     }
-    const value = result?.result?.value ?? result?.result?.unserializableValue ?? null;
-    return { ok: true, result: value };
+    const remote = result?.result;
+    if (!remote || typeof remote.type !== 'string') {
+      return {
+        ok: false,
+        error: 'Runtime.evaluate returned no remote object; script outcome is unknown.',
+      };
+    }
+    if (remote.type === 'undefined') {
+      return { ok: true, result: undefined };
+    }
+    if (Object.prototype.hasOwnProperty.call(remote, 'value')) {
+      return { ok: true, result: remote.value };
+    }
+    if (Object.prototype.hasOwnProperty.call(remote, 'unserializableValue')) {
+      return { ok: true, result: remote.unserializableValue };
+    }
+    return {
+      ok: false,
+      error: 'Runtime.evaluate returned no value by value; script outcome is unknown.',
+    };
   } catch (error) {
     return { ok: false, error: error?.message || String(error) };
   }
@@ -867,7 +885,16 @@ async function executeScriptWithFallback(tabId, code, deadlineAt) {
   try {
     const results = await executeScriptInTab(tabId, code, { deadlineAt });
     const first = Array.isArray(results) ? results[0] : null;
-    const payload = first ? first.result : null;
+    if (!first || typeof first !== 'object') {
+      // No completion evidence: the script may already have produced side effects.
+      // Do not replay it through another execution API.
+      return {
+        ok: false,
+        error: 'Chrome scripting returned no frame evaluation result; script outcome is unknown.',
+      };
+    }
+    // Chrome permits an absent result property for an evaluated undefined value.
+    const payload = first.result;
     if (payload && payload.__aglit_error) {
       const message = payload.message || 'Script execution failed';
       if (!shouldRetryWithDebugger(message)) {
