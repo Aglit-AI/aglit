@@ -12,6 +12,9 @@ import { useRestoredDockChatState, useRestoredDockChats } from './useRestoredDoc
 
 jest.mock('../config/api-auth-storage', () => ({
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'aglit:test-credentials-changed',
+  REMOTE_SESSION_TOKEN_STORAGE_KEY: 'aglit.remoteSession.token',
+  REMOTE_SESSION_ID_STORAGE_KEY: 'aglit.remoteSession.sessionId',
+  REMOTE_SESSION_CLIENT_ID_STORAGE_KEY: 'aglit.remoteSession.clientId',
 }));
 const mockGetChat = jest.fn();
 jest.mock('../api/runtime-api', () => ({
@@ -77,6 +80,26 @@ it('restores persisted off-employee chats after reload without selecting their e
     { revalidateAuthorization: true }
   );
   expect(readPersistedChats(account)).toEqual(saved);
+});
+
+it('finishes independent off-scope authorization while another tab rotates page transport credentials', async () => {
+  const c = { ...b, sessionId: 'third' };
+  mockGetChat.mockImplementation(async (id: string) => {
+    for (const key of ['token', 'sessionId', 'clientId']) {
+      window.dispatchEvent(new CustomEvent(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, {
+        detail: { key: `aglit.remoteSession.${key}` },
+      }));
+    }
+    return response(id === c.sessionId ? c : b);
+  });
+  const hook = renderHook(() => useRestoredDockChats([a, b, c], account, scopesA));
+  await waitFor(() => expect(hook.result.current).toEqual([
+    miniChatIdentityKey(b), miniChatIdentityKey(c),
+  ]));
+  expect(mockGetChat).toHaveBeenCalledTimes(2);
+  mockGetChat.mockRejectedValue(new Error('Forbidden'));
+  act(() => window.dispatchEvent(new Event('focus')));
+  await waitFor(() => expect(hook.result.current).toEqual([]));
 });
 
 it('keeps exact identities through employee/team switching and browser back/forward', async () => {

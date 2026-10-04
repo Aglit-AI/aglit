@@ -3,7 +3,12 @@ import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../api/runtime-api';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
-import { REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
+import {
+  REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
+  REMOTE_SESSION_TOKEN_STORAGE_KEY,
+  REMOTE_SESSION_ID_STORAGE_KEY,
+  REMOTE_SESSION_CLIENT_ID_STORAGE_KEY,
+} from '../config/api-auth-storage';
 import { type MiniChatDescriptor, miniChatIdentityKey } from '../stores/webChatDockStore';
 import {
   type AuthorizedRemoteScope,
@@ -42,7 +47,19 @@ export function useRestoredDockChatState(
       // server rechecks them; a rejected read removes that identity as soon as it answers.
       setRefreshEpoch(epoch => epoch + 1);
     };
-    const resetCredentials = () => {
+    const resetCredentials = (event: Event) => {
+      const key = event instanceof CustomEvent ? event.detail?.key : null;
+      if (
+        key === REMOTE_SESSION_TOKEN_STORAGE_KEY ||
+        key === REMOTE_SESSION_ID_STORAGE_KEY ||
+        key === REMOTE_SESSION_CLIENT_ID_STORAGE_KEY
+      ) {
+        // These belong to the selected page's transport, which other tabs can rotate.
+        // Off-scope reads authenticate with their own account/device/workspace session
+        // in scoped-remote-request; they never borrow these mutable credentials.
+        // Cancelling their batch here makes successful restores restart indefinitely.
+        return;
+      }
       const empty = { account: accountRef.current, keys: [] };
       verifiedRef.current = empty;
       setVerified(empty);
