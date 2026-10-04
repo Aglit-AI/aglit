@@ -1969,9 +1969,15 @@ const makeRequest = async <T>(
   if (context === 'remote' && !isPublicAuthPath(path) && typeof window !== 'undefined') {
     const target = new URL(path, window.location.origin);
     const deviceId = target.searchParams.get('deviceId');
-    if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {
+    const workspaceId = target.searchParams.get('workspaceId')?.trim() || null;
+    if (
+      deviceId &&
+      (deviceId !== getRemoteDeviceId() ||
+        (workspaceId && workspaceId !== getScopedAglitReferenceId())) &&
+      globalThis.crypto?.subtle
+    ) {
       const { requestScopedRemoteJson } = await import('./scoped-remote-request');
-      return requestScopedRemoteJson<T>({ deviceId }, path, method, body, {
+      return requestScopedRemoteJson<T>({ deviceId, workspaceId }, path, method, body, {
         ...options,
         sessionId:
           options?.sessionId ||
@@ -2526,10 +2532,17 @@ const makeRawRequest = async (
         extractSessionIdFromPath(path) ||
         extractSessionIdFromRequestBody(body)
     );
-    const deviceId = new URL(path, 'https://aglit.invalid').searchParams.get('deviceId');
-    if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {
+    const target = new URL(path, 'https://aglit.invalid');
+    const deviceId = target.searchParams.get('deviceId');
+    const workspaceId = target.searchParams.get('workspaceId')?.trim() || null;
+    if (
+      deviceId &&
+      (deviceId !== getRemoteDeviceId() ||
+        (workspaceId && workspaceId !== getScopedAglitReferenceId())) &&
+      globalThis.crypto?.subtle
+    ) {
       const { requestScopedRemoteRaw } = await import('./scoped-remote-request');
-      return requestScopedRemoteRaw({ deviceId }, path, { ...options, method, body });
+      return requestScopedRemoteRaw({ deviceId, workspaceId }, path, { ...options, method, body });
     }
   }
   let payload: any = body === null || body === undefined ? undefined : body;

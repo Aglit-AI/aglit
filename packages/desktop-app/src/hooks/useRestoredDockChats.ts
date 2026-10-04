@@ -11,15 +11,16 @@ import {
 } from '../utils/remoteBootstrapFailurePolicy';
 
 /** Restoring a saved layout requires a fresh read of each otherwise-unverified chat. */
-export function useRestoredDockChats(
+export function useRestoredDockChatState(
   chats: MiniChatDescriptor[],
   accountScopeKey: string | null,
   authorizedScopes?: AuthorizedRemoteScope[]
-): string[] {
+): { authorizedChatKeys: string[]; restoring: boolean } {
   const [verified, setVerified] = useState<{ account: string | null; keys: string[] }>({
     account: null,
     keys: [],
   });
+  const [restoredAccount, setRestoredAccount] = useState<string | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [queue] = useState(() => new IdentityBoundedQueue(1));
   const generation = useRef(0);
@@ -45,6 +46,7 @@ export function useRestoredDockChats(
       const empty = { account: accountRef.current, keys: [] };
       verifiedRef.current = empty;
       setVerified(empty);
+      setRestoredAccount(null);
       refresh();
     };
     const onVisible = () => {
@@ -66,8 +68,11 @@ export function useRestoredDockChats(
       const empty = { account: accountScopeKey, keys: [] };
       verifiedRef.current = empty;
       setVerified(empty);
+      setRestoredAccount(null);
     }
-    if (!accountScopeKey || !scopesRef.current) return;
+    // An optimistic account shell is not a completed remote auth bootstrap.
+    // Do not mark saved identities failed before request credentials are available.
+    if (!accountScopeKey || !scopesRef.current?.length) return;
     let cancelled = false;
     const requestGeneration = ++generation.current;
     const current = verifiedRef.current;
@@ -155,6 +160,7 @@ export function useRestoredDockChats(
         const next = { account: accountScopeKey, keys: [...keys] };
         verifiedRef.current = next;
         setVerified(next);
+        setRestoredAccount(accountScopeKey);
       }
     })();
     return () => {
@@ -162,5 +168,16 @@ export function useRestoredDockChats(
     };
   }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, queue]);
 
-  return verified.account === accountScopeKey ? verified.keys : [];
+  return {
+    authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],
+    restoring: Boolean(authorizedScopes && accountScopeKey && restoredAccount !== accountScopeKey),
+  };
+}
+
+export function useRestoredDockChats(
+  chats: MiniChatDescriptor[],
+  accountScopeKey: string | null,
+  authorizedScopes?: AuthorizedRemoteScope[]
+): string[] {
+  return useRestoredDockChatState(chats, accountScopeKey, authorizedScopes).authorizedChatKeys;
 }
