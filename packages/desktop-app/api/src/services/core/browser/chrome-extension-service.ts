@@ -1848,9 +1848,29 @@ export class ChromeExtensionService {
     }
   }
 
-  /**
-   * Execute JavaScript in the active Chrome tab via the extension
-   */
+  /** Privileged credential transport: isolated-world function arguments, no code
+   * strings, debugger fallback, logging, screenshots, or automatic replay. */
+  async autofillManagedLogin(options: {
+    tabId: number; origin: string; username: string; password: string; submit: boolean;
+  }, authorize: () => boolean): Promise<{ success: boolean; filledUsername?: boolean; filledPassword?: boolean; submitted?: boolean }> {
+    try {
+      if (!Number.isSafeInteger(options.tabId) || options.tabId < 1 || !(await this.ensureAvailable())) {
+        return { success: false };
+      }
+      const response = await this.runSerializedTabOperation(options.tabId, 'credentialAutofill', () => {
+        if (!authorize()) return Promise.resolve({ ok: false });
+        return this.sendNativeMessage({ type: 'credentialAutofill', ...options }, 10000);
+      });
+      return {
+        success: response?.ok === true,
+        filledUsername: response?.filledUsername === true,
+        filledPassword: response?.filledPassword === true,
+        submitted: response?.submitted === true,
+      };
+    } catch { return { success: false }; }
+  }
+
+  /** Execute JavaScript in the active Chrome tab via the extension. */
   async executeJavaScript(
     code: string,
     options?: {

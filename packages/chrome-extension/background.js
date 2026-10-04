@@ -1,4 +1,5 @@
 import './native-host-profile.js';
+import './credential-autofill.js';
 
 const state = {
   attachedTabIds: new Set(), // Per-tab debugger tracking (replaces single attachedTabId)
@@ -5090,6 +5091,8 @@ async function handleNativeExtensionReload(message) {
 async function handleNativeMessageCore(message) {
   return await withBrowserActionIndicator(message, async () => {
     switch (message?.type) {
+      case 'credentialAutofill':
+        return handleCredentialAutofill(message);
       case 'attach':
         return handleAttach(message);
       case 'detach':
@@ -5277,6 +5280,29 @@ async function handleNativeMessageCore(message) {
         return { ok: false, error: 'Unknown native message type.' };
     }
   });
+}
+
+async function handleCredentialAutofill(message) {
+  // This action is deliberately absent from runtime.onMessage: only the
+  // authenticated native bridge can deliver credential-bearing payloads.
+  try {
+    if (!Number.isSafeInteger(message.tabId) || message.tabId < 1 ||
+        typeof message.origin !== 'string' || typeof message.username !== 'string' ||
+        typeof message.password !== 'string' || typeof message.submit !== 'boolean') return { ok: false };
+    const origin = new URL(message.origin);
+    if (origin.protocol !== 'https:' || origin.origin !== message.origin || origin.username || origin.password) return { ok: false };
+    if (state.actionRecording || state.recordingIndicatorTabIds.has(message.tabId)) return { ok: false };
+    const tab = await chrome.tabs.get(message.tabId);
+    if (!tab?.url || new URL(tab.url).origin !== origin.origin) return { ok: false };
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: message.tabId, frameIds: [0] }, world: 'ISOLATED',
+      func: globalThis.AGLIT_FILL_MANAGED_LOGIN,
+      args: [{ origin: message.origin, username: message.username, password: message.password, submit: message.submit }],
+    });
+    const result = results?.length === 1 && results[0].frameId === 0 ? results[0].result : null;
+    return { ok: result?.ok === true, filledUsername: result?.filledUsername === true,
+      filledPassword: result?.filledPassword === true, submitted: result?.submitted === true };
+  } catch { return { ok: false }; }
 }
 
 // Auto-connect on startup
