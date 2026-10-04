@@ -37,7 +37,9 @@ import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
 import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
+import { TaskSprintFilter } from '../components/tasks/TaskSprintFilter';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
+import { matchesTaskCycle } from '../components/tasks/taskCycleFilter';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
@@ -64,6 +66,12 @@ import { useAuth } from '../hooks/useAuth';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useTaskEmployeeDirectory } from '../hooks/useTaskEmployeeDirectory';
 import {
+  consumeTaskEmployeeVisitReset,
+  resolveTaskEmployeeSelectionId,
+  resolveTaskHeaderSelectedDeviceId,
+  taskEmployeeVisitKey,
+} from './taskEmployeeSelection';
+import {
   type TaskSequenceGraph,
   type TaskTrigger,
   type Task as UITask,
@@ -87,6 +95,7 @@ import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { DEFAULT_TASK_FILTER, taskFilterScopeKey } from '../stores/taskFilterPreference';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import { resolveMiniChatTitle, useWebChatDockStore } from '../stores/webChatDockStore';
@@ -663,20 +672,6 @@ const summaryMatchesWorkspace = (
   return isDefaultWorkspace(selectedWorkspace);
 };
 
-const startOfWeek = (date: Date): Date => {
-  const result = new Date(date);
-  result.setHours(0, 0, 0, 0);
-  const day = result.getDay();
-  result.setDate(result.getDate() - day);
-  return result;
-};
-
-const addWeeks = (date: Date, weeks: number): Date => {
-  const result = new Date(date);
-  result.setDate(result.getDate() + weeks * 7);
-  return result;
-};
-
 const parseSummaryTimeMs = (value: unknown): number => {
   const parsed = value ? Date.parse(String(value)) : NaN;
   return Number.isFinite(parsed) ? parsed : 0;
@@ -750,24 +745,6 @@ const compareTaskListSummaries = (
     return aIsOnDemandTemplate ? 1 : -1;
   }
   return compareSummariesByActivityDesc(a, b);
-};
-
-const formatWeekRange = (weekStartMs: number): string => {
-  const start = new Date(weekStartMs);
-  const end = addWeeks(start, 1);
-  end.setDate(end.getDate() - 1);
-  const sameYear = start.getFullYear() === end.getFullYear();
-  const formatter = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  });
-  const endFormatter = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-  return `${formatter.format(start)} - ${endFormatter.format(end)}`;
 };
 
 const TASK_STATUS_COLUMN_OPTIONS: Array<{
@@ -2222,6 +2199,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const focusedTaskId = useTasksSurfaceStore(state => state.focusedTaskId);
   const setFocusedTaskId = useTasksSurfaceStore(state => state.setFocusedTaskId);
   const hydrateTasksViewFromLocation = useTasksSurfaceStore(state => state.hydrateFromLocation);
+  const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const pendingTaskNavigation = usePageStore(state => state.pendingTaskNavigation);
   const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
@@ -2275,13 +2253,26 @@ export const TasksPage = React.memo(function TasksPage() {
   ]);
   const employeeSelection = useTasksSurfaceStore(state => state.employeeSelection);
   const setEmployeeSelection = useTasksSurfaceStore(state => state.setEmployeeSelection);
-  const selectedEmployeeId =
-    employeeSelection?.scopeKey === employeeSelectionKey
-      ? employeeSelection.employeeId
-      : employeeDirectory.sourceEmployee &&
-          employeeDirectory.sourceEmployee.employeeId !== employeeDirectory.owner?.employeeId
-        ? employeeDirectory.sourceEmployee.employeeId
-        : null;
+  const userPickedEmployeeRef = React.useRef(false);
+  const employeeVisitKeyRef = React.useRef(
+    taskEmployeeVisitKey(currentView, routeTaskDeviceId)
+  );
+  const employeeVisit = consumeTaskEmployeeVisitReset({
+    visitKey: taskEmployeeVisitKey(currentView, routeTaskDeviceId),
+    previousVisitKey: employeeVisitKeyRef.current,
+    userPicked: userPickedEmployeeRef.current,
+  });
+  employeeVisitKeyRef.current = employeeVisit.visitKey;
+  userPickedEmployeeRef.current = employeeVisit.userPicked;
+  const selectedEmployeeId = resolveTaskEmployeeSelectionId({
+    storedSelection: employeeSelection,
+    scopeKey: employeeSelectionKey,
+    routeDeviceId: routeTaskDeviceId,
+    owner: employeeDirectory.owner,
+    employees: employeeDirectory.employees,
+    sourceEmployee: employeeDirectory.sourceEmployee,
+    userPicked: userPickedEmployeeRef.current,
+  });
   React.useEffect(() => {
     if (
       employeeDirectory.ready &&
@@ -2308,12 +2299,14 @@ export const TasksPage = React.memo(function TasksPage() {
     if (isRemoteScopedPage && !employeeDirectory.ready) return true;
     if (!employeeDirectory.owner) return false;
     const employee = employeeDirectory.employees.find(candidate => candidate.deviceId === deviceId);
-    if (employee)
+    if (employee) {
+      userPickedEmployeeRef.current = true;
       setEmployeeSelection({
         scopeKey: employeeSelectionKey,
         employeeId:
           employee.employeeId === employeeDirectory.owner.employeeId ? null : employee.employeeId,
       });
+    }
     return true;
   };
   const { user } = useAuth();
@@ -2323,15 +2316,24 @@ export const TasksPage = React.memo(function TasksPage() {
   const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
   const remoteAccountEmail = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
-  const [selectedCycleStartDate, setSelectedCycleStartDate] = React.useState('all');
-  const [showTasksWithoutCycle, setShowTasksWithoutCycle] = React.useState(false);
+  const currentUserEmail = (
+    user?.email || (remoteAuthenticated ? remoteAccountEmail : '') || ''
+  ).trim().toLowerCase();
+  const filterScopeKey = taskFilterScopeKey(currentUserEmail, selectedWorkspaceTaskScopeId);
+  const cycleFilter = useTasksSurfaceStore(
+    state =>
+      (filterScopeKey ? state.filtersByScope[filterScopeKey] : undefined) ?? DEFAULT_TASK_FILTER
+  );
+  const setCycleFilter = useTasksSurfaceStore(state => state.setCycleFilter);
+  const { cycleStartDate: selectedCycleStartDate } = cycleFilter;
+  const setSelectedCycleStartDate = (cycleStartDate: string) =>
+    setCycleFilter(filterScopeKey, { cycleStartDate });
   const [planningClock, setPlanningClock] = React.useState(() => Date.now());
   React.useEffect(() => {
     const timer = window.setInterval(() => setPlanningClock(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
-  const [taskDateScope, setTaskDateScope] = React.useState<'all' | 'week'>('all');
   const [taskStatusScope, setTaskStatusScope] = React.useState<'active' | 'completed' | 'all'>(
     'active'
   );
@@ -2339,15 +2341,9 @@ export const TasksPage = React.memo(function TasksPage() {
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
-  const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
   const currentCycleStartDate = React.useMemo(() => {
     return planningCycleDate(new Date(planningClock));
   }, [planningClock]);
-  const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
-  const selectedWeekEndMs = React.useMemo(
-    () => addWeeks(new Date(selectedWeekStartMs), 1).getTime(),
-    [selectedWeekStartMs]
-  );
   const [notificationRecipientOptions, setNotificationRecipientOptions] = React.useState<
     TaskNotificationRecipientOption[]
   >([]);
@@ -2375,7 +2371,6 @@ export const TasksPage = React.memo(function TasksPage() {
   const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.ready);
   const { success: showSuccess, error: showError } = useToast();
   const tasksAgentName = employeeDirectory.owner?.name || primaryAgentName?.trim() || 'Aglit AI';
-  const currentUserEmail = (user?.email || (remoteAuthenticated ? remoteAccountEmail : '') || '').trim().toLowerCase();
 
   React.useEffect(() => {
     let cancelled = false;
@@ -2539,11 +2534,14 @@ export const TasksPage = React.memo(function TasksPage() {
     selectedWorkspace.label,
     selectedWorkspace.primaryAssistantName,
   ]);
-  const headerSelectorSelectedDeviceId =
-    selectedTaskEmployee?.deviceId ||
-    taskDeviceId?.trim() ||
-    headerSelectorDevices[0]?.deviceId ||
-    fallbackHeaderDeviceId;
+  const headerSelectorSelectedDeviceId = resolveTaskHeaderSelectedDeviceId({
+    selectedEmployeeDeviceId: selectedTaskEmployee?.deviceId,
+    routeDeviceId: routeTaskDeviceId,
+    ownerDeviceId: employeeDirectory.owner?.deviceId,
+    collectionDeviceId: taskDeviceId,
+    firstDeviceId: headerSelectorDevices[0]?.deviceId,
+    fallbackDeviceId: fallbackHeaderDeviceId,
+  });
   const workspaceDeviceLabels = React.useMemo(
     () =>
       Object.fromEntries(
@@ -2752,28 +2750,14 @@ export const TasksPage = React.memo(function TasksPage() {
       return [];
     }
     return (tasksQuery.data ?? [])
-      .filter(task => {
-        if (task.kind === 'project') return false;
-        if (taskDateScope === 'all' || task.isSystemTask) return true;
-        const activityAt = Date.parse(task.lastRunAt || task.createdAt);
-        return activityAt >= selectedWeekStartMs && activityAt < selectedWeekEndMs;
-      })
+      .filter(task => task.kind !== 'project')
       .map(task =>
         taskToSummary(task, {
           fallbackAgentId: taskAgentId,
           fallbackAgentName: tasksAgentName,
         })
       );
-  }, [
-    employeeDirectory.ready,
-    taskDateScope,
-    selectedWeekEndMs,
-    selectedWeekStartMs,
-    tasksAgentName,
-    shouldLoadTasks,
-    taskAgentId,
-    tasksQuery.data,
-  ]);
+  }, [employeeDirectory.ready, tasksAgentName, shouldLoadTasks, taskAgentId, tasksQuery.data]);
   const taskDefinitionSessionIds = React.useMemo(
     () =>
       new Set(
@@ -3426,31 +3410,16 @@ export const TasksPage = React.memo(function TasksPage() {
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
             selectedTaskTag
           )) &&
-        (selectedCycleStartDate === 'all' ||
-          (selectedCycleStartDate === 'backlog'
-            ? !readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate)
-            : (showTasksWithoutCycle &&
-                !readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate)) ||
-              readTrimmedString(getTaskSettingsRecord(summary).cycleStartDate) ===
-                (selectedCycleStartDate === 'current'
-                  ? currentCycleStartDate
-                  : selectedCycleStartDate) ||
-              (Array.isArray(getTaskSettingsRecord(summary).workedCycleStartDates) &&
-                (getTaskSettingsRecord(summary).workedCycleStartDates as string[]).includes(
-                  selectedCycleStartDate === 'current'
-                    ? currentCycleStartDate
-                    : selectedCycleStartDate
-                )))) &&
+        matchesTaskCycle(getTaskSettingsRecord(summary), cycleFilter, currentCycleStartDate) &&
         (taskStatusScope === 'all' ||
           (getTaskStatusBucket(summary) === 'completed') === (taskStatusScope === 'completed'))
     );
   }, [
     currentCycleStartDate,
     projects,
+    cycleFilter,
     allProjects,
     projectUserScope,
-    selectedCycleStartDate,
-    showTasksWithoutCycle,
     selectedProjectId,
     selectedTaskTag,
     taskSearch,
@@ -3488,10 +3457,6 @@ export const TasksPage = React.memo(function TasksPage() {
       return date.toISOString().slice(0, 10);
     });
   }, [timelineCycleStartDate]);
-  const handleSelectCurrentWeek = React.useCallback(() => {
-    setSelectedWeekStartMs(currentWeekStartMs);
-    setTaskDateScope('week');
-  }, [currentWeekStartMs]);
   const handleTasksViewChange = React.useCallback(
     (nextView: TasksSurfaceView) => {
       setTasksView(nextView);
@@ -3697,19 +3662,6 @@ export const TasksPage = React.memo(function TasksPage() {
             <div className="aglit-tasks-actions relative flex min-w-0 flex-wrap items-center gap-1.5 lg:gap-2">
               <button
                 type="button"
-                onClick={handleSelectCurrentWeek}
-                className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-semibold text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:flex-none sm:px-3 sm:text-sm"
-              >
-                <span className="min-w-0 truncate sm:hidden">
-                  {taskDateScope === 'all' ? 'All dates' : formatWeekRange(selectedWeekStartMs)}
-                </span>
-                <span className="hidden lg:inline">This week</span>
-              </button>
-              <span className="hidden min-w-0 flex-1 truncate px-1 text-xs font-medium text-slate-500 lg:inline lg:flex-none lg:px-2 lg:text-sm">
-                {taskDateScope === 'all' ? 'All dates' : formatWeekRange(selectedWeekStartMs)}
-              </span>
-              <button
-                type="button"
                 onClick={() => setMobileTaskSearchOpen(open => !open)}
                 className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition lg:hidden ${
                   mobileTaskSearchOpen || taskSearch
@@ -3743,7 +3695,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 title="Filter tasks"
                 aria-expanded={taskFiltersOpen}
                 aria-controls="task-filters"
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedProjectId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskDateScope !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedProjectId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
               >
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -3768,18 +3720,6 @@ export const TasksPage = React.memo(function TasksPage() {
                   if (event.key === 'Escape') setTaskFiltersOpen(false);
                 }}
               >
-                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-                  Dates
-                  <select
-                    aria-label="Filter tasks by dates"
-                    value={taskDateScope}
-                    onChange={event => setTaskDateScope(event.target.value as 'all' | 'week')}
-                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-                  >
-                    <option value="all">All dates</option>
-                    <option value="week">Selected week</option>
-                  </select>
-                </label>
                 <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
                   <input
                     type="checkbox"
@@ -3834,46 +3774,12 @@ export const TasksPage = React.memo(function TasksPage() {
                     ))}
                   </select>
                 </label>
-                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-                  Sprint
-                  <select
-                    aria-label="Filter tasks by cycle"
-                    value={selectedCycleStartDate}
-                    onChange={event => setSelectedCycleStartDate(event.target.value)}
-                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-                  >
-                    <option value="all">All sprints</option>
-                    <option value="backlog">Backlog</option>
-                    <option value="current">Current week</option>
-                    {selectedCycleStartDate !== 'all' &&
-                    selectedCycleStartDate !== 'backlog' &&
-                    selectedCycleStartDate !== 'current' &&
-                    (!availableCycleStartDates.includes(selectedCycleStartDate) ||
-                      selectedCycleStartDate === currentCycleStartDate) ? (
-                      <option value={selectedCycleStartDate}>
-                        Week of {selectedCycleStartDate}
-                      </option>
-                    ) : null}
-                    {availableCycleStartDates
-                      .filter(date => date !== currentCycleStartDate)
-                      .map(date => (
-                        <option key={date} value={date}>
-                          Week of {date}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                {selectedCycleStartDate !== 'all' && selectedCycleStartDate !== 'backlog' ? (
-                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
-                    <input
-                      type="checkbox"
-                      checked={showTasksWithoutCycle}
-                      onChange={event => setShowTasksWithoutCycle(event.target.checked)}
-                      className="h-4 w-4 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
-                    />
-                    Show tasks without a cycle
-                  </label>
-                ) : null}
+                <TaskSprintFilter
+                  filter={cycleFilter}
+                  currentCycleStartDate={currentCycleStartDate}
+                  availableCycleStartDates={availableCycleStartDates}
+                  onChange={update => setCycleFilter(filterScopeKey, update)}
+                />
                 {projectsQuery.isLoading ? (
                   <span role="status" className="text-xs text-neutral-500">
                     Loading Projects…
@@ -3900,9 +3806,10 @@ export const TasksPage = React.memo(function TasksPage() {
                   onClick={() => {
                     setSelectedProjectId('all');
                     setSelectedTaskTag('all');
-                    setSelectedCycleStartDate('all');
-                    setShowTasksWithoutCycle(false);
-                    setTaskDateScope('all');
+                    setCycleFilter(filterScopeKey, {
+                      cycleStartDate: 'all',
+                      includeCycleless: true,
+                    });
                     setTaskStatusScope('all');
                   }}
                   className="rounded-lg border border-neutral-200 px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"

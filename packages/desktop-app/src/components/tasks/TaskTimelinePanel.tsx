@@ -1,5 +1,6 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
+import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { TaskCardDetails } from './TaskCardDetails';
 import { type ParentTaskLabel, TaskCompactMetadata } from './TaskCompactMetadata';
 import { TaskProjectHeading } from './TaskProjectHeading';
@@ -37,6 +38,7 @@ const statusLabel = (summary: Summary) =>
 
 export function TaskTimelinePanel(props: Props) {
   const { summaries, projects, organizeByProjects, cycleStartDate, days, onOpenTask } = props;
+  const conversations = useSessionConversationStore(state => state.conversations);
   const selected = summaries.filter(summary => cycleOf(summary) === cycleStartDate);
   const other = summaries.filter(
     summary => cycleOf(summary) && cycleOf(summary) !== cycleStartDate
@@ -50,6 +52,7 @@ export function TaskTimelinePanel(props: Props) {
       <>
         <TaskCompactMetadata
           summary={summary}
+          conversation={conversations[summary.id]}
           progressLoading={props.loading}
           issueKey={props.issueKeyBySummaryId.get(summary.id)}
           project={

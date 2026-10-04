@@ -5655,7 +5655,12 @@ const createProxiedRequest = async (
 
   if (!isBootstrapAuthRequest) {
     headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, effectiveProxyHost);
-    headers.set('x-forwarded-host', effectiveProxyHost);
+    // A loopback transport is not the client-visible host. Retain that host so
+    // the runtime cannot mistake a hosted page for a direct local API request.
+    headers.set(
+      'x-forwarded-host',
+      isLoopbackHostname(targetUrlObj.hostname) ? preservedForwardedHost : effectiveProxyHost
+    );
     headers.set('x-forwarded-proto', 'https');
     headers.set('x-aglit-original-host', preservedForwardedHost);
   } else {

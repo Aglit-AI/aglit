@@ -1,5 +1,12 @@
 import { create } from 'zustand';
 import {
+  DEFAULT_TASK_FILTER,
+  isTaskCycleSelection,
+  persistTaskFilterPreferences,
+  readTaskFilterPreferences,
+  type TaskFilterPreference,
+} from './taskFilterPreference';
+import {
   persistTaskProjectGroupingPreference,
   readTaskProjectGroupingPreference,
 } from './taskProjectGroupingPreference';
@@ -44,6 +51,8 @@ function persistEmployeeSelection(selection: TaskEmployeeSelection) {
 }
 
 type TasksSurfaceState = {
+  filtersByScope: Record<string, TaskFilterPreference>;
+  setCycleFilter: (scopeKey: string | null, update: Partial<TaskFilterPreference>) => void;
   view: TasksSurfaceView;
   organizeByProjects: boolean;
   setOrganizeByProjects: (value: boolean) => void;
@@ -90,6 +99,22 @@ const readFocusedTaskIdFromLocation = (): string | null => {
 };
 
 export const useTasksSurfaceStore = create<TasksSurfaceState>(set => ({
+  filtersByScope: readTaskFilterPreferences(),
+  setCycleFilter: (scopeKey, update) => {
+    if (
+      !scopeKey ||
+      (update.cycleStartDate !== undefined && !isTaskCycleSelection(update.cycleStartDate))
+    )
+      return;
+    set(state => {
+      const filtersByScope = {
+        ...state.filtersByScope,
+        [scopeKey]: { ...(state.filtersByScope[scopeKey] ?? DEFAULT_TASK_FILTER), ...update },
+      };
+      persistTaskFilterPreferences(filtersByScope);
+      return { filtersByScope };
+    });
+  },
   view: readViewFromLocation(),
   organizeByProjects: readTaskProjectGroupingPreference(),
   setOrganizeByProjects: organizeByProjects => {

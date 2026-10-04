@@ -50,7 +50,7 @@ describe('shared chat name editor', () => {
       });
       fireEvent.click(getByRole('button', { name: 'Save name' }));
       await waitFor(() =>
-        expect(mockPropagate).toHaveBeenCalledWith('same-session', 'owner', 'New name', 'same-task')
+        expect(mockPropagate).toHaveBeenCalledWith('same-session', 'owner', 'New name', 'same-task', { ...chat, taskId: 'same-task' })
       );
       expect(mockMutate).toHaveBeenCalledWith({
         taskId: 'same-task',
@@ -72,7 +72,7 @@ describe('shared chat name editor', () => {
     expect(mockPropagate).not.toHaveBeenCalled();
     finish({ success: true });
     await waitFor(() =>
-      expect(mockPropagate).toHaveBeenCalledWith('same-session', 'owner', 'New name', undefined)
+      expect(mockPropagate).toHaveBeenCalledWith('same-session', 'owner', 'New name', undefined, chat)
     );
     expect(mockExecute.mock.calls[0][0]).toMatchObject({
       agentId: 'owner',

@@ -3,6 +3,12 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { TaskTimelinePanel } from './TaskTimelinePanel';
 
+let mockConversations: Record<string, { sessionContext?: unknown }> = {};
+jest.mock('../../stores/sessionConversationStore', () => ({
+  useSessionConversationStore: (selector: (state: unknown) => unknown) =>
+    selector({ conversations: mockConversations }),
+}));
+
 const task = (id: string, cycleStartDate?: string, project = true) =>
   ({
     id,
@@ -28,6 +34,9 @@ const task = (id: string, cycleStartDate?: string, project = true) =>
   }) as P1ChatConversationSummary;
 
 describe('TaskTimelinePanel', () => {
+  beforeEach(() => {
+    mockConversations = {};
+  });
   const selected = task('Selected task', '2026-09-28');
   const backlog = task('Backlog task', undefined, false);
   const other = task('Other task', '2026-10-05');
@@ -70,5 +79,27 @@ describe('TaskTimelinePanel', () => {
     expect(props.onOpenTask).toHaveBeenCalledWith(selected);
     fireEvent.click(screen.getByRole('button', { name: 'Next planning week' }));
     expect(props.onChangeWeek).toHaveBeenCalledWith(1);
+  });
+
+  it('renders persisted conversation progress when a task summary lacks its checklist', () => {
+    const summary = {
+      ...backlog,
+      sessionContext: { task: { status: 'active', projectReference: { status: 'none' } } },
+    } as P1ChatConversationSummary;
+    const view = render(<TaskTimelinePanel {...props} summaries={[summary]} />);
+    expect(screen.getByText('Progress unavailable')).toBeTruthy();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+
+    mockConversations[summary.id] = {
+      sessionContext: { todoSummary: { total: 6, completed: 2, cancelled: 1 } },
+    };
+    view.rerender(<TaskTimelinePanel {...props} summaries={[summary]} />);
+    expect(screen.getByText('3/6 resolved')).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('3');
+
+    mockConversations = {};
+    view.rerender(<TaskTimelinePanel {...props} summaries={[summary]} />);
+    expect(screen.getByText('Progress unavailable')).toBeTruthy();
+    expect(screen.queryByRole('progressbar')).toBeNull();
   });
 });

@@ -3,6 +3,44 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ProjectColorPicker } from './ProjectColorPicker';
 
 describe('ProjectColorPicker', () => {
+  it('rejects incomplete hex input and saves a corrected keyboard-entered color', async () => {
+    const onSave = jest.fn().mockResolvedValue(undefined);
+    const { container } = render(
+      <ProjectColorPicker
+        projectId="project-id"
+        projectName="Sprint"
+        color="#6366f1"
+        onSave={onSave}
+      />
+    );
+    const hex = screen.getByRole('textbox', { name: 'Project color hex' });
+    fireEvent.change(hex, { target: { value: '#12' } });
+    expect(hex.getAttribute('aria-invalid')).toBe('true');
+    expect((screen.getByText('Save color') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.submit(container.querySelector('form')!);
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.change(hex, { target: { value: '#10B981' } });
+    expect(hex.getAttribute('aria-invalid')).toBe('false');
+    expect((screen.getByLabelText('Project color') as HTMLInputElement).value).toBe('#10b981');
+    await act(async () => fireEvent.click(screen.getByText('Save color')));
+    expect(onSave).toHaveBeenCalledWith('project-id', '#10b981');
+  });
+
+  it('treats uppercase persisted color as unchanged', () => {
+    render(
+      <ProjectColorPicker
+        projectId="project-id"
+        projectName="Sprint"
+        color="#AABBCC"
+        onSave={jest.fn()}
+      />
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: 'Project color hex' }), {
+      target: { value: '#AABBCC' },
+    });
+    expect((screen.getByText('Save color') as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('saves the selected color to the canonical Project and waits for persisted color', async () => {
     let finish!: () => void;
     const onSave = jest.fn(

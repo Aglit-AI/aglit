@@ -2924,12 +2924,16 @@ describe('Remote chat proxy session sync security', () => {
       ...(await createEnvWithRemoteWorkerIdentity()),
       ENVIRONMENT: 'development',
       DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:55218',
+      DEV_REMOTE_ACCESS_DEVICE_ID: 'device-local',
     };
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = input instanceof Request ? input : new Request(input);
       expect(request.url).toBe(
         'http://127.0.0.1:55218/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local&workspaceId=workspace123'
       );
+      expect(request.headers.get('x-aglit-proxy-target-host')).toBe('127.0.0.1:55218');
+      expect(request.headers.get('x-forwarded-host')).toBe('console.aglit.app');
+      expect(request.headers.get('x-aglit-original-host')).toBe('console.aglit.app');
       return new Response(JSON.stringify({ success: true, streamTransport: 'webrtc' }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -2947,6 +2951,7 @@ describe('Remote chat proxy session sync security', () => {
             'Content-Type': 'application/json',
             Cookie:
               'aglit_session_id=session-email-local-runtime; aglit_remote_session=remote-session-local-runtime',
+            'x-original-host': 'console.aglit.app',
           },
           body: JSON.stringify({ displayId: 1 }),
         },
