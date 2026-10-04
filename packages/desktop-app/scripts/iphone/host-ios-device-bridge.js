@@ -3986,10 +3986,22 @@ async function launchAppUnlocked(payload, deadline) {
 
 async function launchApp(payload) {
   if (!payload.udid) throw new Error('Missing udid');
+  const deadline = createDeadline(LAUNCH_TIMEOUT_MS);
   return await runDeviceOperation(payload.udid, async () => {
-    if (payload.payloadUrl) await appiumIphoneBackend.invalidate(payload.udid);
-    return await launchAppUnlocked(payload, createDeadline(LAUNCH_TIMEOUT_MS));
-  });
+    if (deadline.expired()) {
+      return { ok: false, error: `iPhone launch timed out after ${LAUNCH_TIMEOUT_MS}ms` };
+    }
+    if (payload.payloadUrl) {
+      await appiumIphoneBackend.invalidate(payload.udid, {
+        resetProxy: true,
+        timeoutMs: Math.min(5_000, deadline.remaining()),
+      });
+    }
+    if (deadline.expired()) {
+      return { ok: false, error: `iPhone launch timed out after ${LAUNCH_TIMEOUT_MS}ms` };
+    }
+    return await launchAppUnlocked(payload, deadline);
+  }, { timeoutMs: deadline.remaining() });
 }
 
 const APPIUM_INTERACTIVE_ACTIONS = new Set([

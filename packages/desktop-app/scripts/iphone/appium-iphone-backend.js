@@ -409,7 +409,7 @@ class AppiumIphoneBackend {
         await this.client.callTool('appium_session_management', {
           action: 'delete',
           sessionId: existing.sessionId,
-        });
+        }, options.timeoutMs);
       } catch {
         // A dead Appium session is repaired by the next ensureSession call.
       }
