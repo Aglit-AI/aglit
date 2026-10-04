@@ -857,7 +857,7 @@ export function WebChatDock({
                 aria-label="Loading saved chat"
                 aria-busy="true"
                 style={{ zoom: 0.9 }}
-                className={`pointer-events-none flex shrink-0 items-center justify-center rounded-[4px] border border-neutral-200 bg-white text-sm text-neutral-600 shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
+                className={`pointer-events-auto flex shrink-0 items-center justify-center rounded-[4px] border border-neutral-200 bg-white text-sm text-neutral-600 shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
                   chat.minimized ? 'h-11 w-[280px]' : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
                 }`}
               >
