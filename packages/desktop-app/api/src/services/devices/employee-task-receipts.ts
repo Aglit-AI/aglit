@@ -6,6 +6,7 @@ import type { EmployeeTaskHandoffMetadata } from '@aglit-ai/types/tool-types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
+import { authorizeTaskAction } from '../tool/first-party-providers/system/tools/task-action-authorization';
 
 export interface EmployeeTaskReference {
   delegation: EmployeeTaskDelegation;
@@ -119,13 +120,14 @@ export async function resolveEmployeeTaskReceiptId(
   storage: FileStorageManager,
   managerAgentId: string,
   taskId: string,
-  employeeId?: string
+  employeeId?: string,
+  workspaceId?: string
 ): Promise<string> {
   const requestedId = taskId.trim();
   if (isEmployeeTaskReceiptId(requestedId)) {
     return requestedId;
   }
-  const resolved = await container.resolve(TaskService).getTaskForExecution(requestedId);
+  const resolved = await container.resolve(TaskService).getTaskForExecution(requestedId, workspaceId);
   const fromTask =
     !employeeId || resolved?.delegatedExecution?.employeeId === employeeId
       ? employeeTaskIdFromResolvedTask(requestedId, resolved)
@@ -145,6 +147,31 @@ export async function resolveEmployeeTaskReceiptId(
   const uniqueIds = [...new Set(matches.map(reference => reference.delegation.employeeTaskId))];
   if (uniqueIds.length === 1) {
     return uniqueIds[0];
+  }
+  // Execution lookup is not an access grant. Even an existing local record must remain
+  // indistinguishable from a missing task unless its workspace and local owner are authorized.
+  if (
+    uniqueIds.length === 0 &&
+    workspaceId &&
+    resolved &&
+    resolved.workspaceId === workspaceId &&
+    !resolved.delegatedExecution &&
+    !isEmployeeTaskReceiptId(resolved.id) &&
+    authorizeTaskAction({
+      action: 'get',
+      task: resolved,
+      callerAgentId: managerAgentId,
+      employeeIdProvided: false,
+      managedEmployeeHasManager: false,
+      requireLocalOwnership: true,
+    }).allowed
+  ) {
+    throw new Error(
+      'No manager outbound delegation receipt matches this exact task. ' +
+        'It is a local task, not a delegated manager task. Inspect or continue it through the owning employee\'s ' +
+        'authenticated local p1_task path with its exact task and session identifiers. ' +
+        'No replacement task, session, or receipt was selected or created.'
+    );
   }
   throw new Error(
     `Invalid employee task reference: ${requestedId}. Delegated continue/run needs the et- task id, or an AGLI ticket that maps to one outbound receipt.`

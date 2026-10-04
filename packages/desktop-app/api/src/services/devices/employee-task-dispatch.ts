@@ -186,7 +186,8 @@ export async function authorizeEmployeeTaskControl(
     storage,
     context.agentId,
     taskId,
-    typeof args.employee_id === 'string' ? args.employee_id : undefined
+    typeof args.employee_id === 'string' ? args.employee_id : undefined,
+    workspace.workspaceId
   );
   const managerAgentId = context.agentId;
   const reference = await requireOutboundEmployeeTaskReference(
@@ -345,7 +346,11 @@ export async function executeEmployeeTaskOperation(
       const candidates = rankEmployeeTaskReferences(
         await listOutboundReceipts(storage, context.agentId),
         objective,
-        employee.employeeId
+        employee.employeeId,
+        {
+          sessionId: typeof args.session_id === 'string' ? args.session_id : undefined,
+          runId: typeof args.run_id === 'string' ? args.run_id : undefined,
+        }
       );
       const top = candidates[0];
       const unambiguous = hasUnambiguousEmployeeTaskMatch(candidates);
@@ -403,7 +408,8 @@ export async function executeEmployeeTaskOperation(
       storage,
       context.agentId,
       taskId,
-      employee.employeeId
+      employee.employeeId,
+      workspace.workspaceId
     );
     if (snakeCaseActions.has(String(args.action))) args.task_id = canonicalTaskId;
     else args.taskId = canonicalTaskId;
@@ -577,7 +583,8 @@ export async function executeEmployeeTaskOperation(
       storage,
       context.agentId,
       requestedTaskId,
-      employee.employeeId
+      employee.employeeId,
+      workspace.workspaceId
     );
     const managerAgentId = context.agentId;
     reference = await requireOutboundEmployeeTaskReference(
