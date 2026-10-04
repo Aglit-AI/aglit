@@ -174,16 +174,48 @@ describe('native OAuth Voice shell boundary', () => {
       scope: { deviceId: 'native-device', workspaceId: 'native-workspace', agentId: 'employee', sessionId },
     });
     await act(async () => {
-      outboxDependencies.onError(new Error('old revoked'), turn('old-chat'));
-      outboxDependencies.onError(new Error('old account'), turn('new-chat', 'other-account'));
+      outboxDependencies.onError(Object.assign(new Error('old revoked'), { status: 403 }), turn('old-chat'));
+      outboxDependencies.onError(Object.assign(new Error('old account'), { status: 401 }), turn('new-chat', 'other-account'));
     });
     expect(stop).toHaveBeenCalledTimes(stops);
     expect(inject).toHaveBeenCalledTimes(displays);
     await act(async () => {
-      outboxDependencies.onError(new Error('current revoked'), turn('new-chat'));
+      outboxDependencies.onError(Object.assign(new Error('current revoked'), { status: 403 }), turn('new-chat'));
     });
     expect(stop).toHaveBeenCalledTimes(stops + 1);
     expect(inject.mock.calls.at(-1)[0]).toContain('Voice request is saved');
+    unmount();
+  });
+
+  it('keeps listening through unconfirmed delivery and later speech in the same call', async () => {
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart', ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat' },
+      });
+      controllerDependencies.onEvent({ type: 'ready' });
+    });
+    const stops = stop.mock.calls.length;
+    const turn = {
+      accountId: 'native-account', clientMessageId: 'first-turn', text: 'First request', createdAt: 1,
+      scope: { deviceId: 'native-device', workspaceId: 'native-workspace', agentId: 'employee', sessionId: 'chat' },
+    };
+    await act(async () => {
+      for (const error of [
+        Object.assign(new Error('Receipt pending'), { status: 502 }),
+        Object.assign(new Error('Unavailable'), { status: 503 }),
+        new TypeError('Network request failed'),
+      ]) outboxDependencies.onError(error, turn);
+      controllerDependencies.onEvent({ type: 'partial', text: 'Second request' });
+    });
+    expect(stop).toHaveBeenCalledTimes(stops);
+    expect(inject.mock.calls.map(call => call[0]).join('\n')).not.toContain('Voice request is saved');
+    expect(inject.mock.calls.at(-1)[0]).toContain('Second request');
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({ type: 'nativeRealtimeVoiceStop', ownerId: 'owner' });
+    });
+    expect(stop).toHaveBeenCalledTimes(stops + 1);
     unmount();
   });
 
