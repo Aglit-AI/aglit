@@ -29,7 +29,7 @@ const MANAGERS: readonly ManagerCadence[] = [
   },
 ];
 
-const HOURLY_STANDUP = `Run this authorized team's standup using aglit-team-standup in this same chat. Verify finished work, mark accepted canonical tasks complete, then assign and advance the next useful authorized outcome through existing employees. Reuse matching tasks; create a small task only when needed. Start from the existing checkpoint and update it with verified results. Reply with 3–5 short bullets, at most 80 words: completed outcomes, next actions/owners, and changed blockers. Lead with a delivered outcome or concrete task action. No table, heading, date preamble or scheduling/checkpoint housekeeping. Preserve criteria, permissions, pauses, approvals, release/email/phone holds, chat title and 30-minute cadence; do not duplicate workers or rotate chats.`;
+const HOURLY_STANDUP = `Run the authorized team’s standup using aglit-team-standup in this same chat. Verify and complete accepted canonical tasks. For linked unmerged PRs, reuse current independent reviews or assign missing review tasks, then normally merge when authorized and required gates pass. Next distribute five initial actionable assignments total across the team by expertise and capacity, counting active/review work; reuse tasks and adjust workload from progress rather than adding five each run. Email relevant verified stakeholders only for meaningful changes, with concise copy and verified rich media; skip unchanged or duplicate updates. Preserve item-specific holds, pauses and access boundaries. Keep one checkpoint and this chat’s30-minute cadence. Reply with3–5 short bullets, at most80 words, leading with outcomes/actions; no tables, heading, date preamble or housekeeping.`;
 
 function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
   // Preserve the existing standup identity and run history as its cadence changes.
@@ -47,7 +47,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
     runMode: 'scheduled',
     installOnManager: { teamId: manager.teamId, agentId: manager.agentId },
     task: {
-      name: 'Team Standup',
+      name: 'Standup',
       icon: 'meeting',
       description: `${manager.managerName} verifies and completes finished tasks, assigns the next useful work, and reports concise bullets in the same chat every 30 minutes.`,
       status: 'active',
