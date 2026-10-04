@@ -132,6 +132,10 @@ curl() {
                             subprocess.run(['cp', '-cR', str(p), str(target)], check=True)
                     def tart_shell(vm, command, **kw):
                         if str(app) not in command: raise RuntimeError('No owned fixture stage path')
+                        # Scheduling policy is operational, not part of this filesystem/signature fixture.
+                        # Keep the transport and every validation command intact without throttling local I/O.
+                        command = command.replace('/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true', ':')
+                        command = command.replace('/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true', ':')
                         return subprocess.run(['bash', '-ec', curl + command], env=dict(os.environ, FIXTURE_PAYLOAD_DIR=str(root)), capture_output=True, check=True, timeout=600)
                     namespace = dict(os=os, q=shlex.quote, run=lambda args, **kw: subprocess.run(args, check=True, capture_output=True), tart_shell=tart_shell,
                                      resolve_http_gateway_candidates=lambda vm: ['fixture'], host_payload_root=str(source.parent), host_payload_name=source.name,
