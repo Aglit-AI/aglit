@@ -23,8 +23,7 @@ import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
-import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
-import { closeMiniChat, expandMiniChat } from './components/chat/multi-chat/miniChatNavigation';
+import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
 import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
 import {
   ProviderSetupDialog,
@@ -48,13 +47,11 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
-import { useOpenedChatLayout } from './hooks/useOpenedChatLayout';
 import {
   RemoteMobileAppDownloadHint,
   isSelectedDeviceUnavailableError,
   useRemoteAppBootstrap,
 } from './hooks/useRemoteAppBootstrap';
-import { useRestoredDockChatState } from './hooks/useRestoredDockChats';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
@@ -87,13 +84,10 @@ import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import {
-  type MiniChatDescriptor,
   buildWebChatDockAccountScopeKey,
-  filterUniversalDockChats,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
-import { type AuthorizedRemoteScope } from './utils/remoteBootstrapFailurePolicy';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
@@ -434,60 +428,6 @@ function RemoteScopedApp() {
         </div>
       ) : null}
     </>
-  );
-}
-
-function UniversalChatDock({
-  authorizedScopes,
-  accountScopeKey,
-}: {
-  authorizedScopes?: AuthorizedRemoteScope[];
-  accountScopeKey: string | null;
-}) {
-  useOpenedChatLayout(accountScopeKey);
-  const dockChats = useWebChatDockStore(state => state.chats);
-  const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
-  const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
-  const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
-  const expandedChat = dockChats.filter(
-    chat =>
-      chat.sessionId === remoteRouteSessionId &&
-      chat.deviceId === routeDeviceId &&
-      chat.workspaceId === routeWorkspaceId
-  );
-  const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
-  const { authorizedChatKeys } = useRestoredDockChatState(
-    dockChats,
-    activeAccountScopeKey === accountScopeKey ? accountScopeKey : null,
-    authorizedScopes
-  );
-  const visibleDockChats = useMemo(
-    () =>
-      filterUniversalDockChats(dockChats, {
-        excludeIdentity: excludedIdentity,
-        authorizedScopes,
-        authorizedChatKeys,
-      }),
-    [authorizedScopes, authorizedChatKeys, dockChats, excludedIdentity]
-  );
-  const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
-    closeMiniChat(chat);
-  }, []);
-  const handleExpandDockChat = useCallback((chat: MiniChatDescriptor) => {
-    expandMiniChat(chat);
-  }, []);
-
-  if (activeAccountScopeKey !== accountScopeKey) return null;
-
-  return (
-    <WebChatDock
-      key={accountScopeKey ?? 'unscoped'}
-      chats={visibleDockChats}
-      layoutChats={dockChats}
-      onClose={handleCloseDockChat}
-      onExpand={handleExpandDockChat}
-    />
   );
 }
 
