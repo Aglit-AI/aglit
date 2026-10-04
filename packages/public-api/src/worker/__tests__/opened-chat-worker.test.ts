@@ -1,3 +1,4 @@
+import { createPublicApiClient } from '../../../../public-api-client/src';
 import { createOpenedChatWorker } from '../opened-chat-worker';
 const chat = {
   sessionId: 'chat',
@@ -66,4 +67,31 @@ it('fails explicitly on missing storage instead of acknowledging a lost layout',
   expect(
     (await app.request('/me/opened-chats', { headers: { 'test-user': 'person-a' } }, {})).status
   ).toBe(503);
+});
+
+it('round trips the generated client mutation through the strict worker contract', async () => {
+  const requests: Array<{ method: string; body: unknown }> = [];
+  const client = createPublicApiClient({
+    baseUrl: 'https://console.aglit.ai',
+    headers: { 'test-user': 'person-a' },
+    fetch: async (url, init) => {
+      requests.push({
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      return app.request(new Request(String(url).replace('/api/users/', '/'), init), undefined, env);
+    },
+  });
+  expect(await client.invoke('/users/me/opened-chats', {})).toEqual({ chats: null });
+  expect(await client.invoke('/users/me/opened-chats', { chats: [chat] })).toEqual({ saved: true });
+  expect(await client.invoke('/users/me/opened-chats', {})).toEqual({ chats: [chat] });
+  expect(await client.invoke('/users/me/opened-chats', { chats: [] })).toEqual({ saved: true });
+  expect(await client.invoke('/users/me/opened-chats', {})).toEqual({ chats: [] });
+  expect(requests).toEqual([
+    { method: 'GET', body: null },
+    { method: 'PUT', body: { chats: [chat] } },
+    { method: 'GET', body: null },
+    { method: 'PUT', body: { chats: [] } },
+    { method: 'GET', body: null },
+  ]);
 });

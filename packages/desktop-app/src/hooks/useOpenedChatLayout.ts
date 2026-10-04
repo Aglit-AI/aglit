@@ -73,7 +73,7 @@ export function useOpenedChatLayout(accountScopeKey: string | null) {
       if (snapshot === lastSaved) return;
       writing = true;
       try {
-        await client.invoke('/users/me/opened-chats', { method: 'PUT', body: { chats } });
+        await client.invoke('/users/me/opened-chats', { chats });
         if (active()) {
           lastSaved = snapshot;
           try {
