@@ -9,6 +9,51 @@ const { EventEmitter } = require('node:events');
 
 const bridgeSource = fs.readFileSync(path.join(__dirname, 'host-ios-device-bridge.js'), 'utf8');
 
+function launchHarness({ queueMs = 0, cleanupMs = 0 } = {}) {
+  const { createDeadline } = require('./iphone-bridge-reliability');
+  let now = 0;
+  const launches = [];
+  const cleanups = [];
+  const context = vm.createContext({
+    LAUNCH_TIMEOUT_MS: 25000,
+    createDeadline: ms => createDeadline(ms, () => now),
+    runDeviceOperation: async (_udid, operation) => { now += queueMs; return operation(); },
+    appiumIphoneBackend: { invalidate: async (_udid, options) => {
+      cleanups.push(options); now += cleanupMs;
+    } },
+    launchAppUnlocked: async (_payload, deadline) => {
+      launches.push(deadline.remaining()); return { ok: true };
+    },
+  });
+  const start = bridgeSource.indexOf('async function launchApp(payload)');
+  const end = bridgeSource.indexOf('\nconst APPIUM_INTERACTIVE_ACTIONS', start);
+  return { launch: vm.runInContext(`${bridgeSource.slice(start, end)}; launchApp`, context), launches, cleanups };
+}
+
+test('dev launch cleanup consumes the shared launch deadline', async () => {
+  const h = launchHarness({ cleanupMs: 5000 });
+  assert.equal((await h.launch({ udid: 'phone', payloadUrl: 'aglit-ai://dev' })).ok, true);
+  assert.equal(h.cleanups[0].resetProxy, true);
+  assert.equal(h.cleanups[0].timeoutMs, 5000);
+  assert.deepEqual(h.launches, [20000]);
+});
+
+test('expired queued or cleanup launches never reach the phone', async () => {
+  for (const options of [{ queueMs: 25000 }, { cleanupMs: 25000 }]) {
+    const h = launchHarness(options);
+    assert.equal((await h.launch({ udid: 'phone', payloadUrl: 'aglit-ai://dev' })).ok, false);
+    assert.equal(h.launches.length, 0);
+    if (options.queueMs) assert.equal(h.cleanups.length, 0);
+  }
+});
+
+test('ordinary foregrounding preserves the control session', async () => {
+  const h = launchHarness();
+  assert.equal((await h.launch({ udid: 'phone' })).ok, true);
+  assert.equal(h.cleanups.length, 0);
+  assert.deepEqual(h.launches, [25000]);
+});
+
 test('live frames stay in memory while explicit screenshot artifacts are persisted', async () => {
   const os = require('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iphone-frame-storage-'));

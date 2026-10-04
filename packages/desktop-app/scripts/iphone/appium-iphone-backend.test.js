@@ -606,6 +606,17 @@ test('session recovery releases the stuck transport before deleting the Appium s
   assert.equal(backend.sessions.has('phone'), false);
 });
 
+test('session invalidation uses the caller cleanup timeout', async () => {
+  let timeout;
+  const backend = new AppiumIphoneBackend({ client: {
+    callTool: async (_name, _args, timeoutMs) => { timeout = timeoutMs; },
+  } });
+  backend.sessions.set('phone', { sessionId: 'old-session' });
+  await backend.invalidate('phone', { timeoutMs: 5000 });
+  assert.equal(timeout, 5000);
+  assert.equal(backend.sessions.has('phone'), false);
+});
+
 test('WDA readiness deadline aborts a real HTTP request that never responds', async () => {
   const http = require('node:http');
   let requests = 0;
