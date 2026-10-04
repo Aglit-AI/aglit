@@ -21,6 +21,7 @@ const task = (projectReference?: object): P1ChatConversationSummary =>
         projectReference,
         requestedByEmail: 'requester@example.com',
         latestRunStatus: 'running',
+        percentageComplete: 50,
       },
       todoSummary: { total: 4, completed: 2 },
     },
@@ -72,7 +73,7 @@ describe('TaskCompactMetadata', () => {
     expect(screen.queryByText('Stale label')).toBeNull();
     expect(screen.queryByText('In Progress')).toBeNull();
     expect(screen.getByText('requester@example.com')).toBeTruthy();
-    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('2');
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('50');
   });
 
   it('keeps unavailable Project labels informational', () => {

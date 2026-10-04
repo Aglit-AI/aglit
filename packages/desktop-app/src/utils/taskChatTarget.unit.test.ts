@@ -34,4 +34,24 @@ describe('legacy task chat target adapter', () => {
   it('leaves an incomplete target unresolved', () => {
     expect(normalizeTaskChatTarget({ chatSessionId: 'chat' } as Task).chatTarget).toBeUndefined();
   });
+  it.each([0, 50, null])(
+    'preserves canonical progress %s when adding a legacy target',
+    percentageComplete => {
+      const progress = {
+        percentageComplete,
+        completed: percentageComplete === null ? null : 0,
+        total: percentageComplete === null ? null : 5,
+        basis: 'original_acceptance_todos',
+        reason: percentageComplete === null ? 'original_acceptance_scope_unavailable' : null,
+        implementation: { percentageComplete },
+        review: { percentageComplete: null },
+        deployment: { percentageComplete: null },
+      };
+      const task = { ...employeeTask, percentageComplete, progress };
+      const result = normalizeTaskChatTarget(task);
+      expect(result).toMatchObject({ percentageComplete, progress });
+      expect((result as typeof task).progress).toBe(progress);
+      expect(result.chatTarget?.sessionId).toBe('employee-chat');
+    }
+  );
 });

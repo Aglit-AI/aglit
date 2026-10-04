@@ -25,6 +25,7 @@ const task = (id: string, cycleStartDate?: string, project = true) =>
       task: {
         cycleStartDate,
         status: 'active',
+        percentageComplete: 50,
         projectReference: project
           ? { status: 'project', projectId: 'project', projectName: 'Project' }
           : { status: 'none' },
@@ -81,6 +82,7 @@ describe('TaskTimelinePanel', () => {
     expect(props.onChangeWeek).toHaveBeenCalledWith(1);
   });
 
+  it('renders conversation checklist metadata without inventing acceptance progress', () => {
   it('renders persisted conversation progress when a task summary lacks its checklist', () => {
     const summary = {
       ...backlog,
@@ -94,6 +96,9 @@ describe('TaskTimelinePanel', () => {
       sessionContext: { todoSummary: { total: 6, completed: 2, cancelled: 1 } },
     };
     view.rerender(<TaskTimelinePanel {...props} summaries={[summary]} />);
+    expect(screen.getByText('Checklist: 3/6 resolved')).toBeTruthy();
+    expect(screen.getByText('Progress unavailable')).toBeTruthy();
+    expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.getByText('3/6 resolved')).toBeTruthy();
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('3');
 
