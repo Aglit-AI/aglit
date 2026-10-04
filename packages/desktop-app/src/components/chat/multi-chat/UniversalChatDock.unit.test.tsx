@@ -54,7 +54,7 @@ beforeEach(() => {
   mockGetChat.mockReset();
   useWebChatDockStore.setState({ accountScopeKey: account, chats: [a, b] });
 });
-it('presents the complete saved order once after cold refresh, without showing the selected employee first', async () => {
+it('keeps authorized windows usable while another employee restore is still pending', async () => {
   let finish!: (value: unknown) => void;
   mockInvoke.mockResolvedValue({ chats: openedChatLayout([a, b]) });
   mockGetChat.mockReturnValue(
@@ -64,13 +64,13 @@ it('presents the complete saved order once after cold refresh, without showing t
   );
   render(<UniversalChatDock accountScopeKey={account} authorizedScopes={scope} />);
   await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
-  expect(screen.getByLabelText('Open chats').textContent).toBe('');
+  expect(screen.getByLabelText('Open chats').textContent).toBe('Second chat');
   await act(async () => finish(response(a)));
   await waitFor(() =>
     expect(screen.getByLabelText('Open chats').textContent).toBe('First chatSecond chat')
   );
 });
-it('waits for the account layout response before presenting a cached subset', async () => {
+it('opens an authorized recent chat even while the account layout request is stuck', async () => {
   useWebChatDockStore.setState({ chats: [b] });
   let finishLayout!: (value: unknown) => void;
   mockInvoke.mockReturnValue(
@@ -80,11 +80,14 @@ it('waits for the account layout response before presenting a cached subset', as
   );
   mockGetChat.mockResolvedValue(response(a));
   render(<UniversalChatDock accountScopeKey={account} authorizedScopes={scope} />);
-  expect(screen.getByLabelText('Open chats').textContent).toBe('');
-  expect(mockGetChat).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Open chats').textContent).toBe('Second chat');
+  act(() =>
+    useWebChatDockStore.getState().openChat({ ...b, sessionId: 'new', title: 'Newly opened chat' })
+  );
+  expect(screen.getByLabelText('Open chats').textContent).toBe('Second chatNewly opened chat');
   await act(async () => finishLayout({ chats: openedChatLayout([a, b]) }));
   await waitFor(() =>
-    expect(screen.getByLabelText('Open chats').textContent).toBe('First chatSecond chat')
+    expect(screen.getByLabelText('Open chats').textContent).toBe('Second chatNewly opened chat')
   );
 });
 it('keeps existing windows mounted while focus revalidates access, then removes a rejected identity', async () => {

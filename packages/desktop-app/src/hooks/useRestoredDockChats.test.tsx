@@ -86,16 +86,18 @@ it('finishes independent off-scope authorization while another tab rotates page 
   const c = { ...b, sessionId: 'third' };
   mockGetChat.mockImplementation(async (id: string) => {
     for (const key of ['token', 'sessionId', 'clientId']) {
-      window.dispatchEvent(new CustomEvent(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, {
-        detail: { key: `aglit.remoteSession.${key}` },
-      }));
+      window.dispatchEvent(
+        new CustomEvent(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, {
+          detail: { key: `aglit.remoteSession.${key}` },
+        })
+      );
     }
     return response(id === c.sessionId ? c : b);
   });
   const hook = renderHook(() => useRestoredDockChats([a, b, c], account, scopesA));
-  await waitFor(() => expect(hook.result.current).toEqual([
-    miniChatIdentityKey(b), miniChatIdentityKey(c),
-  ]));
+  await waitFor(() =>
+    expect(hook.result.current).toEqual([miniChatIdentityKey(b), miniChatIdentityKey(c)])
+  );
   expect(mockGetChat).toHaveBeenCalledTimes(2);
   mockGetChat.mockRejectedValue(new Error('Forbidden'));
   act(() => window.dispatchEvent(new Event('focus')));
@@ -243,7 +245,7 @@ it('retains verified chats during focus revalidation and removes revoked access 
   await waitFor(() => expect(hook.result.current).toEqual([]));
 });
 
-it('reveals freshly authorized saved chats together after a full reload', async () => {
+it('does not withhold a verified chat behind another employee pending read', async () => {
   const c = { ...b, sessionId: 'third', agentId: 'agent-c' };
   let finishLast!: (value: unknown) => void;
   mockGetChat.mockResolvedValueOnce(response(b)).mockReturnValueOnce(
@@ -253,7 +255,7 @@ it('reveals freshly authorized saved chats together after a full reload', async 
   );
   const hook = renderHook(() => useRestoredDockChats([a, b, c], account, scopesA));
   await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
-  expect(hook.result.current).toEqual([]);
+  expect(hook.result.current).toEqual([miniChatIdentityKey(b)]);
   await act(async () => finishLast(response(c)));
   await waitFor(() =>
     expect(hook.result.current).toEqual([miniChatIdentityKey(b), miniChatIdentityKey(c)])

@@ -90,7 +90,7 @@ export function useRestoredDockChatState(
     }
     // An optimistic account shell is not a completed remote auth bootstrap.
     // Do not mark saved identities failed before request credentials are available.
-    if (!accountScopeKey || !scopesRef.current?.length || layoutRestoring) return;
+    if (!accountScopeKey || !scopesRef.current?.length) return;
     let cancelled = false;
     const requestGeneration = ++generation.current;
     const current = verifiedRef.current;
@@ -169,6 +169,12 @@ export function useRestoredDockChatState(
             continue;
           }
           keys.add(key);
+          checkedKeys.add(key);
+          // Publish each authenticated identity without waiting for another
+          // employee's slow request. The dock reserves pending layout positions.
+          const next = { account: accountScopeKey, keys: [...keys] };
+          verifiedRef.current = next;
+          setVerified(next);
         } catch {
           if (cancelled || accountRef.current !== accountScopeKey) break;
           checkedKeys.add(key);

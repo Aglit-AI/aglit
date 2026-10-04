@@ -59,7 +59,8 @@ export function UniversalChatDock({
   return (
     <WebChatDock
       key={accountScopeKey ?? 'unscoped'}
-      chats={restoring || layoutRestoring ? [] : visibleDockChats}
+      chats={visibleDockChats}
+      reservePendingPositions={restoring || layoutRestoring}
       layoutChats={dockChats}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}
