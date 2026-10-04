@@ -247,9 +247,10 @@ const MiniChat = memo(function MiniChat({
     const runtimeObserver = new window.IntersectionObserver(
       entries => {
         // Chromium may report every card as non-intersecting while the whole document is
-        // hidden. Preserve the last foreground intersection so the mounted WebRTC viewer can
-        // apply its bounded hidden-idle lease instead of being torn down immediately.
-        if (!isDocumentVisible) {
+        // hidden. Read visibility at delivery time: the observer can deliver a queued entry
+        // before React processes visibilitychange. Preserve the last foreground intersection
+        // so returning to the tab does not unmount and reload every visible chat.
+        if (document.visibilityState === 'hidden') {
           return;
         }
         const entry = entries[0];
@@ -280,7 +281,7 @@ const MiniChat = memo(function MiniChat({
       runtimeObserver.disconnect();
       hydrationObserver.disconnect();
     };
-  }, [viewportRootRef, chat.sessionId, minimized, isDocumentVisible, virtualizeRuntime]);
+  }, [viewportRootRef, chat.sessionId, minimized, virtualizeRuntime]);
 
   useEffect(() => {
     if (minimized) {
