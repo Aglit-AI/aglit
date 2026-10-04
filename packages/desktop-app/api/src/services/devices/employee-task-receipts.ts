@@ -146,6 +146,19 @@ export async function resolveEmployeeTaskReceiptId(
   if (uniqueIds.length === 1) {
     return uniqueIds[0];
   }
+  if (
+    uniqueIds.length === 0 &&
+    resolved &&
+    !resolved.delegatedExecution &&
+    !isEmployeeTaskReceiptId(resolved.id)
+  ) {
+    throw new Error(
+      'No manager outbound delegation receipt matches this exact task. ' +
+        'It is a local task, not a delegated manager task. Inspect or continue it through the owning employee\'s ' +
+        'authenticated local p1_task path with its exact task and session identifiers. ' +
+        'No replacement task, session, or receipt was selected or created.'
+    );
+  }
   throw new Error(
     `Invalid employee task reference: ${requestedId}. Delegated continue/run needs the et- task id, or an AGLI ticket that maps to one outbound receipt.`
   );

@@ -345,7 +345,11 @@ export async function executeEmployeeTaskOperation(
       const candidates = rankEmployeeTaskReferences(
         await listOutboundReceipts(storage, context.agentId),
         objective,
-        employee.employeeId
+        employee.employeeId,
+        {
+          sessionId: typeof args.session_id === 'string' ? args.session_id : undefined,
+          runId: typeof args.run_id === 'string' ? args.run_id : undefined,
+        }
       );
       const top = candidates[0];
       const unambiguous = hasUnambiguousEmployeeTaskMatch(candidates);

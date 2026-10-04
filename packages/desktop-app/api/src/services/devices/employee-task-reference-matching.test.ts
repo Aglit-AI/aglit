@@ -65,6 +65,30 @@ describe('employee task reference matching', () => {
     expect(hasUnambiguousEmployeeTaskMatch(candidates)).toBe(true);
   });
 
+  it('does not choose the newer release session when two tasks have the same objective', () => {
+    const login = reference(`et-${'c'.repeat(40)}`, 'Inspect corporate browser sign-in');
+    const release = {
+      ...reference(`et-${'d'.repeat(40)}`, 'Inspect corporate browser sign-in'),
+      updatedAt: '2026-09-21T01:00:00.000Z',
+    };
+    const candidates = rankEmployeeTaskReferences(
+      [login, release], 'Inspect corporate browser sign-in', 'employee'
+    );
+    expect(candidates.map(candidate => candidate.taskId)).toEqual([
+      release.delegation.employeeTaskId, login.delegation.employeeTaskId,
+    ]);
+    expect(hasUnambiguousEmployeeTaskMatch(candidates)).toBe(false);
+  });
+
+  it.each([{ sessionId: 'login-session' }, { runId: 'login-run' }])(
+    'does not discard exact session/run hints in an objective-only lookup: %p', scope => {
+      const release = reference(`et-${'d'.repeat(40)}`, 'Inspect corporate browser sign-in');
+      expect(() => rankEmployeeTaskReferences(
+        [release], 'Inspect corporate browser sign-in', 'employee', scope
+      )).toThrow('An exact delegated task identifier is required');
+    }
+  );
+
   it('reuses a near-identical create retry from the same manager session', () => {
     const existing = {
       ...reference(`et-${'a'.repeat(40)}`, 'Diagnose AGLI-2426 missing assets'),
