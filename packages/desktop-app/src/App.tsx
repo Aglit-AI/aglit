@@ -88,7 +88,6 @@ import {
   useWebChatDockStore,
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
-import { type AuthorizedRemoteScope } from './utils/remoteBootstrapFailurePolicy';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
