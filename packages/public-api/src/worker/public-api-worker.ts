@@ -29,6 +29,7 @@ import userManagementApp, {
   authorizeChatStarScope,
 } from './user-management-worker';
 import { createChatStarWorker } from './chat-star-worker';
+import { createOpenedChatWorker } from './opened-chat-worker';
 import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import { publicSubdomainManagementApp } from './subdomain-management-worker';
@@ -73,6 +74,7 @@ import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite
 import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+  USER_OPENED_CHATS?: KVNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
   USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
@@ -139,6 +141,7 @@ const desktopReleaseApp = createDesktopReleaseWorker(
   createAuthenticatedPublicApiWorkerDependencies()
 );
 const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
+const openedChatApp = createOpenedChatWorker(requireAuth);
 const chatStarApp = createChatStarWorker({ requireAuth, authorizeScope: authorizeChatStarScope });
 const userManagementRootRoutes = userManagementApp.routes;
 const userManagementApiRoutes = userManagementApp.routes;
@@ -738,6 +741,7 @@ app.route('/api/users', userManagementApp);
 app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', desktopReleaseApp);
 app.route('/api/users', chatStarApp);
+app.route('/api/users', openedChatApp);
 app.route('/api/companies', companyManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/push', pushNotificationApp);
@@ -758,6 +762,7 @@ validatePublicApiRouteSpecCoverage({
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
       routes: [
         ...chatStarApp.routes,
+        ...openedChatApp.routes,
         ...userManagementApiRoutes,
         ...pushNotificationManagementApp.routes,
         ...desktopReleaseApp.routes,

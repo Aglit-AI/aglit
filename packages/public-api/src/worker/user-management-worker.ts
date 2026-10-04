@@ -145,6 +145,7 @@ type Variables = {
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_CHAT_STARS?: DurableObjectNamespace;
+  USER_OPENED_CHATS?: KVNamespace;
   USER_REGISTRY: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;

@@ -122,6 +122,7 @@ type WebChatDockState = {
   accountScopeKey: string | null;
   setAccountScope: (accountScopeKey: string | null) => void;
   chats: MiniChatDescriptor[];
+  replaceSavedChats: (chats: MiniChatDescriptor[]) => void;
   // Presentation cache only. Device receipt persistence is authoritative.
   viewedUpdates: Record<string, RuntimeApi.ChatViewedUpdateState>;
   viewedUpdateEpoch: number;
@@ -370,6 +371,14 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
           }
     ),
   chats: [],
+  replaceSavedChats: candidates =>
+    set(state => {
+      const chats = candidates
+        .map(normalizeChat)
+        .filter((chat): chat is MiniChatDescriptor => Boolean(chat));
+      persistChats(chats, state.accountScopeKey);
+      return { chats };
+    }),
   viewedUpdates: {},
   viewedUpdateEpoch: 0,
   invalidateViewedUpdates: () =>

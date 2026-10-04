@@ -60,6 +60,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { findManagedAgentByIdentity } from '../utils/aglitWorkspace';
 import { openExternalUrl } from '../utils/externalLinks';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
@@ -476,6 +477,19 @@ export const Sidebar = memo(function Sidebar({
 
       if (remoteScoped) {
         const sourceScope = resolveRecentChatSourceScope(summary.sessionContext);
+        const route = useRemoteRouteStore.getState();
+        const deviceId = sourceScope.deviceId || route.deviceId;
+        if (deviceId) {
+          useWebChatDockStore.getState().openChat({
+            sessionId,
+            agentId,
+            deviceId,
+            workspaceId:
+              sourceScope.workspaceId || (route.deviceId === deviceId ? route.workspaceId : null),
+            title: summary.title || t('common.sidebar.activeSession'),
+            participants: [{ id: agentId, name: resolvedAgentName }],
+          });
+        }
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
           agentId,

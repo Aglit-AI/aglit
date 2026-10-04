@@ -127,7 +127,7 @@ test('keeps bounded audit history without replaying old records into the live st
     notifications: [{ id: 'now' }],
   });
   const all = await state.fetch(new Request('https://internal/history?userId=user-1'));
-  expect((await all.json()).notifications.map((record: { id: string }) => record.id)).toEqual([
+  expect(((await all.json()) as { notifications: { id: string }[] }).notifications.map((record: { id: string }) => record.id)).toEqual([
     'now',
     'yesterday',
   ]);
@@ -169,7 +169,7 @@ test('imports legacy audit once and imports outage records when the fallback mar
   expect(get).toHaveBeenCalledTimes(1);
   await kv.put('push-notification-audit:user-1:fallback', JSON.stringify(event('fallback')));
   await kv.put('push-notification-audit-fallback:user-1', 'fallback');
-  const recovered = await read(restored.state);
+  const recovered = await read(restored.state) as { notifications: { id: string }[] };
   expect(recovered.notifications.map((record: { id: string }) => record.id).sort()).toEqual([
     'fallback',
     'old',

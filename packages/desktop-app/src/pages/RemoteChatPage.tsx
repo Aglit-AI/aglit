@@ -5546,6 +5546,19 @@ export function RemoteChatPage({
             throw new Error('conversation_identity_mismatch: missing or changed primary agent');
           }
           if (remoteRouteDeviceId && authenticatedConversationWorkspaceId) {
+            const pendingLayout = useWebChatDockStore
+              .getState()
+              .chats.find(
+                chat =>
+                  chat.sessionId === loadedSessionId &&
+                  chat.agentId === ownerAgentId &&
+                  chat.deviceId === remoteRouteDeviceId &&
+                  !chat.workspaceId
+              );
+            if (pendingLayout)
+              useWebChatDockStore.getState().updateChat(pendingLayout, {
+                workspaceId: authenticatedConversationWorkspaceId,
+              });
             setHydratedConversationIdentity({
               sessionId: loadedSessionId,
               agentId: ownerAgentId,

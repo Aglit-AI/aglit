@@ -48,6 +48,7 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
+import { useOpenedChatLayout } from './hooks/useOpenedChatLayout';
 import {
   RemoteMobileAppDownloadHint,
   isSelectedDeviceUnavailableError,
@@ -443,6 +444,7 @@ function UniversalChatDock({
   authorizedScopes?: AuthorizedRemoteScope[];
   accountScopeKey: string | null;
 }) {
+  useOpenedChatLayout(accountScopeKey);
   const dockChats = useWebChatDockStore(state => state.chats);
   const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
@@ -455,7 +457,7 @@ function UniversalChatDock({
       chat.workspaceId === routeWorkspaceId
   );
   const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
-  const { authorizedChatKeys, restoring } = useRestoredDockChatState(
+  const { authorizedChatKeys } = useRestoredDockChatState(
     dockChats,
     activeAccountScopeKey === accountScopeKey ? accountScopeKey : null,
     authorizedScopes
@@ -481,7 +483,7 @@ function UniversalChatDock({
   return (
     <WebChatDock
       key={accountScopeKey ?? 'unscoped'}
-      chats={restoring ? [] : visibleDockChats}
+      chats={visibleDockChats}
       layoutChats={dockChats}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}
