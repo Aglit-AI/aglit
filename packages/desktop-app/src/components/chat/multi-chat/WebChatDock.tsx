@@ -124,6 +124,7 @@ type WebChatDockProps = {
   /** Complete saved layout: authorization and expanded-route filtering are not open actions. */
   layoutChats?: MiniChatDescriptor[];
   reservePendingPositions?: boolean;
+  excludedChatKey?: string | null;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
 };
@@ -701,6 +702,7 @@ export function WebChatDock({
   chats,
   layoutChats = chats,
   reservePendingPositions = false,
+  excludedChatKey = null,
   onClose,
   onExpand,
 }: WebChatDockProps) {
@@ -712,6 +714,7 @@ export function WebChatDock({
   );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const hasPresentedChatsRef = useRef(false);
+  const hasUserScrollIntentRef = useRef(false);
   const previousChatIdsRef = useRef(new Set(layoutChats.map(miniChatIdentityKey)));
   const previousLastChatIdRef = useRef(
     layoutChats.length ? miniChatIdentityKey(layoutChats[layoutChats.length - 1]) : null
@@ -719,7 +722,7 @@ export function WebChatDock({
   const previousMinimizedRef = useRef(
     new Map(layoutChats.map(chat => [miniChatIdentityKey(chat), chat.minimized === true]))
   );
-  const virtualizeRuntime = chats.length > MAX_UNVIRTUALIZED_CHATS;
+  const virtualizeRuntime = layoutChats.length > MAX_UNVIRTUALIZED_CHATS;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -765,14 +768,20 @@ export function WebChatDock({
     );
 
     const scrollContainer = scrollContainerRef.current;
-    if (!floatingChatViewport || !scrollContainer || chats.length === 0) {
+    if (
+      !floatingChatViewport ||
+      !scrollContainer ||
+      (chats.length === 0 && !reservePendingPositions)
+    ) {
       hasPresentedChatsRef.current = false;
       return;
     }
-    if (!hasPresentedChatsRef.current) {
+    if (!hasPresentedChatsRef.current || reservePendingPositions) {
       hasPresentedChatsRef.current = true;
-      const savedScrollLeft = readPersistedDockScrollLeft(accountScopeKey);
-      if (savedScrollLeft !== null) scrollContainer.scrollLeft = savedScrollLeft;
+      if (!hasUserScrollIntentRef.current) {
+        const savedScrollLeft = readPersistedDockScrollLeft(accountScopeKey);
+        if (savedScrollLeft !== null) scrollContainer.scrollLeft = savedScrollLeft;
+      }
       return;
     }
     if (!hasNewChat && !hasReorderedRightmostChat && !restoredChat) {
@@ -799,9 +808,12 @@ export function WebChatDock({
       if (delta)
         scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
     }
-  }, [accountScopeKey, chats, layoutChats, floatingChatViewport]);
+  }, [accountScopeKey, chats, layoutChats, floatingChatViewport, reservePendingPositions]);
 
-  if (chats.length === 0 || !floatingChatViewport) {
+  if (
+    (chats.length === 0 && (!reservePendingPositions || layoutChats.length === 0)) ||
+    !floatingChatViewport
+  ) {
     return null;
   }
 
@@ -821,33 +833,51 @@ export function WebChatDock({
       ref={scrollContainerRef}
       className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME}
       aria-label="Open chats"
-      onScroll={event => persistDockScrollLeft(event.currentTarget.scrollLeft, accountScopeKey)}
+      onWheelCapture={() => {
+        hasUserScrollIntentRef.current = true;
+      }}
+      onPointerDownCapture={() => {
+        hasUserScrollIntentRef.current = true;
+      }}
+      onScroll={event => {
+        // During restoration Chromium clamps the scroll offset as the saved row grows.
+        // Those automatic events must not overwrite the offset from the previous page.
+        if (!reservePendingPositions || hasUserScrollIntentRef.current)
+          persistDockScrollLeft(event.currentTarget.scrollLeft, accountScopeKey);
+      }}
     >
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
-        {positionedChats.map(chat =>
-          !visibleKeys.has(miniChatIdentityKey(chat)) ? (
-            <div
-              key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
-              aria-hidden="true"
-              data-pending-chat-position="true"
-              style={{ zoom: 0.9 }}
-              className={`shrink-0 ${chat.minimized ? 'w-[280px]' : 'w-[360px]'}`}
-            />
-          ) : (
-            <MiniChat
-              key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
-              chat={chat}
-              hydrationQueue={hydrationQueue}
-              viewportRootRef={scrollContainerRef}
-              virtualizeRuntime={virtualizeRuntime}
-              minimized={chat.minimized === true}
-              onClose={onClose}
-              onExpand={onExpand}
-              onMinimize={handleMinimize}
-              onRestore={handleRestore}
-            />
-          )
-        )}
+        {positionedChats
+          .filter(chat => miniChatIdentityKey(chat) !== excludedChatKey)
+          .map(chat =>
+            !visibleKeys.has(miniChatIdentityKey(chat)) ? (
+              <div
+                key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
+                data-pending-chat-position="true"
+                aria-label="Loading saved chat"
+                aria-busy="true"
+                style={{ zoom: 0.9 }}
+                className={`pointer-events-none flex shrink-0 items-center justify-center rounded-[4px] border border-neutral-200 bg-white text-sm text-neutral-600 shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
+                  chat.minimized ? 'h-11 w-[280px]' : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
+                }`}
+              >
+                Loading chat…
+              </div>
+            ) : (
+              <MiniChat
+                key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
+                chat={chat}
+                hydrationQueue={hydrationQueue}
+                viewportRootRef={scrollContainerRef}
+                virtualizeRuntime={virtualizeRuntime}
+                minimized={chat.minimized === true}
+                onClose={onClose}
+                onExpand={onExpand}
+                onMinimize={handleMinimize}
+                onRestore={handleRestore}
+              />
+            )
+          )}
       </div>
     </section>
   );

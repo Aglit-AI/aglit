@@ -183,8 +183,7 @@ export function useRestoredDockChatState(
         }
       }
       if (!cancelled && accountRef.current === accountScopeKey) {
-        // A full reload reveals newly verified chats as one batch, rather than opening them
-        // one at a time. These grants remain in memory and are reset on credential changes.
+        // These grants remain in memory and are reset on credential changes.
         keys.forEach(key => checkedKeys.add(key));
         const next = { account: accountScopeKey, keys: [...keys] };
         verifiedRef.current = next;
@@ -199,7 +198,26 @@ export function useRestoredDockChatState(
 
   return {
     authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],
-    restoring: Boolean(authorizedScopes && accountScopeKey && restoredAccount !== accountScopeKey),
+    restoring: Boolean(
+      authorizedScopes &&
+      accountScopeKey &&
+      (restoredAccount !== accountScopeKey ||
+        chats.some(
+          chat =>
+            chat.deviceId &&
+            chat.workspaceId &&
+            !authorizedScopes.some(scope =>
+              isAuthorizedRemoteScope(scope, {
+                deviceId: chat.deviceId ?? null,
+                workspaceId: chat.workspaceId ?? null,
+              })
+            ) &&
+            !(
+              checked.current.account === accountScopeKey &&
+              checked.current.keys.has(miniChatIdentityKey(chat))
+            )
+        ))
+    ),
   };
 }
 
