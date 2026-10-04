@@ -3990,6 +3990,7 @@ async function handleStatus() {
       'attach',
       'sendDebuggerCommand',
       'executeScript',
+      'credentialAutofill',
       'captureScreenshot',
       'reloadExtension',
     ],
