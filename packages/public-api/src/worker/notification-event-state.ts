@@ -23,6 +23,7 @@ export const notificationEventStub = (env: NotificationEventEnv, userId: string)
 /** Per-user bounded replay and live fanout. Idle clients perform no KV reads or lists. */
 export class UserNotificationEventState {
   private history: PushNotificationAuditRecord[] = [];
+  private auditHistory: PushNotificationAuditRecord[] = [];
   private listeners = new Set<(event: PushNotificationAuditRecord) => void>();
 
   constructor(
@@ -31,6 +32,10 @@ export class UserNotificationEventState {
   ) {
     ctx.blockConcurrencyWhile(async () => {
       this.history = (await ctx.storage.get<PushNotificationAuditRecord[]>('events')) ?? [];
+      // Keep the canonical audit separate from the legacy ten-minute stream key,
+      // which an overlapping old Worker version can still prune or delete.
+      this.auditHistory =
+        (await ctx.storage.get<PushNotificationAuditRecord[]>('audit')) ?? this.history;
     });
   }
 
@@ -56,11 +61,15 @@ export class UserNotificationEventState {
         return new Response('Invalid notification event', { status: 400 });
       }
       await this.ctx.blockConcurrencyWhile(async () => {
-        if (this.history.some(event => event.id === record.id)) return;
-        this.history = [...this.retained(), record].slice(-100);
-        await this.ctx.storage.put('events', this.history);
+        if (this.auditHistory.some(event => event.id === record.id)) return;
+        this.auditHistory = [...this.retained(), record].slice(-100);
+        await this.ctx.storage.put('audit', this.auditHistory);
+        if (record.attention) {
+          this.history = [...this.recent(), record].slice(-100);
+          await this.ctx.storage.put('events', this.history);
+          for (const listener of this.listeners) listener(record);
+        }
         await this.ctx.storage.setAlarm(Date.now() + AUDIT_RETENTION_MS);
-        for (const listener of this.listeners) listener(record);
       });
       return new Response(null, { status: 204 });
     }
@@ -136,14 +145,14 @@ export class UserNotificationEventState {
 
   private retained(): PushNotificationAuditRecord[] {
     const cutoff = Date.now() - AUDIT_RETENTION_MS;
-    return this.history.filter(event => Date.parse(event.createdAt) >= cutoff);
+    return this.auditHistory.filter(event => Date.parse(event.createdAt) >= cutoff);
   }
 
   private async importLegacyHistory(userId: string): Promise<void> {
     if (!this.env.PUSH_DEVICES) return;
     const marker =
       (await this.env.PUSH_DEVICES.get(`${NOTIFICATION_AUDIT_FALLBACK_PREFIX}${userId}`)) ?? '';
-    const imported = await this.ctx.storage.get<string>('legacy-audit-marker');
+    const imported = await this.ctx.storage.get<string>('legacy-audit-marker-v2');
     if (imported === marker) return;
     const listed = await this.env.PUSH_DEVICES.list({
       prefix: `${NOTIFICATION_AUDIT_PREFIX}${userId}:`,
@@ -166,23 +175,26 @@ export class UserNotificationEventState {
     const merged = new Map(this.retained().map(record => [record.id, record]));
     for (const record of records)
       if (record && !merged.has(record.id)) merged.set(record.id, record);
-    this.history = [...merged.values()]
+    this.auditHistory = [...merged.values()]
       .filter(record => Date.parse(record.createdAt) >= Date.now() - AUDIT_RETENTION_MS)
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
       .slice(-100);
-    await this.ctx.storage.put('events', this.history);
-    await this.ctx.storage.put('legacy-audit-marker', marker);
-    if (this.history.length) await this.ctx.storage.setAlarm(Date.now() + AUDIT_RETENTION_MS);
+    await this.ctx.storage.put('audit', this.auditHistory);
+    await this.ctx.storage.put('legacy-audit-marker-v2', marker);
+    if (this.auditHistory.length) await this.ctx.storage.setAlarm(Date.now() + AUDIT_RETENTION_MS);
   }
 
   async alarm(): Promise<void> {
     await this.ctx.blockConcurrencyWhile(async () => {
-      this.history = this.retained();
-      if (this.history.length) {
-        await this.ctx.storage.put('events', this.history);
+      this.auditHistory = this.retained();
+      this.history = this.recent();
+      if (this.history.length) await this.ctx.storage.put('events', this.history);
+      else await this.ctx.storage.delete('events');
+      if (this.auditHistory.length) {
+        await this.ctx.storage.put('audit', this.auditHistory);
         await this.ctx.storage.setAlarm(Date.now() + AUDIT_RETENTION_MS);
       } else {
-        await this.ctx.storage.delete('events');
+        await this.ctx.storage.delete('audit');
       }
     });
   }

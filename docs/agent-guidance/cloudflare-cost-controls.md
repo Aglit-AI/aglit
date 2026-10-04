@@ -4,6 +4,8 @@ Production notification attention uses authenticated user-global SSE, not five-s
 
 Notification audit history shares the existing `USER_NOTIFICATION_EVENTS` Durable Object. Keep at most 100 records per authenticated user for 30 days; SSE replays only the last ten minutes. Normal sends do not duplicate the audit into `PUSH_DEVICES` or list KV records for pruning. The authenticated history endpoint imports the bounded legacy KV history once, then reads only a recovery marker from KV. An object outage writes a legacy audit and updates that marker, so the recovered object imports the missing records without repeating OS push delivery. Legacy data and the seven-day latest-notification compatibility endpoint remain available.
 
+The canonical audit uses the object's `audit` key; the legacy `events` key owns only stream replay. Keep these separate so an overlapping older Worker or its ten-minute alarm cannot prune canonical audit history. Non-attention audit records are persisted without being broadcast to stream listeners.
+
 Successful device delivery updates `lastNotificationAt` at most once every five minutes; exact delivery times remain in the audit. Invalid push tokens still expire immediately. Device records and notification preferences remain authoritative KV reads; do not cache them in a way that extends access or delivers to a revoked installation.
 
 ```mermaid

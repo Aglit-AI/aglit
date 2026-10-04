@@ -11,6 +11,7 @@ const event = (id: string, createdAt = new Date().toISOString()) => ({
   attempts: [],
   outcome: 'delivered',
   deliveredCount: 1,
+  attention: { agentId: 'agent', sessionId: 'session', deviceId: 'device', workspaceId: 'workspace' },
 });
 const createState = async (values = new Map(), env = {}) => {
   let ready: Promise<unknown>;
@@ -63,7 +64,7 @@ test('replays only missed events, fans out live, and performs no storage reads f
   expect(text((await reader.read()).value)).toContain('id: three');
   expect(text((await second.read()).value)).toContain('id: three');
   expect(storage.get).toHaveBeenCalledTimes(reads);
-  expect(storage.put).toHaveBeenCalledTimes(writes + 1);
+  expect(storage.put).toHaveBeenCalledTimes(writes + 2);
   await reader.cancel();
   await second.cancel();
   await publish(state, event('four')); // Cancelled readers are removed from fanout.
@@ -92,7 +93,7 @@ test('closes expired connections and cleans up keepalive timers', async () => {
     await reader.read();
     await jest.advanceTimersByTimeAsync(25_000);
     expect(text((await reader.read()).value)).toContain(': keepalive');
-    expect(storage.get).toHaveBeenCalledTimes(1);
+    expect(storage.get).toHaveBeenCalledTimes(2);
     await jest.advanceTimersByTimeAsync(4 * 60_000);
     while (!(await reader.read()).done) {
       /* Drain buffered keepalive frames. */
@@ -134,6 +135,15 @@ test('keeps bounded audit history without replaying old records into the live st
   await reader.read();
   expect(text((await reader.read()).value)).toContain('id: now');
   await reader.cancel();
+});
+
+test('preserves canonical audit when a legacy Worker prunes its stream history', async () => {
+  const first = await createState();
+  await publish(first.state, event('yesterday', new Date(Date.now() - 24 * 60 * 60_000).toISOString()));
+  first.values.delete('events'); // The old stream alarm only owns this key.
+  const restored = await createState(first.values);
+  const response = await restored.state.fetch(new Request('https://internal/history?userId=user-1'));
+  expect(await response.json()).toMatchObject({ notifications: [{ id: 'yesterday' }] });
 });
 
 test('imports legacy audit once and imports outage records when the fallback marker changes', async () => {
