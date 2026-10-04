@@ -42,4 +42,3 @@ export function logWorkspaceServiceTrace(event: string, details?: Record<string,
     // Best-effort diagnostics only.
   }
 }
-
