@@ -161,7 +161,7 @@ export class BrowserGetStateTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `Browser state failed: ${execution.error || 'No page state returned'}`,
+              text: `Browser state failed: ${execution.error || (raw === null ? 'Page state evaluation returned null' : raw === undefined ? 'Page state evaluation returned undefined' : 'Page state evaluation returned an invalid snapshot (missing elements array)')}`,
             },
           ],
           isError: true,

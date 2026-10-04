@@ -12,6 +12,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 import { singleton } from 'tsyringe';
+import { decodeRuntimeEvaluation } from './runtime-evaluation-result';
 import { FileStorageManager } from '../file-storage-manager';
 import { PathManager } from '../../../utils/path-manager';
 import { getPreparedChromeExtensionPath } from '../../deploy/managed-chrome-extension';
@@ -921,21 +922,7 @@ export class ChromeExtensionService {
         Number(message.timeoutMs) || timeoutMs
       );
       if (type === 'evalRuntime') return { ok: true, tabId, result: runtimeResult };
-      if (runtimeResult?.exceptionDetails) {
-        return {
-          ok: false,
-          tabId,
-          error:
-            runtimeResult.exceptionDetails.exception?.description ||
-            runtimeResult.exceptionDetails.text ||
-            'Runtime evaluation failed',
-        };
-      }
-      return {
-        ok: true,
-        tabId,
-        result: runtimeResult?.result?.value ?? runtimeResult?.result?.unserializableValue ?? null,
-      };
+      return { ...decodeRuntimeEvaluation(runtimeResult), tabId };
     }
 
     if (type === 'captureScreenshot') {
@@ -1933,18 +1920,11 @@ export class ChromeExtensionService {
 
             if (runtimeResponse.ok) {
               const runtimeResult = runtimeResponse.result;
-              if (runtimeResult?.exceptionDetails) {
-                const errorText =
-                  runtimeResult.exceptionDetails.exception?.description ||
-                  runtimeResult.exceptionDetails.text ||
-                  'Runtime evaluation failed';
-                return { success: false, error: errorText };
-              }
-              const value =
-                runtimeResult?.result?.value ?? runtimeResult?.result?.unserializableValue ?? null;
+              const decoded = decodeRuntimeEvaluation(runtimeResult);
+              if (!decoded.ok) return { success: false, error: decoded.error };
               return {
                 success: true,
-                result: value,
+                result: decoded.result,
                 tabId:
                   typeof runtimeResponse.tabId === 'number'
                     ? runtimeResponse.tabId
