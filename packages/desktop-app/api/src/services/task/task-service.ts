@@ -192,6 +192,9 @@ type ManagedTaskRuntimeState = {
   complexity?: Task['complexity'];
   resolution?: Task['resolution'];
   resolutionNote?: string;
+  waitingReason?: Task['waitingReason'];
+  waitingResourceKey?: Task['waitingResourceKey'];
+  waitingCondition?: Task['waitingCondition'];
   updatedAt: string;
 };
 type EmailTriggerRuntimeState = {
@@ -2200,6 +2203,9 @@ export class TaskService {
         : {}),
       ...(runtime.resolution !== undefined ? { resolution: runtime.resolution } : {}),
       ...(runtime.resolutionNote !== undefined ? { resolutionNote: runtime.resolutionNote } : {}),
+      ...(runtime.waitingReason !== undefined ? { waitingReason: runtime.waitingReason } : {}),
+      ...(runtime.waitingResourceKey !== undefined ? { waitingResourceKey: runtime.waitingResourceKey } : {}),
+      ...(runtime.waitingCondition !== undefined ? { waitingCondition: runtime.waitingCondition } : {}),
       ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
       ...(runtime.lastRunAt !== undefined ? { lastRunAt: runtime.lastRunAt } : {}),
       ...(runtime.latestRunStatus !== undefined
@@ -4278,7 +4284,10 @@ export class TaskService {
           key !== 'priority' &&
           key !== 'complexity' &&
           key !== 'resolution' &&
-          key !== 'resolutionNote'
+          key !== 'resolutionNote' &&
+          key !== 'waitingReason' &&
+          key !== 'waitingResourceKey' &&
+          key !== 'waitingCondition'
       );
       if (disallowed.length > 0) {
         throw new Error(
@@ -4322,6 +4331,11 @@ export class TaskService {
         ...(updateRecord.chatSessionId !== undefined
           ? { chatSessionId: chatSessionId ?? undefined }
           : {}),
+        // Waiting state belongs to this device's run, not the immutable source task.
+        // Keep explicit nulls so continuation clears any previously projected wait.
+        ...(updates.waitingReason !== undefined ? { waitingReason: updates.waitingReason } : {}),
+        ...(updates.waitingResourceKey !== undefined ? { waitingResourceKey: updates.waitingResourceKey } : {}),
+        ...(updates.waitingCondition !== undefined ? { waitingCondition: updates.waitingCondition } : {}),
         updatedAt: now,
       };
       if (nextStatus !== 'completed' && updateRecord.resolution === undefined) {

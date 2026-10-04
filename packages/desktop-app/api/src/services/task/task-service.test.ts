@@ -992,6 +992,49 @@ describe('TaskService email trigger runtime state', () => {
     expect(activeProjection.latestRunStatus).toBe('running');
   });
 
+  it('persists managed task waiting state and clears it on continuation without editing its source', async () => {
+    const taskId = 'managed-standup-continuation';
+    const bundleRoot = path.join(tempRoot, 'managed-continuation-workspace');
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'aglit-workspace', workspaceId: 'ws_aglit', taskId,
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+    const sourcePath = path.join(bundleRoot, 'aglit-workspace/tasks/tasks.json');
+    const sourceBefore = fs.readFileSync(sourcePath, 'utf8');
+    const condition = { taskIds: ['existing-dependency'] };
+
+    await taskService.updateTask(taskId, {
+      status: 'paused', nextRunAt: null, chatSessionId: 'existing-standup-chat',
+      waitingReason: 'Await existing dependency', waitingResourceKey: 'physical_iphone:phone',
+      waitingCondition: condition,
+    } as any);
+    expect(await taskService.getTask(taskId)).toEqual(expect.objectContaining({
+      status: 'paused', chatSessionId: 'existing-standup-chat',
+      waitingReason: 'Await existing dependency', waitingCondition: condition,
+    }));
+    const resumed = await taskService.updateTask(taskId, {
+      status: 'active', nextRunAt: null,
+      waitingReason: null, waitingResourceKey: null, waitingCondition: null,
+    } as any);
+    expect(resumed).toEqual(expect.objectContaining({
+      status: 'active', chatSessionId: 'existing-standup-chat',
+      waitingReason: null, waitingResourceKey: null, waitingCondition: null,
+    }));
+    expect(await taskService.getTask(taskId)).toEqual(expect.objectContaining({
+      status: 'active', waitingCondition: null, chatSessionId: 'existing-standup-chat',
+    }));
+    const runtimeBefore = await storageManager.get('managed-task-runtime', `runtime:${taskId}`);
+    await expect(taskService.updateTask(taskId, {
+      description: 'Replace source criteria', waitingReason: 'Forbidden mixed update',
+    } as any)).rejects.toThrow('read-only');
+    expect(await storageManager.get('managed-task-runtime', `runtime:${taskId}`)).toEqual(runtimeBefore);
+    expect(fs.readFileSync(sourcePath, 'utf8')).toBe(sourceBefore);
+    expect(await storageManager.get('tasks', `task:${taskId}`)).toBeFalsy();
+  });
+
   it('uses the agent name when no team ticket prefix is configured', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-agent-ticket-'));
     writeBundledWorkspace(bundleRoot, {
