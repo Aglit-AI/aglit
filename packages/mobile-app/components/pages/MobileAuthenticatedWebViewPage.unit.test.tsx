@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { jest, expect, it, beforeEach, afterEach } from '@jest/globals';
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MobileAuthenticatedWebViewPage } from './MobileAuthenticatedWebViewPage';
 
 jest.mock('react-native', () => {
@@ -26,8 +26,11 @@ jest.mock('react-native', () => {
 
 jest.mock('react-native-webview', () => ({
   __esModule: true,
-  default: require('react').forwardRef(() => require('react').createElement('div', {
+  default: require('react').forwardRef(({ onMessage }: any, _ref: unknown) => require('react').createElement('div', {
     'data-testid': 'loaded-webview',
+    onClick: () => onMessage({ nativeEvent: { data: JSON.stringify({
+      type: 'webViewDocumentState', hasEmployeeSelector: true, hasMainDebug: false,
+    }) } }),
   })),
 }), { virtual: true });
 
@@ -72,4 +75,17 @@ it('keeps retry and sign-in recovery available for an explicit bootstrap failure
   fireEvent.click(screen.getByRole('button', { name: 'Return to sign in' }));
   expect(input.onRetry).toHaveBeenCalledTimes(1);
   expect(input.onReturnToSignIn).toHaveBeenCalledTimes(1);
+});
+
+it('reveals employee selection before chat readiness and resets it for a new document', () => {
+  const input = props();
+  const view = render(<MobileAuthenticatedWebViewPage {...input} />);
+  fireEvent.click(screen.getByTestId('loaded-webview'));
+  expect(screen.queryByText('Opening chat')).toBeNull();
+  expect(input.onMessage).toHaveBeenCalledTimes(1);
+  expect(input.onRetry).not.toHaveBeenCalled();
+  act(() => jest.advanceTimersByTime(60_000));
+  expect(screen.queryByRole('alert')).toBeNull();
+  view.rerender(<MobileAuthenticatedWebViewPage {...input} reloadKey={1} />);
+  expect(screen.getByText('Opening chat')).toBeTruthy();
 });

@@ -52,6 +52,25 @@ test('never reloads an already hydrated shared web app', () => {
   );
 });
 
+test('preserves an employee-selection shell while the selected chat is unavailable', () => {
+  assert.equal(
+    shouldRecoverMobileWebViewHydration({
+      hasMainDebug: false,
+      hasEmployeeSelector: true,
+      bridgeElapsedMs: MOBILE_WEBVIEW_HYDRATION_TIMEOUT_MS * 2,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRecoverMobileWebViewHydration({
+      hasMainDebug: false,
+      hasEmployeeSelector: 'true',
+      bridgeElapsedMs: MOBILE_WEBVIEW_HYDRATION_TIMEOUT_MS,
+    }),
+    true
+  );
+});
+
 test('slow mobile hydration after three seconds has time to settle without reloading', () => {
   for (const bridgeElapsedMs of [3_000, 5_000, 15_000, 30_000, 59_999]) {
     assert.equal(

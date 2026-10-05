@@ -413,6 +413,7 @@ export function useMobileChatWebViewBridge(props: any) {
         } else if (
           shouldRecoverMobileWebViewHydration({
             hasMainDebug: parsed.hasMainDebug,
+            hasEmployeeSelector: parsed.hasEmployeeSelector,
             bridgeElapsedMs: parsed.bridgeElapsedMs,
           })
         ) {

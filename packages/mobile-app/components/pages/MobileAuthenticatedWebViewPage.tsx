@@ -80,6 +80,9 @@ export function MobileAuthenticatedWebViewPage({
     source && 'uri' in source ? source.uri : undefined
   );
   const [loadTimedOut, setLoadTimedOut] = useState(false);
+  // Shell presentation is independent of selected-employee authentication.
+  // An offline employee must not hide the shared employee selector.
+  const [shellVisible, setShellVisible] = useState(false);
   const [webViewFailed, setWebViewFailed] = useState(false);
   const recoveryInputs = useRef({ onRetry, ready, source });
   recoveryInputs.current = { onRetry, ready, source };
@@ -113,6 +116,9 @@ export function MobileAuthenticatedWebViewPage({
   useEffect(() => {
     // A probe for an old document cannot recover a newer route/auth scope.
     recoveryRef.current?.documentChanged();
+  }, [reloadKey, source]);
+  useEffect(() => {
+    setShellVisible(false);
   }, [reloadKey, source]);
   useEffect(() => {
     setLoadTimedOut(false);
@@ -200,7 +206,15 @@ export function MobileAuthenticatedWebViewPage({
   const handleMessage = (event: WebViewMessageEvent) => {
     if (Platform.OS === 'android' || Platform.OS === 'ios') {
       try {
-        const message = JSON.parse(event.nativeEvent.data) as { type?: string; token?: unknown };
+        const message = JSON.parse(event.nativeEvent.data) as {
+          type?: string;
+          token?: unknown;
+          hasEmployeeSelector?: unknown;
+        };
+        if (message.type === 'webViewDocumentState' && message.hasEmployeeSelector === true) {
+          // Only reveal the shell; the shared handler still gates chat/voice readiness.
+          setShellVisible(true);
+        }
         if (message.type === 'mobileWebViewLiveness') {
           recoveryRef.current?.acknowledge(message.token);
           return;
@@ -407,7 +421,7 @@ export function MobileAuthenticatedWebViewPage({
           onHttpError?.(event);
         }}
       />
-      {!ready || webViewFailed ? (
+      {(!ready && !shellVisible) || webViewFailed ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {loadingContent}
         </View>

@@ -1015,6 +1015,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               href: typeof window.location.href === 'string' ? window.location.href : '',
               text: bodyText,
               hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__),
+              hasEmployeeSelector: Boolean(document.querySelector('button[aria-label="Select employee"]')),
               mainDebug: window.__AGLIT_MAIN_DEBUG__ || null,
               remoteAuthDebug: window.__AGLIT_REMOTE_AUTH_DEBUG__ || null,
               remoteTerminalDebug: window.__AGLIT_REMOTE_TERMINAL_DEBUG__ || null,
