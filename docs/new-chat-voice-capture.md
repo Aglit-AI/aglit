@@ -6,6 +6,10 @@ This connection only captures and transcribes audio. It does not initialize or p
 
 The composer stays mounted while listening. Silence and whitespace finals leave it listening; Cancel disconnects capture and invalidates late results. Startup cancellation also releases a microphone or connection that finishes opening later. The first nonempty final is claimed once, capture is disconnected, and `NewChatPage` creates the session. It enables voice mode through the runtime API and submits the transcript through the existing durable pending-message flow, including its stable client message ID and selected session model/reasoning settings.
 
+Voice capture dismisses the native text keyboard and does not refocus it when the chat opens. The recognized request remains in the durable pending-message flow until the scoped call is connected, so native reply history is seeded before the first response is produced. Audio startup errors still allow the accepted request to continue as text. Example phrases disappear after a user turn, including while chat history is being restored.
+
+On iOS and Android, the native shell owns an active call's microphone, durable turns, reply polling, and speech. Suspending the WebView does not stop that call. The native background audio session or Android foreground service remains subject to the device's microphone permissions; Stop Voice releases its owned audio session.
+
 ## Validation
 
 Record the actual authenticated new-chat surface: Speak, a silent interval, Cancel, Speak again, a nonempty spoken utterance, the send transition, and audible assistant output. Verify that silence/cancel creates no chat and that the nonempty transcript creates one chat and one user turn. Repeat on the shared mobile surface where microphone permissions and lifecycle differ.

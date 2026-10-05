@@ -1,5 +1,3 @@
-import { collectConfiguredExamplePhraseStrings } from '../utils/configuredExamplePhrases';
-import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import { typedApi } from '@/api/desktop-api';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
@@ -136,11 +134,12 @@ import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
-  resolveMiniChatTitle,
   miniChatIdentityKey,
+  resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
+import { collectConfiguredExamplePhraseStrings } from '../utils/configuredExamplePhrases';
 import {
   detectMobileEmbed,
   hasMobileRemoteAuthMaterial,
@@ -149,6 +148,7 @@ import {
   requestMobileRemoteSessionMaterial,
 } from '../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
@@ -6699,8 +6699,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
 
   const handleStartVoice = React.useCallback(
-    async (transcript = '') => {
-      if (!transcript.trim() && canUseWindowedOverlay) return;
+    async (transcript: string) => {
+      if (!transcript.trim()) return;
       if (!canUseWindowedOverlay) {
         setLaunchingVoice(true);
         try {
@@ -7785,7 +7785,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
               </div>
 
-              {!activeChatSessionId && !pendingSubmission && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
+              {!activeChatSessionId &&
+              !pendingSubmission &&
+              !isRemoteLaunchedDesktopView &&
+              !fullscreenLiveStreamId ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
                   {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
                     <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
@@ -7813,7 +7816,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       onStartVoice={transcript => {
                         void handleStartVoice(transcript);
                       }}
-                      onOpenVoice={canUseWindowedOverlay ? undefined : () => handleStartVoice()}
                       launchingText={launchingText}
                       launchingVoice={launchingVoice}
                       initializingSession={initializingSession}

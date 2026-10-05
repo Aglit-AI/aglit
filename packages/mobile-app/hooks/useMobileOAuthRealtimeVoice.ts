@@ -105,7 +105,8 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
             turn.scope.workspaceId !== scope.workspaceId ||
             turn.scope.agentId !== scope.agentId ||
             turn.scope.sessionId !== scope.sessionId)
-        ) return;
+        )
+          return;
         const status =
           error && typeof error === 'object' && 'status' in error
             ? Number((error as { status: unknown }).status)
@@ -206,7 +207,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
         const input = message.scope;
         const selected = current.current;
         if (
-          Platform.OS !== 'ios' ||
+          (Platform.OS !== 'ios' && Platform.OS !== 'android') ||
           !selected.accountId ||
           !selected.deviceId ||
           !message.ownerId ||

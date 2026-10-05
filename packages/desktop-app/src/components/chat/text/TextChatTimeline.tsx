@@ -2366,7 +2366,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const isAwaitingUserMessage =
     session.sessionContext?.awaitingUserMessage === true ||
     session.sessionContext?.hiddenUntilUserMessage === true;
-  const effectiveIsAwaitingUserMessage = isAwaitingUserMessage && localUserMessagePending !== true;
+  const hasSubmittedUserMessage =
+    localUserMessagePending === true ||
+    (userMessageSentCounter ?? 0) > 0 ||
+    (session.messages ?? []).some(message => message.role === 'user' && message.hidden !== true);
+  const effectiveIsAwaitingUserMessage = isAwaitingUserMessage && !hasSubmittedUserMessage;
   const prewarmExamplePhrases = useMemo(() => {
     const raw = session.sessionContext?.prewarmExamplePhrases;
     if (!Array.isArray(raw)) return [];
@@ -2382,7 +2386,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
   const effectiveShowHiddenMessages =
     showHiddenMessages ?? settingsSessionState?.showHiddenMessages ?? false;
-  const effectiveShowExampleChipsInEmptyState = showExampleChipsInEmptyState ?? true;
+  const effectiveShowExampleChipsInEmptyState =
+    (showExampleChipsInEmptyState ?? true) && !hasSubmittedUserMessage;
   const effectiveExampleCarouselVariant =
     exampleCarouselVariant ?? (compactSizing ? 'compact' : 'default');
   const effectiveAnalyticsContext = useMemo(
