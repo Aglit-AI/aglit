@@ -113,6 +113,33 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   }
 
   @ReactMethod
+  fun updateVoiceSessionState(options: ReadableMap, promise: Promise) {
+    val session = activeSession
+    val sessionId = options.getStringOrNull("sessionId")
+    if (session == null || sessionId != session.getStringOrNull("sessionId")) {
+      promise.resolve(false)
+      return
+    }
+    val intent = Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
+      putExtra(MobileVoiceForegroundService.EXTRA_TITLE, session.getStringOrNull("title"))
+      putExtra(MobileVoiceForegroundService.EXTRA_SESSION_ID, sessionId)
+      putExtra(MobileVoiceForegroundService.EXTRA_MICROPHONE_ACTIVE, true)
+      putExtra(MobileVoiceForegroundService.EXTRA_SPEAKING, options.hasKey("speaking") && options.getBoolean("speaking"))
+      options.getStringOrNull("previewJpeg")?.takeIf { it.length <= 150000 }?.let {
+        putExtra(MobileVoiceForegroundService.EXTRA_PREVIEW_JPEG, it)
+      }
+    }
+    try {
+      reactContext.startService(intent)
+      promise.resolve(true)
+    } catch (error: Exception) {
+      // A display update can race with teardown or Android background limits.
+      // Never let a notification failure crash the active voice controller.
+      promise.reject("VOICE_INDICATOR_ERROR", "Failed to update voice indicator", error)
+    }
+  }
+
+  @ReactMethod
   fun stopVoiceSession(promise: Promise) {
     try {
       transportStoppedExplicitly = true
@@ -263,16 +290,18 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
 
   private fun stopForegroundSession() {
     reactContext.startService(Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
-      action = MobileVoiceForegroundService.ACTION_STOP
+      action = MobileVoiceForegroundService.ACTION_REMOVE
     })
   }
 
   private fun stopFromForegroundNotification() {
+    val endedSessionId = activeSession?.getStringOrNull("sessionId")
     transportStoppedExplicitly = true
     stopVoiceTransportInternal()
     activeSession = null
     emitEvent(Arguments.createMap().apply {
       putString("type", "voice_session_stopped")
+      putString("sessionId", endedSessionId)
       putString("reason", "notification_action")
     })
   }

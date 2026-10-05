@@ -138,6 +138,7 @@ describe('native microphone owner and audited dispatch', () => {
   });
 
   it('waits for canceled audio activation to clean up before another chat owns the mic', async () => {
+    // Native session identity comes from the authorized conversation, not caller text.
     let finishActivation!: () => void;
     startAudio.mockImplementationOnce(
       () =>
@@ -158,6 +159,55 @@ describe('native microphone owner and audited dispatch', () => {
     expect(stopAudio.mock.invocationCallOrder[2]).toBeLessThan(
       startAudio.mock.invocationCallOrder[1]
     );
+  });
+
+  it('keeps listening after a final reply and accepts another turn until explicit Stop', async () => {
+    await controller.start(scope);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(startAudio).toHaveBeenCalledWith(
+      scope,
+      expect.objectContaining({ agentName: 'Employee' })
+    );
+    callbacks[0]({ type: 'request', text: 'How is it going?' });
+    read.mockResolvedValue(
+      conversation(scope, [
+        {
+          role: 'assistant',
+          content: 'All good.',
+          messageType: 'message',
+          timestamp: new Date(1000),
+        },
+      ])
+    );
+    await jest.advanceTimersByTimeAsync(500);
+    expect(calls[0].speak).toHaveBeenCalledWith('All good.');
+    expect(calls[0].stop).not.toHaveBeenCalled();
+    callbacks[0]({ type: 'request', text: 'What is next?' });
+    await jest.advanceTimersByTimeAsync(500);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(calls[0].stop).not.toHaveBeenCalled();
+    await controller.stop();
+    expect(calls[0].stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('never overlaps slow conversation reads during expedited reply pickup', async () => {
+    await controller.start(scope);
+    await jest.advanceTimersByTimeAsync(1);
+    let finish!: (value: SessionConversation) => void;
+    read.mockImplementationOnce(
+      () =>
+        new Promise(resolveRead => {
+          finish = resolveRead;
+        })
+    );
+    callbacks[0]({ type: 'request', text: 'Hello' });
+    await jest.advanceTimersByTimeAsync(250);
+    const reads = read.mock.calls.length;
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(read).toHaveBeenCalledTimes(reads);
+    finish(conversation());
+    await jest.advanceTimersByTimeAsync(501);
+    expect(read).toHaveBeenCalledTimes(reads + 1);
   });
 
   it('stops native capture when a later snapshot belongs to another chat', async () => {

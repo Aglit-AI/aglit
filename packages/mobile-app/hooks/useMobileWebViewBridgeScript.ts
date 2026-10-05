@@ -157,6 +157,9 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           },
           stop: function(ownerId) {
             window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStop',ownerId:ownerId}));
+          },
+          preview: function(ownerId, scope, jpeg) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoicePreview',ownerId:ownerId,scope:scope,jpeg:jpeg}));
           }
         };
         window.__AGLIT_HANDLE_NATIVE_REALTIME_VOICE_RESPONSE__ = function(response) {

@@ -2,6 +2,7 @@ import ActivityKit
 import AVFoundation
 import CryptoKit
 import Foundation
+import ImageIO
 import React
 import UIKit
 #if canImport(WebRTC)
@@ -30,6 +31,8 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
     private var voiceActivity: Any?
     private var voiceActivitySessionId: String?
     private var voiceActivityStartedAt: Date?
+    private var voicePreviewFileName: String?
+    private var voicePreviewUpdatedAt: Date?
     private let maxPendingAudioFrames = 3
     private let maxReconnectAttempts = 4
     private let audioLevelEventInterval: TimeInterval = 0.1
@@ -116,6 +119,26 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                 return
             }
             let speaking = options["speaking"] as? Bool ?? false
+            if let jpeg = options["previewJpeg"] as? String, jpeg.count <= 150_000,
+               let data = Data(base64Encoded: jpeg),
+               let source = CGImageSourceCreateWithData(data as CFData, nil),
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+               let width = properties[kCGImagePropertyPixelWidth] as? Int,
+               let height = properties[kCGImagePropertyPixelHeight] as? Int,
+               width > 0, height > 0, width <= 640, height <= 640,
+               let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile") {
+                let name = "voice-preview-\(UUID().uuidString).jpg"
+                do {
+                    try data.write(to: directory.appendingPathComponent(name), options: .atomic)
+                    if let oldName = self.voicePreviewFileName {
+                        try? FileManager.default.removeItem(at: directory.appendingPathComponent(oldName))
+                    }
+                    self.voicePreviewFileName = name
+                    self.voicePreviewUpdatedAt = Date()
+                } catch {
+                    // A preview failure never interrupts the call.
+                }
+            }
             self.updateVoiceLiveActivity(
                 status: speaking ? "Speaking" : "Listening",
                 detail: speaking ? "Replying to your chat" : "Voice is on · Stop Voice in Aglit",
@@ -721,7 +744,9 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             detail: detail,
             isMicrophoneActive: isMicrophoneActive,
             isSpeaking: isSpeaking,
-            startedAt: voiceActivityStartedAt ?? Date()
+            startedAt: voiceActivityStartedAt ?? Date(),
+            previewFileName: voicePreviewFileName,
+            previewUpdatedAt: voicePreviewUpdatedAt
         )
         Task {
             await activity.update(using: state)
@@ -729,6 +754,12 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
     }
 
     private func endVoiceLiveActivity(status: String, detail: String) {
+        if let name = voicePreviewFileName,
+           let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile") {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+        voicePreviewFileName = nil
+        voicePreviewUpdatedAt = nil
         guard #available(iOS 16.1, *),
               let activity = voiceActivity as? Activity<VoiceLiveActivityAttributes> else {
             voiceActivity = nil
