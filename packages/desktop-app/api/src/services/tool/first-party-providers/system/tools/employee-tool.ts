@@ -10,6 +10,8 @@ import {
 import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
 import { TaskService } from '../../../../task/task-service';
 import { container } from 'tsyringe';
+import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
+import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 
 const EMPLOYEE_ACTIONS = new Set([
   'list',
@@ -24,6 +26,9 @@ const EMPLOYEE_ACTIONS = new Set([
   'resume',
   'pause_until',
   'cancel',
+  'list_pending_approvals',
+  'approve_pending_tool',
+  'reject_pending_tool',
 ]);
 
 const EMPLOYEE_ID_REQUIRED = new Set([
@@ -38,6 +43,9 @@ const EMPLOYEE_ID_REQUIRED = new Set([
   'resume',
   'pause_until',
   'cancel',
+  'list_pending_approvals',
+  'approve_pending_tool',
+  'reject_pending_tool',
 ]);
 
 const recoveredDraftHasNoRun = (result: CallToolResult): boolean => {
@@ -89,6 +97,8 @@ export class EmployeeTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const action = typeof args.action === 'string' ? args.action : '';
+    if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
+      return this.createErrorResult('Invalid scoped employee approval input.');
     if (!action || !EMPLOYEE_ACTIONS.has(action)) {
       return this.createErrorResult(
         'action is required. Valid p1_employee actions: list, computer_load, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'

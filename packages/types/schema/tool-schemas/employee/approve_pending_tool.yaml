@@ -1,0 +1,28 @@
+$defs:
+  P1EmployeeApprovePendingToolInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, task_id, session_id, tool_execution_id, reason]
+    properties:
+      employee_id: { type: string, minLength: 1 }
+      action: { type: string, const: approve_pending_tool }
+      task_id:
+        { type: string, minLength: 1, description: Exact authorized local or delegated task. }
+      session_id:
+        {
+          type: string,
+          minLength: 1,
+          description: Exact session bound to this task's persisted run.,
+        }
+      tool_execution_id:
+        { type: string, minLength: 1, description: Exact pending approval ID from the inventory. }
+      reason:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 1200,
+          description: Attributable manager decision reason.,
+        }
+
+  P1EmployeeApprovePendingToolOutput:
+    $ref: ../task/approve_pending_tool.yaml#/$defs/P1TaskApprovePendingToolOutput

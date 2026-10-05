@@ -79,8 +79,11 @@ const allowedActions = new Set([
   'resume',
   'pause_until',
   'continue',
+  'list_pending_approvals',
+  'approve_pending_tool',
+  'reject_pending_tool',
 ]);
-const snakeCaseActions = new Set(['resume', 'pause_until', 'continue']);
+const snakeCaseActions = new Set(['resume', 'pause_until', 'continue', 'list_pending_approvals', 'approve_pending_tool', 'reject_pending_tool']);
 const creationFields = [
   'name',
   'description',
@@ -728,7 +731,9 @@ export async function executeEmployeeTaskOperation(
     return result;
   };
   const permitted =
-    args.action === 'create'
+    ['list_pending_approvals', 'approve_pending_tool', 'reject_pending_tool'].includes(String(args.action))
+      ? ['task_id', 'session_id', 'tool_execution_id', 'reason', 'limit']
+      : args.action === 'create'
       ? creationFields
       : args.action === 'run'
         ? ['taskId', 'focus', 'message']
