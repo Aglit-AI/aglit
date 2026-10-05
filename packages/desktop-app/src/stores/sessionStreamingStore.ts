@@ -45,6 +45,7 @@ interface ActiveSessionMetadata {
   streamingUpdatedAt?: number;
   isStreaming?: boolean;
   providerProcessAlive?: boolean;
+  turnEnded?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
   showInRecentConversations?: boolean;
@@ -132,6 +133,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     title: session.title,
     provider: session.provider,
     providerProcessAlive: session.providerProcessAlive,
+    turnEnded: session.turnEnded,
     lastActivity: session.lastActivity,
     streamId: session.streamId,
     status: session.status,
@@ -357,6 +359,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           title: metadata?.title ?? existing?.title,
           provider: metadata?.provider ?? existing?.provider,
           providerProcessAlive: metadata?.providerProcessAlive ?? existing?.providerProcessAlive,
+          turnEnded: completed
+            ? true
+            : (metadata?.turnEnded ??
+              (metadata?.isStreaming === true ? false : existing?.turnEnded)),
           lastActivity: metadata?.lastActivity ?? now,
           streamId: metadata?.streamId ?? existing?.streamId ?? null,
           status: nextStatus,
@@ -418,7 +424,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const existing = get().activeSessions[summary.id];
         if (existing && lastActivity < (existing.lastActivity ?? existing.startedAt)) continue;
         // Provider liveness is authoritative even when durable history reports completion.
-        if (executionStatus === 'completed' && existing?.providerProcessAlive === true) continue;
+        if (
+          executionStatus === 'completed' &&
+          existing?.providerProcessAlive === true &&
+          existing.turnEnded !== true
+        )
+          continue;
         const awaitingUserMessage =
           summary.awaitingUserMessage === true || context?.awaitingUserMessage === true;
         get().markSessionActive(summary.id, {
@@ -481,6 +492,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           streamId: existing?.streamId ?? null,
           recentStopAt: Date.now(),
           status: 'stopped',
+          turnEnded: true,
           streamingOutput: existing?.streamingOutput ?? null,
           streamingUpdatedAt: Date.now(),
           isStreaming: false,
@@ -554,6 +566,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             [sessionId]: {
               ...existing,
               status: 'active',
+              turnEnded: false,
               recentStopAt: undefined,
             },
           },
@@ -594,6 +607,17 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             ...existing,
             status: existing.status === 'ended' ? 'active' : existing.status,
             isStreaming: false,
+            // Keep task progress, but never carry cached provider activity beyond a terminal
+            // snapshot. The manager preserves explicit pending sends in its active map.
+            ...(recentlyEnded.includes(sessionId)
+              ? {
+                  status: 'stopped' as const,
+                  turnEnded: true,
+                  hasPendingApproval: false,
+                  awaitingUserMessage: false,
+                  pausedAction: null,
+                }
+              : {}),
           };
         }
 

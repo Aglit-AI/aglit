@@ -179,7 +179,9 @@ export const deriveChatInputRuntimeState = ({
   const optimisticRunActive =
     localSendPending ||
     (isChatActive &&
-      (loading || (hasExecutingToolExecution && !activity.isEnded && !activity.isStopped)) &&
+      !activity.isEnded &&
+      !activity.isStopped &&
+      (loading || hasExecutingToolExecution) &&
       !awaitingUserMessage &&
       !wasManuallyStoppedSession &&
       !activity.isAwaitingUserMessage);
