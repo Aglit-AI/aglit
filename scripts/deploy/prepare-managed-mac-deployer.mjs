@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { assertDeployerDiskCapacity } from './managed-deployer-disk-budget.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const gitRoot = process.env.AGLIT_DEPLOY_SOURCE_GIT_ROOT?.trim() || repoRoot;
 const registryPath = path.join(
   repoRoot,
   'packages/public-api/src/worker/managed-device-registry.json'
@@ -107,19 +108,19 @@ try {
   const shallow = checked('Git history check', 'git', [
     'rev-parse',
     '--is-shallow-repository',
-  ]).stdout.trim();
+  ], { cwd: gitRoot }).stdout.trim();
   if (shallow === 'true') {
     checked(
       'Fetch complete Git history',
       'git',
       ['-c', 'gc.auto=0', 'fetch', '--unshallow', '--filter=blob:none', 'origin'],
-      { timeout: 300_000 }
+      { cwd: gitRoot, timeout: 300_000 }
     );
     if (
       checked('Git history check', 'git', [
         'rev-parse',
         '--is-shallow-repository',
-      ]).stdout.trim() !== 'false'
+      ], { cwd: gitRoot }).stdout.trim() !== 'false'
     ) {
       throw new Error('Git history is still shallow after fetch.');
     }
