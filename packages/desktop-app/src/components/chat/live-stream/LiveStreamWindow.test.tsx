@@ -13,8 +13,12 @@ jest.mock('../../../stores/liveStreamStore', () => ({
 }));
 
 jest.mock('./VisualLiveStreamWindow', () => ({
-  VisualLiveStreamWindow: ({ event }: { event: LiveStream }) => (
-    <div data-testid="visual-live-stream-window" data-app-id={event.appId} />
+  VisualLiveStreamWindow: ({ event, startFrame }: { event: LiveStream; startFrame?: number }) => (
+    <div
+      data-testid="visual-live-stream-window"
+      data-app-id={event.appId}
+      data-start-frame={startFrame}
+    />
   ),
 }));
 
@@ -115,6 +119,30 @@ describe('LiveStreamWindow', () => {
     expect(
       screen.getByTestId('webrtc-live-stream-window').getAttribute('data-show-audit-frames')
     ).toBe('true');
+  });
+
+  it('keeps an explicit saved browser frame selected instead of auto-opening live', () => {
+    const timestamp = Date.now();
+    render(
+      <LiveStreamWindow
+        event={{
+          ...buildDesktopEvent(),
+          streamId: 'browser-audit-explicit-frame',
+          appId: 'com.google.Chrome',
+          type: 'browser',
+          tabId: '41',
+          frames: [{ type: 'visual', path: '/saved-browser.png', timestamp }],
+        }}
+        variant="full"
+        startFrame={timestamp}
+        showAuditFramesByDefault
+      />
+    );
+
+    expect(screen.getByTestId('visual-live-stream-window').getAttribute('data-start-frame')).toBe(
+      String(timestamp)
+    );
+    expect(screen.queryByTestId('webrtc-live-stream-window')).toBeNull();
   });
 
   it('preserves the WebRTC component while moving between expanded and preview layouts', () => {
