@@ -7,7 +7,7 @@ type Props = {
 
 export function VoiceSessionStatus({ state, onStop }: Props) {
   const status = state.voiceError
-    ? 'Voice interrupted. Stop and try again.'
+    ? 'Voice paused'
     : state.isTTSPlaying
       ? 'Speaking'
       : state.recordingState === 'recording'
