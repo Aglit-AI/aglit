@@ -1,5 +1,13 @@
 # Aglit guidance
 
+## Sending-conversation device identity
+
+Task and chat origin links use the verified signing device identity when supplied.
+Otherwise, use `AGLIT_REMOTE_ACCESS_DEVICE_ID`, then `AGLIT_MANAGED_DEVICE_ID`,
+then the hardware ID for unmanaged machines. A managed VM's hostname hash may
+be unregistered and yield a device-unavailable page. Preserve the sending session
+and workspace; never substitute the receiving conversation or infer access from a link.
+
 ## Agent settings: permissions and team access
 
 The Agent Settings dialog has separate Permissions and Access tabs. Permissions

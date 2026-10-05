@@ -34,9 +34,13 @@ export async function resolveMessageOrigin(
       {
         agentId: context.agentId,
         sessionId: context.sessionId,
-        // Signed employee requests must use their verified managed identity, which can differ
-        // from the hardware hash of the VM. This value comes from the internal signer only.
-        deviceId: signingDeviceId ?? getDeviceId(),
+        // Prefer the verified signer, then the configured managed remote-access identity.
+        // A VM hardware hash can be unregistered and produce dead source-chat links.
+        deviceId:
+          signingDeviceId ??
+          (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+            process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+            getDeviceId()),
       },
       config,
       task
