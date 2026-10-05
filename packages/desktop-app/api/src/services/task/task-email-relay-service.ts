@@ -2138,19 +2138,30 @@ export class TaskEmailRelayService {
       return !this.isInboundOriginalMessageForSession(route.sessionId, inbound) &&
         this.isIntroReplySenderAllowed(route.sessionId, inbound, route.agentId);
     };
-    const threads = await this.emailRouting.find('thread', { threadId: inbound.threadId });
-    const pendingThread = threads.find(route => route.pending && accept(route));
-    if (pendingThread) return pendingThread.sessionId;
+    // Eligibility is checked before accepting a terminal batch. Continue by indexed
+    // keyset cursor when sender/original-message guards reject an entire batch.
+    const findEligible = async (action: 'thread' | 'reply', input: Record<string, unknown>) => {
+      let cursor: Record<string, unknown> = {};
+      while (true) {
+        const routes = await this.emailRouting.find(action, { ...input, ...cursor });
+        const route = routes.find(accept);
+        if (route) return route.sessionId;
+        if (routes.length < 32) return null;
+        const last = routes[routes.length - 1];
+        cursor = { afterUpdatedAt: last.updatedAt, afterSessionId: last.sessionId };
+      }
+    };
+    const pendingThread = await findEligible('thread', { threadId: inbound.threadId, pendingOnly: true });
+    if (pendingThread) return pendingThread;
     if (this.shouldAttemptPersistedInboundFallback(inbound)) {
-      const replies = await this.emailRouting.find('reply', {
+      const reply = await findEligible('reply', {
         subject: normalizeSubjectForReplyMatch(inbound.subject),
         references: [toNonEmptyString(inbound.internetMessageId), ...coerceStringArray(inbound.references)]
           .filter((value): value is string => Boolean(value)).slice(0, 100),
       });
-      const reply = replies.find(accept);
-      if (reply) return reply.sessionId;
+      if (reply) return reply;
     }
-    return threads.find(accept)?.sessionId ?? null;
+    return findEligible('thread', { threadId: inbound.threadId, pendingOnly: false });
   }
 
   private isIntroReplySenderAllowed(

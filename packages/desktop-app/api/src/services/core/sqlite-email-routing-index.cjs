@@ -52,6 +52,9 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
   const threadSql = `
     SELECT route.*, ${pending} AS pending FROM email_relay_routes route
     WHERE route.thread_id = @threadId
+      AND (@pendingOnly = -1 OR ${pending} = @pendingOnly)
+      AND (@afterUpdatedAt IS NULL OR route.updated_at < @afterUpdatedAt
+        OR (route.updated_at = @afterUpdatedAt AND route.session_id > @afterSessionId))
     ORDER BY pending DESC, route.updated_at DESC, route.session_id LIMIT 32
   `;
   // UNION keeps each alternative on its own index. A reference list is bounded at the boundary.
@@ -65,6 +68,8 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
     SELECT route.*, 1 AS pending FROM candidates
     JOIN email_relay_routes route USING(session_id)
     WHERE ${pending}
+      AND (@afterUpdatedAt IS NULL OR route.updated_at < @afterUpdatedAt
+        OR (route.updated_at = @afterUpdatedAt AND route.session_id > @afterSessionId))
     ORDER BY route.updated_at DESC, route.session_id LIMIT 32
   `;
   const upsert = database.prepare(`
@@ -78,7 +83,7 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
   const insertReference = database.prepare('INSERT OR IGNORE INTO email_relay_references VALUES(?, ?)');
   const rows = result => result.map(row => ({
     sessionId: row.session_id, agentId: row.agent_id,
-    target: JSON.parse(row.target), pending: Boolean(row.pending)
+    target: JSON.parse(row.target), pending: Boolean(row.pending), updatedAt: row.updated_at
   }));
   return function emailRouting(action, input = {}) {
     if (action === 'cursor') {
@@ -128,13 +133,16 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
     const params = {
       threadId: String(input.threadId || ''), subject: String(input.subject || ''),
       references: JSON.stringify((input.references || []).slice(0, 100)),
+      pendingOnly: typeof input.pendingOnly === 'boolean' ? Number(input.pendingOnly) : -1,
+      afterUpdatedAt: typeof input.afterUpdatedAt === 'number' ? input.afterUpdatedAt : null,
+      afterSessionId: String(input.afterSessionId || ''),
       since: new Date((Number(input.now) || Date.now()) - 72 * 60 * 60 * 1000).toISOString()
     };
-    if (action === 'thread') return rows(database.prepare(threadSql).all({ threadId: params.threadId, since: params.since }));
-    if (action === 'reply') return rows(database.prepare(replySql).all({ subject: params.subject, references: params.references, since: params.since }));
+    if (action === 'thread') return rows(database.prepare(threadSql).all({ threadId: params.threadId, since: params.since, pendingOnly: params.pendingOnly, afterUpdatedAt: params.afterUpdatedAt, afterSessionId: params.afterSessionId }));
+    if (action === 'reply') return rows(database.prepare(replySql).all({ subject: params.subject, references: params.references, since: params.since, afterUpdatedAt: params.afterUpdatedAt, afterSessionId: params.afterSessionId }));
     if (action === 'plans') return {
-      thread: database.prepare('EXPLAIN QUERY PLAN ' + threadSql).all({ threadId: params.threadId, since: params.since }),
-      reply: database.prepare('EXPLAIN QUERY PLAN ' + replySql).all({ subject: params.subject, references: params.references, since: params.since })
+      thread: database.prepare('EXPLAIN QUERY PLAN ' + threadSql).all({ threadId: params.threadId, since: params.since, pendingOnly: params.pendingOnly, afterUpdatedAt: params.afterUpdatedAt, afterSessionId: params.afterSessionId }),
+      reply: database.prepare('EXPLAIN QUERY PLAN ' + replySql).all({ subject: params.subject, references: params.references, since: params.since, afterUpdatedAt: params.afterUpdatedAt, afterSessionId: params.afterSessionId })
     };
     throw new Error('Unsupported email routing action: ' + action);
   };

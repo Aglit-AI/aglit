@@ -6,7 +6,7 @@ type EmailRoutingStorage = {
 };
 
 type Target = { threadId: string; toEmail: string; subject: string; references: string[] };
-export type EmailRoute<T> = { sessionId: string; agentId: string; target: T; pending: boolean };
+export type EmailRoute<T> = { sessionId: string; agentId: string; target: T; pending: boolean; updatedAt: number };
 
 /** SQL is canonical; legacy route metadata is imported once, with durable resumable checkpoints. */
 export class EmailRoutingStore<T extends Target> {

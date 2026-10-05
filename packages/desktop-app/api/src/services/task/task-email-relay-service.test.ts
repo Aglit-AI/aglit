@@ -1372,6 +1372,50 @@ describe('TaskEmailRelayService', () => {
     enumerate.mockRestore();
   });
 
+
+  it('routes eligible older senders beyond 32 rejected subject or thread candidates', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-eligibility-'));
+    const storage = routingStorage(root);
+    const entries = [];
+    for (let i = 0; i < 33; i++) {
+      const sessionId = 'candidate-' + String(i).padStart(2, '0');
+      const dir = path.join(root, 'agents', 'owner-agent', 'sessions', sessionId);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'intro-email-receipt.json'), JSON.stringify({
+        recipientEmail: i === 32 ? 'owner@example.com' : 'other@example.com',
+      }));
+      entries.push({
+        sessionId, agentId: 'owner-agent', subject: 'shared report', updatedAt: Date.now() - i,
+        target: { threadId: 'shared-thread', toEmail: 'owner@example.com',
+          subject: 'Shared report', references: [], internetMessageId: '<candidate-' + i + '>' },
+      });
+      await storage.putApproval(sessionId, {
+        sessionId, status: 'pending', requestedAt: new Date().toISOString(),
+      });
+    }
+    await storage.emailRouting('import', { entries, cursor: 'complete', complete: true });
+    const service = new TaskEmailRelayService(storage as any);
+    const inbound = { threadId: 'unmatched', subject: 'Re: Shared report',
+      references: [], fromEmail: 'owner@example.com' };
+    expect(await service.resolveSessionForInbound(inbound)).toBe('candidate-32');
+    expect(await service.resolveSessionForInbound({ ...inbound, threadId: 'shared-thread' }))
+      .toBe('candidate-32');
+    await storage.emailRouting('upsert', { ...entries[32], subject: 'different report',
+      target: { ...entries[32].target, subject: 'Different report' } });
+    expect(await service.resolveSessionForInbound({
+      ...inbound, references: ['<candidate-32>'],
+    })).toBe('candidate-32');
+    for (const entry of entries) await storage.putApproval(entry.sessionId, {
+      sessionId: entry.sessionId, status: 'approved', requestedAt: new Date().toISOString(),
+    });
+    expect(await service.resolveSessionForInbound({
+      ...inbound, threadId: 'shared-thread', subject: 'Shared report',
+    })).toBe('candidate-32');
+    expect(await service.resolveSessionForInbound({
+      ...inbound, threadId: 'shared-thread', internetMessageId: '<candidate-32>',
+    })).toBeNull();
+  });
+
   it('does not treat email-like timeline text as proof of an inbound email', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
     const sessionDir = path.join(tempRoot, 'agents', 'root-agent', 'sessions', 'session-3');

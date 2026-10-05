@@ -39,3 +39,5 @@ Run node --test --test-concurrency=1 scripts/test/email-routing-sql-recovery.tes
 ## Deployment consistency
 
 The repository-root `pnpm run deploy` invokes managed rollout. Managed rollout archives checkout HEAD by default, or `AGLIT_DEPLOY_SOURCE_REVISION` when explicitly selected, and uses that revision for deployment scripts and support helpers. Launcher HEAD is recorded separately in provenance. This prevents an older launcher from replacing the release adapter while keeping incompatible newer helpers. Dirty checkout files do not enter the release archive. Runtime-only deltas still require a compatible signed resource baseline; a full managed bundle transfer preserves the signing and promotion gates when repairing an obsolete baseline.
+
+Routing eligibility is evaluated across indexed keyset batches of at most 32 candidates. Rejected sender or original-message candidates do not truncate later eligible thread, subject, or exact-reference matches. Pending thread matches retain priority over persisted reply fallback and nonpending thread routes.
