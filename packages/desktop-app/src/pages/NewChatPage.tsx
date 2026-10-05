@@ -93,6 +93,10 @@ import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPend
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
+  NewChatSubmissionPreview,
+  useNewChatSubmissionPreview,
+} from '../components/chat/new-chat/NewChatSubmissionPreview';
+import {
   PENDING_NEW_CHAT_SESSION_KEY,
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
@@ -2751,6 +2755,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [isDocumentVisible]);
   const [initializingSession, setInitializingSession] = React.useState(false);
   const [launchingText, setLaunchingText] = React.useState(false);
+  const { pendingSubmission, beginSubmission, endSubmission } = useNewChatSubmissionPreview();
   const [launchingVoice, setLaunchingVoice] = React.useState(false);
   const [inlineVoiceSession, setInlineVoiceSession] = React.useState<{
     sessionId: string;
@@ -6510,6 +6515,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
       };
 
       if (!canUseWindowedOverlay) {
+        if (
+          !beginSubmission({
+            message: effectiveDraft.trim(),
+            attachmentNames: pendingAttachments.map(
+              attachment => attachment.name || attachment.file.name
+            ),
+          })
+        ) {
+          return;
+        }
         setLaunchingText(true);
         try {
           const trimmedDraft = effectiveDraft.trim();
@@ -6585,6 +6600,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           );
         } finally {
           setLaunchingText(false);
+          endSubmission();
         }
         return;
       }
@@ -6637,6 +6653,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     [
       agentDisplayName,
+      beginSubmission,
+      endSubmission,
       isDefaultSelectedWorkspace,
       canUseWindowedOverlay,
       sessionLaunchAgentId,
@@ -7058,7 +7076,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ) : (
       defaultCompactDesktopPreview
     );
-  const rightChatPanelOpen = Boolean(activeChatSessionId);
+  const rightChatPanelOpen = Boolean(activeChatSessionId || pendingSubmission);
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat') return;
     const frame = window.requestAnimationFrame(() => {
@@ -7389,7 +7407,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             tasksOpen={false}
             showChatToggle={true}
             todoCount={queuedPendingCount}
-            chatMode={activeChatSessionId ? 'existing' : 'new'}
+            chatMode={rightChatPanelOpen ? 'existing' : 'new'}
             onToggleChats={() => setChatsDrawerOpen(open => !open)}
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
@@ -7466,7 +7484,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             tasksOpen={false}
             showChatToggle={true}
             todoCount={queuedPendingCount}
-            chatMode={activeChatSessionId ? 'existing' : 'new'}
+            chatMode={rightChatPanelOpen ? 'existing' : 'new'}
             onToggleChats={() => setChatsDrawerOpen(open => !open)}
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
@@ -7554,7 +7572,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               tasksOpen={false}
               showChatToggle={true}
               todoCount={queuedPendingCount}
-              chatMode={activeChatSessionId ? 'existing' : 'new'}
+              chatMode={rightChatPanelOpen ? 'existing' : 'new'}
               onToggleChats={() => {
                 setChatsDrawerOpen(open => !open);
               }}
@@ -7606,7 +7624,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             tasksOpen={false}
             showChatToggle={true}
             todoCount={queuedPendingCount}
-            chatMode={activeChatSessionId ? 'existing' : 'new'}
+            chatMode={rightChatPanelOpen ? 'existing' : 'new'}
             onToggleChats={() => {
               setChatsDrawerOpen(open => !open);
             }}
@@ -7645,7 +7663,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               data-aglit-mobile-stream-surface="true"
               className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
                 rightChatPanelOpen
-                  ? `is-chat-open${showConversationTextOnly ? ' is-chat-only' : ''}`
+                  ? `is-chat-open${showConversationTextOnly || pendingSubmission ? ' is-chat-only' : ''}`
                   : ''
               } ${
                 fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
@@ -7767,7 +7785,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
               </div>
 
-              {!activeChatSessionId && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
+              {!activeChatSessionId && !pendingSubmission && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
                   {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
                     <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
@@ -7845,6 +7863,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     }))}
                     onEmbeddedClose={closeActiveChatPanel}
                   />
+                ) : pendingSubmission ? (
+                  <NewChatSubmissionPreview submission={pendingSubmission} />
                 ) : null}
               </aside>
             </section>
