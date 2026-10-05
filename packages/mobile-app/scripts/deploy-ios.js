@@ -618,7 +618,14 @@ function reportXcodeFailure(result, label) {
   }
 }
 
-function isRecoverableArchiveSigningFailure(logText) {
+function isRecoverableArchiveSigningFailure(logText, hasDistributionProfiles = false) {
+  // Automatic archive signing may select stale development profiles. Complete
+  // manual App Store profiles can sign at export instead; compilation failures
+  // must never be hidden by this retry.
+  const errors = logText.split('\n').filter(line => /\berror:/.test(line));
+  if (hasDistributionProfiles && errors.length > 0 && errors.every(line =>
+    /error: (?:No Accounts:|Provisioning profile ")/.test(line)
+  )) return true;
   if (/errSecInternalComponent|Command CodeSign failed/i.test(logText)) return true;
   // Successful CodeSign commands also appear before unrelated bundle/compiler failures.
   const failedCommands =
@@ -1074,14 +1081,14 @@ function buildArchive(exportPath, signingConfig) {
     return archivePath;
   }
 
-  if (!isRecoverableArchiveSigningFailure(signedResult.output)) {
+  if (!isRecoverableArchiveSigningFailure(signedResult.output, signingConfig.hasDistributionProfiles)) {
     reportXcodeFailure(signedResult, 'Signed archive');
     throw new Error('Signed iOS archive failed');
   }
 
   reportXcodeFailure(signedResult, 'Signed archive');
   log(
-    'Signed archive failed during CodeSign; retrying with unsigned archive for export-time signing.'
+    'Archive signing failed; retrying with unsigned archive for export-time signing.'
   );
   if (fs.existsSync(archivePath)) {
     fs.renameSync(archivePath, path.join(exportPath, `${SCHEME}-signed-failed-${crypto.randomUUID()}.xcarchive`));
