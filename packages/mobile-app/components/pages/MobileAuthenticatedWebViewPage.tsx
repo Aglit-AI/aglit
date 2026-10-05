@@ -79,6 +79,7 @@ export function MobileAuthenticatedWebViewPage({
   const documentUrlRef = useRef<string | undefined>(
     source && 'uri' in source ? source.uri : undefined
   );
+  const documentBridgeInjectionPendingRef = useRef(true);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   // Shell presentation is independent of selected-employee authentication.
   // An offline employee must not hide the shared employee selector.
@@ -116,6 +117,7 @@ export function MobileAuthenticatedWebViewPage({
   useEffect(() => {
     // A probe for an old document cannot recover a newer route/auth scope.
     recoveryRef.current?.documentChanged();
+    documentBridgeInjectionPendingRef.current = true;
   }, [reloadKey, source]);
   useEffect(() => {
     setShellVisible(false);
@@ -399,12 +401,17 @@ export function MobileAuthenticatedWebViewPage({
         }
         onLoadStart={event => {
           documentUrlRef.current = event.nativeEvent.url;
+          documentBridgeInjectionPendingRef.current = true;
           onLoadStart?.(event);
         }}
         onLoadEnd={event => {
           // Authenticated redirects can skip before-content injection on either platform.
-          // Reapply the guarded bridge to the final document so it can report readiness.
-          if (Platform.OS === 'android' || Platform.OS === 'ios') {
+          // iOS also emits load-end for history.replaceState. The bridge restores
+          // route history, so reinjecting for those events loops and starves readiness.
+          // Consume the document load before injection; only a new load-start resets it.
+          const installDocumentBridge = documentBridgeInjectionPendingRef.current;
+          documentBridgeInjectionPendingRef.current = false;
+          if (installDocumentBridge && (Platform.OS === 'android' || Platform.OS === 'ios')) {
             webViewRef.current?.injectJavaScript(`${bridgeScript}\n${safeAreaScript}`);
           }
           onLoadEnd?.(event);
