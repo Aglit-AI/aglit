@@ -1,5 +1,17 @@
 import { persistRemoteSessionMapping } from './remote-session-mapping';
 import {
+  assertInvitationProxyTarget,
+  invitationProxyCapability as invitationCapability,
+} from '../invitation-proxy-guard';
+import {
+  requestTeamPolicy,
+  TeamPolicyError,
+  type TeamMember,
+  type TeamPolicy,
+} from '../team-access-state';
+import type { TeamDefinition } from '../team-access-catalog';
+import type { InvitationBootstrapRuntime, PersistedInvitationChat } from '../team-access-bootstrap';
+import {
   RemoteAuthenticationUnavailableError,
   remoteAuthenticationUnavailableResponse,
   validateRemotePublicSession,
@@ -46,7 +58,10 @@ import {
 import managedDeviceRegistryRaw from '../managed-device-registry.json';
 import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './managed-device-viewer-access';
 
-export { isManagedDeviceViewerAuthorized, isManagedDeviceViewerAuthorizedWithTeamAccess } from './managed-device-viewer-access';
+export {
+  isManagedDeviceViewerAuthorized,
+  isManagedDeviceViewerAuthorizedWithTeamAccess,
+} from './managed-device-viewer-access';
 import {
   normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
   type ManagedDeviceRegistryEntry,
@@ -612,7 +627,11 @@ const loadManagedRegistryDeviceForViewer = async (
   const allowedPatterns = normalizeRemoteAccessAllowedEmailPatterns(
     entry.remoteAccessAllowedEmailPatterns
   );
-  const canView = await isManagedDeviceViewerAuthorizedWithTeamAccess(env, normalizedDeviceId, normalizedViewerEmail);
+  const canView = await isManagedDeviceViewerAuthorizedWithTeamAccess(
+    env,
+    normalizedDeviceId,
+    normalizedViewerEmail
+  );
   if (!canView) {
     return null;
   }
@@ -4239,7 +4258,10 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   const env = getRemoteEnv(c);
   // Resolve authorization before any stored sharing record, owner tunnel, or
   // deterministic alias can be mistaken for evidence of viewer access.
-  if (requestedDeviceId && !(await isManagedDeviceViewerAuthorizedWithTeamAccess(env, requestedDeviceId, viewerEmail))) {
+  if (
+    requestedDeviceId &&
+    !(await isManagedDeviceViewerAuthorizedWithTeamAccess(env, requestedDeviceId, viewerEmail))
+  ) {
     return { tunnelInfo: null, ownerUserId: userId, sharedDevice: null };
   }
   if (!requestedDeviceId) {
@@ -5471,6 +5493,104 @@ const resolveAgentBaseUrl = async (
  * Create a proxied request. For GET/HEAD requests, pass null for bodyBuffer.
  * For requests with a body, pre-buffer it to allow retries (ReadableStream can only be consumed once).
  */
+export function createInvitationBootstrapRuntime(
+  c: HonoRequestContext,
+  team: TeamDefinition,
+  member: TeamMember,
+  welcome: string
+): InvitationBootstrapRuntime {
+  const principal = c.get('authenticatedUser') as { id?: string; email?: string } | undefined;
+  if (!principal?.id || !principal.email || !member.invitationId)
+    throw new TeamPolicyError('Authenticated invitation administrator required');
+  const actorEmail = principal.email.trim().toLowerCase();
+  const env = getRemoteEnv(c);
+  const authorizeTarget: InvitationBootstrapRuntime['authorizeTarget'] = async (actor, scope) => {
+    if (
+      actor !== actorEmail ||
+      scope.companyId !== team.companyId ||
+      scope.teamId !== team.teamId ||
+      !team.deviceIds.includes(scope.deviceId)
+    )
+      throw new TeamPolicyError('Invitation target denied');
+    const current = await requestTeamPolicy<TeamPolicy>(env, team, {
+      action: 'view',
+      email: actorEmail,
+    });
+    if (
+      !current.members.some(
+        m => m.email === actorEmail && m.status === 'accepted' && m.role === 'team_admin'
+      ) ||
+      !current.members.some(
+        m =>
+          m.email === member.email &&
+          m.invitationId === member.invitationId &&
+          m.status !== 'revoked'
+      )
+    )
+      throw new TeamPolicyError('Current approved invitation required');
+    if (!(await isManagedDeviceViewerAuthorizedWithTeamAccess(env, scope.deviceId, actorEmail)))
+      throw new TeamPolicyError('Invitation device denied');
+  };
+  const call = async (
+    action: 'read' | 'prepare',
+    scope: Parameters<InvitationBootstrapRuntime['authorizeTarget']>[1],
+    sessionId: string
+  ) => {
+    await authorizeTarget(actorEmail, scope);
+    const origin = await resolveWorkspaceTunnelBaseUrl(
+      c,
+      scope.workspaceId,
+      principal.id!,
+      scope.deviceId,
+      'query',
+      crypto.randomUUID(),
+      actorEmail
+    );
+    if (typeof origin !== 'string')
+      throw new TeamPolicyError('Invitation runtime unavailable', 409);
+    const target = new URL(REMOTE_API_PREFIX + '/invitation-conversations', origin);
+    target.searchParams.set('workspaceId', scope.workspaceId);
+    target.searchParams.set('agentId', scope.agentId);
+    target.searchParams.set('deviceId', scope.deviceId);
+    const body = JSON.stringify({
+      ...scope,
+      action,
+      sessionId,
+      invitationId: member.invitationId,
+      inviterEmail: member.invitedBy || actorEmail,
+      inviterName: member.inviterName || actorEmail,
+      welcome,
+    });
+    const original = new Request(c.req.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+    const request = await createProxiedRequest(
+      env,
+      original,
+      target.toString(),
+      { id: principal.id, email: actorEmail, source: 'session' },
+      scope.agentId,
+      new TextEncoder().encode(body).buffer,
+      { stripRemoteSessionHeader: true, invitationCapability }
+    );
+    const response = await fetch(request);
+    if (!response.ok) throw new TeamPolicyError('Invitation runtime readback unavailable', 409);
+    const result = (await response.json()) as { conversation: PersistedInvitationChat | null };
+    return result.conversation;
+  };
+  return {
+    authorizeTarget,
+    readPersistedChat: (scope, sessionId) => call('read', scope, sessionId),
+    preparePersistedChat: async (scope, reservation) => {
+      await call('prepare', scope, reservation.sessionId);
+    },
+    executeChat: async () => {
+      throw new TeamPolicyError('Invitation persistence only', 409);
+    },
+  };
+}
 const createProxiedRequest = async (
   env: RemoteChatEnv,
   original: Request,
@@ -5478,8 +5598,9 @@ const createProxiedRequest = async (
   user: AuthenticatedUser | null,
   _agentId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
-  options?: ProxiedRequestOptions
+  options?: ProxiedRequestOptions & { invitationCapability?: symbol }
 ): Promise<Request> => {
+  assertInvitationProxyTarget(targetUrl, options?.invitationCapability);
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
   const originalUrl = new URL(original.url);

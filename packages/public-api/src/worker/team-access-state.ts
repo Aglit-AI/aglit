@@ -136,6 +136,11 @@ export function applyTeamOperation(
     rule => !rule.grandfathered && isAllowedEmailForPatterns(email, [rule.pattern])
   );
   const accepted = member?.status === 'accepted';
+  const unapprovedRequest =
+    !member &&
+    (policy.invitationRequests ?? []).some(
+      request => request.email === email && request.status !== 'approved'
+    );
   const invitation = () => ({
     teamId: team.teamId,
     teamName: team.teamName,
@@ -165,6 +170,8 @@ export function applyTeamOperation(
       ? null
       : invitation();
   if (op.action === 'accept') {
+    if (unapprovedRequest && !grandfathered.length)
+      throw new TeamPolicyError('Invitation approval required');
     if (member?.status === 'revoked' || (!member && !eligible && !grandfathered.length))
       throw new TeamPolicyError('No invitation for this email');
     // Validate stored binding before changing acceptance, including an interrupted bootstrap.
@@ -187,8 +194,7 @@ export function applyTeamOperation(
   }
   const administrator = accepted && member?.role === 'team_admin';
   const teamMember = accepted || (!member && grandfathered.length > 0);
-  if (!teamMember)
-    throw new TeamPolicyError('Accepted team membership required');
+  if (!teamMember) throw new TeamPolicyError('Accepted team membership required');
   if (op.action === 'view')
     return {
       ...policy,
@@ -205,24 +211,36 @@ export function applyTeamOperation(
     if (!singleEmail(value)) throw new TeamPolicyError('A single email address is required', 400);
     const reason = typeof op.reason === 'string' ? op.reason.trim() : '';
     if (!reason || reason.length > 2000)
-      throw new TeamPolicyError('A reason for adding this person is required (up to 2000 characters)', 400);
-    const requests = policy.invitationRequests ??= [];
+      throw new TeamPolicyError(
+        'A reason for adding this person is required (up to 2000 characters)',
+        400
+      );
+    const requests = (policy.invitationRequests ??= []);
+    const targetMember = policy.members.find(entry => entry.email === value);
     // Repeat submissions adopt the same request; they never create membership or delivery state.
-    const existing = requests.find(request =>
-      request.email === value && request.requestedBy === email && request.status === 'pending'
+    const existing = requests.find(
+      request =>
+        request.email === value &&
+        request.requestedBy === email &&
+        (request.status === 'pending' ||
+          (request.status === 'approved' && targetMember && targetMember.status !== 'revoked'))
     );
     if (!existing) {
-      if (requests.length >= 250) throw new TeamPolicyError('Invitation request limit reached', 409);
+      if (requests.length >= 250)
+        throw new TeamPolicyError('Invitation request limit reached', 409);
       requests.push({
-        id: crypto.randomUUID(), email: value, requestedBy: email,
-        requesterName: op.name || email, reason, status: 'pending',
+        id: crypto.randomUUID(),
+        email: value,
+        requestedBy: email,
+        requesterName: op.name || email,
+        reason,
+        status: 'pending',
         requestedAt: new Date(now).toISOString(),
       });
     }
     return policy;
   }
-  if (!administrator)
-    throw new TeamPolicyError('Accepted team administrator required');
+  if (!administrator) throw new TeamPolicyError('Accepted team administrator required');
   if (op.action === 'approve_invite' || op.action === 'reject_invite') {
     const request = policy.invitationRequests?.find(entry => entry.id === op.requestId);
     if (!request || request.email !== value)
@@ -232,9 +250,17 @@ export function applyTeamOperation(
     if (request.status !== 'pending')
       throw new TeamPolicyError('Invitation request was already reviewed', 409);
     if (decision === 'approved') {
-      applyTeamOperation(policy, team, {
-        action: 'invite', email, value, name: request.requesterName,
-      }, now);
+      applyTeamOperation(
+        policy,
+        team,
+        {
+          action: 'invite',
+          email,
+          value,
+          name: request.requesterName,
+        },
+        now
+      );
       const target = policy.members.find(entry => entry.email === value)!;
       target.invitedBy = request.requestedBy;
       target.inviterName = request.requesterName;

@@ -94,6 +94,31 @@ function setup() {
   };
 }
 describe('invitation glue with canonical chat contract', () => {
+  it('repairs interrupted native preparation using the same reservation without inference', async () => {
+    const h = setup();
+    let interrupted = true;
+    const ids: string[] = [];
+    h.runtime.preparePersistedChat = async (target, reservation) => {
+      ids.push(reservation.sessionId);
+      if (interrupted) {
+        interrupted = false;
+        throw new Error('Interrupted native write');
+      }
+      h.setPersisted({
+        ...target,
+        sessionId: reservation.sessionId,
+        taskId: 'canonical-task',
+        ticketId: 'ALPHA1',
+        welcomeReady: true,
+        welcomeClientMessageId: 'invitation:' + reservation.invitationId,
+      });
+    };
+    await expect(h.run()).rejects.toThrow('Interrupted native write');
+    const ready = await h.run();
+    expect((await h.run()).sessionId).toBe(ready.sessionId);
+    expect(new Set(ids).size).toBe(1);
+    expect(h.calls).toEqual([]);
+  });
   it('resolves the exact catalog manager assignment and rejects ambiguous or retired targets', () => {
     expect(resolveInvitationConversationScope(team, scope.recipientEmail, catalog)).toEqual(scope);
     for (const changed of [

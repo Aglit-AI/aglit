@@ -245,7 +245,8 @@ const authenticateManagedDeviceRealtimeRequest = async (
     (method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send'));
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
-  const isManagedEmployeeEmailAccess = method === 'POST' && pathname === '/api/companies/email-access';
+  const isManagedEmployeeEmailAccess =
+    method === 'POST' && pathname === '/api/companies/email-access';
   const isManagedModelRequest =
     (method === 'GET' || method === 'POST') && pathname.startsWith('/api/models/');
   if (
@@ -575,7 +576,13 @@ app.use('*', async (c, next) => {
       }
       const viewer = (c as Context).get('authenticatedUser') as { email?: string } | undefined;
       if (
-        (await Promise.all(scopedDeviceIds.map(deviceId => isManagedDeviceViewerAuthorizedWithTeamAccess(c.env, deviceId, viewer?.email)))).some(authorized => !authorized)
+        (
+          await Promise.all(
+            scopedDeviceIds.map(deviceId =>
+              isManagedDeviceViewerAuthorizedWithTeamAccess(c.env, deviceId, viewer?.email)
+            )
+          )
+        ).some(authorized => !authorized)
       ) {
         deviceAuthorizationDenial = c.json(
           { error: 'device_forbidden' },
@@ -1202,7 +1209,7 @@ app.onError((err, c) => {
 
 export default app;
 export { UserChatStarState } from './chat-star-state';
-export { TeamAccessState } from './team-access-state';
+export { TeamAccessDurableObject as TeamAccessState } from './team-access-durable-object';
 
 // Cloudflare still has this Durable Object class on the live worker.
 // Keep the export so script uploads are not rejected with code 10064.

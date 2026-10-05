@@ -32,6 +32,11 @@ export interface InvitationBootstrapRuntime {
     sessionId: string
   ): Promise<PersistedInvitationChat | null>;
   executeChat(scope: InvitationConversationScope, input: SendMessage): Promise<CallToolResult>;
+  /** Optional native persistence initializer. It writes the welcome through existing chat/task services without inference or tools. */
+  preparePersistedChat?(
+    scope: InvitationConversationScope,
+    reservation: InvitationConversation
+  ): Promise<void>;
 }
 export interface InvitationBootstrapPolicy {
   read(): Promise<TeamPolicy>;
@@ -127,7 +132,12 @@ export async function bootstrapInvitationConversation(options: {
   const actorEmail = options.actorEmail.trim().toLowerCase();
   const current = await policy.read();
   // Require the actual authenticated inviter's current administrator authority before history reads.
-  if (!current.members.some(member => member.email === actorEmail && member.status === 'accepted' && member.role === 'team_admin'))
+  if (
+    !current.members.some(
+      member =>
+        member.email === actorEmail && member.status === 'accepted' && member.role === 'team_admin'
+    )
+  )
     throw new TeamPolicyError('Accepted team administrator required');
   applyTeamOperation(current, team, { action: 'view', email: actorEmail });
   const member = current.members.find(entry => entry.email === scope.recipientEmail);
@@ -160,6 +170,25 @@ export async function bootstrapInvitationConversation(options: {
     if (latest?.invitationId !== operation.invitationId || !latest.conversation) throw error;
     operation.attempt = latest.conversation.attempt;
     reservation = await policy.updateInvitationConversation(team, operation);
+  }
+  if (runtime.preparePersistedChat) {
+    // Native preparation is append-idempotent and repairs an interrupted task/config write.
+    // Revalidate the durable generation before every repair, including after a lost response.
+    await runtime.authorizeTarget(actorEmail, scope);
+    await policy.updateInvitationConversation(team, operation);
+    await runtime.preparePersistedChat(scope, reservation);
+    const persisted = await runtime.readPersistedChat(scope, reservation.sessionId);
+    if (!persisted) throw new TeamPolicyError('Invitation chat is preparing', 409);
+    verifyReadback(persisted, reservation);
+    if (!persisted.welcomeReady) throw new TeamPolicyError('Invitation welcome is preparing', 409);
+    await runtime.authorizeTarget(actorEmail, scope);
+    return policy.updateInvitationConversation(team, {
+      ...operation,
+      action: 'complete',
+      sessionId: persisted.sessionId,
+      taskId: persisted.taskId,
+      ticketId: persisted.ticketId,
+    });
   }
   let chat = await runtime.readPersistedChat(scope, reservation.sessionId);
   if (chat) {

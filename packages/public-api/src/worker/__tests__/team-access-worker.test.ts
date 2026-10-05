@@ -9,6 +9,28 @@ jest.mock('../gmail-send-service', () => ({
   sendGmailRawMessage: jest.fn(async () => ({ delivery: 'gmail-service-account' })),
   GmailSendUncertainError: class extends Error {},
 }));
+jest.mock('../remote-access/worker-app', () => ({
+  createInvitationBootstrapRuntime: jest.fn(() => {
+    let persisted: any = null;
+    return {
+      authorizeTarget: async () => undefined,
+      preparePersistedChat: async (scope: any, reservation: any) => {
+        persisted = {
+          ...scope,
+          sessionId: reservation.sessionId,
+          taskId: 'canonical-task',
+          ticketId: 'AGLI-1',
+          welcomeReady: true,
+          welcomeClientMessageId: 'invitation:' + reservation.invitationId,
+        };
+      },
+      readPersistedChat: async () => persisted,
+      executeChat: async () => {
+        throw new Error('No inference');
+      },
+    };
+  }),
+}));
 const team = TEAM_ACCESS_CATALOG.find(entry => entry.teamId === 'demo-team')!;
 const states = new Map<string, TeamAccessState>();
 const namespace = {
@@ -30,6 +52,10 @@ const namespace = {
       );
     }
     return {
+      updateInvitationConversation: async (team: any, operation: any) => ({
+        ok: true,
+        conversation: await states.get(name)!.updateInvitationConversation(team, operation),
+      }),
       fetch: (url: string, init: RequestInit) => states.get(name)!.fetch(new Request(url, init)),
     };
   },
@@ -69,47 +95,131 @@ describe('team invitation HTTP boundary', () => {
     await request(`/teams/${team.teamId}/accept`, memberEmail, null);
     jest.clearAllMocks();
     for (const reason of [undefined, '', ' \n\t ']) {
-      const result = await request(route, memberEmail, { action: 'invite', value: 'requested@example.net', ...(reason === undefined ? {} : { reason }) });
+      const result = await request(route, memberEmail, {
+        action: 'invite',
+        value: 'requested@example.net',
+        ...(reason === undefined ? {} : { reason }),
+      });
       expect(result.status).toBe(400);
     }
-    const first = await request(route, memberEmail, { action: 'invite', value: 'requested@example.net', reason: '  Collaborates on our customer project.  ' });
+    const first = await request(route, memberEmail, {
+      action: 'invite',
+      value: 'requested@example.net',
+      reason: '  Collaborates on our customer project.  ',
+    });
     expect(first.status).toBe(200);
-    const own = await first.json() as any;
-    expect(own).toMatchObject({canManage: false, canApprove: false, members: [], patterns: []});
+    const own = (await first.json()) as any;
+    expect(own).toMatchObject({ canManage: false, canApprove: false, members: [], patterns: [] });
     expect(own.invitationRequests).toHaveLength(1);
     expect(own.invitationRequests[0].reason).toBe('Collaborates on our customer project.');
     const id = own.invitationRequests[0].id;
-    const duplicate = await request(route, memberEmail, { action: 'invite', value: 'requested@example.net', reason: 'Same request' });
-    expect((await duplicate.json() as any).invitationRequests[0].id).toBe(id);
+    const duplicate = await request(route, memberEmail, {
+      action: 'invite',
+      value: 'requested@example.net',
+      reason: 'Same request',
+    });
+    expect(((await duplicate.json()) as any).invitationRequests[0].id).toBe(id);
     expect(sendGmailRawMessage).not.toHaveBeenCalled();
-    expect((await request(`/teams/${team.teamId}/accept`, 'requested@example.net', null)).status).toBe(403);
-    expect((await request(route, memberEmail, {action: 'approve_invite', value:'requested@example.net', requestId:id})).status).toBe(403);
+    expect(
+      (await request(`/teams/${team.teamId}/accept`, 'requested@example.net', null)).status
+    ).toBe(403);
+    expect(
+      (
+        await request(route, memberEmail, {
+          action: 'approve_invite',
+          value: 'requested@example.net',
+          requestId: id,
+        })
+      ).status
+    ).toBe(403);
     const administrator = await request(route, team.initialAdmins[0]);
-    const adminView = await administrator.json() as any;
-    expect(adminView.invitationRequests[0]).toMatchObject({id, requestedBy:memberEmail, reason:'Collaborates on our customer project.',status:'pending'});
-    expect(adminView.members.some((entry:any)=>entry.email==='requested@example.net')).toBe(false);
-    const approved = await request(route, team.initialAdmins[0], {action:'approve_invite',value:'requested@example.net',requestId:id});
+    const adminView = (await administrator.json()) as any;
+    expect(adminView.invitationRequests[0]).toMatchObject({
+      id,
+      requestedBy: memberEmail,
+      reason: 'Collaborates on our customer project.',
+      status: 'pending',
+    });
+    expect(adminView.members.some((entry: any) => entry.email === 'requested@example.net')).toBe(
+      false
+    );
+    const approved = await request(route, team.initialAdmins[0], {
+      action: 'approve_invite',
+      value: 'requested@example.net',
+      requestId: id,
+    });
     expect(approved.status).toBe(200);
     expect(sendGmailRawMessage).toHaveBeenCalledTimes(1);
-    await request(route, team.initialAdmins[0], {action:'approve_invite',value:'requested@example.net',requestId:id});
+    await request(route, team.initialAdmins[0], {
+      action: 'approve_invite',
+      value: 'requested@example.net',
+      requestId: id,
+    });
     expect(sendGmailRawMessage).toHaveBeenCalledTimes(1);
-    expect((await request(`/teams/${team.teamId}/accept`, 'requested@example.net', null)).status).toBe(200);
+    const repeatedRequest = await request(route, memberEmail, {
+      action: 'invite',
+      value: 'requested@example.net',
+      reason: 'Repeat after approval',
+    });
+    expect(((await repeatedRequest.json()) as any).invitationRequests).toHaveLength(1);
+    expect(
+      (await request(`/teams/${team.teamId}/accept`, 'requested@example.net', null)).status
+    ).toBe(200);
   });
   it('keeps request reasons private and rejects cross-team, claimed authority and conflicting decisions', async () => {
     const route = `/teams/${team.teamId}/access`;
-    for (const email of ['member@example.net','other@example.net']) {
-      await request(route,team.initialAdmins[0],{action:'invite',value:email});
-      await request(`/teams/${team.teamId}/accept`,email,null);
+    for (const email of ['member@example.net', 'other@example.net']) {
+      await request(route, team.initialAdmins[0], { action: 'invite', value: email });
+      await request(`/teams/${team.teamId}/accept`, email, null);
     }
     jest.clearAllMocks();
-    const result = await request(route,'member@example.net',{action:'invite',value:'request@example.net',reason:'Needs project collaboration.'});
-    const id = (await result.json() as any).invitationRequests[0].id;
-    expect((await (await request(route,'other@example.net')).json() as any).invitationRequests).toEqual([]);
-    const otherTeam=TEAM_ACCESS_CATALOG.find(entry=>entry.teamId!==team.teamId)!;
-    expect((await request(`/teams/${otherTeam.teamId}/access`, 'member@example.net', {action:'approve_invite',value:'request@example.net',requestId:id})).status).toBe(403);
-    expect((await request(route,'member@example.net',{action:'invite',value:'request@example.net',reason:'Valid',role:'team_admin'})).status).toBe(400);
-    expect((await request(route,team.initialAdmins[0],{action:'reject_invite',value:'request@example.net',requestId:id})).status).toBe(200);
-    expect((await request(route,team.initialAdmins[0],{action:'approve_invite',value:'request@example.net',requestId:id})).status).toBe(409);
+    const result = await request(route, 'member@example.net', {
+      action: 'invite',
+      value: 'request@example.net',
+      reason: 'Needs project collaboration.',
+    });
+    const id = ((await result.json()) as any).invitationRequests[0].id;
+    expect(
+      ((await (await request(route, 'other@example.net')).json()) as any).invitationRequests
+    ).toEqual([]);
+    const otherTeam = TEAM_ACCESS_CATALOG.find(entry => entry.teamId !== team.teamId)!;
+    expect(
+      (
+        await request(`/teams/${otherTeam.teamId}/access`, 'member@example.net', {
+          action: 'approve_invite',
+          value: 'request@example.net',
+          requestId: id,
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(route, 'member@example.net', {
+          action: 'invite',
+          value: 'request@example.net',
+          reason: 'Valid',
+          role: 'team_admin',
+        })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(route, team.initialAdmins[0], {
+          action: 'reject_invite',
+          value: 'request@example.net',
+          requestId: id,
+        })
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await request(route, team.initialAdmins[0], {
+          action: 'approve_invite',
+          value: 'request@example.net',
+          requestId: id,
+        })
+      ).status
+    ).toBe(409);
     expect(sendGmailRawMessage).not.toHaveBeenCalled();
   });
   it('denies unauthenticated/nonadmin access and unknown input before storage or email effects', async () => {

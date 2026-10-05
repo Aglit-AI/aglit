@@ -33,6 +33,9 @@ import {
 } from '../services/chat/recent-conversation-summary';
 import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { TaskService } from '../services/task/task-service';
+import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { invitationConversationHandler } from './invitation-conversation-router';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
@@ -690,11 +693,9 @@ const handleToolApproval = async (
         }
       }
 
-      const remainingPendingCount =
-        pausedToolService
-          .listPendingApprovalsForSession(targetSessionId)
-          .filter(entry => isApprovalInRequestedScope(entry, targetAgentId, targetSessionId))
-          .length;
+      const remainingPendingCount = pausedToolService
+        .listPendingApprovalsForSession(targetSessionId)
+        .filter(entry => isApprovalInRequestedScope(entry, targetAgentId, targetSessionId)).length;
       return res.json({
         success: true,
         result: {
@@ -1008,6 +1009,16 @@ const createSurfaceApiRouter = (): Router => {
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
   router.use(remoteAccessSecurity);
+  router.post(
+    '/invitation-conversations',
+    invitationConversationHandler({
+      localDeviceId: getLocalSessionDeviceId,
+      dependencies: () => ({
+        storage: container.resolve<FileStorageManager>('StorageManager'),
+        tasks: container.resolve(TaskService),
+      }),
+    })
+  );
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
       logRemoteAccessInfo('[RemoteAccessRouter] chats/init:incoming', {
@@ -1233,9 +1244,10 @@ const createSurfaceApiRouter = (): Router => {
     }
     const startedAtMs = Date.now();
 
-    const conversation = await container
-      .resolve(ChatHistoryService)
-      .getConversationById(sessionId, agentId, {
+    const conversation = await container.resolve(ChatHistoryService).getConversationById(
+      sessionId,
+      agentId,
+      {
         includeMessages: getBooleanQueryValue(req.query, 'includeMessages') ?? true,
         includeToolExecutions: getBooleanQueryValue(req.query, 'includeToolExecutions') ?? true,
         includeFullToolData: getBooleanQueryValue(req.query, 'includeFullToolData') ?? false,
@@ -1243,7 +1255,9 @@ const createSurfaceApiRouter = (): Router => {
         messageOffset: getPositiveIntQueryValue(req.query, 'messageOffset'),
         toolExecutionLimit: getPositiveIntQueryValue(req.query, 'toolExecutionLimit') ?? 100,
         toolExecutionOffset: getPositiveIntQueryValue(req.query, 'toolExecutionOffset'),
-      }, `${sessionId.slice(0, 8)}-${startedAtMs}`);
+      },
+      `${sessionId.slice(0, 8)}-${startedAtMs}`
+    );
     if (!conversation) {
       return res.status(404).json({ success: false, error: 'Conversation not found' });
     }

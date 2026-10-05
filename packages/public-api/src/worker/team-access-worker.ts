@@ -1,5 +1,10 @@
 import { Hono } from 'hono';
 import type { GmailSendEnv } from './gmail-send-service';
+import {
+  bootstrapInvitationConversation,
+  resolveInvitationConversationScope,
+} from './team-access-bootstrap';
+import { invitationBootstrapPolicy } from './team-access-bootstrap-policy';
 import { sendGmailRawMessage, GmailSendUncertainError } from './gmail-send-service';
 import {
   renderAglitTaskEmail,
@@ -167,7 +172,15 @@ app.post('/teams/:teamId/access', async c => {
   if (c.get('authContext')?.isImpersonating)
     return c.json({ error: 'Use your own team administrator account' }, 403);
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-  const actions = ['invite', 'approve_invite', 'reject_invite', 'add_pattern', 'remove_pattern', 'revoke', 'retry_invitation'];
+  const actions = [
+    'invite',
+    'approve_invite',
+    'reject_invite',
+    'add_pattern',
+    'remove_pattern',
+    'revoke',
+    'retry_invitation',
+  ];
   if (
     !body ||
     Object.keys(body).some(key => !['action', 'value', 'reason', 'requestId'].includes(key)) ||
@@ -177,10 +190,14 @@ app.post('/teams/:teamId/access', async c => {
     !body.value.trim() ||
     body.value.length > 254 ||
     (body.reason !== undefined && (typeof body.reason !== 'string' || body.reason.length > 2000)) ||
-    (body.requestId !== undefined && (typeof body.requestId !== 'string' || !body.requestId.trim() || body.requestId.length > 254)) ||
+    (body.requestId !== undefined &&
+      (typeof body.requestId !== 'string' ||
+        !body.requestId.trim() ||
+        body.requestId.length > 254)) ||
     (['approve_invite', 'reject_invite'].includes(String(body.action)) && !body.requestId) ||
     (body.reason !== undefined && body.action !== 'invite') ||
-    (body.requestId !== undefined && !['approve_invite', 'reject_invite'].includes(String(body.action)))
+    (body.requestId !== undefined &&
+      !['approve_invite', 'reject_invite'].includes(String(body.action)))
   )
     return c.json({ error: 'Invalid or unknown inputs' }, 400);
   const team = teamDefinition(c.req.param('teamId'));
@@ -188,8 +205,16 @@ app.post('/teams/:teamId/access', async c => {
   const user = c.get('authenticatedUser')!;
   const name = [user.given_name, user.family_name].filter(Boolean).join(' ') || user.email;
   const value = body.value.trim().toLowerCase();
-  const before = await requestTeamPolicy<TeamPolicy>(c.env, team, { action: 'view', email: user.email });
-  const administrator = before.members.some(member => member.email === user.email.trim().toLowerCase() && member.status === 'accepted' && member.role === 'team_admin');
+  const before = await requestTeamPolicy<TeamPolicy>(c.env, team, {
+    action: 'view',
+    email: user.email,
+  });
+  const administrator = before.members.some(
+    member =>
+      member.email === user.email.trim().toLowerCase() &&
+      member.status === 'accepted' &&
+      member.role === 'team_admin'
+  );
   await requestTeamPolicy(c.env, team, {
     action: body.action as TeamOperation['action'],
     email: user.email,
@@ -198,8 +223,29 @@ app.post('/teams/:teamId/access', async c => {
     reason: body.reason as string | undefined,
     requestId: body.requestId as string | undefined,
   });
-  if (administrator && ['invite', 'approve_invite', 'retry_invitation'].includes(body.action))
+  if (administrator && ['invite', 'approve_invite', 'retry_invitation'].includes(body.action)) {
+    const approved = await requestTeamPolicy<TeamPolicy>(c.env, team, {
+      action: 'view',
+      email: user.email,
+    });
+    const member = approved.members.find(entry => entry.email === value);
+    if (!member?.invitationId || member.status === 'revoked')
+      throw new TeamPolicyError('Current invitation required', 409);
+    const { createInvitationBootstrapRuntime } = await import('./remote-access/worker-app');
+    await bootstrapInvitationConversation({
+      actorEmail: user.email,
+      team,
+      scope: resolveInvitationConversationScope(team, member.email),
+      policy: invitationBootstrapPolicy(c.env, team, user.email.trim().toLowerCase()),
+      runtime: createInvitationBootstrapRuntime(
+        c,
+        team,
+        member,
+        buildTeamWelcomeEmail(team, member).text
+      ),
+    });
     await deliverTeamInvitation(c.env, team, user.email, value);
+  }
   return c.json(
     await requestTeamPolicy<TeamPolicy>(c.env, team, { action: 'view', email: user.email })
   );

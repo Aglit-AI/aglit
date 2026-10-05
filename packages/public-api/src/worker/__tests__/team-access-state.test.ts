@@ -54,6 +54,29 @@ const allowed = (
   deviceId = 'manager'
 ) => applyTeamOperation(policy, team, { action: 'authorize', email, deviceId });
 describe('consistent accepted team access', () => {
+  it('does not let an eligible-domain recipient self-accept an unapproved member request', () => {
+    const policy = initialTeamPolicy(team);
+    applyTeamOperation(policy, team, { action: 'add_pattern', ...admin, value: '*@eligible.net' });
+    applyTeamOperation(policy, team, {
+      action: 'invite',
+      email: 'allen@aglit.ai',
+      value: 'allen@aglit.ai',
+      reason: 'Project collaborator',
+    });
+    expect(() =>
+      applyTeamOperation(policy, team, { action: 'accept', email: 'allen@aglit.ai' })
+    ).toThrow('approval required');
+    const request = policy.invitationRequests![0];
+    applyTeamOperation(policy, team, {
+      action: 'approve_invite',
+      ...admin,
+      value: request.email,
+      requestId: request.id,
+    });
+    expect(
+      applyTeamOperation(policy, team, { action: 'accept', email: request.email })
+    ).toMatchObject({ status: 'accepted' });
+  });
   it('retains generation and one reservation through retries and repeated acceptance', () => {
     const { policy, reserve } = invited();
     const first = applyInvitationConversationOperation(policy, team, reserve);
