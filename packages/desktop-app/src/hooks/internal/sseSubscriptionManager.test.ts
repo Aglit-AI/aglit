@@ -106,6 +106,10 @@ const makePausedAction = (sessionId: string): SessionPausedAction => ({
 
 const resetManager = () => {
   manager.disconnect?.();
+  if (manager.recentHistoryRefreshTimer != null) {
+    window.clearTimeout(manager.recentHistoryRefreshTimer);
+    manager.recentHistoryRefreshTimer = null;
+  }
   manager.sessions?.clear();
   manager.recentlyEndedSessions?.clear();
   manager.localStoppedSessions?.clear();
@@ -319,6 +323,52 @@ describe('sseSubscriptionManager session lifecycle state', () => {
     expect(manager.getRecentlyEndedSessionIds()).toContain(sessionId);
     expect(sessionEventsManagerMock.unsubscribeFromSession).toHaveBeenCalledWith(sessionId);
   });
+  it.each(['respond_to_user', 'request_clarification', 'speak'])(
+    'does not revive a finalized session when %s completes',
+    action => {
+      const sessionId = `session-finalized-${action}`;
+      manager.updateSessions([makeSnapshot(sessionId)]);
+      manager.handleGlobalSessionEvent(sessionId, { type: 'session_finalized' }, 'agent-1');
+
+      manager.handleGlobalSessionEvent(
+        sessionId,
+        { type: 'tool_complete', data: { toolName: 'p1_system', arguments: { action } } },
+        'agent-1'
+      );
+
+      expect(manager.getSession(sessionId)).toMatchObject({
+        status: 'stopped',
+        messageStreamActive: false,
+        toolExecutionActive: false,
+      });
+
+      sessionEventsManagerMock.injectEvent(sessionId, { type: 'follow_up_received' });
+      manager.handleSessionEvent(sessionId);
+      expect(manager.getSession(sessionId)?.status).toBe('active');
+    }
+  );
+
+  it('keeps clarification waiting until an explicit follow-up arrives', () => {
+    const sessionId = 'session-clarification-waiting';
+    manager.updateSessions([makeSnapshot(sessionId, { awaitingUserMessage: true })]);
+    manager.handleGlobalSessionEvent(
+      sessionId,
+      {
+        type: 'tool_complete',
+        data: { toolName: 'p1_system', arguments: { action: 'request_clarification' } },
+      },
+      'agent-1'
+    );
+    expect(manager.getSession(sessionId)?.awaitingUserMessage).toBe(true);
+
+    sessionEventsManagerMock.injectEvent(sessionId, { type: 'follow_up_received' });
+    manager.handleSessionEvent(sessionId);
+    expect(manager.getSession(sessionId)).toMatchObject({
+      status: 'active',
+      awaitingUserMessage: false,
+    });
+  });
+
   it('does not transition session lifecycle when a tool pill completes', () => {
     const sessionId = 'session-tool-pill-lifecycle';
     manager.updateSessions([makeSnapshot(sessionId)]);
