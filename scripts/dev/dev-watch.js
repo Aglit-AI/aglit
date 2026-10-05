@@ -244,12 +244,8 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       env: devEnv,
     });
 
-    let stdout = '';
-    let stderr = '';
-
     process.stdout.on('data', data => {
       const output = data.toString();
-      stdout += output;
       appendDevLog(`[${label}] ${output.trimEnd()}`);
       // Filter out common verbose messages
       const verbosePatterns = [
@@ -272,7 +268,6 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
 
     process.stderr.on('data', data => {
       const output = data.toString();
-      stderr += output;
       appendDevLog(`[${label}] ${output.trimEnd()}`);
       const lines = output.split(/\r?\n/);
       lines.forEach(line => {
@@ -287,7 +282,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
     process.on('close', code => {
       if (code === 0) {
         log(`[${label}] Completed successfully`, colors.green);
-        resolve({ stdout, stderr, code });
+        resolve();
       } else {
         log(`[${label}] Failed with code ${code}`, colors.red, 'error');
         reject(new Error(`Process failed with code ${code}`));
@@ -1254,7 +1249,7 @@ async function main() {
       );
     }
 
-    if (DESKTOP_ONLY_MODE) {
+    const startPublicApi = () => {
       if (WITH_PUBLIC_API) {
         watchers.push(
           runCommandBackground(
@@ -1267,93 +1262,54 @@ async function main() {
         );
       } else {
         log(
-          'PUBLIC-API',
           'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).',
           colors.yellow
         );
       }
+    };
 
-      if (WITH_WEB) {
+    const startWebApp = () => {
+      if (!DESKTOP_ONLY_MODE || WITH_WEB) {
         watchers.push(
           runCommandBackground(
             'pnpm',
-            ['--filter', '@aglit-ai/web-app', 'run', 'dev:app:local'],
+            ['--filter', '@aglit-ai/web-app', 'run', DESKTOP_ONLY_MODE ? 'dev:app:local' : 'dev'],
             ROOT_DIR,
-            'WEB-APP-AUTH',
+            DESKTOP_ONLY_MODE ? 'WEB-APP-AUTH' : 'WEB-APP',
             { failOnExit: false }
           )
         );
       } else {
         log(
-          'WEB-APP-AUTH',
           'Skipping authenticated web-app Vite server in desktop-only mode (set AGLIT_DEV_WITH_WEB=1 to enable).',
           colors.yellow
         );
       }
+    };
 
-      if (WITH_MOBILE) {
-        watchers.push(
-          runCommandBackground(
-            'pnpm',
-            ['--filter', '@aglit-ai/mobile-app', 'run', 'dev:metro-only'],
-            ROOT_DIR,
-            'MOBILE-APP-METRO',
-            { failOnExit: false }
-          )
-        );
-      } else {
-        log(
-          'MOBILE-APP',
-          'Skipping mobile Metro server in lean mode (set AGLIT_DEV_WITH_MOBILE=1 to enable).',
-          colors.yellow
-        );
-      }
+    if (DESKTOP_ONLY_MODE) {
+      startPublicApi();
+      startWebApp();
     } else {
+      startWebApp();
+      startPublicApi();
+    }
+
+    if (WITH_MOBILE) {
       watchers.push(
         runCommandBackground(
           'pnpm',
-          ['--filter', '@aglit-ai/web-app', 'run', 'dev'],
+          ['--filter', '@aglit-ai/mobile-app', 'run', 'dev:metro-only'],
           ROOT_DIR,
-          'WEB-APP',
+          'MOBILE-APP-METRO',
           { failOnExit: false }
         )
       );
-
-      if (WITH_PUBLIC_API) {
-        watchers.push(
-          runCommandBackground(
-            'pnpm',
-            ['exec', 'bash', 'scripts/dev/run-public-api-stack.sh'],
-            ROOT_DIR,
-            'PUBLIC-API',
-            { failOnExit: false }
-          )
-        );
-      } else {
-        log(
-          'PUBLIC-API',
-          'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).',
-          colors.yellow
-        );
-      }
-
-      if (WITH_MOBILE) {
-        watchers.push(
-          runCommandBackground(
-            'pnpm',
-            ['--filter', '@aglit-ai/mobile-app', 'run', 'dev:metro-only'],
-            ROOT_DIR,
-            'MOBILE-APP-METRO',
-            { failOnExit: false }
-          )
-        );
-      } else {
-        log(
-          'MOBILE-APP',
-          'Skipping mobile dev server (set AGLIT_DEV_WITH_MOBILE=1 to enable).',
-          colors.yellow
-        );
-      }
+    } else {
+      log(
+        'Skipping mobile Metro server (set AGLIT_DEV_WITH_MOBILE=1 to enable).',
+        colors.yellow
+      );
     }
 
     const extensionWatcher = DESKTOP_ONLY_MODE ? null : watchChromeExtensionChanges();
