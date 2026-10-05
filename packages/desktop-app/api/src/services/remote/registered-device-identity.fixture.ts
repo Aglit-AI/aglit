@@ -34,7 +34,7 @@ export function registeredIdentityFixture(options: IdentityFixtureOptions = {}) 
   const writes: Array<Record<string, unknown>> = [];
   let detailReads = 0;
   const Runtime = vm.runInNewContext(code, {
-    getDeviceId: () => 'hardware-device',
+    getHardwareDeviceId: () => 'hardware-device',
     getManagedRemoteAccessDeviceOverrides: () => ({
       ...(options.configuredDeviceId?.trim()
         ? { deviceId: options.configuredDeviceId.trim() }

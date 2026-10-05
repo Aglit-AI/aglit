@@ -78,11 +78,11 @@ export class RegistrationError extends Error {
 // =============================================================================
 
 /**
- * Generate a stable device ID for this machine.
+ * Generate the hardware hash used only to seed first registration and report diagnostics.
  * Uses hostname, platform, and arch to create a consistent identifier
  * that persists across app restarts but is unique per machine.
  */
-export function getDeviceId(): string {
+function getHardwareDeviceId(): string {
   const parts = [os.hostname(), os.platform(), os.arch()];
   return crypto.createHash('sha256').update(parts.join(':')).digest('hex').slice(0, 16);
 }
@@ -110,7 +110,7 @@ export function getDeviceInfo(deviceNameOverride?: string | null): {
   deviceName: string;
 } {
   return {
-    deviceId: getDeviceId(),
+    deviceId: getHardwareDeviceId(),
     deviceName: resolveDeviceName(deviceNameOverride),
   };
 }
@@ -1255,7 +1255,7 @@ export class RemoteAccessService extends EventEmitter {
           .catch(() => '')) ||
         '';
       if (!remoteAccessDeviceId) {
-        remoteAccessDeviceId = getDeviceId();
+        remoteAccessDeviceId = getHardwareDeviceId();
         try {
           await systemSettingsService.updateSettings({
             remoteAccessDeviceId,
@@ -1269,7 +1269,7 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
     }
-    return remoteAccessDeviceId || getDeviceId();
+    return remoteAccessDeviceId || getHardwareDeviceId();
   }
 
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {

@@ -24,8 +24,6 @@ import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-stor
 import {
   PUBLIC_CHAT_SESSION_TTL_MS,
   RemoteAccessService,
-  getDeviceId,
-  getManagedRemoteAccessDeviceOverrides,
 } from '../remote/remote-access-service';
 import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 
@@ -613,14 +611,6 @@ function shouldUseDemoAccountEmailNotice(target: EmailSessionRelayTarget): boole
     return false;
   }
   return true;
-}
-
-function normalizeRemoteAccessDeviceId(value: unknown): string | null {
-  const trimmed = toNonEmptyString(value);
-  if (!trimmed || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
-    return null;
-  }
-  return trimmed;
 }
 
 function normalizeEmailCtaPhrases(phrases: EmailPostOptions['examplePhrases']): string[] {
@@ -3360,40 +3350,6 @@ export class TaskEmailRelayService {
     };
   }
 
-  private readStoredRemoteAccessDeviceId(): string | null {
-    const userDataPath =
-      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
-        ? ((this.storageManager as any).userDataPath as string)
-        : '';
-    if (!userDataPath) {
-      return null;
-    }
-
-    const settingsPath = path.join(userDataPath, 'system-settings.json');
-    if (!fs.existsSync(settingsPath)) {
-      return null;
-    }
-
-    try {
-      const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
-      const settings =
-        parsed.settings && typeof parsed.settings === 'object'
-          ? (parsed.settings as Record<string, unknown>)
-          : parsed;
-      return normalizeRemoteAccessDeviceId(settings.remoteAccessDeviceId);
-    } catch {
-      return null;
-    }
-  }
-
-  private resolveWorkspaceLinkDeviceId(): string {
-    return (
-      normalizeRemoteAccessDeviceId(getManagedRemoteAccessDeviceOverrides().deviceId) ??
-      this.readStoredRemoteAccessDeviceId() ??
-      getDeviceId()
-    );
-  }
-
   private async resolveAgentEmailReplyMailbox(agentId: string): Promise<string | null> {
     const trimmedAgentId = toNonEmptyString(agentId);
     if (!trimmedAgentId) {
@@ -3465,9 +3421,8 @@ export class TaskEmailRelayService {
     if (!trimmedAgentId) {
       return null;
     }
-    const deviceId = this.resolveWorkspaceLinkDeviceId();
-
     try {
+      const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
       const managedAgent = snapshot.agents.find(entry => entry.id === trimmedAgentId);
       if (managedAgent?.source?.workspaceId) {

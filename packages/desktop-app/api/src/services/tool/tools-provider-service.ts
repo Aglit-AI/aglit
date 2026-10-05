@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-projection';
-import { inject, singleton, delay } from 'tsyringe';
+import { container, inject, singleton, delay } from 'tsyringe';
 
 import { perfLog } from '../../utils/perf-log';
 import { attachSessionResourceLink } from './session-resource-links';
@@ -828,11 +828,8 @@ export class ToolsProviderService {
             enrichedContext.agentId,
             enrichedContext.sessionId
           );
-          const { getDeviceId } = await import('../remote/remote-access-service');
-          const deviceId =
-            process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-            process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-            getDeviceId();
+          const { RemoteAccessService } = await import('../remote/remote-access-service');
+          const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
           finalResult = attachSessionResourceLink(
             result,
             { ...enrichedContext, deviceId },

@@ -93,13 +93,16 @@ function roster(
     process: { env: {} },
     path,
     console,
-    container: { resolve: () => ({}) },
+    container: { resolve: (token: string) => token === 'remote' ? {
+      getRegisteredDeviceId: async () => deviceId,
+    } : {} },
     FileStorageManager: 'storage',
+    RemoteAccessService: 'remote',
     resolveWorkspaceScope: async (_storage: unknown, input: any) => ({
       workspaceId: input.workspaceId || 'workspace',
       workspaceIdSource,
     }),
-    getDeviceId: () => deviceId,
+    getDeviceId: () => { throw new Error('Hardware identity must not resolve roster routing'); },
     getManagedWorkspaceDeviceAssignments: async () => assignments,
     getManagedWorkspaceAgent: async (_storage: unknown, _workspace: string, agentId: string) => ({
       name: agentId,
@@ -118,6 +121,21 @@ function roster(
   return module.exports.listManagedEmployees;
 }
 const normalize = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+test('saved registered identity wins over hardware and raw environment overrides', async () => {
+  const result = normalize(await roster('worker-laptop', 'session', {
+    process: { env: { AGLIT_REMOTE_ACCESS_DEVICE_ID: 'foreign', AGLIT_MANAGED_DEVICE_ID: 'unassigned' } },
+  })({ agentId: 'worker-agent', sessionId: 'existing' }));
+  assert.equal(result.self.employee_id, 'worker');
+});
+
+test('registered identity failure rejects roster access without hardware fallback', async () => {
+  await assert.rejects(roster('worker-laptop', 'session', {
+    container: { resolve: () => ({
+      getRegisteredDeviceId: async () => { throw new Error('Identity unavailable'); },
+    }) },
+  })({ agentId: 'worker-agent', sessionId: 'existing' }), /Identity unavailable/);
+});
 
 test('manager roster exposes only explicit assigned hardware without private transports', async () => {
   const result = normalize(

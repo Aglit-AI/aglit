@@ -7,7 +7,11 @@ Otherwise, use `RemoteAccessService.getRegisteredDeviceId()`, the same resolver
 used by device registration. It preserves configured managed-runtime guards and
 the persisted `remoteAccessDeviceId`; a VM hostname hash is only the registration
 fallback. Never duplicate this policy in provenance with environment/hardware
-fallbacks. If resolution fails, omit the origin rather than emit an unreachable link.
+fallbacks. Employee directory, discovery, task dispatch/control, receipt migration,
+and device metadata use the same resolver. The hardware hash helper is private to
+registration/diagnostics; it is not an exported routing resolver. If resolution
+fails, omit provenance and reject employee operations rather than emit or use a
+hardware identity.
 Preserve the sending session and workspace; never substitute the receiving
 conversation or infer access from a link.
 

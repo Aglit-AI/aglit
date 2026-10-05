@@ -1,6 +1,11 @@
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
 
+jest.mock('tsyringe', () => ({
+  container: { resolve: () => ({ getRegisteredDeviceId: async () => 'registered-device' }) },
+}));
+
 jest.mock('../../../../remote/remote-access-service', () => ({
+  RemoteAccessService: class {},
   getDeviceInfo: jest.fn(() => ({
     deviceId: 'abcdef1234567890',
     deviceName: 'Mock Demo Mac',

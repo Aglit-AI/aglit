@@ -71,11 +71,8 @@ export async function assertEmployeeChatDispatch(
   const { TaskService } = await import('../task/task-service');
   const task = await container.resolve(TaskService).getTask(config.taskId);
   if (!task) throw new Error('The caller task scope is unavailable. No chat action was performed.');
-  const { getDeviceId } = await import('../remote/remote-access-service');
-  const runtimeDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const { RemoteAccessService } = await import('../remote/remote-access-service');
+  const runtimeDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   assertLocalEmployeeChatTarget({
     task,
     workspaceId: typeof config.workspaceId === 'string' ? config.workspaceId : '',
