@@ -20,6 +20,18 @@ describe('extractTypedOutput', () => {
     const output = { success: true, tasks: [] };
     expect(extractTypedOutput(null, { result: output })).toEqual(output);
   });
+
+  it('does not let the merged presentation contract hide file content', () => {
+    const output = { filePath: '/tmp/report.txt', content: 'Verified report' };
+    expect(extractTypedOutput(output, {
+      resolvedToolId: 'p1_file',
+      displayName: 'File',
+      actionLabel: 'Read file',
+      appId: 'files',
+      appIcon: 'file-icon',
+      toolReason: 'Read report',
+    })).toEqual(output);
+  });
 });
 
 describe('extractToolFramePath', () => {
