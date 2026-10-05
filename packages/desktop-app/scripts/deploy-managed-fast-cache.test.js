@@ -5,6 +5,35 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
+test('runtime delta replaces the shared contract used by unpacked API modules and rejects stale reuse', t => {
+  const { stageManagedMacTypesRuntime, validatePreparedManagedMacTypesRuntime } = require('./deploy');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-types-delta-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, 'source');
+  const payload = path.join(root, 'payload');
+  fs.mkdirSync(path.join(source, 'dist'), { recursive: true });
+  fs.mkdirSync(path.join(source, 'schema'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({
+    name: '@aglit-ai/types', exports: { './employee-task-delegation': './dist/employee-task-delegation.js' },
+  }));
+  fs.writeFileSync(path.join(source, 'dist/index.js'), 'module.exports={}');
+  fs.writeFileSync(path.join(source, 'dist/employee-task-delegation.js'), 'exports.revision=2');
+  fs.writeFileSync(path.join(source, 'schema/runtime-api.openapi.yaml'), 'revision: 2');
+  assert.throws(() => validatePreparedManagedMacTypesRuntime(payload, source), /incomplete/);
+  stageManagedMacTypesRuntime(payload, source);
+  validatePreparedManagedMacTypesRuntime(payload, source);
+  const apiFile = path.join(payload, 'dist-electron/desktop-app/api/probe.cjs');
+  fs.mkdirSync(path.dirname(apiFile), { recursive: true });
+  fs.writeFileSync(apiFile, "console.log(require('@aglit-ai/types/employee-task-delegation').revision)");
+  assert.equal(execFileSync(process.execPath, [apiFile], { encoding: 'utf8' }).trim(), '2');
+  fs.writeFileSync(path.join(source, 'dist/employee-task-delegation.js'), 'exports.revision=3');
+  assert.throws(() => validatePreparedManagedMacTypesRuntime(payload, source), /stale types/);
+  stageManagedMacTypesRuntime(payload, source);
+  assert.equal(execFileSync(process.execPath, [apiFile], { encoding: 'utf8' }).trim(), '3');
+  fs.writeFileSync(path.join(payload, 'node_modules/@aglit-ai/types/schema/runtime-api.openapi.yaml'), 'revision: 1');
+  assert.throws(() => validatePreparedManagedMacTypesRuntime(payload, source), /stale types/);
+});
+
 const {
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,

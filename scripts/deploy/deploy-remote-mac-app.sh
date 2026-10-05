@@ -1320,6 +1320,11 @@ else
     if [[ -d "$source_runtime_root/node_modules/@aglit-ai/sdk" ]]; then
       runtime_delta_entries+=(node_modules/@aglit-ai/sdk)
     fi
+    if [[ ! -d "$source_runtime_root/node_modules/@aglit-ai/types" ]]; then
+      echo "Managed runtime delta is missing its current shared types package" >&2
+      exit 1
+    fi
+    runtime_delta_entries+=(node_modules/@aglit-ai/types)
     if [[ -d "$source_runtime_root/node_modules/node-pty" ]]; then
       runtime_delta_entries+=(node_modules/node-pty)
     fi
