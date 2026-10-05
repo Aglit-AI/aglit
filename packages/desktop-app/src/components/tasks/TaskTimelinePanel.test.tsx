@@ -83,7 +83,6 @@ describe('TaskTimelinePanel', () => {
   });
 
   it('renders conversation checklist metadata without inventing acceptance progress', () => {
-  it('renders persisted conversation progress when a task summary lacks its checklist', () => {
     const summary = {
       ...backlog,
       sessionContext: { task: { status: 'active', projectReference: { status: 'none' } } },
@@ -99,12 +98,34 @@ describe('TaskTimelinePanel', () => {
     expect(screen.getByText('Checklist: 3/6 resolved')).toBeTruthy();
     expect(screen.getByText('Progress unavailable')).toBeTruthy();
     expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(screen.getByText('3/6 resolved')).toBeTruthy();
-    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('3');
 
     mockConversations = {};
     view.rerender(<TaskTimelinePanel {...props} summaries={[summary]} />);
     expect(screen.getByText('Progress unavailable')).toBeTruthy();
     expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('opens known Project headings across planning sections without opening a task', () => {
+    const onOpenParentTask = jest.fn();
+    const onOpenTask = jest.fn();
+    render(
+      <TaskTimelinePanel
+        {...props}
+        projects={[{ id: 'project', name: 'Project' }]}
+        onOpenParentTask={onOpenParentTask}
+        onOpenTask={onOpenTask}
+      />
+    );
+    const headings = screen.getAllByRole('button', { name: 'Open Project chat: Project' });
+    expect(headings).toHaveLength(2);
+    headings.forEach(heading => fireEvent.click(heading));
+    expect(onOpenParentTask.mock.calls).toEqual([['project'], ['project']]);
+    expect(onOpenTask).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Open Project chat: No Project' })).toBeNull();
+  });
+
+  it('keeps unresolved Project headings inert until their authorized record arrives', () => {
+    render(<TaskTimelinePanel {...props} />);
+    expect(screen.queryByRole('button', { name: 'Open Project chat: Project' })).toBeNull();
   });
 });
