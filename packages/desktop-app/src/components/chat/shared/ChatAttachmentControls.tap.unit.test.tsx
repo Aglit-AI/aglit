@@ -35,7 +35,12 @@ jest.mock('../SketchCaptureDialog', () => ({ SketchCaptureDialog: () => null }))
 jest.mock('../VideoCaptureDialog', () => ({ VideoCaptureDialog: () => null }));
 
 describe('ChatAttachmentControls pointer selection', () => {
-  it.each([[1280, false], [390, false], [1280, true], [390, true]] as const)(
+  it.each<[number, boolean]>([
+    [1280, false],
+    [390, false],
+    [1280, true],
+    [390, true],
+  ])(
     'executes every portaled attachment action at viewport width %i while streaming=%s',
     async (width, streaming) => {
       const originalWidth = window.innerWidth;
