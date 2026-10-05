@@ -1017,6 +1017,10 @@ function cleanBuild() {
 function buildArchiveCommand(archivePath, signingConfig, mode) {
   const xcodeAuthArgs = buildXcodeAuthenticationArgs();
   const quotedArchivePath = quoteShellArg(archivePath);
+  // Metro indexes canonical paths; Xcode can resolve /private/tmp through /tmp.
+  const entryFile = fs.realpathSync(
+    process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js')
+  );
   const commonArgs = xcodebuildCommand(`archive \
       -workspace ${WORKSPACE} \
       -scheme ${SCHEME} \
@@ -1026,6 +1030,7 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
       COMPILER_INDEX_STORE_ENABLE=NO \
       CLANG_INDEX_STORE_ENABLE=NO \
       APS_ENVIRONMENT=production \
+      ENTRY_FILE=${quoteShellArg(entryFile)} \
       DEVELOPMENT_TEAM=${signingConfig.teamId}`);
 
   if (mode === 'unsigned') {
