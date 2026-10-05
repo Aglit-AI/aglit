@@ -719,6 +719,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               isInlineLayout={isInlineLayout}
               isSending={isSending}
               isStreaming={isStreaming}
+              // Existing chats accept attachment follow-ups during a response.
+              allowWhileStreaming
               attachmentOverride={attachment as AttachmentProps | undefined}
               allowAppCapture={allowAppCapture}
               allowCameraCapture={allowCameraCapture}
