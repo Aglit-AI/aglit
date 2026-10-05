@@ -18,7 +18,7 @@ jest.mock('../../../stores/attachmentStore', () => ({
   useAttachmentStore: (select: (state: unknown) => unknown) => select({ attachments: {} }),
 }));
 for (const dependency of [
-  '../voice/VoiceSessionStatus', '../voice/VoiceWaveButton', '../shared/AttachmentPill',
+  '../voice/VoiceWaveButton', '../shared/AttachmentPill',
   '../shared/ChatAttachmentControls', '../shared/ProviderSelectorChips', '../shared/TodoListDialog',
 ]) {
   jest.doMock(dependency, () => new Proxy({}, { get: () => () => null }));
