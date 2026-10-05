@@ -2977,17 +2977,17 @@ export class TaskTool extends BaseTool {
     const triggers = task.trigger.filter(
       trigger => trigger.type === 'email' && trigger.provider === 'gmail'
     );
+    const trigger = triggers[0];
     if (
       triggers.length !== 1 ||
-      triggers[0].type !== 'email' ||
-      !triggers[0].mailbox ||
-      !triggers[0].to
+      trigger.type !== 'email' ||
+      !trigger.mailbox ||
+      !trigger.to
     ) {
       return this.createErrorResult(
         'Intro requires one explicit Gmail mailbox and reply alias on the existing task.'
       );
     }
-    const trigger = triggers[0];
     const agentManagementService =
       this.agentManagementService ?? container.resolve(AgentManagementService);
     const agent = await agentManagementService.getAgent(args._contextAgentId, {
