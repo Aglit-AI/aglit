@@ -118,6 +118,29 @@ describe('CompactChatHeader', () => {
     expect(getByText('2568 • Mike')).toBeTruthy();
   });
 
+  it.each([
+    ['Legacy conversation', 'Legacy conversation'],
+    ['   ', 'Mike'],
+  ])('preserves the legacy fallback for title %j', (summaryTitle, expectedTitle) => {
+    mockPersistedTaskMetadata = {
+      title: '   ',
+      ticketLabel: 'AGLI-44',
+      requestedByEmail: 'allen@aglit.ai',
+    };
+    const { getByText } = render(
+      <CompactChatHeader
+        chat={{
+          sessionId: 'legacy-session',
+          agentId: 'mike',
+          title: summaryTitle,
+          participants: [{ id: 'mike', name: 'Mike' }],
+        }}
+      />
+    );
+    expect(getByText(expectedTitle).getAttribute('title')).toBe(expectedTitle);
+    expect(getByText('AGLI-44 • Mike')).toBeTruthy();
+  });
+
   it('shows the task ID before the agent and requester email', () => {
     const chat: MiniChatDescriptor = {
       sessionId: 'session-1',

@@ -67,4 +67,37 @@ describe('shared component notification capture', () => {
     expect(preview.textContent).toContain('Reviewed input');
     expect(execution.metadata).toEqual({ displayName: 'Browser' });
   });
+
+  it.each(['metadata', 'structuredContent', 'persisted JSON'])(
+    'captures structured terminal output from %s without transport identifiers',
+    source => {
+      const wrapper = '**Input Sent to Terminal**\nSession: private-session';
+      const structuredContent = { output: '> pnpm test\nPASS regression\n> shell prompt' };
+      const envelope = { content: [{ type: 'text', text: wrapper }], structuredContent };
+      (window as any).__aglitRenderToolPreview({
+        phase: 'response',
+        execution: {
+          toolName: 'p1_terminal',
+          arguments: { action: 'type', text: 'pnpm test' },
+          result: source === 'metadata' ? wrapper : source === 'persisted JSON' ? JSON.stringify(envelope) : envelope,
+          metadata: source === 'metadata' ? { result: structuredContent } : {},
+        },
+      });
+      expect(document.getElementById('tool-preview-capture')!.getAttribute('data-audited-response'))
+        .toBe('PASS regression\n> shell prompt');
+    }
+  );
+
+  it('never uses a terminal transport receipt when structured output is absent', () => {
+    (window as any).__aglitRenderToolPreview({
+      phase: 'response',
+      execution: {
+        toolName: 'p1_terminal',
+        arguments: { action: 'view' },
+        result: '**Input Sent to Terminal**\nSession: private-session',
+        metadata: {},
+      },
+    });
+    expect(document.getElementById('tool-preview-capture')!.getAttribute('data-audited-response')).toBe('');
+  });
 });

@@ -21,6 +21,7 @@ import { TerminalService } from '../services/core/terminal/terminal-automation-s
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { PausedToolService } from '../services/agent/paused-tool-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
+import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-response-timing';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import {
   getActiveProviderInvocations,
@@ -1230,6 +1231,7 @@ const createSurfaceApiRouter = (): Router => {
         error: 'sessionId is required',
       });
     }
+    const startedAtMs = Date.now();
 
     const conversation = await container
       .resolve(ChatHistoryService)
@@ -1241,11 +1243,11 @@ const createSurfaceApiRouter = (): Router => {
         messageOffset: getPositiveIntQueryValue(req.query, 'messageOffset'),
         toolExecutionLimit: getPositiveIntQueryValue(req.query, 'toolExecutionLimit') ?? 100,
         toolExecutionOffset: getPositiveIntQueryValue(req.query, 'toolExecutionOffset'),
-      });
+      }, `${sessionId.slice(0, 8)}-${startedAtMs}`);
     if (!conversation) {
       return res.status(404).json({ success: false, error: 'Conversation not found' });
     }
-    return res.json({ success: true, conversation });
+    return sendTimedChatDetailResponse(res, sessionId, startedAtMs, conversation);
   });
   router.post('/agents/:agentId/tools/execute', async (req, res) => {
     return container

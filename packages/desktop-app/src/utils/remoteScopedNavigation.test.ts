@@ -1,6 +1,6 @@
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 
-import { useRemoteRouteStore } from '../stores/remoteRouteStore';
+import { parseRemoteRouteFromWindow, useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteWorkspaceSelectionStore } from '../stores/remoteWorkspaceSelectionStore';
 
 jest.mock('../config/api-auth-storage', () => ({
@@ -82,7 +82,8 @@ describe('navigateToRemoteScopedChatSession', () => {
     });
 
     expect(window.location.pathname).toBe('/employees/device_demo/chats/session_demo');
-    expect(new URLSearchParams(window.location.search).get('workspaceId')).toBe('ws_demo');
+    expect(new URLSearchParams(window.location.search).has('workspaceId')).toBe(false);
+    expect(parseRemoteRouteFromWindow().workspaceId).toBe('ws_demo');
     expect(new URLSearchParams(window.location.search).has('agentId')).toBe(false);
     expect(useRemoteRouteStore.getState().sessionInitAgentId).toBe('ws_demo-primary-assistant');
   });
@@ -94,7 +95,8 @@ describe('navigateToRemoteScopedChatSession', () => {
     });
 
     expect(window.location.pathname).toBe('/employees/device_demo/chats/session_demo');
-    expect(new URLSearchParams(window.location.search).get('workspaceId')).toBe('ws_demo');
+    expect(new URLSearchParams(window.location.search).has('workspaceId')).toBe(false);
+    expect(parseRemoteRouteFromWindow().workspaceId).toBe('ws_demo');
     expect(new URLSearchParams(window.location.search).has('agentId')).toBe(false);
     expect(useRemoteRouteStore.getState().agentId).toBeNull();
     expect(useRemoteRouteStore.getState().sessionInitAgentId).toBe(ROOT_AGENT_ID);
