@@ -56,6 +56,13 @@ describe('timeline activity follows only the bottom', () => {
     flush();
     expect(options.scrollToEnd).toHaveBeenCalledWith('smooth');
   });
+  it('does not override paused reading intent with an existing animation', () => {
+    const { options, rerender } = setup(false);
+    options.scrollFrameRef.current = 42;
+    rerender({ ...options, activity: [...options.activity, { key: 'reply', timestamp: 2 }] });
+    flush();
+    expect(options.scrollToEnd).not.toHaveBeenCalled();
+  });
   it('honors a scroll away before the scheduled update', () => {
     const { options, rerender } = setup(true);
     rerender({ ...options, activity: [...options.activity, { key: 'reply', timestamp: 2 }] });

@@ -3,3 +3,19 @@ export const isTimelineAtBottom = (
   scrollTop: number,
   clientHeight: number
 ): boolean => scrollHeight - scrollTop - clientHeight <= 2;
+
+// Layout changes and our own animation must not change reading intent.
+export const resolveTimelineFollowing = (
+  following: boolean,
+  scrollTop: number,
+  previousScrollTop: number,
+  scrollHeight: number,
+  previousScrollHeight: number,
+  clientHeight: number,
+  isAutoScrolling: boolean
+): boolean => {
+  if (isAutoScrolling || scrollHeight !== previousScrollHeight) return following;
+  if (scrollTop < previousScrollTop) return false;
+  return following ||
+    (scrollTop > previousScrollTop && isTimelineAtBottom(scrollHeight, scrollTop, clientHeight));
+};
