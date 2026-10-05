@@ -52,14 +52,18 @@ export const deriveSessionActivityState = (
     !hasLiveProviderProcess &&
     !isEnded &&
     !hasDurableUnfinishedStatus &&
+    entry?.awaitingUserMessage !== true &&
     entry?.status === 'stopped';
   const isUnfinished = !isEnded && (hasDurableUnfinishedStatus || (!isStopped && Boolean(entry)));
-  const isNeedsAttention = durableExecutionStatus === 'blocked';
   const hasActivePausedAction = isNativeApprovalPausedAction(entry?.pausedAction);
   const isAwaitingUserMessage = !isStopped && !isEnded && entry?.awaitingUserMessage === true;
+  const isNeedsAttention =
+    durableExecutionStatus === 'blocked' ||
+    isAwaitingUserMessage ||
+    entry?.hasPendingApproval === true;
   const isClarificationWait =
     isAwaitingUserMessage &&
-    !hasLiveProviderProcess &&
+    (!hasLiveProviderProcess || entry?.status === 'stopped') &&
     !hasActivePausedAction &&
     entry?.hasPendingApproval !== true;
   const hasActiveStatus =
@@ -70,6 +74,7 @@ export const deriveSessionActivityState = (
     options?.optimisticRunActive === true ||
     (!isStopped &&
       !isEnded &&
+      !isClarificationWait &&
       (!hasDurableStatus ||
         hasLiveProviderProcess ||
         hasDurableExecutionActiveStatus ||

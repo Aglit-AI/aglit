@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from 'react';
 
-import { Maximize2, Minimize2, X } from 'lucide-react';
+import { CircleAlert, Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
@@ -141,13 +141,24 @@ export function CompactChatHeader({
         inverted={showAttention}
       />
       <div className="min-w-0 flex-1 text-left">
+        {attention === 'approval' || attention === 'input' ? (
+          <CircleAlert
+            className={`float-left mr-1.5 h-4 w-4 shrink-0 ${showAttention ? 'text-white' : 'text-amber-600'}`}
+            role="img"
+            aria-label={ATTENTION_LABELS[attention]}
+          />
+        ) : null}
         {showAttention ? (
           <>
             <span className="block truncate text-xs font-semibold leading-tight text-white">
               {ATTENTION_LABELS[attention]}
             </span>
             <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight text-neutral-300">
-              {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
+              {project?.isSelf ? (
+                <ProjectHeaderIcon project={project} />
+              ) : taskIcon ? (
+                <TaskHeaderIcon icon={taskIcon} />
+              ) : null}
               <span className="truncate">{title}</span>
             </span>
           </>
