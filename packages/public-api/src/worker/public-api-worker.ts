@@ -69,7 +69,7 @@ import {
 } from './middleware/default-deny-auth-policy';
 import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
 import { matchManagedDeviceRealtimeAuthRoute } from './remote-access/realtime-handlers';
-import { isManagedDeviceViewerAuthorized } from './remote-access/worker-app';
+import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/worker-app';
 import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite';
 import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
 
@@ -77,6 +77,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_OPENED_CHATS?: KVNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
   USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
+  TEAM_ACCESS_STATE?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
   USER_SESSIONS: KVNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
@@ -244,13 +245,16 @@ const authenticateManagedDeviceRealtimeRequest = async (
     (method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send'));
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
+  const isManagedEmployeeEmailAccess =
+    method === 'POST' && pathname === '/api/companies/email-access';
   const isManagedModelRequest =
     (method === 'GET' || method === 'POST') && pathname.startsWith('/api/models/');
   if (
     (!routeMatch &&
       !isDeviceConnectorRegistration &&
       !isManagedNotificationDelivery &&
-      !isManagedModelRequest) ||
+      !isManagedModelRequest &&
+      !isManagedEmployeeEmailAccess) ||
     !c.req.header('x-aglit-request-signature')?.trim()
   ) {
     return false;
@@ -310,7 +314,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
   }
 
   c.set('managedDeviceAuth', deviceAuth);
-  if (isManagedNotificationDelivery || isManagedModelRequest) {
+  if (isManagedNotificationDelivery || isManagedModelRequest || isManagedEmployeeEmailAccess) {
     if (!deviceAuth.ownerUserId || !deviceAuth.ownerEmail) {
       return c.json(
         {
@@ -572,7 +576,13 @@ app.use('*', async (c, next) => {
       }
       const viewer = (c as Context).get('authenticatedUser') as { email?: string } | undefined;
       if (
-        scopedDeviceIds.some(deviceId => !isManagedDeviceViewerAuthorized(deviceId, viewer?.email))
+        (
+          await Promise.all(
+            scopedDeviceIds.map(deviceId =>
+              isManagedDeviceViewerAuthorizedWithTeamAccess(c.env, deviceId, viewer?.email)
+            )
+          )
+        ).some(authorized => !authorized)
       ) {
         deviceAuthorizationDenial = c.json(
           { error: 'device_forbidden' },
@@ -1199,6 +1209,7 @@ app.onError((err, c) => {
 
 export default app;
 export { UserChatStarState } from './chat-star-state';
+export { TeamAccessDurableObject as TeamAccessState } from './team-access-durable-object';
 
 // Cloudflare still has this Durable Object class on the live worker.
 // Keep the export so script uploads are not rejected with code 10064.

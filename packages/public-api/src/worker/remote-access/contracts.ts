@@ -130,6 +130,7 @@ export interface RemoteChatEnv {
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
+  TEAM_ACCESS_STATE?: DurableObjectNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   SESSION_HMAC_SECRET?: string;

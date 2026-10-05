@@ -182,3 +182,11 @@ new_sqlite_classes = ["UserNotificationEventState"]
 [[kv_namespaces]]
 binding = "USER_OPENED_CHATS"
 id = "0dc03583264848d3b0971246fa33c05a"
+# Per-team accepted memberships and invitation state require consistent authorization.
+[[durable_objects.bindings]]
+name = "TEAM_ACCESS_STATE"
+class_name = "TeamAccessState"
+
+[[migrations]]
+tag = "team-access-v1"
+new_sqlite_classes = ["TeamAccessState"]

@@ -1,0 +1,611 @@
+import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
+import type { TeamDefinition } from './team-access-catalog';
+import {
+  isAllowedEmailForPatterns,
+  normalizeRemoteAccessAllowedEmailPatterns,
+} from './remote-access/email-access-policy';
+
+export type TeamAccessEnv = { TEAM_ACCESS_STATE?: DurableObjectNamespace };
+export type InvitationConversationScope = {
+  companyId: string;
+  teamId: string;
+  recipientEmail: string;
+  deviceId: string;
+  agentId: string;
+  workspaceId: string;
+};
+export type InvitationConversation = InvitationConversationScope & {
+  invitationId: string;
+  attempt: string;
+  sessionId: string;
+  /** Durable dispatch ownership; never expires or clears on an uncertain runtime result. */
+  dispatchClaimId?: string;
+} & ({ state: 'reserved' } | { state: 'ready'; taskId: string; ticketId: string });
+/** Internal state inputs only. These are deliberately absent from TeamOperation/public actions. */
+export type InvitationConversationOperation = {
+  email: string;
+  invitationId: string;
+  attempt: string;
+  scope: InvitationConversationScope;
+} & (
+  | { action: 'reserve' }
+  | { action: 'claim_dispatch'; sessionId: string; claimId: string }
+  | { action: 'release_undispatched'; sessionId: string; claimId: string }
+  | { action: 'complete'; sessionId: string; taskId: string; ticketId: string }
+);
+export type InvitationConversationResult = InvitationConversation & { dispatchClaimed?: boolean };
+export type TeamMember = {
+  email: string;
+  role: 'team_admin' | 'member';
+  status: 'pending' | 'accepted' | 'revoked';
+  invitedBy?: string;
+  inviterName?: string;
+  acceptedAt?: string;
+  invitationId?: string;
+  conversation?: InvitationConversation;
+  delivery?: 'not_sent' | 'sending' | 'sent' | 'failed' | 'uncertain';
+  deliveryError?: string;
+  deliveryAttempt?: string;
+  deliveryStartedAt?: number;
+};
+export type TeamPolicy = {
+  companyId?: string;
+  teamId: string;
+  teamName: string;
+  managerName: string;
+  managerEmail: string;
+  members: TeamMember[];
+  invitationRequests?: TeamInvitationRequest[];
+  patterns: { id: string; pattern: string; grandfathered: boolean; deviceIds: string[] }[];
+};
+export type TeamInvitationRequest = {
+  id: string;
+  email: string;
+  requestedBy: string;
+  requesterName: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  requestedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+};
+export type TeamOperation = {
+  action:
+    | 'view'
+    | 'authorize'
+    | 'mine'
+    | 'accept'
+    | 'invite'
+    | 'approve_invite'
+    | 'reject_invite'
+    | 'add_pattern'
+    | 'remove_pattern'
+    | 'revoke'
+    | 'retry_invitation'
+    | 'claim_delivery'
+    | 'finish_delivery';
+  email: string;
+  name?: string;
+  value?: string;
+  reason?: string;
+  requestId?: string;
+  deviceId?: string;
+  attempt?: string;
+  delivery?: 'sent' | 'failed' | 'uncertain';
+  error?: string;
+};
+export class TeamPolicyError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 409 = 403
+  ) {
+    super(message);
+  }
+}
+const singleEmail = (email: string) =>
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$/.test(
+    email
+  ) && email.length <= 254;
+const normalizedEmail = (email: string) => email.trim().toLowerCase();
+export function initialTeamPolicy(team: TeamDefinition): TeamPolicy {
+  if (!team.initialAdmins.length) throw new Error('No trusted team administrator');
+  return {
+    companyId: team.companyId,
+    teamId: team.teamId,
+    teamName: team.teamName,
+    managerName: team.managerName,
+    managerEmail: team.managerEmail,
+    members: team.initialAdmins.map(email => ({ email, role: 'team_admin', status: 'accepted' })),
+    patterns: structuredClone(team.initialPatterns),
+  };
+}
+export function applyTeamOperation(
+  policy: TeamPolicy,
+  team: TeamDefinition,
+  op: TeamOperation,
+  now = Date.now()
+): unknown {
+  assertTeamScope(policy, team);
+  const email = normalizedEmail(op.email);
+  if (!singleEmail(email)) throw new TeamPolicyError('Authenticated email required');
+  const member = policy.members.find(entry => entry.email === email);
+  const grandfathered = policy.patterns.filter(
+    rule => rule.grandfathered && isAllowedEmailForPatterns(email, [rule.pattern])
+  );
+  const eligible = policy.patterns.some(
+    rule => !rule.grandfathered && isAllowedEmailForPatterns(email, [rule.pattern])
+  );
+  const accepted = member?.status === 'accepted';
+  const unapprovedRequest =
+    !member &&
+    (policy.invitationRequests ?? []).some(
+      request => request.email === email && request.status !== 'approved'
+    );
+  const invitation = () => ({
+    teamId: team.teamId,
+    teamName: team.teamName,
+    managerName: team.managerName,
+    managerEmail: team.managerEmail,
+    status:
+      accepted || grandfathered.length
+        ? 'accepted'
+        : member?.status === 'pending'
+          ? 'pending'
+          : 'eligible',
+    ...(member?.status === 'accepted' && member.conversation?.state === 'ready'
+      ? { conversation: readyConversation(member, team) }
+      : {}),
+  });
+  if (op.action === 'authorize') {
+    if (!op.deviceId || !team.deviceIds.includes(op.deviceId)) return { authorized: false };
+    // Explicit pending/revoked records override every legacy wildcard. No static fallback after initialization.
+    return {
+      authorized: member
+        ? accepted
+        : grandfathered.some(rule => rule.deviceIds.includes(op.deviceId!)),
+    };
+  }
+  if (op.action === 'mine')
+    return member?.status === 'revoked' || (!member && !eligible && !grandfathered.length)
+      ? null
+      : invitation();
+  if (op.action === 'accept') {
+    if (unapprovedRequest && !grandfathered.length)
+      throw new TeamPolicyError('Invitation approval required');
+    if (member?.status === 'revoked' || (!member && !eligible && !grandfathered.length))
+      throw new TeamPolicyError('No invitation for this email');
+    // Validate stored binding before changing acceptance, including an interrupted bootstrap.
+    if (member?.conversation?.state === 'ready') readyConversation(member, team);
+    if (!member && !eligible && grandfathered.length)
+      return { ...invitation(), status: 'accepted' };
+    if (!member) {
+      if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
+      policy.members.push({
+        email,
+        role: 'member',
+        status: 'accepted',
+        acceptedAt: new Date(now).toISOString(),
+      });
+    } else if (!accepted) {
+      member.status = 'accepted';
+      member.acceptedAt = new Date(now).toISOString();
+    }
+    return { ...invitation(), status: 'accepted' };
+  }
+  const administrator = accepted && member?.role === 'team_admin';
+  const teamMember = accepted || (!member && grandfathered.length > 0);
+  if (!teamMember) throw new TeamPolicyError('Accepted team membership required');
+  if (op.action === 'view')
+    return {
+      ...policy,
+      canManage: administrator,
+      canApprove: administrator,
+      members: administrator ? policy.members : [],
+      patterns: administrator ? policy.patterns : [],
+      invitationRequests: (policy.invitationRequests ?? []).filter(
+        request => administrator || request.requestedBy === email
+      ),
+    };
+  const value = normalizedEmail(op.value ?? '');
+  if (op.action === 'invite' && !administrator) {
+    if (!singleEmail(value)) throw new TeamPolicyError('A single email address is required', 400);
+    const reason = typeof op.reason === 'string' ? op.reason.trim() : '';
+    if (!reason || reason.length > 2000)
+      throw new TeamPolicyError(
+        'A reason for adding this person is required (up to 2000 characters)',
+        400
+      );
+    const requests = (policy.invitationRequests ??= []);
+    const targetMember = policy.members.find(entry => entry.email === value);
+    // Repeat submissions adopt the same request; they never create membership or delivery state.
+    const existing = requests.find(
+      request =>
+        request.email === value &&
+        request.requestedBy === email &&
+        (request.status === 'pending' ||
+          (request.status === 'approved' && targetMember && targetMember.status !== 'revoked'))
+    );
+    if (!existing) {
+      if (requests.filter(request => request.status === 'pending').length >= 250)
+        throw new TeamPolicyError('Invitation request limit reached', 409);
+      requests.push({
+        id: crypto.randomUUID(),
+        email: value,
+        requestedBy: email,
+        requesterName: op.name || email,
+        reason,
+        status: 'pending',
+        requestedAt: new Date(now).toISOString(),
+      });
+    }
+    return policy;
+  }
+  if (!administrator) throw new TeamPolicyError('Accepted team administrator required');
+  if (op.action === 'approve_invite' || op.action === 'reject_invite') {
+    const request = policy.invitationRequests?.find(entry => entry.id === op.requestId);
+    if (!request || request.email !== value)
+      throw new TeamPolicyError('Invitation request not found', 409);
+    const decision = op.action === 'approve_invite' ? 'approved' : 'rejected';
+    if (request.status === decision) return policy;
+    if (request.status !== 'pending')
+      throw new TeamPolicyError('Invitation request was already reviewed', 409);
+    if (decision === 'approved') {
+      applyTeamOperation(
+        policy,
+        team,
+        {
+          action: 'invite',
+          email,
+          value,
+          name: request.requesterName,
+        },
+        now
+      );
+      const target = policy.members.find(entry => entry.email === value)!;
+      target.invitedBy = request.requestedBy;
+      target.inviterName = request.requesterName;
+    }
+    request.status = decision;
+    request.reviewedBy = email;
+    request.reviewedAt = new Date(now).toISOString();
+    return policy;
+  }
+  if (['add_pattern', 'remove_pattern'].includes(op.action)) {
+    if (
+      normalizeRemoteAccessAllowedEmailPatterns([value]).length !== 1 ||
+      (op.action === 'add_pattern' && !value.startsWith('*@'))
+    )
+      throw new TeamPolicyError('Use a specific domain pattern such as *@example.com', 400);
+    if (op.action === 'add_pattern') {
+      if (!policy.patterns.some(rule => rule.pattern === value)) {
+        if (policy.patterns.length >= 100)
+          throw new TeamPolicyError('Team pattern limit reached', 409);
+        policy.patterns.push({
+          id: `pattern:${value}`,
+          pattern: value,
+          grandfathered: false,
+          deviceIds: [...team.deviceIds],
+        });
+      }
+    } else policy.patterns = policy.patterns.filter(rule => rule.pattern !== value);
+    return policy;
+  }
+  if (!singleEmail(value)) throw new TeamPolicyError('A single email address is required', 400);
+  let target = policy.members.find(entry => entry.email === value);
+  if (op.action === 'invite') {
+    if (!target) {
+      if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
+      target = {
+        email: value,
+        role: 'member',
+        status: 'pending',
+        invitationId: crypto.randomUUID(),
+        invitedBy: email,
+        inviterName: op.name || email,
+        delivery: 'not_sent',
+      };
+      policy.members.push(target);
+    } else if (target.status === 'revoked')
+      Object.assign(target, {
+        status: 'pending',
+        invitedBy: email,
+        inviterName: op.name || email,
+        delivery: 'not_sent',
+        deliveryError: undefined,
+        invitationId: crypto.randomUUID(),
+        conversation: undefined,
+        acceptedAt: undefined,
+        deliveryAttempt: undefined,
+        deliveryStartedAt: undefined,
+      });
+    // Lazily migrate an explicit original invitation; repeated invites retain its generation.
+    else if (!target.invitationId && target.status === 'pending')
+      target.invitationId = crypto.randomUUID();
+    return policy;
+  }
+  if (op.action === 'revoke') {
+    if (
+      target?.role === 'team_admin' &&
+      target.status === 'accepted' &&
+      policy.members.filter(m => m.role === 'team_admin' && m.status === 'accepted').length <= 1
+    )
+      throw new TeamPolicyError('Cannot revoke the last team administrator', 409);
+    if (target) {
+      target.status = 'revoked';
+      target.conversation = undefined;
+    } else {
+      if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
+      policy.members.push({ email: value, role: 'member', status: 'revoked' });
+    }
+    return policy;
+  }
+  if (!target) throw new TeamPolicyError('Invitation not found', 400);
+  if (op.action === 'retry_invitation') {
+    if (target.status !== 'pending' || target.delivery !== 'failed')
+      throw new TeamPolicyError(
+        'Only a known failed pending invitation can be retried; inspect uncertain delivery first',
+        409
+      );
+    target.delivery = 'not_sent';
+    target.deliveryError = undefined;
+    return policy;
+  }
+  if (op.action === 'claim_delivery') {
+    if (target.delivery === 'sending' && now - (target.deliveryStartedAt ?? now) > 60_000) {
+      target.delivery = 'uncertain';
+      target.deliveryError = 'Delivery was interrupted. Inspect Sent before retrying.';
+    }
+    if (target.status !== 'pending' || target.delivery !== 'not_sent' || !op.attempt)
+      return { claimed: false };
+    target.delivery = 'sending';
+    target.deliveryAttempt = op.attempt;
+    target.deliveryStartedAt = now;
+    return { claimed: true, member: target };
+  }
+  if (op.action === 'finish_delivery') {
+    if (
+      !op.attempt ||
+      target.deliveryAttempt !== op.attempt ||
+      target.delivery !== 'sending' ||
+      !op.delivery
+    )
+      throw new TeamPolicyError('Mismatched delivery attempt', 409);
+    target.delivery = op.delivery;
+    target.deliveryError = op.error?.slice(0, 500);
+    return policy;
+  }
+  throw new TeamPolicyError('Unknown action', 400);
+}
+function assertTeamScope(policy: TeamPolicy, team: TeamDefinition) {
+  if (policy.teamId !== team.teamId || (policy.companyId && policy.companyId !== team.companyId))
+    throw new TeamPolicyError('Mismatched team scope');
+}
+const validIdentity = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 254 && value.trim() === value;
+function readyConversation(member: TeamMember, team: TeamDefinition) {
+  const conversation = member.conversation!;
+  if (
+    conversation.state !== 'ready' ||
+    conversation.invitationId !== member.invitationId ||
+    conversation.recipientEmail !== member.email ||
+    conversation.teamId !== team.teamId ||
+    conversation.companyId !== team.companyId ||
+    !team.deviceIds.includes(conversation.deviceId) ||
+    !validIdentity(conversation.sessionId) ||
+    !validIdentity(conversation.agentId) ||
+    !validIdentity(conversation.workspaceId) ||
+    !validIdentity(conversation.taskId) ||
+    !validIdentity(conversation.ticketId)
+  )
+    throw new TeamPolicyError('Mismatched canonical conversation');
+  // Attempt identifiers are private coordination metadata, not recipient-facing access material.
+  const { attempt: _attempt, dispatchClaimId: _claim, ...descriptor } = conversation;
+  return structuredClone(descriptor);
+}
+/** Caller must supply authenticated server context; IDs in this input never establish authority. */
+export function applyInvitationConversationOperation(
+  policy: TeamPolicy,
+  team: TeamDefinition,
+  op: InvitationConversationOperation
+): InvitationConversationResult {
+  assertTeamScope(policy, team);
+  const keys =
+    op.action === 'complete'
+      ? ['action', 'email', 'invitationId', 'attempt', 'scope', 'sessionId', 'taskId', 'ticketId']
+      : op.action === 'claim_dispatch' || op.action === 'release_undispatched'
+        ? ['action', 'email', 'invitationId', 'attempt', 'scope', 'sessionId', 'claimId']
+        : ['action', 'email', 'invitationId', 'attempt', 'scope'];
+  if (Object.keys(op).some(key => !keys.includes(key)) || !validIdentity(op.email))
+    throw new TeamPolicyError('Invalid or unknown internal inputs', 400);
+  const actor = policy.members.find(member => member.email === normalizedEmail(op.email));
+  if (actor?.status !== 'accepted' || actor.role !== 'team_admin')
+    throw new TeamPolicyError('Accepted team administrator required');
+  const scope = op.scope;
+  if (
+    !scope ||
+    scope.companyId !== team.companyId ||
+    scope.teamId !== team.teamId ||
+    Object.keys(scope).some(
+      key =>
+        !['companyId', 'teamId', 'recipientEmail', 'deviceId', 'agentId', 'workspaceId'].includes(
+          key
+        )
+    ) ||
+    !team.deviceIds.includes(scope.deviceId) ||
+    !validIdentity(scope.recipientEmail) ||
+    !singleEmail(scope.recipientEmail) ||
+    scope.recipientEmail !== normalizedEmail(scope.recipientEmail) ||
+    !validIdentity(scope.agentId) ||
+    !validIdentity(scope.workspaceId) ||
+    !validIdentity(op.invitationId) ||
+    !validIdentity(op.attempt)
+  )
+    throw new TeamPolicyError('Mismatched canonical scope');
+  const member = policy.members.find(entry => entry.email === scope.recipientEmail);
+  if (!member || member.status === 'revoked' || member.invitationId !== op.invitationId)
+    throw new TeamPolicyError('Mismatched invitation generation', 409);
+  if (!['reserve', 'complete', 'claim_dispatch', 'release_undispatched'].includes(op.action))
+    throw new TeamPolicyError('Unknown internal action', 400);
+  const existing = member.conversation;
+  if (
+    existing &&
+    (existing.invitationId !== op.invitationId ||
+      existing.attempt !== op.attempt ||
+      Object.keys(scope).some(
+        key =>
+          existing[key as keyof InvitationConversationScope] !==
+          scope[key as keyof InvitationConversationScope]
+      ))
+  )
+    throw new TeamPolicyError('Mismatched reservation attempt or canonical scope', 409);
+  if (op.action === 'reserve') {
+    if (!existing)
+      member.conversation = {
+        ...scope,
+        invitationId: op.invitationId,
+        attempt: op.attempt,
+        sessionId: crypto.randomUUID(),
+        state: 'reserved',
+      };
+    return structuredClone(member.conversation!);
+  }
+  if (op.action === 'claim_dispatch' || op.action === 'release_undispatched') {
+    if (!existing || existing.sessionId !== op.sessionId || !validIdentity(op.claimId))
+      throw new TeamPolicyError('Mismatched dispatch claim', 409);
+    if (op.action === 'claim_dispatch') {
+      const dispatchClaimed = existing.state === 'reserved' && !existing.dispatchClaimId;
+      if (dispatchClaimed) existing.dispatchClaimId = op.claimId;
+      return { ...structuredClone(existing), dispatchClaimed };
+    } else {
+      // Trusted caller must prove executeChat was never invoked; runtime errors do not qualify.
+      if (existing.state !== 'reserved' || existing.dispatchClaimId !== op.claimId)
+        throw new TeamPolicyError('Mismatched dispatch claim', 409);
+      delete existing.dispatchClaimId;
+    }
+    return structuredClone(existing);
+  }
+  if (
+    op.action !== 'complete' ||
+    !existing ||
+    existing.sessionId !== op.sessionId ||
+    !validIdentity(op.taskId) ||
+    !validIdentity(op.ticketId)
+  )
+    throw new TeamPolicyError('Mismatched canonical conversation', 409);
+  if (existing.state === 'ready') {
+    if (existing.taskId !== op.taskId || existing.ticketId !== op.ticketId)
+      throw new TeamPolicyError('Mismatched canonical conversation', 409);
+    return structuredClone(existing);
+  }
+  member.conversation = { ...existing, state: 'ready', taskId: op.taskId, ticketId: op.ticketId };
+  return structuredClone(member.conversation);
+}
+/** Private team binding. Only authenticated server principals and trusted catalog seeds cross this boundary. */
+export class TeamAccessState {
+  constructor(private readonly ctx: DurableObjectState) {}
+  /** State-only internal entry point; not exposed by fetch or the public worker actions. */
+  async updateInvitationConversation(
+    team: TeamDefinition,
+    operation: InvitationConversationOperation
+  ) {
+    // Cloudflare Durable Object storage transactions atomically retry conflicting writes.
+    // Claim selection is committed with the policy; there is no process-local lock or TTL.
+    return this.ctx.storage.transaction(async transaction => {
+      const policy = await transaction.get<TeamPolicy>('policy');
+      if (!policy) throw new TeamPolicyError('Invitation policy not initialized', 409);
+      const result = applyInvitationConversationOperation(policy, team, operation);
+      await transaction.put('policy', policy);
+      return result;
+    });
+  }
+  async fetch(request: Request): Promise<Response> {
+    if (request.method !== 'POST' || new URL(request.url).pathname !== '/policy')
+      return new Response('Not found', { status: 404 });
+    const body = (await request.json()) as { team: TeamDefinition; operation: TeamOperation };
+    try {
+      return await this.ctx.storage.transaction(async transaction => {
+        const existing = await transaction.get<TeamPolicy>('policy');
+        const policy = existing ?? initialTeamPolicy(body.team);
+        assertTeamScope(policy, body.team);
+        const before = JSON.stringify(existing);
+        const operation = body.operation;
+        const requests = (policy.invitationRequests ??= []);
+        // Cold decisions remain separately persisted. Rehydrate only the exact
+        // record needed for rejection enforcement or retry idempotency.
+        const archiveKey =
+          operation.action === 'accept'
+            ? `invitation-rejection:${normalizedEmail(operation.email)}`
+            : operation.action === 'approve_invite' || operation.action === 'reject_invite'
+              ? `invitation-request:${operation.requestId}`
+              : operation.action === 'invite'
+                ? `invitation-approved:${JSON.stringify([normalizedEmail(operation.email), normalizedEmail(operation.value ?? '')])}`
+                : null;
+        if (archiveKey) {
+          const archived = await transaction.get<TeamInvitationRequest>(archiveKey);
+          if (archived && !requests.some(request => request.id === archived.id))
+            requests.push(archived);
+        }
+        let result = applyTeamOperation(policy, body.team, body.operation);
+        // Keep pending work plus twenty recent decisions in the hot policy.
+        // Every evicted decision retains its full reason, reviewer and timestamps
+        // under a tenant-scoped durable key, never a discarded audit record.
+        const reviewed = requests
+          .filter(request => request.status !== 'pending')
+          .sort((a, b) =>
+            (a.reviewedAt ?? a.requestedAt).localeCompare(b.reviewedAt ?? b.requestedAt)
+          );
+        const evicted = reviewed.slice(0, Math.max(0, reviewed.length - 20));
+        for (const record of evicted) {
+          await transaction.put(`invitation-request:${record.id}`, record);
+          if (record.status === 'rejected')
+            await transaction.put(`invitation-rejection:${record.email}`, record);
+          else
+            await transaction.put(
+              `invitation-approved:${JSON.stringify([record.requestedBy, record.email])}`,
+              record
+            );
+        }
+        if (evicted.length) {
+          const ids = new Set(evicted.map(record => record.id));
+          policy.invitationRequests = requests.filter(record => !ids.has(record.id));
+          if (operation.action === 'view')
+            result = applyTeamOperation(policy, body.team, operation);
+        }
+        if (before !== JSON.stringify(policy)) await transaction.put('policy', policy);
+        return Response.json(result);
+      });
+    } catch (error) {
+      if (error instanceof TeamPolicyError)
+        return Response.json({ error: error.message }, { status: error.status });
+      throw error;
+    }
+  }
+}
+export async function requestTeamPolicy<T = TeamPolicy>(
+  env: TeamAccessEnv,
+  team: TeamDefinition,
+  operation: TeamOperation
+): Promise<T> {
+  const namespace = env.TEAM_ACCESS_STATE;
+  if (!namespace) throw new Error('Consistent team access storage unavailable');
+  const response = await namespace
+    .get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`))
+    .fetch('https://team-access.internal/policy', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ team, operation }),
+      signal: AbortSignal.timeout(
+        5000
+      ) as unknown as import('@cloudflare/workers-types').AbortSignal,
+    });
+  const data = (await response.json()) as T & { error?: string };
+  if (!response.ok) {
+    if ([400, 403, 409].includes(response.status))
+      throw new TeamPolicyError(
+        data.error || 'Team access denied',
+        response.status as 400 | 403 | 409
+      );
+    throw new Error('Team access storage failed');
+  }
+  return data;
+}

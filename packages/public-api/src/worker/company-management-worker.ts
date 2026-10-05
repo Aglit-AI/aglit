@@ -26,6 +26,9 @@ import {
   type ScopeMembershipRecord,
   type ScopeType,
 } from '../services/company-scope-access-service';
+import teamAccessApp from './team-access-worker';
+import type { TeamAccessEnv } from './team-access-state';
+import type { GmailSendEnv } from './gmail-send-service';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import { createDefaultDenyAuthMiddleware } from './middleware/default-deny-auth-policy';
 
@@ -49,10 +52,11 @@ type Variables = {
   authService: AuthorizationService;
   authenticatedUser?: AuthenticatedContextUser;
   authenticatedActor?: AuthenticatedContextUser;
+  managedDeviceAuth?: { deviceId: string };
   authContext?: AuthContext;
 };
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, TeamAccessEnv, GmailSendEnv {
   USER_REGISTRY: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
   USER_SESSIONS: KVNamespace;
@@ -860,6 +864,7 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
 };
 
 app.use('*', createDefaultDenyAuthMiddleware([], requireAuth));
+app.route('/', teamAccessApp);
 
 app.get('/me/roles', requireAuth, async c => {
   const authContext = c.get('authContext') as AuthContext;

@@ -1,0 +1,124 @@
+import { useCallback, useEffect, useState } from 'react';
+
+import { PublicApiClientError } from '@aglit-ai/public-api-client';
+import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
+import type { components } from '@aglit-ai/types/generated/public-api-types';
+
+import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+import { CompanyEmailLoginDialog } from '../CompanyEmailLoginDialog';
+
+type Invitation = components['schemas']['PublicApiTeamInvitation'];
+const client = createDesktopPublicApiClient();
+/** User-global surface: accepting never requires permission to bootstrap the employee first. */
+export function TeamInvitationPage({ teamId }: { teamId: string }) {
+  const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const [login, setLogin] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      setBusy(true);
+      setError(null);
+      setInvitation(null);
+      try {
+        const result = await client.invoke('/companies/me/team-invitations', {}, { signal });
+        if (signal?.aborted) return;
+        setLogin(false);
+        const match = result.invitations.find(entry => entry.teamId === teamId);
+        setInvitation(match || null);
+        if (!match)
+          setError(
+            'This email has no invitation for this team. Sign in with the email that received the invitation.'
+          );
+      } catch (failure) {
+        if (signal?.aborted) return;
+        if (failure instanceof PublicApiClientError && failure.status === 401) setLogin(true);
+        else setError(failure instanceof Error ? failure.message : 'Unable to load invitation');
+      } finally {
+        if (!signal?.aborted) setBusy(false);
+      }
+    },
+    [teamId]
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+  const accept = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setInvitation(await client.invoke('/companies/teams/:teamId/accept', { teamId }));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Unable to accept invitation');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#f8f8f5] px-5 text-neutral-900">
+      {login ? (
+        <CompanyEmailLoginDialog userGlobal isOpen onSuccess={() => void load()} />
+      ) : (
+        <section className="w-full max-w-md rounded-3xl bg-white p-7 shadow-lg">
+          <img src="/logo-icon.png" alt="Aglit" className="mb-5 h-11 w-11" />
+          {invitation ? (
+            <>
+              <h1 className="text-2xl font-semibold">Meet {invitation.managerName}</h1>
+              <p className="mt-3 text-neutral-600">
+                Your manager and {invitation.teamName} can help with projects, sprints and recurring
+                work.
+              </p>
+              {invitation.status === 'accepted' ? (
+                <>
+                  <p className="mt-5">You’re part of the team.</p>
+                  <a
+                    className="mt-5 block rounded-xl bg-neutral-900 px-4 py-3 text-center text-white"
+                    href={
+                      invitation.conversation
+                        ? `${buildRemoteBrowserRoutePath('deviceChatSession', { employeeId: invitation.conversation.deviceId, sessionId: invitation.conversation.sessionId })}?workspaceId=${encodeURIComponent(invitation.conversation.workspaceId)}&agentId=${encodeURIComponent(invitation.conversation.agentId)}`
+                        : '/'
+                    }
+                  >
+                    {invitation.conversation
+                      ? `Continue with ${invitation.managerName}`
+                      : 'Open Aglit'}
+                  </a>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void accept()}
+                  className="mt-5 w-full rounded-xl bg-neutral-900 px-4 py-3 text-white disabled:opacity-50"
+                >
+                  {busy ? 'Accepting…' : 'Accept invitation'}
+                </button>
+              )}
+              <p className="mt-4 text-sm text-neutral-600">
+                You can also{' '}
+                <a className="underline" href={`mailto:${invitation.managerEmail}`}>
+                  email {invitation.managerName}
+                </a>{' '}
+                directly.
+              </p>
+            </>
+          ) : busy ? (
+            <p>Loading invitation…</p>
+          ) : null}
+          {error && (
+            <p role="alert" className="mt-4 text-sm text-red-700">
+              {error}
+            </p>
+          )}
+          {error && (
+            <button type="button" className="mt-4 underline" onClick={() => void load()}>
+              Retry
+            </button>
+          )}
+        </section>
+      )}
+    </main>
+  );
+}

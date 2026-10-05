@@ -15,6 +15,7 @@ const RENAME_RETRY_LIMIT = 5;
 const RENAME_RETRY_DELAY_MS = 25;
 const RETRYABLE_RENAME_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOENT']);
 const DURABLE_SESSION_LINK_FIELDS = [
+  'invitationBootstrap',
   'deviceId',
   'workspaceId',
   'taskId',
