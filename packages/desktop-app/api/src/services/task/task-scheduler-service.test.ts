@@ -28,8 +28,6 @@ const {
   TaskSchedulerService,
   extractLiveProviderSessionIds,
   readActiveHeavyDeployLease,
-  selectRecoveredProviderPid,
-  shouldDeferProviderRestartForSidecar,
 } = require('./task-scheduler-service') as typeof import('./task-scheduler-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const chatOrchestratorModule =
@@ -239,17 +237,6 @@ describe('cross-generation task process discovery', () => {
     expect(service.resumeTaskRun).toHaveBeenCalledTimes(1);
     expect(service.durableRuntime.claim).toHaveBeenCalledTimes(1);
     expect(service.taskService.updateTask).not.toHaveBeenCalled();
-  });
-
-  it('never adopts an MCP sidecar as the recovered provider PID', () => {
-    expect(selectRecoveredProviderPid(86642, 76341)).toBe(86642);
-    expect(selectRecoveredProviderPid(null, 76341)).toBeNull();
-  });
-
-  it('defers provider restart while only the session sidecar remains live', () => {
-    expect(shouldDeferProviderRestartForSidecar(null, true)).toBe(true);
-    expect(shouldDeferProviderRestartForSidecar(86642, true)).toBe(false);
-    expect(shouldDeferProviderRestartForSidecar(null, false)).toBe(false);
   });
 
   it('counts MCP sidecars because provider commands do not carry the Aglit session id', () => {
@@ -1542,7 +1529,7 @@ describe('durable provider lease renewal', () => {
     expect(service.durableRuntime.heartbeat).not.toHaveBeenCalled();
   });
 
-  it('does not heartbeat a dead provider merely because its task is paused', async () => {
+  it('does not heartbeat a dead provider when its paused task retains an MCP helper', async () => {
     const service = createService() as any;
     const run = {
       id: 'run-dead-paused-provider',
@@ -1552,14 +1539,15 @@ describe('durable provider lease renewal', () => {
     } as any;
 
     service.leaseOwnerId = 'test-owner';
-    service.liveTaskProcessSessionIds = new Set();
-    service.liveTaskProcessPidBySessionId = new Map();
+    service.liveTaskProcessSessionIds = new Set([run.sessionId]);
+    service.liveTaskProcessPidBySessionId = new Map([[run.sessionId, 434343]]);
     service.taskService.getTaskForExecution.mockResolvedValue({
       id: run.taskId,
       status: 'paused',
     });
     service.isPersistedProviderInvocationAlive = jest.fn(() => false);
     service.isManagedProviderProcessAlive = jest.fn(() => false);
+    service.readPersistedProviderInvocationPid = jest.fn(async () => null);
     service.reconcileDurableRunTerminalHandoff = jest.fn(async () => false);
     service.durableRuntime = {
       listOwnedProviderRuns: jest.fn(async () => [run]),

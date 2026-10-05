@@ -230,6 +230,18 @@ runSqliteStartup(`
     legacy_mtime_ms INTEGER NOT NULL,
     migrated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS chat_follow_up_dispatch (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    ready INTEGER NOT NULL DEFAULT 0,
+    available_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS chat_follow_up_dispatch_due
+    ON chat_follow_up_dispatch(available_at, created_at, id);
+  CREATE INDEX IF NOT EXISTS chat_follow_up_dispatch_session
+    ON chat_follow_up_dispatch(session_id, created_at, id);
   CREATE TABLE IF NOT EXISTS task_runtime_runs (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL,
@@ -581,6 +593,34 @@ const finishRuntimeRun = runTransaction(
 
 function executeTaskRuntime(action, payload) {
   const now = Number(payload.now || Date.now());
+  if (action === 'follow-up.prepare') {
+    database.prepare(`INSERT INTO chat_follow_up_dispatch
+      (id, session_id, payload, available_at, created_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO NOTHING`).run(
+        payload.id, payload.sessionId, JSON.stringify(payload.intent), now + 30000, now
+      );
+    return database.prepare('SELECT * FROM chat_follow_up_dispatch WHERE id = ?').get(payload.id);
+  }
+  if (action === 'follow-up.ready') {
+    return database.prepare('UPDATE chat_follow_up_dispatch SET ready = 1, available_at = ? WHERE id = ?')
+      .run(now, payload.id).changes === 1;
+  }
+  if (action === 'follow-up.list') {
+    if (payload.sessionId) {
+      return database.prepare(`SELECT * FROM chat_follow_up_dispatch
+        WHERE session_id = ? ORDER BY created_at, id LIMIT 50`).all(payload.sessionId);
+    }
+    return database.prepare(`SELECT * FROM chat_follow_up_dispatch
+      WHERE available_at <= ? ORDER BY available_at, created_at, id LIMIT ?`)
+      .all(now, Math.max(1, Math.min(50, Number(payload.limit || 50))));
+  }
+  if (action === 'follow-up.defer') {
+    return database.prepare('UPDATE chat_follow_up_dispatch SET available_at = ? WHERE id = ?')
+      .run(now + 30000, payload.id).changes === 1;
+  }
+  if (action === 'follow-up.delete') {
+    return database.prepare('DELETE FROM chat_follow_up_dispatch WHERE id = ?').run(payload.id).changes === 1;
+  }
   if (action === 'task.advance-next-run') {
     if (!['tasks', 'managed-task-runtime'].includes(payload.namespace)) {
       throw new Error('Conditional task cursor write requires a task namespace');

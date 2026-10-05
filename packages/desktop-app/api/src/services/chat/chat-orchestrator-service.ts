@@ -430,7 +430,7 @@ const getCurrentProcessAppPath = (): string | null => {
   return path.resolve(process.execPath.slice(0, markerIndex));
 };
 
-const isCurrentManagedGenerationProcess = async (): Promise<boolean> => {
+export const isCurrentManagedGenerationProcess = async (): Promise<boolean> => {
   if (process.env.AGLIT_TEST_BYPASS_CURRENT_GENERATION_GUARD === '1') {
     return true;
   }
@@ -3227,6 +3227,8 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
     ) {
       return;
     }
+    const { reconcilePendingFollowUps } = await import('./follow-up-dispatch-runtime');
+    await reconcilePendingFollowUps();
     const result = await recoverStaleCodexProviderInvocations();
     if (result.attempted > 0) {
       console.log('[ProviderInvocationRegistry] Periodic Codex recovery result:', result);
@@ -3388,6 +3390,7 @@ export function unregisterProviderInvocation(
     return;
   }
 
+  const releasedSessionId = activeProviderInvocations.get(streamId)?.sessionId;
   activeProviderInvocations.delete(streamId);
   lastToolEventSignature.delete(streamId);
   lastPersistedActivityByStreamId.delete(streamId);
@@ -3396,6 +3399,13 @@ export function unregisterProviderInvocation(
   }
   // Notify subscribers that active sessions changed
   notifyActiveSessionsChanged('session-end');
+  // Lifecycle release closes the reply/exit/arrival race; the existing recovery sweep
+  // reconciles durable intents after crashes and cross-generation handoff.
+  if (releasedSessionId && process.env.NODE_ENV !== 'test') {
+    void import('./follow-up-dispatch-runtime')
+      .then(({ reconcilePendingFollowUps }) => reconcilePendingFollowUps(releasedSessionId))
+      .catch(error => console.warn('[FollowUpDispatcher] Release reconciliation failed', error));
+  }
 }
 
 export function getGrokSessionIdForChatSession(sessionId: string): string | null {

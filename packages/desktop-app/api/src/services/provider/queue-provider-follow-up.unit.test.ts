@@ -50,6 +50,11 @@ describe('active-provider follow-up persistence', () => {
         metadata: { source: 'queued_user_message' },
         logMessage,
         deliver,
+        dispatcher: {
+          prepare: jest.fn(async () => ({ id: messageId })),
+          ready: jest.fn(async () => undefined),
+          dispatch: jest.fn(async () => false),
+        } as any,
       },
     };
   }
