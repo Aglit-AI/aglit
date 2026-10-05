@@ -10721,8 +10721,23 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
   });
 }
 
+function readCommittedDeployTooling({ repoRoot, sourceCommit }) {
+  const revision = execFileSync('git', ['rev-parse', '--verify', sourceCommit + '^{commit}'], {
+    cwd: repoRoot, encoding: 'utf8',
+  }).trim();
+  const read = repoPath => execFileSync('git', ['show', revision + ':' + repoPath], {
+    cwd: repoRoot, maxBuffer: 64 * 1024 * 1024,
+  });
+  return {
+    revision,
+    deployScript: read('packages/desktop-app/scripts/deploy.js'),
+    buildInfoScript: read('packages/desktop-app/scripts/write-build-info.js'),
+    remoteMacDeployScript: read('scripts/deploy/deploy-remote-mac-app.sh'),
+  };
+}
+
 async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
-  const orchestratorCommit = runGit('git rev-parse HEAD');
+  const launcherCommit = runGit('git rev-parse HEAD');
   const requestedSourceCommit =
     normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha();
   const sourceCommit = execFileSync(
@@ -10774,21 +10789,13 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   const deployScriptRepoPath = 'packages/desktop-app/scripts/deploy.js';
   const buildInfoScriptRepoPath = 'packages/desktop-app/scripts/write-build-info.js';
   const remoteMacDeployScriptRepoPath = 'scripts/deploy/deploy-remote-mac-app.sh';
-  const orchestratorDeployScript = execFileSync(
-    'git',
-    ['show', `${orchestratorCommit}:${deployScriptRepoPath}`],
-    { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
-  );
-  const orchestratorBuildInfoScript = execFileSync(
-    'git',
-    ['show', `${orchestratorCommit}:${buildInfoScriptRepoPath}`],
-    { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
-  );
-  const orchestratorRemoteMacDeployScript = execFileSync(
-    'git',
-    ['show', `${orchestratorCommit}:${remoteMacDeployScriptRepoPath}`],
-    { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
-  );
+  // Caller, adapters, and support helpers must share the release's contracts.
+  // The launcher's checkout can be older than an explicitly requested release.
+  const tooling = readCommittedDeployTooling({ repoRoot: REPO_ROOT, sourceCommit });
+  const orchestratorCommit = tooling.revision;
+  const orchestratorDeployScript = tooling.deployScript;
+  const orchestratorBuildInfoScript = tooling.buildInfoScript;
+  const orchestratorRemoteMacDeployScript = tooling.remoteMacDeployScript;
   const orchestratorDeployScriptSha256 = crypto
     .createHash('sha256')
     .update(orchestratorDeployScript)
@@ -10948,6 +10955,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       baseCommit,
       changedFiles,
       sourceRoot,
+      launcherCommit,
       orchestratorCommit,
       toolingOverlay: {
         remoteMacSupportScripts,
@@ -11397,13 +11405,9 @@ async function main() {
     let precomputedReusableManagedBundle = null;
     if (managedRollout) {
       managedBundleMetadata = readManagedMacBundleMetadata(getReleaseDir());
-      const committedSourceRequested = Boolean(
-        normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION)
-      );
       if (
         process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
-        !reuseManagedFastPayload &&
-        committedSourceRequested
+        !reuseManagedFastPayload
       ) {
         await runManagedRolloutFromCommittedSource({ args, managedBundleMetadata });
         return;
@@ -11997,6 +12001,7 @@ module.exports = {
   computeManagedFastBuildSignature,
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,
+  readCommittedDeployTooling,
   pruneCommittedSourcePayloads,
   isCommittedSourceCacheResumable,
   pruneCommittedSourceCacheForDiskPressure,

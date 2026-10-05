@@ -35,3 +35,7 @@ The runtime supervisor persists lastPromotedGeneration separately from live proc
 ## Focused verification
 
 Run node --test --test-concurrency=1 scripts/test/email-routing-sql-recovery.test.cjs with TypeScript available (or AGLIT_TEST_TYPESCRIPT_PATH pointing to its package). The harness checks query plans against over 10,000 unrelated routes, approval resolution and expiry, rollback, checkpointed import with a tool-history read trap, cross-process writes through the real worker, and release selection after process retirement. The focused email relay tests cover original-message suppression, restart routing, approval changes and sender restrictions.
+
+## Deployment consistency
+
+The repository-root `pnpm run deploy` invokes managed rollout. Managed rollout archives checkout HEAD by default, or `AGLIT_DEPLOY_SOURCE_REVISION` when explicitly selected, and uses that revision for deployment scripts and support helpers. Launcher HEAD is recorded separately in provenance. This prevents an older launcher from replacing the release adapter while keeping incompatible newer helpers. Dirty checkout files do not enter the release archive. Runtime-only deltas still require a compatible signed resource baseline; a full managed bundle transfer preserves the signing and promotion gates when repairing an obsolete baseline.
