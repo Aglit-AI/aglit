@@ -101,6 +101,7 @@ test('pinned tooling includes shell helpers and repairs missing cached helpers',
     'managed-macos-tcc.py',
     'managed-chrome-extension-version.cjs',
     'managed-macos-deploy-retention.py',
+    'release-artifact-retention.cjs',
     'managed-production-access.cjs',
     'cloudflare-deploy-auth.cjs',
     'managed-demo-isolation.py',
@@ -132,13 +133,20 @@ test('pinned tooling includes shell helpers and repairs missing cached helpers',
 });
 
 test(
-  'Mac runtime payload contains a runnable matching Codex CLI and rejects stale versions',
+  'Mac runtime payload includes SDK HTTP dependencies and a runnable matching Codex CLI',
   { skip: process.platform !== 'darwin' },
   t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-mac-codex-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     copyManagedMacUnpackedRootNodeModules(root);
     validateManagedMacUnpackedRootNodeModules(root);
+    const undici = require(path.join(root, 'node_modules/undici'));
+    assert.equal(typeof undici.Agent, 'function');
+    assert.equal(typeof undici.fetch, 'function');
+    const undiciEntry = path.join(root, 'node_modules/undici/index.js');
+    fs.renameSync(undiciEntry, `${undiciEntry}.held`);
+    assert.throws(() => validateManagedMacUnpackedRootNodeModules(root), /undici\/index.js/);
+    fs.renameSync(`${undiciEntry}.held`, undiciEntry);
     const manifestPath = path.join(root, 'node_modules/@openai/codex/package.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const version = execFileSync(
