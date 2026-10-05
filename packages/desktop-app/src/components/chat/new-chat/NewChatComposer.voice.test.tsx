@@ -117,6 +117,19 @@ describe('new-chat voice capture', () => {
     expect(launch).toHaveBeenCalledTimes(1);
     expect(launch).toHaveBeenCalledWith('Hello Miki');
   });
+  it('keeps listening through punctuation-only finals before recognizing speech', async () => {
+    await click();
+    await act(async () => {
+      mockCapture.onTranscription('-');
+      mockCapture.onTranscription(' ... ');
+      mockCapture.onTranscription('🎵');
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Cancel listening');
+    await act(async () => mockCapture.onTranscription('  こんにちは  '));
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(launch).toHaveBeenCalledWith('こんにちは');
+  });
   it('dismisses the native text keyboard while listening without opening a chat', async () => {
     const postMessage = jest.fn();
     (window as any).ReactNativeWebView = { postMessage };

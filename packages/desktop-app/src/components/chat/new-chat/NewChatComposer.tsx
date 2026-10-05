@@ -72,7 +72,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     transcriptionOnly: true,
     onTranscription: text => {
       const transcript = text.trim();
-      if (!acceptingTranscriptRef.current || !transcript) return;
+      // A recognizer can finalize silence as punctuation (for example "-").
+      // Keep listening until it recognizes speech before creating a chat.
+      if (!acceptingTranscriptRef.current || !/[\p{L}\p{N}]/u.test(transcript)) return;
       // Claim the first final transcript before dispatch. Repeated finals and late
       // callbacks after cancel cannot create a second chat or send another turn.
       acceptingTranscriptRef.current = false;
