@@ -1,0 +1,54 @@
+$defs:
+  P1TaskRejectPendingToolInput:
+    type: object
+    additionalProperties: false
+    required: [action, task_id, session_id, tool_execution_id, reason]
+    properties:
+      action: { type: string, const: reject_pending_tool }
+      task_id:
+        { type: string, minLength: 1, description: Exact authorized local or delegated task. }
+      session_id:
+        {
+          type: string,
+          minLength: 1,
+          description: Exact session bound to this task's persisted run.,
+        }
+      tool_execution_id:
+        { type: string, minLength: 1, description: Exact pending approval ID from the inventory. }
+      reason:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 1200,
+          description: Attributable manager decision reason.,
+        }
+
+  P1TaskRejectPendingToolOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, task_id, session_id, tool_execution_id, status]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: reject_pending_tool }
+      task_id: { type: string }
+      ticket_id: { type: string }
+      session_id: { type: string }
+      tool_execution_id: { type: string }
+      status: { type: string, enum: [approved, rejected, already_resolved] }
+      decision_actor:
+        type: object
+        additionalProperties: false
+        required:
+          [
+            manager_employee_id,
+            source_device_id,
+            origin_session_id,
+            request_id,
+            original_requester_email,
+          ]
+        properties:
+          manager_employee_id: { type: string }
+          source_device_id: { type: string }
+          origin_session_id: { type: string }
+          request_id: { type: string }
+          original_requester_email: { type: string }

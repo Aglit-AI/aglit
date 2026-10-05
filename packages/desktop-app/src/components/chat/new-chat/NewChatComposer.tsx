@@ -9,7 +9,6 @@ import { Send } from 'lucide-react';
 
 import { PastedContentInput } from '../PastedContentInput';
 import { ChatAttachmentControls } from '../shared/ChatAttachmentControls';
-import { useMobileChatViewport } from '../shared/useMobileChatViewport';
 import {
   buildAttachmentFromFile,
   dataTransferHasFiles,
@@ -17,6 +16,7 @@ import {
   getFilesFromFileList,
   resolveAttachmentPreview,
 } from '../shared/chatInputAttachmentUtils';
+import { useMobileChatViewport } from '../shared/useMobileChatViewport';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
@@ -30,7 +30,6 @@ interface NewChatComposerProps {
   onDraftChange: (value: string) => void;
   onSubmit: (draftOverride?: string) => void;
   onStartVoice: (transcript: string) => void;
-  onOpenVoice?: () => Promise<void>;
   launchingText: boolean;
   launchingVoice: boolean;
   initializingSession: boolean;
@@ -48,7 +47,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   onDraftChange,
   onSubmit,
   onStartVoice,
-  onOpenVoice,
   launchingText,
   launchingVoice,
   initializingSession,
@@ -93,19 +91,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     setListening(false);
   }, [recorder.cancelRecording, recorder.disconnectWebSocket]);
   const toggleListening = async () => {
-    if (onOpenVoice) {
-      if (startupPendingRef.current) return;
-      startupPendingRef.current = true;
-      setStartupPending(true);
-      try {
-        // Open the scoped continuous call before capturing its first turn.
-        await onOpenVoice();
-      } finally {
-        startupPendingRef.current = false;
-        setStartupPending(false);
-      }
-      return;
-    }
     if (acceptingTranscriptRef.current) {
       cancelListening();
       return;
@@ -116,6 +101,10 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     startupPendingRef.current = true;
     setStartupPending(true);
     setListening(true);
+    inputRef.current?.blur();
+    (
+      window as Window & { ReactNativeWebView?: { postMessage?: (message: string) => void } }
+    ).ReactNativeWebView?.postMessage?.(JSON.stringify({ type: 'mobileNewChatKeyboardDismiss' }));
     try {
       await recorder.startRecording();
     } catch {
@@ -201,6 +190,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       bridge.postMessage(JSON.stringify({ type: 'mobileNewChatKeyboardRequest' }));
     };
     const focusComposer = (retry = false) => {
+      if (acceptingTranscriptRef.current) return;
       const input = inputRef.current;
       if (!input || document.visibilityState === 'hidden') return;
       if (input.closest('[aria-hidden="true"], [inert]')) return;

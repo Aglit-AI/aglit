@@ -1,6 +1,7 @@
 import type { CallToolResult, Task } from '@aglit-ai/types';
 import type { EmployeeTaskReference } from './employee-task-dispatch';
 import { delegatedTaskExecution } from './canonical-employee-task';
+import { TASK_APPROVAL_ACTIONS } from '../task/task-approval-oversight';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -76,7 +77,9 @@ export function scopeEmployeeTaskResult(
       task: manager,
       employeeTask: { ...reference, manager, employee },
       result:
-        employeeResult.action === 'cancel'
+        TASK_APPROVAL_ACTIONS.has(String(employeeResult.action))
+          ? employeeResult
+          : employeeResult.action === 'cancel'
           ? {
               success: !result.isError && employeeResult.success !== false,
               action: 'cancel',

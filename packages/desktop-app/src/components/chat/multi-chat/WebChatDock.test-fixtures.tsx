@@ -28,6 +28,8 @@ export const mockDock: {
   mockSelectParticipant: jest.Mock;
   mockUpdateChat: jest.Mock;
   mockAccountScopeKey: string;
+  mockChatRevealRequest: { identityKey: string } | null;
+  mockAcknowledgeChatReveal: jest.Mock;
 } = {
   mockViewedUpdate: undefined,
   mockDialogMountCount: 0,
@@ -45,6 +47,8 @@ export const mockDock: {
   mockSelectParticipant: jest.fn(),
   mockUpdateChat: jest.fn(),
   mockAccountScopeKey: 'email:allen@aglit.ai',
+  mockChatRevealRequest: null,
+  mockAcknowledgeChatReveal: jest.fn(),
 };
 
 jest.mock('./miniChatNavigation', () => ({ selectMiniChatDesktop: jest.fn() }));
@@ -78,6 +82,7 @@ jest.mock('../dialog/ChatDialog', () => ({
   ChatDialog: (props: {
     autoLaunch?: boolean;
     initialMessage?: string;
+    initialSession?: { messages?: Array<{ content?: string }> };
     layout?: string;
     onAutoLaunchComplete?: () => void;
     suppressPublicStreamPane?: boolean;
@@ -104,6 +109,9 @@ jest.mock('../dialog/ChatDialog', () => ({
         data-windowed={String(props.windowed)}
         data-preserve-stream={String(props.preserveLiveStreamOnPresentationChange)}
       >
+        {props.initialSession?.messages?.map((message, index) => (
+          <p key={index}>{message.content}</p>
+        ))}
         {props.additionalStreamPreview}
         <video data-testid="stream-video-probe" />
       </div>
@@ -185,6 +193,8 @@ jest.mock('../../../stores/webChatDockStore', () => ({
     selector({
       updateChat: mockDock.mockUpdateChat,
       accountScopeKey: mockDock.mockAccountScopeKey,
+      chatRevealRequest: mockDock.mockChatRevealRequest,
+      acknowledgeChatReveal: mockDock.mockAcknowledgeChatReveal,
     }),
 }));
 
@@ -216,6 +226,8 @@ export function resetWebChatDockTestState() {
   mockDock.mockSelectParticipant.mockReset();
   window.sessionStorage.clear();
   mockDock.mockAccountScopeKey = 'email:allen@aglit.ai';
+  mockDock.mockChatRevealRequest = null;
+  mockDock.mockAcknowledgeChatReveal.mockReset();
   useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
 }
 

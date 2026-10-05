@@ -199,6 +199,9 @@ export function assertEmployeeTaskArguments(
     cancel: ['taskId'],
     get_run: ['taskId', 'runId'],
     list_runs: ['taskId', 'limit'],
+    list_pending_approvals: ['task_id', 'session_id', 'limit'],
+    approve_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],
+    reject_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],
     update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId'],
     resume: ['task_id', 'run_id'],
     pause_until: ['task_id', 'run_id', 'session_id', 'reason', 'condition', 'resource'],
@@ -215,7 +218,7 @@ export function assertEmployeeTaskArguments(
     ],
   };
   if (!fields[action]) throw new Error('This task operation is not delegatable');
-  const snakeScope = ['resume', 'pause_until', 'continue'].includes(action);
+  const snakeScope = ['resume', 'pause_until', 'continue', 'list_pending_approvals', 'approve_pending_tool', 'reject_pending_tool'].includes(action);
   const workspaceField = snakeScope ? 'workspace_id' : 'workspaceId';
   const allowed = [
     'action',

@@ -12,6 +12,21 @@ import {
 describe('WebChatDock runtime lifecycle and workload', () => {
   beforeEach(resetWebChatDockTestState);
 
+  it('passes the optimistic first turn to the window before history hydration resolves', () => {
+    mockDock.mockConversation = {
+      id: chat.sessionId,
+      agentId: chat.agentId,
+      messages: [{ role: 'user', content: 'Show this immediately', status: 'queued' }],
+    };
+    mockDock.mockGetChat.mockImplementation(() => new Promise(() => {}));
+    const { getByTestId } = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    expect(getByTestId('chat-dialog-probe').textContent).toContain('Show this immediately');
+    expect(getByTestId('chat-dialog-probe').getAttribute('data-windowed')).toBe('true');
+    expect(mockDock.mockAutoLaunchCount).toBe(0);
+  });
+
   it('atomically consumes a launch and does not replay it after restore or expansion', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: chat.sessionId,
@@ -570,6 +585,40 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     );
 
     expect(scrollTo).toHaveBeenCalledWith({ left: 760, behavior: 'smooth' });
+  });
+
+  it.each([
+    { left: -360, right: 0, expected: 40 },
+    { left: 900, right: 1260, expected: 860 },
+    { left: 20, right: 380, expected: null },
+  ])('reveals a selected existing chat in place: %p', bounds => {
+    const second = { ...chat, deviceId: 'another-device' };
+    const view = render(
+      <WebChatDock chats={[chat, second]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    const cards = view.container.querySelectorAll<HTMLElement>('[data-chat-identity]');
+    dock.scrollLeft = 400;
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    jest.spyOn(dock, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 800 } as DOMRect);
+    jest.spyOn(cards[0], 'getBoundingClientRect').mockReturnValue(bounds as DOMRect);
+    jest.spyOn(cards[1], 'getBoundingClientRect').mockReturnValue({ left: 1800, right: 2160 } as DOMRect);
+    for (let click = 0; click < 2; click += 1) {
+      const request = { identityKey: cards[0].dataset.chatIdentity! };
+      mockDock.mockChatRevealRequest = request;
+      view.rerender(
+        <WebChatDock chats={[chat, second]} reservePendingPositions onClose={jest.fn()} onExpand={jest.fn()} />
+      );
+      expect(mockDock.mockAcknowledgeChatReveal).toHaveBeenLastCalledWith(request);
+    }
+    if (bounds.expected === null) expect(scrollTo).not.toHaveBeenCalled();
+    else {
+      expect(scrollTo).toHaveBeenCalledTimes(2);
+      expect(scrollTo).toHaveBeenLastCalledWith({ left: bounds.expected, behavior: 'smooth' });
+    }
+    expect(mockDock.mockDialogUnmountCount).toBe(0);
+    expect(Array.from(view.container.querySelectorAll('[data-chat-identity]'))).toEqual(Array.from(cards));
   });
 
   it('reveals an existing chat when reopening moves it to the right edge', () => {

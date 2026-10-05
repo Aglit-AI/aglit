@@ -120,6 +120,8 @@ const requireViewedUpdateScope = (chat: MiniChatDescriptor) => {
 
 type WebChatDockState = {
   accountScopeKey: string | null;
+  chatRevealRequest: { identityKey: string } | null;
+  acknowledgeChatReveal: (request: { identityKey: string }) => void;
   setAccountScope: (accountScopeKey: string | null) => void;
   chats: MiniChatDescriptor[];
   replaceSavedChats: (chats: MiniChatDescriptor[]) => void;
@@ -359,12 +361,16 @@ const pruneTimestampRecord = (value: Record<string, number>): Record<string, num
 
 export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   accountScopeKey: null,
+  chatRevealRequest: null,
+  acknowledgeChatReveal: request =>
+    set(state => (state.chatRevealRequest === request ? { chatRevealRequest: null } : state)),
   setAccountScope: accountScopeKey =>
     set(state =>
       state.accountScopeKey === accountScopeKey && (accountScopeKey || state.chats.length === 0)
         ? state
         : {
             accountScopeKey,
+            chatRevealRequest: null,
             chats: readPersistedChats(accountScopeKey),
             viewedUpdates: {},
             viewedUpdateEpoch: state.viewedUpdateEpoch + 1,
@@ -451,7 +457,8 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       };
       const chats = mergeOpenedDockChat(state.chats, next, options?.authenticatedOwner === true);
       persistChats(chats, state.accountScopeKey);
-      return { chats };
+      // Opening is an explicit navigation request even when the saved order is unchanged.
+      return { chats, chatRevealRequest: { identityKey: miniChatIdentityKey(next) } };
     });
   },
   openChats: candidates =>

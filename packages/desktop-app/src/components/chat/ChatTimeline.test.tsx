@@ -700,6 +700,27 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('keeps examples hidden after a sent message while history is rehydrating', async () => {
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline
+        {...baseProps()}
+        sessionProp={
+          {
+            ...baseProps().sessionProp,
+            id: 'session-1',
+            agentId: 'test-agent',
+            messages: [],
+            toolExecutions: [],
+            sessionContext: { awaitingUserMessage: true },
+          } as any
+        }
+        showExampleChipsInEmptyState={true}
+        userMessageSentCounter={1}
+      />
+    );
+    expect(host.textContent).not.toContain('"Run tests"');
+    await cleanup();
+  });
   it('shows pending approval banner when store has pending approval', async () => {
     // Note: pendingToolApproval is now read from stores via useTextChatTimelineController.
     // To test this, we need to update the mock to return a pending approval.
