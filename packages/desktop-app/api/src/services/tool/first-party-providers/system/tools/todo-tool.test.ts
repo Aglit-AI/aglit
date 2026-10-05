@@ -334,10 +334,12 @@ describe('TodoTool', () => {
     }
   );
 
-  it.each(['rendered', 'capture-failed', 'missing-image'])(
+  it.each(['rendered', 'opaque-file', 'capture-failed', 'missing-image'])(
     'requires real image bytes for a nonvisual source result: %s',
     async scenario => {
       const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-preview-proof-'));
+      const opaqueAssetUri = '/session-assets/agent-test/session-test/result.bin';
+      if (scenario === 'opaque-file') fs.writeFileSync(path.join(sessionPath, 'result.bin'), Buffer.from([1, 2, 3]));
       const capture = jest
         .spyOn(approvalPreview, 'captureToolPreviewImage')
         .mockImplementation(async (_input, outputPath) => {
@@ -383,7 +385,7 @@ describe('TodoTool', () => {
               timestamp: new Date(),
               isError: false,
               arguments: { action: 'type', text: 'pnpm test' },
-              result: null,
+              result: scenario === 'opaque-file' ? { output: 'PASS focused checks', assetUri: opaqueAssetUri } : null,
               fullToolData: {
                 response: {
                   _meta: { result: { output: 'PASS focused checks' } },
@@ -410,7 +412,7 @@ describe('TodoTool', () => {
             id: 'mark-done',
           } as any
         );
-        if (scenario !== 'rendered') {
+        if (scenario === 'capture-failed' || scenario === 'missing-image') {
           expect(result.isError).toBe(true);
           expect(todoService.markTodoDone).not.toHaveBeenCalled();
           expect(notify).not.toHaveBeenCalled();
@@ -426,7 +428,7 @@ describe('TodoTool', () => {
           expect.objectContaining({
             execution: expect.objectContaining({
               id: 'test-execution',
-              result: { output: 'PASS focused checks' },
+              result: expect.objectContaining({ output: 'PASS focused checks' }),
             }),
             phase: 'response',
           }),

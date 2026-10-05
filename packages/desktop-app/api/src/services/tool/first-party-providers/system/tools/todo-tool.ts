@@ -1172,7 +1172,12 @@ export class TodoTool extends BaseTool {
         undefined,
         execution
       );
-      if (resolved.proof) return resolved;
+      if (
+        resolved.proof &&
+        (resolved.proof.mimeType?.startsWith('image/') ||
+          resolved.proof.thumbnailAssetUri ||
+          resolved.proof.framePath)
+      ) return resolved;
     }
     const result = resolveAuditedToolPreviewResult(execution);
     if (result === undefined) {
