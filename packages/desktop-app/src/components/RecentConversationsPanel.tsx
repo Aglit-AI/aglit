@@ -13,6 +13,7 @@ import {
 } from '@aglit-ai/types';
 import {
   AlertTriangle,
+  Filter,
   FlaskConical,
   GitBranch,
   Globe,
@@ -70,7 +71,20 @@ import { stripPastedTags } from './chat/PastedContentInput';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
 import { ChatStarButton } from './chat/shared/ChatStarButton';
 import { resolveToolReason } from './chat/utils/toolReason';
+import {
+  DEFAULT_RECENT_CHAT_FILTERS,
+  type RecentChatFilters,
+  type RecentChatTaskMetadata,
+  matchesRecentChatFilters,
+  matchesRecentChatScope,
+  persistRecentChatFilters,
+  readRecentChatFilters,
+  recentChatFilterScopeKey,
+  recentChatTaskMetadata,
+} from './recentChatFilters';
 import { SecureImage } from './shared/SecureMedia';
+import { TaskSprintFilter } from './tasks/TaskSprintFilter';
+import { planningCycleDate } from './tasks/taskTimelineDate';
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -897,6 +911,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   includeTaskConversations = true,
   hideHeader = false,
   compact = false,
+  selectedEmployeeDeviceId,
+  selectedEmployeeWorkspaceId,
   onEmployeeSelect,
 }: RecentConversationsPanelProps) {
   const { t } = useTypedTranslation();
@@ -922,6 +938,50 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const effectiveRemoteWorkspaceId = remoteScopeWorkspaceId || remoteRouteWorkspaceId;
   const effectiveRemoteDeviceId = remoteScopeDeviceId || remoteRouteDeviceId;
+  const employeeScope = React.useMemo(
+    () => ({
+      deviceId:
+        selectedEmployeeDeviceId?.trim() ||
+        (isRemoteWorkspaceContext ? effectiveRemoteDeviceId : null),
+      workspaceId:
+        selectedEmployeeWorkspaceId?.trim() === 'default'
+          ? null
+          : selectedEmployeeWorkspaceId?.trim() ||
+            (isRemoteWorkspaceContext ? effectiveRemoteWorkspaceId : null),
+      agentId: agentId?.trim() || null,
+    }),
+    [
+      selectedEmployeeDeviceId,
+      selectedEmployeeWorkspaceId,
+      effectiveRemoteDeviceId,
+      effectiveRemoteWorkspaceId,
+      isRemoteWorkspaceContext,
+      agentId,
+    ]
+  );
+  const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
+  const filterScopeKey = recentChatFilterScopeKey(remoteAccountLabel, employeeScope);
+  const [filterState, setFilterState] = React.useState(() => ({
+    scope: filterScopeKey,
+    value: readRecentChatFilters(filterScopeKey),
+  }));
+  const filters =
+    filterState.scope === filterScopeKey
+      ? filterState.value
+      : readRecentChatFilters(filterScopeKey);
+  const updateFilters = (update: Partial<RecentChatFilters>) => {
+    const value = { ...filters, ...update };
+    setFilterState({ scope: filterScopeKey, value });
+    persistRecentChatFilters(filterScopeKey, value);
+  };
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
+  const [taskFilterState, setTaskFilterState] = React.useState<{
+    scope: string;
+    value: Record<string, RecentChatTaskMetadata>;
+  }>({ scope: '', value: {} });
+  const taskFilterScope = JSON.stringify([remoteAccountLabel, employeeScope]);
+  const taskFilterMetadata = taskFilterState.scope === taskFilterScope ? taskFilterState.value : {};
+  const currentCycleStartDate = planningCycleDate(new Date());
   const isSharedRemoteWorkspaceContext = Boolean(effectiveRemoteWorkspaceId);
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const remoteWorkspaceAuthReady =
@@ -959,6 +1019,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         deviceId: effectiveRemoteDeviceId?.trim() || null,
         workspaceId: effectiveRemoteWorkspaceId?.trim() || null,
         agentId: normalizedAgentId,
+        employeeScope,
       });
     }
 
@@ -972,6 +1033,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     effectiveRemoteWorkspaceId,
     isRemoteWorkspaceContext,
     accountDevices,
+    employeeScope,
   ]);
   const lastIdentityFetchKeyRef = React.useRef<string | null>(null);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
@@ -1000,7 +1062,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           limit,
           agentId?.trim() || undefined,
           normalizedOffset,
-          options?.force ? { force: true } : undefined
+          {
+            ...(options?.force ? { force: true } : {}),
+            ...(isRemoteWorkspaceContext && employeeScope.deviceId
+              ? {
+                  employeeScope: {
+                    deviceId: employeeScope.deviceId,
+                    workspaceId: employeeScope.workspaceId,
+                  },
+                }
+              : {}),
+          }
         );
         console.debug('[RecentConversationsPanel] fetchSummaries:done', {
           requestId,
@@ -1024,6 +1096,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       isSharedRemoteWorkspaceContext,
       loadRecentConversations,
       remoteWorkspaceAuthReady,
+      employeeScope,
     ]
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
@@ -1032,38 +1105,51 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const getStoreActivityState = useSessionStreamingStore(state => state.getActivityState);
   const conversations = useSessionConversationStore(state => state.conversations);
   const [searchResults, setSearchResults] = React.useState<ConversationSearchResult[]>([]);
+  const [searchResultScope, setSearchResultScope] = React.useState<string | null>(null);
+  const searchGenerationRef = React.useRef(0);
+  const searchIdentityRef = React.useRef(recentConversationsIdentityKey);
+  searchIdentityRef.current = recentConversationsIdentityKey;
   const [taskPresentationBySessionId, setTaskPresentationBySessionId] = React.useState<
     Record<string, PersistedTaskPresentationMetadata>
   >({});
   const attemptedTaskPresentationIdsRef = React.useRef(new Set<string>());
   const taskPresentationCandidates = React.useMemo(
     () => [
-      ...summaries,
-      ...customEntries.map(entry => entry.summary),
+      ...summaries.filter(summary => matchesRecentChatScope(summary, employeeScope)),
+      ...customEntries
+        .map(entry => entry.summary)
+        .filter(summary => matchesRecentChatScope(summary, employeeScope)),
+      ...(defaultSummaries ?? []).filter(summary => matchesRecentChatScope(summary, employeeScope)),
       ...searchResults.map(result => ({
         id: result.sessionId,
         agentId: result.agentId,
-        sessionContext: undefined,
+        sessionContext: {
+          deviceId: employeeScope.deviceId,
+          workspaceId: employeeScope.workspaceId,
+        },
       })),
     ],
-    [customEntries, searchResults, summaries]
+    [customEntries, searchResults, summaries, defaultSummaries, employeeScope]
   );
   React.useEffect(() => {
     let cancelled = false;
+    let settled = false;
     const pending = taskPresentationCandidates.flatMap(summary => {
       const taskId = resolveSessionTaskId({
         id: summary.id,
         sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
       });
-      if (!taskId || attemptedTaskPresentationIdsRef.current.has(taskId)) {
+      const lookupKey = JSON.stringify([taskFilterScope, summary.id, taskId]);
+      if (!taskId || attemptedTaskPresentationIdsRef.current.has(lookupKey)) {
         return [];
       }
-      attemptedTaskPresentationIdsRef.current.add(taskId);
+      attemptedTaskPresentationIdsRef.current.add(lookupKey);
       const context = summary.sessionContext as Record<string, unknown> | undefined;
       return [
         {
           sessionId: summary.id,
           taskId,
+          lookupKey,
           agentId: summary.agentId,
           deviceId:
             typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId,
@@ -1097,10 +1183,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         return {
           sessionId: candidate.sessionId,
           metadata: readPersistedTaskPresentationMetadata(result.data?.task),
+          filters: recentChatTaskMetadata(result.data?.task),
         };
       })
     ).then(resolved => {
       if (cancelled) return;
+      settled = true;
+      setTaskFilterState(previous => {
+        const next = previous.scope === taskFilterScope ? { ...previous.value } : {};
+        for (const item of resolved) if (item) next[item.sessionId] = item.filters;
+        return { scope: taskFilterScope, value: next };
+      });
       setTaskPresentationBySessionId(previous => {
         const next = { ...previous };
         for (const item of resolved) {
@@ -1113,8 +1206,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     });
     return () => {
       cancelled = true;
+      if (!settled)
+        for (const candidate of pending)
+          attemptedTaskPresentationIdsRef.current.delete(candidate.lookupKey);
     };
-  }, [effectiveRemoteDeviceId, effectiveRemoteWorkspaceId, taskPresentationCandidates]);
+  }, [
+    effectiveRemoteDeviceId,
+    effectiveRemoteWorkspaceId,
+    taskPresentationCandidates,
+    employeeScope,
+    taskFilterScope,
+  ]);
   const dockChats = useWebChatDockStore(state => state.chats);
   const streamingSessionEntries = React.useMemo(
     () => Object.entries(activeSessionsMap),
@@ -1541,6 +1643,22 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () =>
       displaySummaries.filter(entry => {
         if (
+          !matchesRecentChatScope(entry.summary, employeeScope) ||
+          !matchesRecentChatFilters(
+            entry.summary,
+            entry.isActive,
+            taskFilterMetadata[entry.summary.id],
+            filters,
+            currentCycleStartDate,
+            getLastMessageActivityMs(
+              entry.summary,
+              entry.activeEntry,
+              conversations[entry.summary.id]
+            )
+          )
+        )
+          return false;
+        if (
           !includeTaskConversations &&
           isTaskLinkedConversation(entry.summary, conversations[entry.summary.id])
         ) {
@@ -1562,7 +1680,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         );
         return Boolean(previewText);
       }),
-    [conversations, displaySummaries, includeTaskConversations]
+    [
+      conversations,
+      displaySummaries,
+      includeTaskConversations,
+      employeeScope,
+      taskFilterMetadata,
+      filters,
+      currentCycleStartDate,
+    ]
   );
   const stars = useChatStars(isRemoteWorkspaceContext && remoteWorkspaceAuthReady, summaries, {
     workspaceId: effectiveRemoteWorkspaceId,
@@ -1582,6 +1708,20 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     ];
     const unique = new Map<string, P1ChatConversationSummary>();
     for (const summary of entries) {
+      if (
+        !matchesRecentChatScope(summary, employeeScope) ||
+        (!includeTaskConversations &&
+          isTaskLinkedConversation(summary, conversations[summary.id])) ||
+        !matchesRecentChatFilters(
+          summary,
+          isSummaryActive(summary),
+          taskFilterMetadata[summary.id],
+          filters,
+          currentCycleStartDate,
+          getLastMessageActivityMs(summary, undefined, conversations[summary.id])
+        )
+      )
+        continue;
       const ref = resolveChatStarRef(summary, {
         workspaceId: effectiveRemoteWorkspaceId,
         deviceId: effectiveRemoteDeviceId,
@@ -1598,8 +1738,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     stars.choices,
     effectiveRemoteWorkspaceId,
     effectiveRemoteDeviceId,
+    employeeScope,
+    includeTaskConversations,
+    conversations,
+    taskFilterMetadata,
+    filters,
+    currentCycleStartDate,
   ]);
-  const renderStar = (summary: P1ChatConversationSummary, displayTitle: string, overlay = false) => {
+  const renderStar = (
+    summary: P1ChatConversationSummary,
+    displayTitle: string,
+    overlay = false
+  ) => {
     const ref = starRefFor(summary);
     if (!isRemoteWorkspaceContext || !ref) return null;
     const starred = stars.ready && isChatStarred(summary, ref, stars.choices);
@@ -1942,38 +2092,104 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   */
 
   // Search functionality
-  const runConversationSearch = React.useCallback(async (queryInput: string) => {
-    const query = queryInput.trim();
-    if (!query) {
-      setSearchResults([]);
-      setShowSearchResults(false);
-      setIsSearching(false);
-      return;
-    }
+  const runConversationSearch = React.useCallback(
+    async (queryInput: string) => {
+      const generation = ++searchGenerationRef.current;
+      const identity = recentConversationsIdentityKey;
+      const isCurrent = () =>
+        generation === searchGenerationRef.current && identity === searchIdentityRef.current;
+      const query = queryInput.trim();
+      if (!query) {
+        setSearchResults([]);
+        setShowSearchResults(false);
+        setIsSearching(false);
+        return;
+      }
 
-    setIsSearching(true);
-    try {
-      const result = await executeTool({
-        toolName: 'p1_chat',
-        agentId: 'root-agent',
-        args: { action: 'search', query, limit: 20 },
-        x_aglit_ai_tool_reason: 'UI: Search conversations',
-      });
+      setIsSearching(true);
+      try {
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          ...(employeeScope.agentId ? { agentId: employeeScope.agentId } : {}),
+          ...(employeeScope.deviceId ? { deviceId: employeeScope.deviceId } : {}),
+          ...(employeeScope.workspaceId ? { workspaceId: employeeScope.workspaceId } : {}),
+          args: { action: 'search', query, limit: 20 },
+          x_aglit_ai_tool_reason: 'UI: Search conversations',
+        });
 
-      if (result?.success && result.data?.results) {
-        setSearchResults(result.data.results as unknown as ConversationSearchResult[]);
-        setShowSearchResults(true);
-      } else {
+        if (!isCurrent()) return;
+        setSearchResultScope(identity);
+        if (result?.success && result.data?.results) {
+          setSearchResults(result.data.results as unknown as ConversationSearchResult[]);
+          setShowSearchResults(true);
+        } else {
+          setSearchResults([]);
+          setShowSearchResults(true);
+        }
+      } catch {
+        if (!isCurrent()) return;
+        setSearchResultScope(identity);
         setSearchResults([]);
         setShowSearchResults(true);
+      } finally {
+        if (isCurrent()) setIsSearching(false);
       }
-    } catch {
-      setSearchResults([]);
-      setShowSearchResults(true);
-    } finally {
-      setIsSearching(false);
-    }
-  }, []);
+    },
+    [employeeScope, recentConversationsIdentityKey]
+  );
+
+  React.useEffect(() => {
+    if (searchQuery.trim()) void runConversationSearch(searchQuery);
+  }, [recentConversationsIdentityKey]);
+
+  const searchSummaryFor = (result: ConversationSearchResult): P1ChatConversationSummary =>
+    summaries.find(
+      summary => summary.id === result.sessionId && matchesRecentChatScope(summary, employeeScope)
+    ) ?? {
+      id: result.sessionId,
+      agentId: result.agentId,
+      agentName: result.agentName || result.agentId,
+      title: result.title,
+      preview: result.snippet,
+      lastActivity: new Date(result.lastActivity).toISOString(),
+      status: 'completed',
+      messageCount: 0,
+      toolExecutionCount: 0,
+      hasErrors: false,
+      sessionContext: {
+        deviceId: employeeScope.deviceId ?? undefined,
+        workspaceId: employeeScope.workspaceId ?? undefined,
+      },
+    };
+  const filteredSearchResults =
+    searchResultScope === recentConversationsIdentityKey
+      ? searchResults.filter(result => {
+          const summary = searchSummaryFor(result);
+          // Search returns no run status. A filtered status needs an authorized summary.
+          if (
+            filters.status !== 'all' &&
+            !summaries.some(
+              candidate =>
+                candidate.id === result.sessionId &&
+                matchesRecentChatScope(candidate, employeeScope)
+            )
+          )
+            return false;
+          return (
+            matchesRecentChatScope(summary, employeeScope) &&
+            (includeTaskConversations ||
+              !isTaskLinkedConversation(summary, conversations[summary.id])) &&
+            matchesRecentChatFilters(
+              summary,
+              isSummaryActive(summary),
+              taskFilterMetadata[summary.id],
+              filters,
+              currentCycleStartDate,
+              getLastMessageActivityMs(summary, undefined, conversations[summary.id])
+            )
+          );
+        })
+      : [];
 
   const handleSearchChange = React.useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2000,6 +2216,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
 
   const clearSearch = React.useCallback(() => {
+    ++searchGenerationRef.current;
     setSearchQuery('');
     setSearchResults([]);
     setShowSearchResults(false);
@@ -2048,6 +2265,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           fallback: extractTaskTitleFromMessage(result.snippet),
         }).title || sanitizeTitle(result.title, t('common.sessionHistory.session'));
       const summary: P1ChatConversationSummary = {
+        ...searchSummaryFor(result),
         id: result.sessionId,
         agentId: result.agentId,
         agentName: result.agentName || result.agentId,
@@ -2076,7 +2294,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       // Clear search after selection
       clearSearch();
     },
-    [clearSearch, onConversationClick]
+    [clearSearch, onConversationClick, summaries, employeeScope]
   );
 
   const handleConversationClick = React.useCallback(
@@ -2334,6 +2552,157 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     );
   }
 
+  const scopedTaskMetadata = displaySummaries
+    .filter(entry => matchesRecentChatScope(entry.summary, employeeScope))
+    .map(entry => taskFilterMetadata[entry.summary.id])
+    .filter((metadata): metadata is RecentChatTaskMetadata => Boolean(metadata));
+  const projectOptions = [
+    ...new Map(
+      scopedTaskMetadata
+        .filter(metadata => metadata.projectId && metadata.projectName)
+        .map(metadata => [metadata.projectId!, metadata.projectName!])
+    ).entries(),
+  ];
+  const tagOptions = [
+    ...new Set(scopedTaskMetadata.flatMap(metadata => metadata.tags ?? [])),
+  ].sort();
+  const cycleOptions = [
+    ...new Set(
+      scopedTaskMetadata.flatMap(metadata =>
+        [metadata.cycleStartDate, ...(metadata.workedCycleStartDates ?? [])].filter(
+          (date): date is string => Boolean(date)
+        )
+      )
+    ),
+  ];
+  const hasFilters = JSON.stringify(filters) !== JSON.stringify(DEFAULT_RECENT_CHAT_FILTERS);
+  const filterControls = (
+    <div className="flex-none px-3 pb-2 pt-2">
+      <button
+        type="button"
+        aria-label="Filter chats"
+        aria-expanded={filtersOpen}
+        onClick={() => setFiltersOpen(open => !open)}
+        className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-medium ${hasFilters ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 text-neutral-700'}`}
+      >
+        <Filter size={14} /> Filters{hasFilters ? ' applied' : ''}
+      </button>
+      {filtersOpen ? (
+        <div
+          role="group"
+          aria-label="Chat filters"
+          onKeyDown={event => {
+            if (event.key === 'Escape') setFiltersOpen(false);
+          }}
+          className="mt-2 flex max-h-[45vh] flex-col gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 text-sm"
+        >
+          <label>
+            Status{' '}
+            <select
+              aria-label="Filter chats by status"
+              value={filters.status}
+              onChange={event =>
+                updateFilters({ status: event.target.value as RecentChatFilters['status'] })
+              }
+              className="ml-2 h-9 rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="all">All statuses</option>
+              <option value="active">Active</option>
+              <option value="completed">Completed</option>
+            </select>
+          </label>
+          <label>
+            Project{' '}
+            <select
+              aria-label="Filter chats by Project"
+              value={filters.projectId}
+              onChange={event => updateFilters({ projectId: event.target.value })}
+              className="ml-2 h-9 max-w-full rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="all">All chats</option>
+              <option value="unassigned">No project</option>
+              {projectOptions.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Tag{' '}
+            <select
+              aria-label="Filter chats by tag"
+              value={filters.tag}
+              onChange={event => updateFilters({ tag: event.target.value })}
+              className="ml-2 h-9 rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="all">All tags</option>
+              {tagOptions.map(tag => (
+                <option key={tag} value={tag}>
+                  {tag}
+                </option>
+              ))}
+            </select>
+          </label>
+          <TaskSprintFilter
+            subject="chats"
+            filter={filters}
+            currentCycleStartDate={currentCycleStartDate}
+            availableCycleStartDates={cycleOptions}
+            onChange={updateFilters}
+          />
+          <label>
+            Activity from{' '}
+            <input
+              type="date"
+              aria-label="Filter chats after date"
+              value={filters.after}
+              onChange={event => updateFilters({ after: event.target.value })}
+              className="h-9 max-w-full rounded-lg border border-neutral-200 px-2"
+            />
+          </label>
+          <label>
+            Activity through{' '}
+            <input
+              type="date"
+              aria-label="Filter chats before date"
+              value={filters.before}
+              onChange={event => updateFilters({ before: event.target.value })}
+              className="h-9 max-w-full rounded-lg border border-neutral-200 px-2"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              updateFilters(DEFAULT_RECENT_CHAT_FILTERS);
+              clearSearch();
+            }}
+            className="rounded-lg border border-neutral-200 px-3 py-2 text-sm font-medium"
+          >
+            Clear filters
+          </button>
+        </div>
+      ) : null}
+      {hasFilters && !loading && visibleDisplaySummaries.length === 0 && !showSearchResults ? (
+        <p role="status" className="mt-2 text-xs text-neutral-500">
+          No chats match these filters.
+        </p>
+      ) : null}
+      {hasMore && hasFilters && !showSearchResults ? (
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => {
+            void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, requestedLimit);
+          }}
+          className="mt-2 rounded-lg border border-neutral-200 px-3 py-2 text-xs"
+        >
+          Load more chats
+        </button>
+      ) : null}
+    </div>
+  );
+
   return (
     <div
       className={`relative flex min-h-0 flex-col overflow-hidden bg-white text-neutral-950 ${
@@ -2402,10 +2771,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               const href = getConversationHref?.(summary, context);
               const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
               return (
-                <div
-                  key={chatStarIdentity(ref)}
-                  className="relative w-[98.42px] shrink-0"
-                >
+                <div key={chatStarIdentity(ref)} className="relative w-[98.42px] shrink-0">
                   {React.createElement(
                     href ? 'a' : 'button',
                     {
@@ -2465,6 +2831,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </section>
       ) : null}
 
+      {filterControls}
       {/* Search Bar */}
       <div className="flex-shrink-0 px-3 pb-2 pt-3">
         <div className="relative">
@@ -2497,7 +2864,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       </div>
 
       {/* Search Results */}
-      {showSearchResults && searchResults.length > 0 && (
+      {showSearchResults && filteredSearchResults.length > 0 && (
         <div
           className={`min-h-0 overflow-y-auto px-1 pb-2 scrollbar-hide ${
             hideHeader ? '' : 'flex-1 pb-3'
@@ -2505,12 +2872,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         >
           <div className="px-3 pb-1 text-[11px] font-medium text-neutral-500">
             {t('common.sessionHistory.searchResultsFor', {
-              count: searchResults.length,
+              count: filteredSearchResults.length,
               query: searchQuery,
             })}
           </div>
           <div>
-            {searchResults.map(result => {
+            {filteredSearchResults.map(result => {
               const isUnread = isUnreadConversation(result.sessionId);
               const taskPresentation = taskPresentationBySessionId[result.sessionId];
               const matchingSummary =
@@ -2627,7 +2994,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       )}
 
       {/* No Search Results */}
-      {showSearchResults && searchResults.length === 0 && !isSearching && searchQuery && (
+      {showSearchResults && filteredSearchResults.length === 0 && !isSearching && searchQuery && (
         <div className="flex flex-1 items-center justify-center px-4">
           <div className="text-center text-xs text-neutral-500">
             <Search size={24} className="mx-auto mb-2 opacity-50" />

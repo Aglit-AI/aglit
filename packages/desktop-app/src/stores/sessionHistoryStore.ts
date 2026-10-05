@@ -55,6 +55,8 @@ const isInternalHiddenConversationId = (sessionId: string | null | undefined): b
 };
 
 type LoadRecentConversationsOptions = {
+  /** A display scope, intersected with the authenticated account inventory. */
+  employeeScope?: { deviceId: string; workspaceId?: string | null };
   /** Optional "chats only from this user" query; omitted by default. */
   remoteAuthUserEmail?: string;
   force?: boolean;
@@ -416,7 +418,13 @@ const loadRecentConversationSummaries = async (
     typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
   const remoteAuthUserEmail = normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
   if (isGlobalRecentChats()) {
-    const targets = await recentChatTargets();
+    const targets = (await recentChatTargets()).filter(
+      target =>
+        !options?.employeeScope ||
+        (target.deviceId === options.employeeScope.deviceId &&
+          (!options.employeeScope.workspaceId ||
+            target.workspaceId === options.employeeScope.workspaceId))
+    );
     if (!targets.length)
       return { summaries: [], totalCount: 0, hasMore: false, lastScanTime: new Date() };
     const results = await Promise.allSettled(
@@ -599,6 +607,7 @@ const buildRecentConversationRequestKey = (
     account: useRemoteBootstrapStore.getState().remoteAccountLabel,
     global: isGlobalRecentChats(),
     limit,
+    employeeScope: options?.employeeScope ?? null,
     offset: offset ?? 0,
     agentId: agentId ?? null,
     showHiddenChats,
@@ -608,10 +617,15 @@ const buildRecentConversationRequestKey = (
   });
 };
 
-const buildRecentConversationScopeKey = (): string => {
+const buildRecentConversationScopeKey = (
+  agentId?: string,
+  options?: LoadRecentConversationsOptions
+): string => {
   const isRemote = isRemoteChatMode();
   return JSON.stringify({
     remote: isRemote,
+    agentId: agentId ?? null,
+    employeeScope: options?.employeeScope ?? null,
     account: useRemoteBootstrapStore.getState().remoteAccountLabel,
     global: isGlobalRecentChats(),
     deviceId: isRemote && !isGlobalRecentChats() ? (getRemoteDeviceId() ?? null) : null,
@@ -683,7 +697,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     }
 
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
-    const scopeKey = buildRecentConversationScopeKey();
+    const scopeKey = buildRecentConversationScopeKey(agentId, options);
     if (recentConversationsLoadPromise && recentConversationsLastRequestKey === requestKey) {
       return recentConversationsLoadPromise;
     }
@@ -713,7 +727,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     const isCurrentRequest = () =>
       requestGeneration === recentConversationsRequestGeneration &&
       recentConversationsLastRequestKey === requestKey &&
-      buildRecentConversationScopeKey() === scopeKey;
+      buildRecentConversationScopeKey(agentId, options) === scopeKey;
 
     recentConversationsLoadPromise = (async () => {
       set({
