@@ -2,6 +2,9 @@ p1_task:
   displayName: Task
   description: Local automation task management on this laptop. Split large objectives into smaller independently useful outcomes that fit a context window. Give each a concise self-contained handoff, acceptance criteria, and dependencies; do not copy full parent history. Set complexity to low by default (straightforward features and multi-site summaries), medium for complicated reasoning (difficult bugs or proofs), and high only for frontier research or novel concepts. Urgency and project size do not raise complexity. Create records work; only the run result confirms started or queued. Ordinary tools execute locally. Continue the task already linked to this chat. To track the current chat, use p1_system set_chat_title with createTask=true instead of creating a separate task. Use action="continue" to find overlapping existing local work. Create a child task only for a substantial, independently useful subtask with a distinct outcome, linked by parentTaskId. Ordinary steps, recovery, validation, and reviewer follow-ups remain in the current task; do not recursively create tasks for the same objective. Use action="get_active_count" before starting additional concurrent work; when it reports no available provider slots, enqueue additional work. Admission uses resident task-provider owners and pending launch reservations; priority never bypasses capacity. Roster, delegation, and teammate follow-ups use p1_employee, not this tool. After reviewing original evidence, an assigned manager accepts a delegated task on its canonical manager record with action="update", exact taskId, status="completed" and an evidence-backed resolutionNote. Verify the manager board with a bounded list; get may return the employee execution. Employee completion is ready for review and does not automatically accept the manager record. Use p1_employee for employee edits, pauses and continuation; a rejected local pause does not prohibit manager acceptance.
   x_aglit_ai_autoexecute:
+    - list_pending_approvals
+    - approve_pending_tool
+    - reject_pending_tool
     - get
     - get_active_count
     - list
@@ -254,6 +257,9 @@ p1_task:
       - $ref: ./cancel.yaml#/$defs/P1TaskCancelInput
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsInput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunInput
+      - $ref: ./list_pending_approvals.yaml#/$defs/P1TaskListPendingApprovalsInput
+      - $ref: ./approve_pending_tool.yaml#/$defs/P1TaskApprovePendingToolInput
+      - $ref: ./reject_pending_tool.yaml#/$defs/P1TaskRejectPendingToolInput
       - $ref: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigInput
       - $ref: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookInput
       - $ref: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookInput
@@ -285,6 +291,9 @@ p1_task:
         cancel: ./cancel.yaml#/$defs/P1TaskCancelInput
         list_runs: ./list_runs.yaml#/$defs/P1TaskListRunsInput
         get_run: ./get_run.yaml#/$defs/P1TaskGetRunInput
+        list_pending_approvals: ./list_pending_approvals.yaml#/$defs/P1TaskListPendingApprovalsInput
+        approve_pending_tool: ./approve_pending_tool.yaml#/$defs/P1TaskApprovePendingToolInput
+        reject_pending_tool: ./reject_pending_tool.yaml#/$defs/P1TaskRejectPendingToolInput
         get_webhook_config: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigInput
         enable_webhook: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookInput
         disable_webhook: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookInput
@@ -552,6 +561,9 @@ p1_task:
       - $ref: ./cancel.yaml#/$defs/P1TaskCancelOutput
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsOutput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunOutput
+      - $ref: ./list_pending_approvals.yaml#/$defs/P1TaskListPendingApprovalsOutput
+      - $ref: ./approve_pending_tool.yaml#/$defs/P1TaskApprovePendingToolOutput
+      - $ref: ./reject_pending_tool.yaml#/$defs/P1TaskRejectPendingToolOutput
       - $ref: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigOutput
       - $ref: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookOutput
       - $ref: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookOutput

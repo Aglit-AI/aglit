@@ -5041,7 +5041,8 @@ export class AgentManagementService {
       const executeToolsChildCall = _meta.executeToolsChildCall === true;
       const readActions: Record<string, readonly string[]> = {
         p1_file: ['view', 'search_paths', 'search_content'],
-        p1_task: ['get', 'list', 'get_run', 'list_runs', 'get_active_count'],
+        p1_task: ['get', 'list', 'get_run', 'list_runs', 'get_active_count', 'list_pending_approvals'],
+        p1_employee: ['list_pending_approvals'],
         p1_terminal: ['view', 'list', 'snapshot'],
         p1_system: ['get_chat_config'],
         p1_iphone: ['status', 'list'],
@@ -10618,7 +10619,12 @@ export class AgentManagementService {
       arguments: Record<string, any>;
       sessionId: string;
     },
-    manualActionId?: string
+    manualActionId?: string,
+    decisionOptions?: {
+      decisionActor: import('./paused-tool-service').ApprovalDecisionActor;
+      validate: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
+      beforeDecision: (entry: import('./paused-tool-service').PendingApprovalEntry) => Promise<void>;
+    }
   ): Promise<CallToolResult> {
     const toolApprovalService = this.getToolApprovalService();
     if (!toolApprovalService) {
@@ -10627,6 +10633,13 @@ export class AgentManagementService {
     await toolApprovalService.ensureStorageLoaded();
 
     const pendingApproval = toolApprovalService.getPendingApproval(toolExecutionId);
+    if (decisionOptions) {
+      if (!pendingApproval) throw new Error('The exact pending approval is unavailable.');
+      await decisionOptions.beforeDecision(pendingApproval);
+      const current = toolApprovalService.getPendingApproval(toolExecutionId);
+      if (!current) throw new Error('The exact pending approval was already resolved.');
+      decisionOptions.validate(current);
+    }
     // Approval state is authoritative. Validate it before consuming so a stale or misrouted
     // request can neither execute caller-supplied fallback data nor remove another agent's entry.
     if (!pendingApproval || pendingApproval.agentId !== agentId) {
@@ -10649,6 +10662,8 @@ export class AgentManagementService {
     // Manual input tools are expected to remain active while awaiting the user's choice. They
     // still need their pending approval consumed so the waiting resolver can continue.
     if (this.isToolExecutionActive(toolExecutionId) && !isManualPendingAction) {
+      if (decisionOptions)
+        throw new Error('Pending execution is already running; inspect its current state.');
       verboseLog(
         '⏭️ [AgentManagementService] Tool execution already in progress, skipping duplicate:',
         { toolExecutionId, agentId }
@@ -10670,6 +10685,7 @@ export class AgentManagementService {
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
       resolvedAt: new Date().toISOString(),
+      ...(decisionOptions ? { decisionActor: decisionOptions.decisionActor } : {}),
       ...(manualActionId ? { chosenActionId: manualActionId } : {}),
     });
 
@@ -11315,6 +11331,9 @@ export class AgentManagementService {
     reason?: string,
     options?: {
       hideReasonFromConversation?: boolean;
+      decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
+      validate?: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
+      beforeDecision?: (entry: import('./paused-tool-service').PendingApprovalEntry) => Promise<void>;
       fallbackToolInfo?: {
         toolName: string;
         arguments: Record<string, any>;
@@ -11329,6 +11348,15 @@ export class AgentManagementService {
     await toolApprovalService.ensureStorageLoaded();
 
     const hideReasonFromConversation = options?.hideReasonFromConversation === true;
+    if (options?.decisionActor) {
+      const pending = toolApprovalService.getPendingApproval(toolExecutionId);
+      if (!pending || pending.agentId !== agentId || !options.validate || !options.beforeDecision)
+        throw new Error('The exact pending approval is unavailable.');
+      await options.beforeDecision(pending);
+      const current = toolApprovalService.getPendingApproval(toolExecutionId);
+      if (!current) throw new Error('The exact pending approval was already resolved.');
+      options.validate(current);
+    }
     const fallbackToolInfo = options?.fallbackToolInfo;
     const rejectedAt = new Date().toISOString();
     const rejectionReason = reason?.trim();
@@ -11336,6 +11364,7 @@ export class AgentManagementService {
       status: 'rejected',
       resolvedAt: rejectedAt,
       message: reason,
+      ...(options?.decisionActor ? { decisionActor: options.decisionActor } : {}),
     });
 
     // If entry not found but we have fallback info from UI, use that instead
