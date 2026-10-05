@@ -38,10 +38,21 @@ export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponse
   const stillWaiting = !isError && typedResult?.isExecuting === true;
   // Compact history retains the backend's safe opening paragraph, not its metadata.
   // Never render the instruction/mailbox paragraphs that follow it.
+  const responseText =
+    result && typeof result === 'object' && 'content' in result && Array.isArray(result.content)
+      ? result.content.find(item => item?.type === 'text')?.text
+      : null;
+  const safeEnvelopeSummary =
+    typeof responseText === 'string' &&
+    /^(Wait finished|Wait interrupted|New message received|No new messages|Task finished|Task wait timed out|Waiting for the current action)(\n|$)/.test(
+      responseText
+    )
+      ? responseText.trim().split(/\n\s*\n/, 1)[0]
+      : '';
   const summary =
     typeof result === 'string' && !/^[\[{]/.test(result.trimStart())
       ? result.trim().split(/\n\s*\n/, 1)[0]
-      : '';
+      : safeEnvelopeSummary;
   const [summaryTitle, ...summaryLines] = summary.split('\n');
   const statusLabel =
     typedResult?.statusLabel ||
