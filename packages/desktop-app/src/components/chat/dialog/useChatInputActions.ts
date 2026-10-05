@@ -30,6 +30,7 @@ export type UseChatInputActionsParams = {
   currentSessionId: string | null | undefined;
   showError: (message: string) => void;
   handleStream: (payload: HandleStreamPayload) => Promise<void>;
+  onQueuedUserMessage?: () => void;
   queueMessageToSession: (
     text: string,
     options: {
@@ -129,6 +130,7 @@ export const useChatInputActions = ({
   showError,
   handleStream,
   queueMessageToSession,
+  onQueuedUserMessage,
 }: UseChatInputActionsParams) => {
   const handleSendMessage = useCallback(
     async (options?: {
@@ -269,6 +271,7 @@ export const useChatInputActions = ({
       }
 
       const storeState = useSessionStreamingStore.getState();
+      onQueuedUserMessage?.();
       const isSessionActive = storeState.isActive(activeSessionId);
 
       if (!isSessionActive) {
@@ -295,6 +298,7 @@ export const useChatInputActions = ({
       handleStream,
       message,
       queueMessageToSession,
+      onQueuedUserMessage,
       resolvedAgentName,
       sessionId,
       sessionIdRef,
@@ -317,6 +321,7 @@ export const useChatInputActions = ({
       }
 
       const storeState = useSessionStreamingStore.getState();
+      onQueuedUserMessage?.();
       const isSessionActive = storeState.isActive(activeSessionId);
 
       if (!isSessionActive) {
@@ -343,6 +348,7 @@ export const useChatInputActions = ({
       handleStream,
       message,
       queueMessageToSession,
+      onQueuedUserMessage,
       resolvedAgentName,
       sessionId,
       sessionIdRef,
