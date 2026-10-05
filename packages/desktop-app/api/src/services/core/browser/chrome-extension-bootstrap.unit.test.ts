@@ -14,14 +14,20 @@ describe('extension profile Chrome bootstrap', () => {
     ).toEqual(['--profile-directory=Profile 1', 'https://console.aglit.app/']);
   });
 
-  it('does not open another blank recovery window when Chrome is already running', () => {
+  it('does not launch another Chrome process for a running browser, even with a URL', () => {
     expect(shouldBootstrapChromeWindow({ chromeRunning: true })).toBe(false);
     expect(
       shouldBootstrapChromeWindow({
         chromeRunning: true,
         preferredUrl: 'https://console.aglit.app/',
       })
-    ).toBe(true);
+    ).toBe(false);
     expect(shouldBootstrapChromeWindow({ chromeRunning: false })).toBe(true);
+    expect(
+      shouldBootstrapChromeWindow({
+        chromeRunning: false,
+        preferredUrl: 'https://console.aglit.app/',
+      })
+    ).toBe(true);
   });
 });

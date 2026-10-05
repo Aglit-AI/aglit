@@ -73,6 +73,40 @@ async function withHost(handler, run) {
   }
 }
 
+test('running Chrome blocks bootstrap before spawn even with a destination URL', async () => {
+  for (const preferredUrl of [undefined, 'https://console.aglit.app/']) {
+    const instance = Object.create(ChromeExtensionService.prototype);
+    instance.isChromeInstalled = async () => true;
+    instance.resolvePreferredProfileDirectoryForExtension = () => 'Default';
+    instance.isChromeProcessRunning = async () => true;
+    instance.lastChromeWindowBootstrapAttemptMs = 0;
+    instance.chromeWindowBootstrapCooldownMs = 0;
+    let spawns = 0;
+    instance.spawnOwnedChrome = () => {
+      spawns++;
+      return { unref() {} };
+    };
+    instance.sleep = async () => {};
+    const result = await instance.bootstrapChromeWindowForExtensionOnce('test', preferredUrl);
+    assert.equal(spawns, 0, `No process may launch for ${preferredUrl}`);
+    assert.equal(result, false);
+  }
+});
+
+test('an unverified extension profile blocks bootstrap before spawn', async () => {
+  const instance = Object.create(ChromeExtensionService.prototype);
+  instance.isChromeInstalled = async () => true;
+  instance.resolvePreferredProfileDirectoryForExtension = () => null;
+  instance.isChromeProcessRunning = async () => false;
+  instance.spawnOwnedChrome = () => {
+    assert.fail('An unverified extension profile must not launch Chrome');
+  };
+  assert.equal(
+    await instance.bootstrapChromeWindowForExtensionOnce('test', 'https://console.aglit.app/'),
+    false
+  );
+});
+
 test('missing host reports its cause without bootstrap or reinstall', async () => {
   const result = await service(null).getExtensionStatus({ readOnly: true });
   assert.equal(result.connected, false);
