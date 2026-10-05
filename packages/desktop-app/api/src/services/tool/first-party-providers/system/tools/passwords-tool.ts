@@ -427,7 +427,8 @@ export class PasswordsTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const permittedKeys = new Set(['action', 'website', 'username', 'tab_id',
-      'x_aglit_ai_tool_reason', 'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
+      'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
+      'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
     if (Object.keys(args).some(key => !permittedKeys.has(key)) ||
         (args.action !== undefined && !['get', 'autofill', 'login'].includes(args.action)) ||
         ((args.action === undefined || args.action === 'get') && args.tab_id !== undefined)) {
