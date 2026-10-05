@@ -17,7 +17,6 @@ import type { Provider, SessionTodoItem } from '@aglit-ai/types';
 import { ListChecks, Loader2, Send } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
-import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -37,10 +36,7 @@ import {
   getFilesFromFileList,
   resolveAttachmentPreview,
 } from './chatInputAttachmentUtils';
-import {
-  resolveChatInputPlaceholder,
-  resolveChatInputPlaceholderHints,
-} from './chatInputPlaceholder';
+import { resolveChatInputPlaceholder } from './chatInputPlaceholder';
 import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
 import { useMobileChatViewport } from './useMobileChatViewport';
 import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
@@ -211,21 +207,14 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     activeSessionEntry?.hasPendingApproval,
   ]);
   const isSending = isStreaming;
-  const placeholderHints = useMemo(
-    () =>
-      resolveChatInputPlaceholderHints(
-        suggestions?.awaitingUserMessage ? suggestions.examplePhrases : []
-      ),
-    [suggestions?.awaitingUserMessage, suggestions?.examplePhrases]
-  );
-  const rotatingPlaceholder = useIntervalRotation(placeholderHints, 8000);
+  // This panel belongs to existing chats, including empty/task chats. The
+  // explicit new-chat page owns example rotation in NewChatComposer.
   const resolvedPlaceholder = useMemo(
     () =>
       resolveChatInputPlaceholder({
         explicitPlaceholder: placeholder,
-        rotatingPlaceholder,
       }),
-    [placeholder, rotatingPlaceholder]
+    [placeholder]
   );
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const lastHandledTodoDialogRequestRef = useRef<{ sessionId: string; nonce: number } | null>(null);
@@ -311,10 +300,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     if (learnedSuggestions.length > 0) {
       return learnedSuggestions;
     }
-    return sanitizeSuggestionList(suggestions?.examplePhrases);
+    return [];
   }, [
     suggestions?.awaitingUserMessage,
-    suggestions?.examplePhrases,
     suggestions?.followUpSuggestions,
     suggestions?.learnedSuggestions,
     suggestions?.prewarmSuggestions,
