@@ -86,7 +86,9 @@ interface SessionStreamingState {
   ) => SessionActivityState;
   markSessionActive: (
     sessionId: string,
-    metadata?: Partial<Omit<ActiveSessionEntry, 'startedAt' | 'status'>> & { startedAt?: number }
+    metadata?: Partial<Omit<ActiveSessionEntry, 'startedAt' | 'status'>> & {
+      startedAt?: number;
+    }
   ) => void;
 
   // Fresh history is reconciled at the data boundary, never by a mounted view.
@@ -165,8 +167,11 @@ const isSessionStreamingDebugLoggingEnabled = (): boolean => {
     return (
       window.localStorage?.getItem('aglit:session-streaming-debug') === '1' ||
       window.localStorage?.getItem('aglit:live-stream-debug') === '1' ||
-      (window as typeof window & { __AGLIT_SESSION_STREAMING_DEBUG_LOGS__?: boolean })
-        .__AGLIT_SESSION_STREAMING_DEBUG_LOGS__ === true
+      (
+        window as typeof window & {
+          __AGLIT_SESSION_STREAMING_DEBUG_LOGS__?: boolean;
+        }
+      ).__AGLIT_SESSION_STREAMING_DEBUG_LOGS__ === true
     );
   } catch {
     return false;
@@ -711,20 +716,40 @@ const buildRemoteScopeSignature = (
   JSON.stringify({
     enabled: state.enabled,
     authReady: state.authReady,
+    cacheEpoch: state.cacheEpoch,
+    authenticatedEmail: state.activeContext?.authenticatedEmail ?? null,
     workspaceId: state.workspaceId ?? state.activeContext?.workspaceId ?? null,
     deviceId: state.deviceId ?? state.activeContext?.deviceId ?? null,
   });
 
 const subscribeRemoteScopeChanges = () => {
-  let previousSignature = buildRemoteScopeSignature(useRemoteScopeStore.getState());
+  const initial = useRemoteScopeStore.getState();
+  let previousSignature = buildRemoteScopeSignature(initial);
+  let previousEnabled = initial.enabled;
+  let previousEpoch = initial.cacheEpoch;
+  let authenticatedWorkspace = initial.workspaceId ?? initial.activeContext?.workspaceId ?? null;
+  let authenticatedEmail = initial.activeContext?.authenticatedEmail ?? null;
   return useRemoteScopeStore.subscribe(state => {
     const nextSignature = buildRemoteScopeSignature(state);
     if (previousSignature === nextSignature) {
       return;
     }
     previousSignature = nextSignature;
-    useSessionStreamingStore.getState().clearAll();
-    sseSubscriptionManager.forceReconnectForScopeChange();
+    const workspace = state.workspaceId ?? state.activeContext?.workspaceId ?? null;
+    const email = state.activeContext?.authenticatedEmail ?? null;
+    // Employee navigation temporarily removes resolved context. Only an actual
+    // account/workspace boundary invalidates activity for all conversations.
+    const invalidate =
+      previousEnabled !== state.enabled ||
+      previousEpoch !== state.cacheEpoch ||
+      Boolean(workspace && authenticatedWorkspace && workspace !== authenticatedWorkspace) ||
+      Boolean(email && authenticatedEmail && email !== authenticatedEmail);
+    previousEnabled = state.enabled;
+    previousEpoch = state.cacheEpoch;
+    if (workspace) authenticatedWorkspace = workspace;
+    if (email) authenticatedEmail = email;
+    if (invalidate) useSessionStreamingStore.getState().clearAll();
+    sseSubscriptionManager.forceReconnectForScopeChange(!invalidate);
     sessionEventsManager.forceReconnectAllForScopeChange();
   });
 };

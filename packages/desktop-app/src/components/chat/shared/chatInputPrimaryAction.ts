@@ -4,7 +4,11 @@ export function resolveChatInputPrimaryActionMode(options: {
   hasAbortAction: boolean;
   canEnqueueMessage: boolean;
   showSpeakAction: boolean;
+  keepVoiceAction?: boolean;
 }): ChatInputPrimaryActionMode {
+  if (options.keepVoiceAction) {
+    return 'speak';
+  }
   if (options.hasAbortAction && !options.canEnqueueMessage) {
     return 'stop';
   }

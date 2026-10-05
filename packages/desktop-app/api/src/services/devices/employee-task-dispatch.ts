@@ -695,7 +695,7 @@ export async function executeEmployeeTaskOperation(
     context.abortSignal?.throwIfAborted();
     const deliveryRequestId = options.deliveryRequestId ?? randomUUID();
     const senderOrigin = ['create', 'continue', 'run'].includes(action)
-      ? await resolveMessageOrigin(context)
+      ? await resolveMessageOrigin(context, identity.deviceId)
       : undefined;
     const { senderOrigin: _previousSenderOrigin, ...delegationScope } = reference.delegation;
     const payload = await signedManagedDeviceRequest({

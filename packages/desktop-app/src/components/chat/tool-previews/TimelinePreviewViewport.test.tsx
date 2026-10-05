@@ -39,7 +39,7 @@ it('keeps each thumbnail the same height and opens the exact current execution o
   try {
     await act(async () => render(first, 'short'));
     const thumbnail = host.querySelector<HTMLElement>('[data-timeline-tool-preview-card]')!;
-    expect(thumbnail.style.height).toBe('144px');
+    expect(thumbnail.style.height).toBe('120px');
     expect(thumbnail.querySelector('[inert]')?.getAttribute('aria-hidden')).toBe('true');
     const trigger = host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
     expect(trigger.tagName).toBe('BUTTON');
@@ -50,7 +50,7 @@ it('keeps each thumbnail the same height and opens the exact current execution o
     expect(parentClick).not.toHaveBeenCalled();
     expect(nestedClick).not.toHaveBeenCalled();
     await act(async () => render(second, 'output\n'.repeat(100)));
-    expect(thumbnail.style.height).toBe('144px');
+    expect(thumbnail.style.height).toBe('120px');
     await act(async () => trigger.click());
     expect(open).toHaveBeenLastCalledWith(second);
   } finally {
@@ -112,7 +112,14 @@ it('follows appended output through nested clipping and refollows after a resize
   try {
     await act(async () =>
       root.render(
-        <TimelinePreviewViewport execution={{ id: 'streaming-terminal' } as ToolExecutionRecord}>
+        <TimelinePreviewViewport
+          execution={
+            {
+              id: 'streaming-terminal',
+              toolExecutionContext: { status: 'executing' },
+            } as ToolExecutionRecord
+          }
+        >
           <pre style={{ overflowY: 'auto' }}>initial output</pre>
         </TimelinePreviewViewport>
       )
@@ -137,6 +144,28 @@ it('follows appended output through nested clipping and refollows after a resize
     resized();
     flushFrames();
     expect(output.scrollTop).toBe(1200);
+    await act(async () =>
+      root.render(
+        <TimelinePreviewViewport
+          execution={
+            {
+              id: 'streaming-terminal',
+              toolExecutionContext: { status: 'completed' },
+            } as ToolExecutionRecord
+          }
+        >
+          <pre style={{ overflowY: 'auto' }}>completed output</pre>
+        </TimelinePreviewViewport>
+      )
+    );
+    expect(output.scrollTop).toBe(0);
+    expect(clip.scrollTop).toBe(0);
+    output.scrollTop = 500;
+    clip.scrollTop = 300;
+    resized();
+    flushFrames();
+    expect(output.scrollTop).toBe(0);
+    expect(clip.scrollTop).toBe(0);
     resized();
     await act(async () => root.unmount());
     expect(frames.size).toBe(0);

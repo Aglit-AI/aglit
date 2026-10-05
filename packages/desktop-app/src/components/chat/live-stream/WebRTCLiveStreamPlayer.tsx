@@ -2130,6 +2130,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             ) : null}
             <video
               ref={setPrimaryVideoRef}
+              data-aglit-voice-preview={streamType === 'desktop' ? 'desktop' : undefined}
+              data-aglit-voice-session={stream.sessionId}
+              data-aglit-voice-agent={stream.agentId}
               data-testid={
                 mobileClient ? 'webrtc-live-stream-video-mobile' : 'webrtc-live-stream-video'
               }
