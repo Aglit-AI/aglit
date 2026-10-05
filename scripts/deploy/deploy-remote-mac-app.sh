@@ -4661,14 +4661,16 @@ def promotion_failure_classifier_source():
         body = {}
     generation = body.get("generation")
     generation = generation if isinstance(generation, dict) else {}
-    detail = " ".join(value for value in (body.get("message"), generation.get("lastError")) if isinstance(value, str))
+    detail = " ".join(value for value in (body.get("message"), body.get("error"), generation.get("lastError")) if isinstance(value, str))
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
         (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
         (("routed verification", "candidate verification", "generation routing"), "routing"),
-        (("invalid_generation_lifecycle_request",), "lifecycle"),
+        (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
+        (("native_artifact_provenance_invalid", "code object is not signed", "invalid resource directory", "a sealed resource is missing or invalid"), "signature"),
+        (("immutable generation path", "Generation executable does not exist", "Generation app bundle does not exist", "Generation application archive is missing", "ENOENT:", "ENOSPC:", "EACCES:", "EPERM:", "EEXIST:"), "staging"),
     ):
         if any(needle in detail for needle in needles):
             gate = label
@@ -4687,6 +4689,25 @@ def promotion_failure_classifier_source():
         ("Live extension version does not match", "extension-version-not-live"),
         ("Extension native messaging is not connected", "extension-disconnected"),
         ("did not pass automatic installation", "extension-install-not-verified"),
+        ("Refusing to replace existing immutable generation path", "immutable-generation-exists"),
+        ("Generation executable does not exist", "generation-executable-missing"),
+        ("Generation app bundle does not exist", "generation-bundle-missing"),
+        ("Generation application archive is missing", "generation-archive-missing"),
+        ("Cannot find module", "packaged-module-missing"),
+        ("generation_not_prepared", "generation-not-prepared"),
+        ("generation_already_exists", "generation-already-exists"),
+        ("generation_promotion_in_progress", "promotion-in-progress"),
+        ("stale_generation_promotion", "stale-generation"),
+        ("prepare_requires_active_generation", "active-generation-required"),
+        ("native_artifact_provenance_invalid", "native-provenance-invalid"),
+        ("code object is not signed", "signature-missing"),
+        ("invalid resource directory", "signature-resource-invalid"),
+        ("a sealed resource is missing or invalid", "signature-resource-invalid"),
+        ("ENOENT:", "filesystem-path-missing"),
+        ("ENOSPC:", "filesystem-disk-full"),
+        ("EACCES:", "filesystem-permission-denied"),
+        ("EPERM:", "filesystem-permission-denied"),
+        ("EEXIST:", "filesystem-path-exists"),
     ):
         if needle in detail:
             reason = f" reason={label}"
@@ -4715,13 +4736,13 @@ def sanitized_deploy_failure(exc):
     for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
         if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
             labels.append(f'HTTP {code}')
-    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'unknown'):
+    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'signature', 'staging', 'unknown'):
         if f'promotion_gate={gate}' in detail:
             labels.append(f'gate={gate}')
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
-    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified'):
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists'):
         if f'reason={reason}' in detail:
             labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
@@ -9701,14 +9722,16 @@ def promotion_failure_classifier_source():
         body = {}
     generation = body.get("generation")
     generation = generation if isinstance(generation, dict) else {}
-    detail = " ".join(value for value in (body.get("message"), generation.get("lastError")) if isinstance(value, str))
+    detail = " ".join(value for value in (body.get("message"), body.get("error"), generation.get("lastError")) if isinstance(value, str))
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
         (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
         (("routed verification", "candidate verification", "generation routing"), "routing"),
-        (("invalid_generation_lifecycle_request",), "lifecycle"),
+        (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
+        (("native_artifact_provenance_invalid", "code object is not signed", "invalid resource directory", "a sealed resource is missing or invalid"), "signature"),
+        (("immutable generation path", "Generation executable does not exist", "Generation app bundle does not exist", "Generation application archive is missing", "ENOENT:", "ENOSPC:", "EACCES:", "EPERM:", "EEXIST:"), "staging"),
     ):
         if any(needle in detail for needle in needles):
             gate = label
@@ -9727,6 +9750,25 @@ def promotion_failure_classifier_source():
         ("Live extension version does not match", "extension-version-not-live"),
         ("Extension native messaging is not connected", "extension-disconnected"),
         ("did not pass automatic installation", "extension-install-not-verified"),
+        ("Refusing to replace existing immutable generation path", "immutable-generation-exists"),
+        ("Generation executable does not exist", "generation-executable-missing"),
+        ("Generation app bundle does not exist", "generation-bundle-missing"),
+        ("Generation application archive is missing", "generation-archive-missing"),
+        ("Cannot find module", "packaged-module-missing"),
+        ("generation_not_prepared", "generation-not-prepared"),
+        ("generation_already_exists", "generation-already-exists"),
+        ("generation_promotion_in_progress", "promotion-in-progress"),
+        ("stale_generation_promotion", "stale-generation"),
+        ("prepare_requires_active_generation", "active-generation-required"),
+        ("native_artifact_provenance_invalid", "native-provenance-invalid"),
+        ("code object is not signed", "signature-missing"),
+        ("invalid resource directory", "signature-resource-invalid"),
+        ("a sealed resource is missing or invalid", "signature-resource-invalid"),
+        ("ENOENT:", "filesystem-path-missing"),
+        ("ENOSPC:", "filesystem-disk-full"),
+        ("EACCES:", "filesystem-permission-denied"),
+        ("EPERM:", "filesystem-permission-denied"),
+        ("EEXIST:", "filesystem-path-exists"),
     ):
         if needle in detail:
             reason = f" reason={label}"
@@ -9755,13 +9797,13 @@ def sanitized_deploy_failure(exc):
     for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
         if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
             labels.append(f'HTTP {code}')
-    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'unknown'):
+    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'signature', 'staging', 'unknown'):
         if f'promotion_gate={gate}' in detail:
             labels.append(f'gate={gate}')
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
-    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified'):
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists'):
         if f'reason={reason}' in detail:
             labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')

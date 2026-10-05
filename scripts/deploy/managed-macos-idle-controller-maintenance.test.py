@@ -143,6 +143,29 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
                 self.assertIn(f'phase={phase}', summary)
                 self.assertNotIn('SECRET', summary)
 
+    def test_staging_and_lifecycle_failures_survive_the_transport_without_secrets(self):
+        cases = [
+            ({'message': 'Refusing to replace existing immutable generation path: /SECRET'}, 'staging', 'immutable-generation-exists'),
+            ({'message': 'Generation executable does not exist: /SECRET'}, 'staging', 'generation-executable-missing'),
+            ({'message': "Cannot find module './sqlite-task-discovery-index.cjs' SECRET"}, 'mcp', 'packaged-module-missing'),
+            ({'error': 'generation_not_prepared', 'token': 'SECRET'}, 'lifecycle', 'generation-not-prepared'),
+            ({'error': 'native_artifact_provenance_invalid', 'message': 'SECRET'}, 'signature', 'native-provenance-invalid'),
+            ({'message': 'ENOENT: no such file or directory, lstat SECRET'}, 'staging', 'filesystem-path-missing'),
+            ({'message': 'code object is not signed at all SECRET'}, 'signature', 'signature-missing'),
+        ]
+        for scope in functions():
+            guest = {}
+            exec(scope['promotion_failure_classifier_source'](), guest)
+            for body, gate, reason in cases:
+                with self.subTest(body=body):
+                    classified = guest['classify_promotion_failure'](body, 500)
+                    self.assertIn(f'promotion_gate={gate}', classified)
+                    self.assertIn(f'reason={reason}', classified)
+                    summary = scope['sanitized_deploy_failure'](RuntimeError(classified))
+                    self.assertIn(f'gate={gate}', summary)
+                    self.assertIn(f'reason={reason}', summary)
+                    self.assertNotIn('SECRET', summary)
+
     def test_extension_version_failure_is_actionable_without_leaking_details(self):
         for scope in functions():
             guest = {}
