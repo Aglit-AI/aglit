@@ -142,9 +142,7 @@ export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApproval
   const hasExplicitPendingStatus =
     approvalStatus === 'pending' ||
     approvalStatus === 'awaiting_approval' ||
-    approvalStatus === 'pending_approval' ||
-    executionStatus === 'awaiting_approval' ||
-    executionStatus === 'pending_approval';
+    approvalStatus === 'pending_approval';
   const hasResolvedApprovalStatus =
     approvalStatus === 'approved' ||
     approvalStatus === 'rejected' ||

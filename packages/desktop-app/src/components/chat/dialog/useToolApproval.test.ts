@@ -74,6 +74,18 @@ describe('resolveToolApprovalSignal', () => {
     }
   );
 
+  it.each(['approved', 'rejected', 'not_required'])(
+    'keeps resolved approval status %s ahead of stale execution status', approvalStatus => {
+      const signal = resolveToolApprovalSignal({
+        id: 'terminal-approval',
+        approvalStatus,
+        status: 'awaiting_approval',
+      });
+      expect(signal?.hasResolvedApprovalStatus).toBe(true);
+      expect(signal?.isPendingApproval).toBe(false);
+    }
+  );
+
   it('does not infer pending from requiresApproval alone when no pending status/request is present', () => {
     const signal = resolveToolApprovalSignal({
       id: 'child-1',
