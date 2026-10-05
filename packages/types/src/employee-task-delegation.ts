@@ -188,8 +188,7 @@ export function isEmployeeTaskDiscoveryAuthorized(
   const sources = assignments.filter(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
   const targets = assignments.filter(entry => entry.employeeId === scope.employeeId);
   if (sources.length !== 1 || targets.length !== 1) return false;
-  const source = sources[0],
-    target = targets[0];
+  const target = targets[0];
   if (
     target.primaryLaptopDeviceId !== scope.targetDeviceId ||
     target.agentId !== scope.agentId
