@@ -825,7 +825,10 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   input: NoInfer<PublicApiRouteInput<Path>>
 ): HttpMethod => {
   const generated = GENERATED_PUBLIC_API_ROUTE_SPECS[path];
-  const hasInputValues = Object.keys(input as Record<string, unknown>).length > 0;
+  const pathKeys = new Set(
+    [...generated.pathTemplate.matchAll(/:([^/]+)/g)].map(match => match[1])
+  );
+  const hasInputValues = Object.keys(input as Record<string, unknown>).some(key => !pathKeys.has(key));
   if (generated.method === 'GET' && hasInputValues) {
     const generatedMutationMethod = generated.methods.find(
       method => method === 'PUT' || method === 'POST' || method === 'PATCH'
@@ -906,7 +909,14 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
       method !== 'HEAD' &&
       Object.keys(input as Record<string, unknown>).length > 0
     ) {
-      jsonBody = input;
+      const pathKeys = new Set(
+        [...GENERATED_PUBLIC_API_ROUTE_SPECS[path].pathTemplate.matchAll(/:([^/]+)/g)].map(
+          match => match[1]
+        )
+      );
+      jsonBody = Object.fromEntries(
+        Object.entries(input as Record<string, unknown>).filter(([key]) => !pathKeys.has(key))
+      );
     }
     if (typeof jsonBody !== 'undefined') {
       body = JSON.stringify(jsonBody);
