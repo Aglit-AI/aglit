@@ -2,6 +2,7 @@ import type { R2Bucket } from '@cloudflare/workers-types';
 import { createHash } from 'node:crypto';
 import {
   parseEmployeeTaskRequest,
+  employeeDelegationValidationMessage,
   parseEmployeeCapacityRequest,
   parseEmployeeTaskDiscoveryRequest,
   isEmployeeTaskDiscoveryAuthorized,
@@ -60,6 +61,7 @@ export async function authenticateEmployeeRequest(
     let taskAction: string | undefined;
     let actualSourceDeviceId: string, targetDeviceId: string, targetAgentId: string;
     let direction: 'to_employee' | 'to_manager' = 'to_employee';
+    let parsingJson = false;
     try {
       if (file) {
         const decoded = decodeEmployeeFileTransferManifestHeader(
@@ -83,7 +85,9 @@ export async function authenticateEmployeeRequest(
           return deny(400, 'Employee file byte count mismatch');
       } else {
         rawBody = await request.clone().text();
+        parsingJson = true;
         const body = JSON.parse(rawBody);
+        parsingJson = false;
         capacity = body?.method === 'employee/capacity';
         discovery = body?.method === 'employee/tasks';
         continuation = body?.method === 'employee/continuation';
@@ -129,8 +133,15 @@ export async function authenticateEmployeeRequest(
         direction === 'to_manager' ? scope.targetDeviceId : scope.sourceDeviceId;
       targetDeviceId = direction === 'to_manager' ? scope.sourceDeviceId : scope.targetDeviceId;
       if (route[1] !== targetAgentId) return deny(403, 'Employee agent scope mismatch');
-    } catch {
-      return deny(400, 'Invalid employee delegation request');
+    } catch (error) {
+      // Contract-only message: no raw error, request values, headers, or signature data.
+      return Response.json(
+        {
+          error: 'Invalid employee delegation request',
+          message: employeeDelegationValidationMessage(error, parsingJson),
+        },
+        { status: 400 }
+      );
     }
     const signed = await verifyThirdPartyDeviceRequest({
       request,
