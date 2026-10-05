@@ -192,31 +192,6 @@ const getMessageText = (message: ReasoningMessage): string => {
   return stripPastedTags(resolveContentText(message.content));
 };
 
-const buildMessageSignature = (message: ReasoningMessage, index: number): string => {
-  const id = typeof message.id === 'string' ? message.id : '';
-  const timestamp =
-    message.timestamp instanceof Date
-      ? message.timestamp.getTime()
-      : typeof message.timestamp === 'number'
-        ? message.timestamp
-        : typeof message.timestamp === 'string'
-          ? message.timestamp
-          : '';
-  const messageType = (message as any)?.messageType ?? '';
-  const toolCount = Array.isArray(message.tools) ? message.tools.length : 0;
-  const contentSignature = (() => {
-    if (typeof message.content === 'string') {
-      return message.content;
-    }
-    try {
-      return JSON.stringify(message.content ?? '');
-    } catch {
-      return String(message.content ?? '');
-    }
-  })();
-  return `${index}-${id}-${timestamp}-${messageType}-${toolCount}-${contentSignature}`;
-};
-
 export const AssistantReasoningTimeline = memo(
   ({
     messages,
@@ -233,6 +208,7 @@ export const AssistantReasoningTimeline = memo(
   }: AssistantReasoningTimelineProps) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const shouldFollowTailRef = useRef(true);
+    const lastScrollTopRef = useRef(0);
     const didInitialScrollRef = useRef(false);
     const storeSessionStreams = useLiveStreamStore(state =>
       sessionId ? (state.streams[sessionId] ?? null) : null
@@ -286,7 +262,26 @@ export const AssistantReasoningTimeline = memo(
         return;
       }
 
-      const markUserScrollIntent = () => {
+      const markUserScrollIntent = (event: Event) => {
+        if (event.type === 'pointerdown' && event.target !== node) {
+          return; // Clicking a tool or selecting text is not scrollbar input.
+        }
+        if (
+          event.type === 'keydown' &&
+          !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(
+            (event as KeyboardEvent).key
+          )
+        ) {
+          return;
+        }
+        if (
+          event.type === 'wheel' &&
+          ((event as WheelEvent).deltaY === 0 ||
+            ((event as WheelEvent).deltaY > 0 &&
+              node.scrollHeight - node.scrollTop - node.clientHeight <= 2))
+        ) {
+          return;
+        }
         // Stop following before a lazy preview resize can queue another tail jump.
         shouldFollowTailRef.current = false;
       };
@@ -295,16 +290,17 @@ export const AssistantReasoningTimeline = memo(
         // A small upward scroll must not immediately re-enable following.
         if (distanceFromBottom <= 2) {
           shouldFollowTailRef.current = true;
-        } else {
+        } else if (node.scrollTop < lastScrollTopRef.current) {
           shouldFollowTailRef.current = false;
         }
+        lastScrollTopRef.current = node.scrollTop;
       };
 
       node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
       node.addEventListener('wheel', markUserScrollIntent, {
         passive: true,
       } as EventListenerOptions);
-      node.addEventListener('touchstart', markUserScrollIntent, {
+      node.addEventListener('touchmove', markUserScrollIntent, {
         passive: true,
       } as EventListenerOptions);
       node.addEventListener('pointerdown', markUserScrollIntent, {
@@ -315,7 +311,7 @@ export const AssistantReasoningTimeline = memo(
       return () => {
         node.removeEventListener('scroll', handleScroll);
         node.removeEventListener('wheel', markUserScrollIntent);
-        node.removeEventListener('touchstart', markUserScrollIntent);
+        node.removeEventListener('touchmove', markUserScrollIntent);
         node.removeEventListener('pointerdown', markUserScrollIntent);
         node.removeEventListener('keydown', markUserScrollIntent);
       };
@@ -333,6 +329,7 @@ export const AssistantReasoningTimeline = memo(
       } else {
         node.scrollTop = Math.max(targetTop, 0);
       }
+      lastScrollTopRef.current = node.scrollTop;
       shouldFollowTailRef.current = true;
     }, []);
 
@@ -366,10 +363,6 @@ export const AssistantReasoningTimeline = memo(
       };
     }, [scrollToBottom]);
 
-    const messagesSignature = useMemo(
-      () => messages.map((message, index) => buildMessageSignature(message, index)).join('|'),
-      [messages]
-    );
     const liveStreamsSignature = useMemo(
       () =>
         effectiveLiveStreams
@@ -471,7 +464,7 @@ export const AssistantReasoningTimeline = memo(
       });
 
       return byIndex;
-    }, [messagesSignature, fallbackToolExecutions, maxRows]);
+    }, [messages, fallbackToolExecutions, maxRows]);
 
     const resolveStreamCandidate = useCallback(
       (candidate: unknown): LiveStream | null => {
@@ -774,7 +767,7 @@ export const AssistantReasoningTimeline = memo(
         return a.key.localeCompare(b.key);
       });
     }, [
-      messagesSignature,
+      messages,
       fallbackToolExecutions,
       liveStreamsSignature,
       fallbackToolsByMessageIndex,

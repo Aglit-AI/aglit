@@ -24,9 +24,17 @@ jest.mock('./AssistantReasoningToolRow', () => ({
   AssistantReasoningToolRow: ({
     row,
   }: {
-    row: { text: string; frameSrc: string | null; tool: { id?: string } };
+    row: {
+      text: string;
+      frameSrc: string | null;
+      tool: { id?: string; result?: { content?: string } };
+    };
   }) => (
-    <div data-tool-id={row.tool.id ?? ''} data-frame-src={row.frameSrc ?? ''}>
+    <div
+      data-tool-id={row.tool.id ?? ''}
+      data-frame-src={row.frameSrc ?? ''}
+      data-result-content={row.tool.result?.content ?? ''}
+    >
       {row.text}
     </div>
   ),
@@ -212,6 +220,10 @@ describe('AssistantReasoningTimeline', () => {
 
     const container = scrollRef.mock.calls[0]?.[0] as HTMLDivElement;
     setScrollMetrics(container, 1000, 400);
+    await flushReactUpdate(() => {
+      jest.runOnlyPendingTimers();
+    });
+    container.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
     container.scrollTop = 0;
     container.dispatchEvent(new Event('scroll'));
 
@@ -249,7 +261,7 @@ describe('AssistantReasoningTimeline', () => {
     await cleanup();
   });
 
-  it.each(['wheel', 'touchstart', 'pointerdown', 'keydown'])(
+  it.each(['wheel', 'touchmove', 'pointerdown', 'keydown'])(
     'cancels a queued preview-resize tail jump on %s before the scroll event',
     async eventType => {
       const originalObserver = global.ResizeObserver;
@@ -281,7 +293,13 @@ describe('AssistantReasoningTimeline', () => {
         expect(container.scrollTop).toBe(600);
         setScrollMetrics(container, 1100, 400);
         resize?.();
-        container.dispatchEvent(new Event(eventType));
+        container.dispatchEvent(
+          eventType === 'wheel'
+            ? new WheelEvent('wheel', { deltaY: -40 })
+            : eventType === 'keydown'
+              ? new KeyboardEvent('keydown', { key: 'PageUp' })
+              : new Event(eventType)
+        );
         await flushReactUpdate(() => {
           jest.runOnlyPendingTimers();
         });
@@ -318,7 +336,7 @@ describe('AssistantReasoningTimeline', () => {
       await flushReactUpdate(() => {
         jest.runOnlyPendingTimers();
       });
-      container.dispatchEvent(new Event('wheel'));
+      container.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
       container.scrollTop = 560;
       container.dispatchEvent(new Event('scroll'));
       setScrollMetrics(container, 1100, 400);
@@ -339,6 +357,107 @@ describe('AssistantReasoningTimeline', () => {
       await cleanup();
       global.ResizeObserver = originalObserver;
     }
+  });
+
+  it.each(['click', 'typing', 'horizontal wheel', 'downward wheel', 'tap', 'resize scroll'])(
+    'keeps following during %s without upward scrolling',
+    async interaction => {
+      const originalObserver = global.ResizeObserver;
+      let resize: (() => void) | undefined;
+      global.ResizeObserver = class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+      const scrollRef = jest.fn<(node: HTMLDivElement | null) => void>();
+      const { cleanup } = await renderTimeline(
+        <AssistantReasoningTimeline
+          messages={[
+            { id: 'm1', role: 'assistant', content: 'Step', timestamp: new Date() } as any,
+          ]}
+          formatTimestamp={date => date.toISOString()}
+          scrollRef={scrollRef}
+        />
+      );
+      try {
+        const container = scrollRef.mock.calls[0]?.[0] as HTMLDivElement;
+        setScrollMetrics(container, 1000, 400);
+        await flushReactUpdate(() => {
+          jest.runOnlyPendingTimers();
+        });
+        if (interaction === 'click') {
+          container.firstElementChild?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        } else if (interaction === 'typing') {
+          container.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+        } else if (interaction === 'horizontal wheel') {
+          container.dispatchEvent(new WheelEvent('wheel', { deltaX: 40 }));
+        } else if (interaction === 'downward wheel') {
+          container.dispatchEvent(new WheelEvent('wheel', { deltaY: 40 }));
+        } else if (interaction === 'tap') {
+          container.dispatchEvent(new Event('touchstart'));
+        }
+        setScrollMetrics(container, 1100, 400);
+        if (interaction === 'resize scroll') {
+          container.dispatchEvent(new Event('scroll'));
+        }
+        resize?.();
+        await flushReactUpdate(() => {
+          jest.runOnlyPendingTimers();
+        });
+        expect(container.scrollTop).toBe(700);
+      } finally {
+        await cleanup();
+        global.ResizeObserver = originalObserver;
+      }
+    }
+  );
+
+  it('refreshes historical previews when only an embedded tool result changes', async () => {
+    const timestamp = new Date('2024-01-01T00:00:00Z');
+    const tool = {
+      id: 'historical-file',
+      toolName: 'p1_file',
+      timestamp,
+      arguments: { action: 'view' },
+    };
+    const messages = [
+      { id: 'm1', role: 'assistant', content: 'Reading file', timestamp, tools: [tool] },
+    ];
+    const fallbackToolExecutions: any[] = [];
+    const formatTimestamp = (date: Date) => date.toISOString();
+    const { host, root, cleanup } = await renderTimeline(
+      <AssistantReasoningTimeline
+        messages={messages as any}
+        fallbackToolExecutions={fallbackToolExecutions}
+        formatTimestamp={formatTimestamp}
+      />
+    );
+    expect(
+      host.querySelector('[data-tool-id="historical-file"]')?.getAttribute('data-result-content')
+    ).toBe('');
+    await flushReactUpdate(() => {
+      root.render(
+        <AssistantReasoningTimeline
+          messages={
+            [
+              {
+                ...messages[0],
+                tools: [{ ...tool, result: { content: 'Restored file content' } }],
+              },
+            ] as any
+          }
+          fallbackToolExecutions={fallbackToolExecutions}
+          formatTimestamp={formatTimestamp}
+        />
+      );
+    });
+    expect(
+      host.querySelector('[data-tool-id="historical-file"]')?.getAttribute('data-result-content')
+    ).toBe('Restored file content');
+    await cleanup();
   });
 
   it('merges fallback tool executions with partial historical message tools', async () => {

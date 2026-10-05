@@ -14,7 +14,6 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { buildToolPillExecutions } from './shared/executeToolsModel';
-import { resolveToolPillStreamIcon } from './shared/toolPreviewStreamIcon';
 import { TimelinePreviewViewport } from './tool-previews/TimelinePreviewViewport';
 import {
   TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX,
@@ -208,17 +207,6 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
                     row.tool.id === metadata.parentExecutionId);
                 const nestedExecutionId =
                   typeof metadata?.nestedExecutionId === 'string' ? metadata.nestedExecutionId : '';
-                const previewPresentation =
-                  toolPillEntries.length === 1 && row.streamLabel
-                    ? {
-                        label: row.streamLabel.replace(/\s*\n\s*/g, ' · '),
-                        icon: resolveToolPillStreamIcon(row.stream, row.streamIcon),
-                        secondaryLabel:
-                          row.streamLabel.replace(/\s*\n\s*/g, ' · ') === row.toolDisplayName
-                            ? null
-                            : row.toolDisplayName,
-                      }
-                    : undefined;
                 return (
                   <ToolExecutionPill
                     key={`${row.tool.id || row.tool.toolUseId || row.tool.toolName || 'tool-row'}-${nestedExecutionId || entry.pillTool.id || entry.pillTool.toolUseId || entry.pillTool.toolName || index}-${index}`}
@@ -229,7 +217,6 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
                     executeToolsChildren={entry.executeToolsChildren}
                     onToolClick={onToolClick}
                     visualState={{ isError: row.isError, timedOut: row.timedOut }}
-                    presentationOverride={previewPresentation}
                   />
                 );
               })}
