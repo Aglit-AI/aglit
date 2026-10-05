@@ -26,8 +26,9 @@ import {
 } from './team-access-state';
 
 type Principal = { id: string; email: string; given_name?: string; family_name?: string };
+type TeamInvitationEnv = TeamAccessEnv & GmailSendEnv & { ENVIRONMENT?: string };
 type Environment = {
-  Bindings: TeamAccessEnv & GmailSendEnv;
+  Bindings: TeamInvitationEnv;
   Variables: {
     authenticatedUser?: Principal;
     managedDeviceAuth?: { deviceId: string };
@@ -55,12 +56,21 @@ const base64 = (value: string) => {
   for (const byte of bytes) result += String.fromCharCode(byte);
   return btoa(result);
 };
-export function buildTeamWelcomeEmail(team: TeamDefinition, member: TeamMember) {
+export function buildTeamWelcomeEmail(
+  team: TeamDefinition,
+  member: TeamMember,
+  environment?: string
+) {
   const name = safeName(member.inviterName || member.invitedBy || 'Your team administrator');
   const introducer = `${escapeMarkdown(name)} (${escapeMarkdown(member.invitedBy || '')})`;
   const markdown = `Hi, my name is ${escapeMarkdown(team.managerName)}. ${introducer} has hired me to help with any tasks you might have.\n\nI can handle long-running projects, manage sprints, do recurring work, and proactively help with issues that come up.\n\nReply to this email and tell me what you’d like help with, or [email me directly](mailto:${team.managerEmail}). To work with me and the rest of ${escapeMarkdown(team.teamName)} in Aglit, click **Accept invitation**. You’ll accept using this email address.`;
   const subject = `Meet ${safeName(team.managerName)}, your Aglit manager`;
-  const acceptUrl = `https://console.aglit.ai/?team_invite=${encodeURIComponent(team.teamId)}`;
+  // Use the configured worker environment, never a caller-supplied Origin or Host.
+  const appOrigin =
+    environment?.trim().toLowerCase() === 'development'
+      ? 'https://console.aglit.app'
+      : 'https://console.aglit.ai';
+  const acceptUrl = `${appOrigin}/?team_invite=${encodeURIComponent(team.teamId)}`;
   const html = renderAglitTaskEmail(markdown, {
     agentName: team.managerName,
     subject,
@@ -96,7 +106,7 @@ export function buildTeamWelcomeEmail(team: TeamDefinition, member: TeamMember) 
   return { html, text, raw, subject };
 }
 export async function deliverTeamInvitation(
-  env: TeamAccessEnv & GmailSendEnv,
+  env: TeamInvitationEnv,
   team: TeamDefinition,
   email: string,
   value: string
@@ -112,7 +122,7 @@ export async function deliverTeamInvitation(
   let delivery: 'sent' | 'failed' | 'uncertain' = 'sent';
   let error: string | undefined;
   try {
-    await sendGmailRawMessage(env, buildTeamWelcomeEmail(team, claim.member).raw, {
+    await sendGmailRawMessage(env, buildTeamWelcomeEmail(team, claim.member, env.ENVIRONMENT).raw, {
       fromEmail: team.managerEmail,
     });
   } catch (failure) {
@@ -241,7 +251,7 @@ app.post('/teams/:teamId/access', async c => {
         c,
         team,
         member,
-        buildTeamWelcomeEmail(team, member).text
+        buildTeamWelcomeEmail(team, member, c.env.ENVIRONMENT).text
       ),
     });
     await deliverTeamInvitation(c.env, team, user.email, value);

@@ -73,7 +73,13 @@ harness.use('*', async (c, next) => {
   await next();
 });
 harness.route('/', app);
-const request = (path: string, email?: string, body?: unknown, headers = {}) =>
+const request = (
+  path: string,
+  email?: string,
+  body?: unknown,
+  headers = {},
+  environment: { ENVIRONMENT?: string } = {}
+) =>
   harness.request(
     path,
     {
@@ -81,13 +87,37 @@ const request = (path: string, email?: string, body?: unknown, headers = {}) =>
       headers: { ...(email ? { 'x-test-authenticated-email': email } : {}), ...headers },
       ...(body !== undefined ? { body: body === null ? '' : JSON.stringify(body) } : {}),
     },
-    { TEAM_ACCESS_STATE: namespace }
+    { TEAM_ACCESS_STATE: namespace, ...environment }
   );
 beforeEach(() => {
   states.clear();
   jest.clearAllMocks();
 });
 describe('team invitation HTTP boundary', () => {
+  it.each([
+    ['development', 'https://console.aglit.app'],
+    ['production', 'https://console.aglit.ai'],
+    [undefined, 'https://console.aglit.ai'],
+  ])('keeps the delivered acceptance link in the %s environment', async (environment, origin) => {
+    const response = await request(
+      `/teams/${team.teamId}/access`,
+      team.initialAdmins[0],
+      { action: 'invite', value: 'allen+test@aglit.ai' },
+      { Origin: 'https://untrusted.example' },
+      { ENVIRONMENT: environment }
+    );
+    expect(response.status).toBe(200);
+    expect(sendGmailRawMessage).toHaveBeenCalledTimes(1);
+    const raw = jest.mocked(sendGmailRawMessage).mock.calls[0][1];
+    const bodies = [
+      ...raw.matchAll(/Content-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=]+)\r\n/g),
+    ].map(match => Buffer.from(match[1], 'base64').toString('utf8'));
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(body).toContain(`${origin}/?team_invite=demo-team`);
+      expect(body).not.toContain('untrusted.example');
+    }
+  });
   it('requires ordinary member reason and approval before any invitation, welcome or access', async () => {
     const route = `/teams/${team.teamId}/access`;
     const memberEmail = 'member@example.net';
