@@ -18,7 +18,6 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
-import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
@@ -68,6 +67,7 @@ import {
 } from '../utils/ttsTextUtils';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageItem } from './TextMessageItem';
+import { TimelineRows } from './TimelineRows';
 import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
 import {
   resolveCompletedTodoProofItem,
@@ -224,9 +224,6 @@ const isAssistantThoughtMessage = (message: SessionMessage | null | undefined): 
 
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS = 1800;
-const TIMELINE_VIRTUALIZATION_MIN_ITEMS = 16;
-const TIMELINE_VIRTUALIZATION_OVERSCAN = 10;
-const TIMELINE_ESTIMATED_ITEM_HEIGHT_PX = 140;
 const TIMELINE_OLDER_HISTORY_TRIGGER_PX = 72;
 const TOOL_DETAIL_FULL_DATA_SCAN_LIMIT = 200;
 
@@ -787,6 +784,7 @@ export function buildTimelineItems(
 
   // Track assistant message content for deduplication
   const seenUserMessageIds = new Set<string>();
+  const seenAssistantOutputs = new Set<string>();
   const completedTodoProofItemsById = new Map(
     (session.toolExecutions ?? []).flatMap(tool => {
       const item = resolveCompletedTodoProofItem(tool);
@@ -958,6 +956,23 @@ export function buildTimelineItems(
       }
 
       const rawTimestamp = new Date(message.timestamp);
+      // Persisted speech/final projections can contain the same output twice. Scope
+      // identity to its original timestamp and reset at each user turn, so repeated
+      // answers to later requests remain visible.
+      if (displayMessage.role === 'user') seenAssistantOutputs.clear();
+      if (
+        isAssistantFinalMessage(displayMessage) &&
+        messageText &&
+        Number.isFinite(rawTimestamp.getTime())
+      ) {
+        const outputKey = JSON.stringify([
+          rawTimestamp.getTime(),
+          getMessageAuthor(displayMessage)?.id,
+          messageText,
+        ]);
+        if (seenAssistantOutputs.has(outputKey) && !displayMessage.attachments?.length) return;
+        seenAssistantOutputs.add(outputKey);
+      }
       const previousTimestamp = items[items.length - 1]?.timestamp;
       const rawTimestampMs = rawTimestamp.getTime();
       const previousTimestampMs = previousTimestamp?.getTime() ?? Number.NEGATIVE_INFINITY;
@@ -2757,7 +2772,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     session.toolExecutions?.length,
     sessionId,
   ]);
-  const shouldVirtualizeTimeline = displayItems.length >= TIMELINE_VIRTUALIZATION_MIN_ITEMS;
   useEffect(() => {
     const hasApprovalDebugState =
       Boolean(effectivePendingToolApprovalOverride) ||
@@ -3954,30 +3968,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   const renderedItems = useMemo(() => {
-    if (shouldVirtualizeTimeline) {
-      return [];
-    }
-    return displayItems.map((item, index) => {
-      const key = buildTimelineItemKey(session.id, item, index);
-
-      return (
-        <div key={key} data-timeline-entry-key={key} className="pb-2 last:pb-0">
-          {renderTimelineItem(item, index)}
-        </div>
-      );
-    });
-  }, [displayItems, renderTimelineItem, session.id, shouldVirtualizeTimeline]);
-  const rowVirtualizer = useVirtualizer({
-    count: displayItems.length,
-    getScrollElement: () => scrollContainerRef.current,
-    estimateSize: () => TIMELINE_ESTIMATED_ITEM_HEIGHT_PX,
-    overscan: TIMELINE_VIRTUALIZATION_OVERSCAN,
-    getItemKey: index => buildTimelineItemKey(session.id, displayItems[index], index),
-    enabled: shouldVirtualizeTimeline,
-  });
-  const virtualItems = rowVirtualizer.getVirtualItems();
-  const shouldRenderVirtualFallback =
-    shouldVirtualizeTimeline && displayItems.length > 0 && virtualItems.length === 0;
+    return displayItems.map((item, index) => ({
+      key: buildTimelineItemKey(session.id, item, index),
+      content: renderTimelineItem(item, index),
+    }));
+  }, [displayItems, renderTimelineItem, session.id]);
 
   const hidePrewarmStreaming =
     !effectiveShowHiddenMessages &&
@@ -4369,38 +4364,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               </button>
             </div>
           ) : null}
-          {shouldVirtualizeTimeline && !shouldRenderVirtualFallback ? (
-            <div
-              className="relative w-full"
-              style={{ height: `${Math.max(rowVirtualizer.getTotalSize(), 1)}px` }}
-            >
-              {virtualItems.map(virtualItem => {
-                const item = displayItems[virtualItem.index];
-                if (!item) {
-                  return null;
-                }
-                const key = buildTimelineItemKey(session.id, item, virtualItem.index);
-                return (
-                  <div
-                    key={key}
-                    className="absolute left-0 top-0 w-full"
-                    style={{ transform: `translateY(${virtualItem.start}px)` }}
-                  >
-                    <div
-                      ref={rowVirtualizer.measureElement}
-                      data-index={virtualItem.index}
-                      data-timeline-entry-key={key}
-                      className={virtualItem.index === displayItems.length - 1 ? '' : 'pb-2'}
-                    >
-                      {renderTimelineItem(item, virtualItem.index)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            renderedItems
-          )}
+          <TimelineRows rows={renderedItems} />
           {streamingTextElement}
           {pendingApprovalBannerElement}
         </div>

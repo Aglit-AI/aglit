@@ -3333,6 +3333,43 @@ describe('ChatTimeline', () => {
     expect(assistantCards.some(item => item.data?.metadata?.fromSpeakTool === true)).toBe(false);
   });
 
+  it('renders a duplicated persisted greeting once and retains the same reply in a later turn', () => {
+    const timestamp = new Date('2026-10-05T04:06:41Z');
+    const greeting = {
+      role: 'assistant',
+      content: 'Hi Allen, I’m Agle. How can I help?',
+      timestamp,
+      messageType: 'message',
+    };
+    const session = {
+      id: 'duplicate-greeting',
+      agentId: 'test-agent',
+      sessionContext: {},
+      startTime: new Date('2026-10-05T04:06:29Z'),
+      lastActivity: timestamp,
+      messages: [
+        { role: 'user', content: 'hi', timestamp: new Date('2026-10-05T04:06:29Z') },
+        greeting,
+        {
+          ...greeting,
+          metadata: { author: { kind: 'agent', id: 'reviewer', displayName: 'Reviewer' } },
+        },
+        { ...greeting, metadata: { fromRespondToUserTool: true } },
+        { role: 'user', content: 'hi again', timestamp: new Date('2026-10-05T04:07:00Z') },
+        { ...greeting, timestamp: new Date('2026-10-05T04:07:01Z') },
+      ],
+      toolExecutions: [],
+    };
+    const replies = buildTimelineItems(session as any).filter(
+      item => item.type === 'message' && item.data?.role === 'assistant'
+    );
+    expect(replies.map(item => item.data.content)).toEqual([
+      greeting.content,
+      greeting.content,
+      greeting.content,
+    ]);
+  });
+
   it('renders waiting text with the shared agent card and initial avatar', async () => {
     const session = {
       id: 'session-waiting',

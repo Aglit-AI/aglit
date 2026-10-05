@@ -3219,6 +3219,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleStreamRef.current = handleStream;
   }, [handleStream, handleStreamRef]);
   const [localSendPending, setLocalSendPending] = useState(false);
+  const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
+  const onQueuedUserMessage = useCallback(() => setUserMessageSentCounter(prev => prev + 1), []);
   const {
     handleSendMessage,
     sendTextMessage,
@@ -3236,6 +3238,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     showError,
     handleStream,
     queueMessageToSession,
+    onQueuedUserMessage,
   });
   const { handleExamplePhraseClick, abortStreaming, reconnectSession } = useChatSessionControls({
     agentId,
@@ -3355,7 +3358,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
-  const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
   const localOptimisticTextMessageTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>(
     {}
   );

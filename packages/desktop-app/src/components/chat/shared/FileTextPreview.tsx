@@ -11,12 +11,8 @@ export const FileTextContent = React.memo(function FileTextContent({
   heightClassName?: string;
 }) {
   return (
-    <CodePreview
-      value={content}
-      language="plaintext"
-      textSize="xxs"
-      compact
-      className={`${heightClassName} rounded border border-border/60`}
-    />
+    <div className={`${heightClassName} min-h-0 overflow-hidden rounded border border-border/60`}>
+      <CodePreview value={content} language="plaintext" textSize="xxs" compact />
+    </div>
   );
 });

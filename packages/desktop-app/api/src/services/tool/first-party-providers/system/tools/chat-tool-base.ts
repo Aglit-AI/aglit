@@ -330,7 +330,7 @@ export abstract class ChatInvocationTool extends BaseTool {
     }
   }
 
-  private async publishChatStreamSnapshot(params: {
+  protected async publishChatStreamSnapshot(params: {
     sessionPath: string;
     agentId: string;
     sessionId: string;

@@ -6746,7 +6746,6 @@ ${toolsList}
     const hiddenFromConversation =
       (baseMetadata as any)?.hidden_from_conversation === true ||
       (baseMetadata as any)?.hiddenFromConversation === true ||
-      baseMetadata.source === 'agent_coordination' ||
       isProviderRecovery;
     delete (baseMetadata as any).hidden_from_conversation;
     delete (baseMetadata as any).hiddenFromConversation;
@@ -6820,9 +6819,6 @@ ${toolsList}
         ? (entry.metadata as Record<string, unknown>)
         : undefined;
     if (metadata) {
-      if (metadata.source === 'agent_coordination') {
-        return true;
-      }
       if ((metadata as any).hidden_from_conversation === true) {
         return true;
       }

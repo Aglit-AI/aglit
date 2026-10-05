@@ -113,6 +113,7 @@ const resetManager = () => {
   manager.sessions?.clear();
   manager.recentlyEndedSessions?.clear();
   manager.localStoppedSessions?.clear();
+  manager.localPendingTurns?.clear();
   manager.toolExecutionIds?.clear();
   manager.toolExecutionAnonCounts?.clear();
   manager.listeners?.clear();
@@ -121,6 +122,51 @@ const resetManager = () => {
 };
 
 describe('sseSubscriptionManager session lifecycle state', () => {
+  it('keeps a sent follow-up active across old terminal and absent snapshots', () => {
+    const sessionId = 'optimistic-follow-up';
+    manager.updateSessions([
+      makeSnapshot(sessionId, { status: 'stopped', executionStatus: 'completed' }),
+    ]);
+    manager.beginLocalTurn(sessionId, 'agent-1');
+    expect(manager.getSession(sessionId)?.status).toBe('active');
+    expect(manager.getSession(sessionId)?.executionStatus).toBeUndefined();
+    manager.updateSessions([makeSnapshot(sessionId, { status: 'ended' })]);
+    manager.updateSessions([]);
+    expect(manager.getSession(sessionId)?.status).toBe('active');
+    expect(manager.getRecentlyEndedSessionIds()).not.toContain(sessionId);
+    manager.handleGlobalSessionEvent(sessionId, { type: 'follow_up_received' }, 'agent-1');
+    expect(manager.localPendingTurns.has(sessionId)).toBe(false);
+    manager.handleGlobalSessionEvent(sessionId, { type: 'session_finalized' }, 'agent-1');
+    manager.updateSessions([]);
+    expect(manager.getSession(sessionId)).toBeUndefined();
+  });
+
+  it('restores a stopped chat on delivery failure without undoing a newer Stop', () => {
+    const sessionId = 'failed-follow-up';
+    manager.updateSessions([makeSnapshot(sessionId, { status: 'stopped' })]);
+    const rollback = manager.beginLocalTurn(sessionId, 'agent-1');
+    rollback();
+    expect(manager.getSession(sessionId)?.status).toBe('stopped');
+    manager.updateSessions([makeSnapshot(sessionId)]);
+    expect(manager.getSession(sessionId)?.status).not.toBe('active');
+    const lateRollback = manager.beginLocalTurn(sessionId, 'agent-1');
+    manager.markSessionStoppedLocally(sessionId);
+    lateRollback();
+    expect(manager.getSession(sessionId)?.status).toBe('stopped');
+  });
+
+  it('expires an unconfirmed local send and preserves active approval state when queueing', () => {
+    const sessionId = 'unconfirmed-follow-up';
+    manager.updateSessions([makeSnapshot(sessionId, { status: 'stopped' })]);
+    manager.beginLocalTurn(sessionId, 'agent-1');
+    manager.localPendingTurns.get(sessionId).startedAt = Date.now() - 180_001;
+    manager.updateSessions([]);
+    expect(manager.getSession(sessionId)).toBeUndefined();
+    manager.updateSessions([makeSnapshot(sessionId, { hasPendingApproval: true })]);
+    manager.beginLocalTurn(sessionId, 'agent-1');
+    expect(manager.getSession(sessionId)?.hasPendingApproval).toBe(true);
+    expect(manager.localPendingTurns.has(sessionId)).toBe(false);
+  });
   beforeEach(() => {
     resetManager();
   });

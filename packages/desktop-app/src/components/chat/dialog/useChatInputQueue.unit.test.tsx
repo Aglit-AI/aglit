@@ -4,6 +4,7 @@ import { type Root, createRoot } from 'react-dom/client';
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
+import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { resolveMessageSenderLabel } from '../text/messageAuthor';
 import { isQueueSubmissionLatchStale, useChatInputQueue } from './useChatInputQueue';
@@ -39,6 +40,10 @@ jest.mock('../../../stores/sessionConversationStore', () => ({
 }));
 
 describe('useChatInputQueue', () => {
+  const rollbackLocalTurn = jest.fn();
+  const beginLocalTurn = jest
+    .spyOn(sseSubscriptionManager, 'beginLocalTurn')
+    .mockReturnValue(rollbackLocalTurn);
   let host: HTMLDivElement;
   let root: Root;
 
@@ -97,7 +102,9 @@ describe('useChatInputQueue', () => {
     expect(messages[0].clientMessageId).toMatch(/^local-optimistic-/);
     const hydrated = { ...messages[0], metadata: undefined };
     // A client ID without provenance must never impersonate its task requester.
-    expect(resolveMessageSenderLabel({ message: hydrated, isAssistantMessage: false })).toBe('Unknown sender');
+    expect(resolveMessageSenderLabel({ message: hydrated, isAssistantMessage: false })).toBe(
+      'Unknown sender'
+    );
   });
 
   it('recovers only queue latches that outlive the delivery timeout grace period', () => {
@@ -212,6 +219,8 @@ describe('useChatInputQueue', () => {
     });
 
     expect(delivered).toBe(false);
+    expect(beginLocalTurn).toHaveBeenCalledWith(sessionId, 'agent-1');
+    expect(rollbackLocalTurn).toHaveBeenCalledTimes(1);
     expect(runtimeAPI.executeTool).toHaveBeenCalledTimes(1);
     expect(runtimeAPI.executeTool).toHaveBeenCalledWith(
       expect.anything(),
@@ -317,6 +326,8 @@ describe('useChatInputQueue', () => {
     });
 
     expect(messageValue).toBe('');
+    expect(beginLocalTurn).toHaveBeenCalledWith(sessionId, 'agent-1');
+    expect(rollbackLocalTurn).not.toHaveBeenCalled();
     expect(setMessage).toHaveBeenCalledTimes(1);
 
     messageValue = 'newer draft';
