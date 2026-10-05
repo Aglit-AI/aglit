@@ -1487,7 +1487,9 @@ export class ChromeExtensionService {
     }
   }
 
-  async getExtensionStatus(): Promise<{
+  async getExtensionStatus(options?: { readOnly?: boolean }): Promise<{
+    connected?: boolean;
+    connectionError?: string;
     userScriptsSupported?: boolean;
     userScriptsEnabled?: boolean;
     userScriptsRegistered?: number;
@@ -1500,11 +1502,20 @@ export class ChromeExtensionService {
     fileSchemeAccessAllowed?: boolean | null;
   }> {
     try {
-      const response = await this.sendNativeMessage({ type: 'status' }, 2000);
-      if (!response.ok || typeof response !== 'object') {
-        return {};
+      const response = await this.sendNativeMessage(
+        { type: 'status' },
+        2000,
+        0,
+        !options?.readOnly
+      );
+      if (!response || typeof response !== 'object' || !response.ok) {
+        return {
+          connected: false,
+          connectionError: response?.error || 'Extension status unavailable',
+        };
       }
       return {
+        connected: true,
         extensionId: response.extensionId ?? null,
         extensionVersion: response.extensionVersion ?? null,
         protocolVersion: response.protocolVersion ?? 1,
@@ -1523,7 +1534,10 @@ export class ChromeExtensionService {
       };
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Failed to fetch extension status:', error);
-      return {};
+      return {
+        connected: false,
+        connectionError: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 
@@ -2303,11 +2317,18 @@ export class ChromeExtensionService {
   private async sendNativeMessage(
     message: any,
     timeoutMs: number = 5000,
-    attempt: number = 0
+    attempt: number = 0,
+    allowRecovery: boolean = true
   ): Promise<any> {
     const outboundMessage = this.ensureNativeMessageRequestIdentity(message);
-    let port = await this.resolveNativeHostPort();
+    let port = allowRecovery
+      ? await this.resolveNativeHostPort()
+      : await this.discoverConnectedNativeHostPort(false);
     if (port === null) {
+      if (!allowRecovery)
+        throw new Error(
+          'Native host unavailable; read-only diagnostics did not launch Chrome or reinstall the host'
+        );
       port = await this.recoverNativeHostPort('native-host-port-unresolved', outboundMessage);
       if (port === null) {
         this.logAvailabilityFailure('native-host-port-unresolved', this.getNativeHostDebugInfo());
@@ -2337,7 +2358,7 @@ export class ChromeExtensionService {
         const canRetry = attempt + 1 < this.nativeMessageMaxAttempts;
         const retryAllowedByType = this.isSafeNativeMessageRetry(outboundMessage);
 
-        if (!canRetry || !retryAllowedByType) {
+        if (!allowRecovery || !canRetry || !retryAllowedByType) {
           reject(new Error(reason));
           return;
         }
@@ -2405,6 +2426,10 @@ export class ChromeExtensionService {
                   try {
                     const response = JSON.parse(body);
                     if (this.isNativeConnectionClosedError(response?.error)) {
+                      if (!allowRecovery) {
+                        reject(new Error(response.error || 'Native extension connection closed'));
+                        return;
+                      }
                       try {
                         const retried = await this.recoverFromNativeConnectionClosed(
                           outboundMessage,
@@ -2441,6 +2466,10 @@ export class ChromeExtensionService {
                 error.message
               );
               const canRetry = attempt + 1 < this.nativeMessageMaxAttempts;
+              if (!allowRecovery) {
+                reject(new Error(`Native host connection failed: ${error.message}`));
+                return;
+              }
               if (error.message.includes('ECONNREFUSED') && canRetry) {
                 this.clearNativeHostPortFile();
                 this.refreshAvailability();
@@ -2768,7 +2797,7 @@ export class ChromeExtensionService {
     return matches.find(match => match.port === selectedPort) ?? null;
   }
 
-  private async discoverConnectedNativeHostPort(): Promise<number | null> {
+  private async discoverConnectedNativeHostPort(persist: boolean = true): Promise<number | null> {
     const expectedUserDataPath = this.getExpectedUserDataPathForHost();
     const expectedRuntimeNodePath = this.getExpectedRuntimeNodePathForHost();
     const candidatePorts = this.buildNativeHostCandidatePorts();
@@ -2796,7 +2825,7 @@ export class ChromeExtensionService {
     }
 
     const portFile = this.getNativeHostPortFilePath();
-    this.persistNativeHostPort(portFile, selected.port);
+    if (persist) this.persistNativeHostPort(portFile, selected.port);
     return selected.port;
   }
 
