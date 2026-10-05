@@ -174,4 +174,5 @@ exports.ROOT_DEVICE_MANAGEMENT_SKILL = {
 }
 exports.ROOT_MANAGER_SKILL = { id: 'root_manager_delivery', name: 'Manage delegated work and review delivery', description: 'Delegate useful outcomes and unblock delivery.', kind: 'general', tags: ['manager', 'delivery', 'review'], content: require('./guidance.cjs').ROOT_MANAGER_ROLE_PROMPT + '\n\n' + require('./guidance.cjs').ROOT_MANAGER_DELIVERY_GUIDANCE + '\n\nRead recent task sessions; follow up directly when feature quality is lacking.' };
 exports.ROOT_AGENT_CONFIGURATION_SKILL = require('./agent-configuration.cjs').ROOT_AGENT_CONFIGURATION_SKILL;
-exports.ROOT_GENERAL_SKILLS = [exports.ROOT_AGENT_CONFIGURATION_SKILL, exports.ROOT_CODING_SKILL, exports.ROOT_MANAGER_SKILL, exports.ROOT_DEVICE_MANAGEMENT_SKILL];
+exports.ROOT_EMPLOYEE_EMAIL_SKILL = require('./employee-email-setup.cjs').ROOT_EMPLOYEE_EMAIL_SKILL;
+exports.ROOT_GENERAL_SKILLS = [exports.ROOT_AGENT_CONFIGURATION_SKILL, exports.ROOT_EMPLOYEE_EMAIL_SKILL, exports.ROOT_CODING_SKILL, exports.ROOT_MANAGER_SKILL, exports.ROOT_DEVICE_MANAGEMENT_SKILL];
