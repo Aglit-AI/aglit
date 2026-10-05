@@ -120,7 +120,7 @@ describe('TerminalActionTimelinePreview', () => {
     root.unmount();
   });
 
-  it('does not invent transcript content when structured output is empty', () => {
+  it('shows an explicit empty state without inventing transcript content', () => {
     const host = document.createElement('div');
     const root = createRoot(host);
     flushSync(() => {
@@ -139,7 +139,8 @@ describe('TerminalActionTimelinePreview', () => {
     expect(host.textContent).not.toContain('Complete');
     expect(host.textContent).not.toContain('terminal-1');
     expect(host.textContent).not.toContain('idle');
-    expect(host.querySelector('.bg-neutral-950')).toBeNull();
+    expect(host.querySelector('.bg-neutral-950')).not.toBeNull();
+    expect(host.textContent).toContain('No terminal output was captured for this action.');
     root.unmount();
   });
 

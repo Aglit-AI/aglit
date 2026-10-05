@@ -22,6 +22,7 @@ import { ToolIcon } from './shared/ToolIcon';
 import { ToolPreviewPresentationProvider } from './shared/ToolPreviewPresentation';
 import { buildExecuteToolsChildren } from './shared/executeToolsModel';
 import { resolveTodoAction } from './shared/todoActions';
+import { resolveToolDetailExecution } from './shared/toolDetailExecution';
 import {
   AppOpenRequestPreview,
   AppOpenResponsePreview,
@@ -1152,7 +1153,7 @@ function FormattedToolRequestAndResponseComponent({
         toTrimmedString(resultTerminalMeta?.terminalSessionId) ??
         previewStreamId ??
         soleTerminalPreviewStreamId;
-      const typedTerminalOutput = extractTypedOutput<{ output?: string }>(
+      const typedTerminalOutput = extractTypedOutput<{ output?: string; processStatus?: string }>(
         result,
         componentPreviewMeta
       );
@@ -1204,6 +1205,7 @@ function FormattedToolRequestAndResponseComponent({
           action={action}
           command={executedCommand}
           output={terminalOutput}
+          status={typedTerminalOutput?.processStatus}
           terminalLabel={terminalLabel}
           sessions={terminalSessions}
           isError={execution.isError}
@@ -2643,8 +2645,12 @@ export const FormattedToolRequestAndResponse = memo(
       (typeof inputProps.execution.metadata?.sessionId === 'string'
         ? inputProps.execution.metadata.sessionId
         : undefined);
+    const auditedExecution = useMemo(
+      () => resolveToolDetailExecution(inputProps.execution) ?? inputProps.execution,
+      [inputProps.execution]
+    );
     const { previewRef, execution } = useVisibleFilePreviewExecution(
-      inputProps.execution,
+      auditedExecution,
       previewSessionId,
       isTimelinePreview
     );

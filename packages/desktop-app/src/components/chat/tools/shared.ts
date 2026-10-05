@@ -111,7 +111,12 @@ export function extractTypedOutput<T>(
   // presentation metadata must not hide it in completed tool previews.
   const envelope = unwrapRecord(result);
   const structuredContent = unwrapRecord(envelope?.structuredContent);
-  if (structuredContent) {
+  const structuredDataKeys = structuredContent
+    ? Object.keys(structuredContent).filter(
+        key => !['target', 'sessionResourceUri', 'sessionResourceMarkdown'].includes(key)
+      )
+    : [];
+  if (structuredContent && structuredDataKeys.length > 0) {
     return structuredContent as T;
   }
 
