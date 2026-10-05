@@ -381,7 +381,7 @@ export class ChatTool extends ChatInvocationTool {
           },
         };
       }
-      return {};
+      // A delivery flag alone cannot erase a verified calling agent's identity.
     }
     const sourceAgentId = context?.agentId;
     if (
@@ -638,13 +638,14 @@ export class ChatTool extends ChatInvocationTool {
       context
     );
     const continuationAuthor = getTaskContinuationAuthor(context);
-    // The UI hides the p1_chat transport execution itself, but a user-authored
-    // follow-up must remain visible. Keep explicit hidden messages private while
-    // separating tool-call presentation from the queued user turn's visibility.
+    // A hidden transport or sender task does not make its authored chat message
+    // private. Coordination preserves recipient ownership independently of visibility.
+    // Only explicit private messages and internal completion review stay hidden.
     const hiddenFromConversation =
-      (passiveCoordination && !isEmployeeReportContext(context)) ||
       args.hidden === true ||
+      executionMetadata?.completionProofFollowUp === true ||
       (!userInitiated &&
+        !passiveCoordination &&
         (context?.hiddenFromConversation === true ||
           executionMetadata?.hiddenFromConversation === true));
     const queuedMessageSource =
@@ -704,7 +705,10 @@ export class ChatTool extends ChatInvocationTool {
       pendingMessageService.queue(sessionId, deliveryMessage, {
         displayMessage: message,
         hiddenFromConversation:
-          hiddenFromConversation || isEmployeeReportContext(context) || Boolean(continuationAuthor),
+          hiddenFromConversation ||
+          passiveCoordination ||
+          isEmployeeReportContext(context) ||
+          Boolean(continuationAuthor),
         source: queuedMessageSource,
         ...(clientMessageId ? { idempotencyKey: clientMessageId } : {}),
       });
@@ -1947,30 +1951,33 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
-    this.appendConversationEntry(
-      sessionPath,
+    await container.resolve(ChatHistoryService).logUserMessage(
+      sessionId,
+      agentId,
       {
-        role: 'user',
         content: message,
+        timestamp: new Date(),
         metadata: {
           provider,
           source: this.id,
+          excludeFromLLM: false,
           ...authorMetadata,
           ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-          ...getTaskDispatchVisibilityMetadata(context),
+          ...(passiveCoordination ? {} : getTaskDispatchVisibilityMetadata(context)),
           attachments: attachmentMetadata,
           imageAttachment: imageAttachment
             ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
             : undefined,
         },
-      },
-      {
-        agentId,
-        sessionId,
-        agentName: agentConfig.name ?? agentId,
-        windowTitle: message,
       }
     );
+    void this.publishChatStreamSnapshot({
+      sessionPath,
+      agentId,
+      sessionId,
+      agentName: agentConfig.name ?? agentId,
+      windowTitle: message,
+    });
     this.notifyAgentToAgentMessage(
       agentId,
       agentConfig.name ?? agentId,
@@ -1992,6 +1999,7 @@ export class ChatTool extends ChatInvocationTool {
       container.resolve(PendingUserMessageService).queue(sessionId, nativeMessage, {
         displayMessage: message,
         source: passiveCoordination ? 'agent_coordination' : 'send_message_follow_up',
+        ...(passiveCoordination ? { hiddenFromConversation: true } : {}),
         idempotencyKey: clientMessageId || undefined,
       });
       console.log(
