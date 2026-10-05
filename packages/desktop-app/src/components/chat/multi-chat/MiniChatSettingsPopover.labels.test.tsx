@@ -35,6 +35,7 @@ jest.mock('../ProjectSettingsTasksTab', () => ({
 }));
 jest.mock('../../shared/SecureMedia', () => ({ SecureImage: () => null }));
 jest.mock('./streamAuditNavigation', () => ({ openStreamAuditTarget: jest.fn() }));
+jest.mock('../dialog/ActivityStreamDialog', () => ({ ActivityStreamDialog: () => null }));
 jest.mock('../../Dialog', () => ({
   Dialog: ({ isOpen, title, children }: any) =>
     isOpen ? (
