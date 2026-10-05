@@ -1154,13 +1154,6 @@ class SSESubscriptionManager {
         (toolMetaCandidate && typeof toolMetaCandidate === 'object'
           ? (toolMetaCandidate as { action?: string }).action
           : undefined);
-      const hasFinalMessage =
-        (toolArgsCandidate && typeof toolArgsCandidate === 'object'
-          ? typeof (toolArgsCandidate as { finalMessage?: unknown }).finalMessage === 'string'
-          : false) ||
-        (toolData && typeof toolData === 'object'
-          ? typeof (toolData as { finalMessage?: unknown }).finalMessage === 'string'
-          : false);
       const executionIdRaw =
         toolData && typeof toolData === 'object'
           ? ((toolData as { id?: string; executionId?: string; toolExecutionId?: string }).id ??
@@ -1180,7 +1173,6 @@ class SSESubscriptionManager {
         toolMeta: toolMetaCandidate,
         toolName,
         toolAction,
-        hasFinalMessage,
         executionId,
       };
     };
@@ -1386,12 +1378,7 @@ class SSESubscriptionManager {
       if (session) {
         const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
         const resolvedToolCompletionData = resolveToolData(toolPayload);
-        const { executionId, toolName, toolAction, hasFinalMessage } = resolvedToolCompletionData;
-        const isRequestClarification =
-          toolName === 'p1_system' && toolAction === 'request_clarification';
-        const isSpeak = toolName === 'p1_system' && toolAction === 'speak';
-        const isRespondToUser =
-          toolName === 'p1_system' && (toolAction === 'respond_to_user' || hasFinalMessage);
+        const { executionId } = resolvedToolCompletionData;
         const normalizedApprovalStatus =
           typeof resolvedToolCompletionData.toolMeta?.approvalStatus === 'string'
             ? resolvedToolCompletionData.toolMeta.approvalStatus.trim().toLowerCase()
@@ -1410,20 +1397,9 @@ class SSESubscriptionManager {
           session.hasPendingApproval = false;
           session.pausedAction = null;
         }
-        if (eventType === 'tool_complete' && (isRespondToUser || isRequestClarification)) {
-          // These tools now complete only after the matching user reply resolves the durable
-          // waiting interaction. Keep the same run active and clear the waiting projection.
-          session.status = 'active';
-          session.awaitingUserMessage = false;
-          this.syncToolExecutionState(session, sessionId);
-        } else if (eventType === 'tool_complete' && isSpeak) {
-          this.syncToolExecutionState(session, sessionId);
-        } else {
-          this.syncToolExecutionState(session, sessionId);
-          // Tool completion only updates the tool projection. It must not transition the
-          // session lifecycle; explicit session_stop/session_finalized/respond_to_user events
-          // own completion.
-        }
+        // Tool results only settle tool/approval state. Explicit session events end a turn;
+        // follow_up_received resumes it. A reply tool result must never revive a finished chat.
+        this.syncToolExecutionState(session, sessionId);
         session.lastActivity = Date.now();
         shouldRefreshRecentHistory =
           session.status !== 'active' &&
