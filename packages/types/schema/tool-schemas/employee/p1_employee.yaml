@@ -1,11 +1,12 @@
 p1_employee:
   displayName: Employee
-  description: Roster and cross-device employee task operations within the authenticated workspace. Use list to discover your manager, workspace colleagues and direct reports, and computer_load for a colleague's fresh read-only load snapshot. Create starts or queues delegated work; continue follows up in an exact existing task, including your manager's task. Workspace employees may create, continue or read tasks; run, pause, cancel, approvals and acceptance remain assigned-manager operations. Local tasks stay on p1_task. Cross-device calls authenticate with this laptop's managed device private key; workspace assignment and device ownership remain mandatory.
+  description: Roster and task operations within the authenticated workspace. Use list_tasks view=current_work for one fair bounded overview of every authorized employee, with live lease-verified execution and explicit offline or unknown states. Use list_tasks to search an exact ticket, UUID or title and filter owner/status/project; read_task=true with employee_id and exact ticket or UUID reads canonical task details without a delegation receipt. Follow returned exact read routes. Workspace colleagues may create, continue and read tasks; lifecycle controls and approvals retain assigned-manager restrictions. Cross-device requests require managed-device signatures, workspace assignment and device ownership. Local tasks stay on p1_task.
   x_aglit_ai_autoexecute:
     - list_pending_approvals
     - approve_pending_tool
     - reject_pending_tool
     - list
+    - list_tasks
     - computer_load
     - get
     - list_runs
@@ -13,6 +14,7 @@ p1_employee:
   inputSchema:
     oneOf:
       - $ref: ./list.yaml#/$defs/P1EmployeeListInput
+      - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateInput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueInput
@@ -31,6 +33,7 @@ p1_employee:
       propertyName: action
       mapping:
         list: ./list.yaml#/$defs/P1EmployeeListInput
+        list_tasks: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
         computer_load: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
         create: ./create.yaml#/$defs/P1EmployeeCreateInput
         continue: ./continue.yaml#/$defs/P1EmployeeContinueInput
@@ -48,6 +51,7 @@ p1_employee:
   outputSchema:
     oneOf:
       - $ref: ./list.yaml#/$defs/P1EmployeeListOutput
+      - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksOutput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadOutput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateOutput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueOutput
