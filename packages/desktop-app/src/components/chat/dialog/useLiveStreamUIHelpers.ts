@@ -374,6 +374,15 @@ export type CollapsedPreviewClickAction =
   | 'open-desktop-fullscreen'
   | 'none';
 
+export function shouldOpenCollapsedPreviewHistory(stream: LiveStream): boolean {
+  // Capture completion does not mean a browser tab or app window has closed.
+  // Exact target activation still enforces the original session's ownership.
+  return (
+    (stream.status === 'ended' || stream.status === 'error') &&
+    resolveCollapsedPreviewClickAction(stream) !== 'focus-target'
+  );
+}
+
 export function resolveCollapsedPreviewClickAction(
   stream: LiveStream | null | undefined
 ): CollapsedPreviewClickAction {

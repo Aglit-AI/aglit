@@ -5,6 +5,8 @@ import type {
   EmployeeDeviceAssignment,
   EmployeeCapacityScope,
   EmployeeCapacityRequest,
+  EmployeeTaskDiscoveryQuery,
+  EmployeeTaskDiscoveryRequest,
 } from './generated/runtime-api-types';
 import type { RegisteredDeviceCatalog } from './device-registration';
 export type {
@@ -13,6 +15,8 @@ export type {
   EmployeeFileTransferManifest,
   EmployeeCapacityScope,
   EmployeeCapacityRequest,
+  EmployeeTaskDiscoveryQuery,
+  EmployeeTaskDiscoveryRequest,
 };
 export type EmployeeTaskContinuationScope = {
   version: 1;
@@ -73,6 +77,76 @@ export function parseEmployeeCapacityRequest(value: unknown): EmployeeCapacityRe
     throw new Error('Invalid employee capacity scope');
   return { method: 'employee/capacity', delegation: scope as unknown as EmployeeCapacityScope };
 }
+export function parseEmployeeTaskDiscoveryRequest(value: unknown): EmployeeTaskDiscoveryRequest {
+  const parsed = exact(value, ['method', 'delegation', 'query']);
+  if (parsed.method !== 'employee/tasks') throw new Error('Invalid employee discovery method');
+  const delegation = parseEmployeeCapacityRequest({
+    method: 'employee/capacity',
+    delegation: parsed.delegation,
+  }).delegation;
+  const query = exact(
+    parsed.query,
+    [],
+    ['search', 'status', 'project_id', 'limit', 'cursor', 'current_only', 'details']
+  );
+  for (const field of ['current_only', 'details'])
+    if (query[field] !== undefined && typeof query[field] !== 'boolean')
+      throw new Error('Invalid employee discovery view');
+  if (query.current_only && query.cursor) throw new Error('Current work does not accept a cursor');
+  if (
+    query.details &&
+    (query.current_only ||
+      query.cursor ||
+      typeof query.search !== 'string' ||
+      !(/^[a-z][a-z0-9]*-[1-9][0-9]*$/i.test(query.search) || isEmployeeDelegationId(query.search)))
+  )
+    throw new Error('Exact task detail read required');
+  for (const [key, max] of [
+    ['search', 200],
+    ['project_id', 256],
+    ['cursor', 2048],
+  ] as const) {
+    if (
+      query[key] !== undefined &&
+      (typeof query[key] !== 'string' || !query[key].trim() || query[key].length > max)
+    )
+      throw new Error('Invalid employee discovery query');
+  }
+  if (
+    query.status !== undefined &&
+    (typeof query.status !== 'string' ||
+      !['draft', 'active', 'paused', 'completed'].includes(query.status))
+  )
+    throw new Error('Invalid employee discovery status');
+  if (
+    query.limit !== undefined &&
+    (!Number.isInteger(query.limit) || Number(query.limit) < 1 || Number(query.limit) > 100)
+  )
+    throw new Error('Invalid employee discovery limit');
+  return { method: 'employee/tasks', delegation, query: query as EmployeeTaskDiscoveryQuery };
+}
+
+/** Read-only roster relationship. Signature and owner keys are verified by consolidated auth. */
+export function isEmployeeTaskDiscoveryAuthorized(
+  scope: EmployeeCapacityScope,
+  assignments: readonly EmployeeDeviceAssignment[],
+  catalog: RegisteredDeviceCatalog
+): boolean {
+  const sources = assignments.filter(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
+  const targets = assignments.filter(entry => entry.employeeId === scope.employeeId);
+  if (sources.length !== 1 || targets.length !== 1) return false;
+  const source = sources[0],
+    target = targets[0];
+  if (
+    target.primaryLaptopDeviceId !== scope.targetDeviceId ||
+    target.agentId !== scope.agentId ||
+    scope.managerEmployeeId !== (source.managerEmployeeId ?? source.employeeId)
+  )
+    return false;
+  // The reviewed workspace roster permits cross-reporting-team read coordination.
+  return employeeDevicesAreAssignedLaptops(scope, catalog);
+}
+
 export function parseEmployeeTaskContinuationRequest(value: unknown): {
   method: 'employee/continuation';
   continuation: EmployeeTaskContinuationScope;
@@ -369,21 +443,25 @@ export function isEmployeePeerCoordinationAction(action: string | undefined): bo
   return typeof action === 'string' && PEER_COORDINATION_ACTIONS.has(action);
 }
 
-/** Siblings who share a manager; signer is sourceDeviceId, recipient is employeeId. */
+/** Workspace colleagues; signer is sourceDeviceId, recipient is employeeId.
+ * Assignment and catalog membership are required on both sides. This relationship
+ * authorizes only coordination actions, never manager lifecycle operations.
+ */
 export function resolveEmployeePeerAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope,
   assignments: readonly EmployeeDeviceAssignment[]
 ) {
-  const sender = assignments.find(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
-  const recipient = assignments.find(entry => entry.employeeId === scope.employeeId);
+  const senders = assignments.filter(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
+  const recipients = assignments.filter(entry => entry.employeeId === scope.employeeId);
+  if (senders.length !== 1 || recipients.length !== 1) return null;
+  const sender = senders[0];
+  const recipient = recipients[0];
   if (
     !sender ||
     !recipient ||
     sender.employeeId === recipient.employeeId ||
     sender.primaryLaptopDeviceId === recipient.primaryLaptopDeviceId ||
-    !sender.managerEmployeeId ||
-    sender.managerEmployeeId !== recipient.managerEmployeeId ||
-    scope.managerEmployeeId !== sender.managerEmployeeId ||
+    scope.managerEmployeeId !== (sender.managerEmployeeId ?? sender.employeeId) ||
     scope.targetDeviceId !== recipient.primaryLaptopDeviceId ||
     scope.agentId !== recipient.agentId
   ) {

@@ -1,15 +1,15 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
+import {
+  buildExecutionFromPendingApprovalModel,
+  resolveToolPresentationModel,
+} from './toolPresentationStore';
+
 jest.mock('../components/chat/utils/toolReason', () => ({
   resolvePendingApprovalRequest: () => 'Approve canonical action',
   resolvePendingToolReason: () => 'Pending canonical reason',
   resolveToolReason: () => 'Canonical reason',
 }));
-
-import {
-  buildExecutionFromPendingApprovalModel,
-  resolveToolPresentationModel,
-} from './toolPresentationStore';
 
 const execution = (overrides: Record<string, unknown> = {}) =>
   ({
@@ -127,6 +127,26 @@ describe('resolveToolPresentationModel', () => {
 
     expect(model.operationLabel).toBe('Read File');
     expect(model.actionTitle).toBe('Read File');
+  });
+
+  it('fills a missing action label from the authoritative action schema', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        toolName: 'p1_file',
+        toolId: 'p1_file',
+        arguments: { action: 'view' },
+        presentation: {
+          resolvedToolId: 'p1_file',
+          displayName: 'File',
+          actionLabel: null,
+          appIcon: null,
+          appId: null,
+        },
+      }),
+    });
+
+    expect(model.operationLabel).toBe('Read File');
+    expect(model.reason).toBe('Canonical reason');
   });
 
   it('uses the employee run action metadata when a persisted label repeated the reason', () => {

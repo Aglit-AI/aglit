@@ -1710,7 +1710,7 @@ class SSESubscriptionManager {
         hasPendingApproval: !isStopped && (snapshot.hasPendingApproval ?? false),
         pausedAction: isStopped ? null : (snapshot.pausedAction ?? null),
         prewarm: snapshot.prewarm ?? false,
-        awaitingUserMessage: !isStopped && (snapshot.awaitingUserMessage ?? false),
+        awaitingUserMessage: snapshot.awaitingUserMessage ?? false,
         recentPreviewFramePath: snapshot.recentPreviewFramePath ?? null,
         previewFramePath: snapshot.previewFramePath ?? null,
         screenshotPath: snapshot.screenshotPath ?? null,
@@ -1733,7 +1733,7 @@ class SSESubscriptionManager {
         session.messageStreamActive = false;
         session.hasPendingApproval = false;
         session.pausedAction = null;
-        session.awaitingUserMessage = false;
+        session.awaitingUserMessage = snapshot.awaitingUserMessage ?? false;
         this.clearToolExecutionState(sessionId);
         hasStopOrEndTransition = true;
       }

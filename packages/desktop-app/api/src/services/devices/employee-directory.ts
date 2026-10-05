@@ -72,9 +72,9 @@ export async function listManagedEmployees(
   const reports = assignments.filter(entry => entry.managerEmployeeId === self.employeeId);
   const teammates = assignments.filter(
     entry =>
-      Boolean(self.managerEmployeeId) &&
-      entry.managerEmployeeId === self.managerEmployeeId &&
-      entry.employeeId !== self.employeeId
+      entry.employeeId !== self.employeeId &&
+      entry.employeeId !== self.managerEmployeeId &&
+      entry.managerEmployeeId !== self.employeeId
   );
   const directoryAssignments = selectEmployeeDirectoryAssignments(
     assignments,
@@ -240,9 +240,9 @@ export async function getManagedEmployeeComputerLoad(
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const employee = assignments.find(
-    entry => entry.employeeId === employeeId && entry.managerEmployeeId === self.employeeId
+    entry => entry.employeeId === employeeId && entry.employeeId !== self.employeeId
   );
-  if (!employee) throw new Error('The requested employee is not a direct report');
+  if (!employee) throw new Error('The requested employee is not another assigned workspace employee');
   const profile = await getManagedWorkspaceAgent(storage, workspace.workspaceId, employee.agentId);
   if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
   const capacity = await fetchEmployeeCapacity(

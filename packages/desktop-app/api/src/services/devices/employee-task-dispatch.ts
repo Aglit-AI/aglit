@@ -307,8 +307,6 @@ export async function executeEmployeeTaskOperation(
   const peerReports = assignments.filter(
     entry =>
       entry.employeeId === args.employee_id &&
-      Boolean(manager.managerEmployeeId) &&
-      entry.managerEmployeeId === manager.managerEmployeeId &&
       entry.employeeId !== manager.employeeId
   );
   const peerCoordination =
@@ -316,15 +314,15 @@ export async function executeEmployeeTaskOperation(
     peerReports.length === 1 &&
     isEmployeePeerCoordinationAction(String(args.action));
   const delegationManagerEmployeeId = peerCoordination
-    ? manager.managerEmployeeId
+    ? manager.managerEmployeeId ?? manager.employeeId
     : manager.employeeId;
   if (peerCoordination && !delegationManagerEmployeeId)
-    throw new Error('Teammate coordination requires a shared manager');
+    throw new Error('Workspace coordination requires an assigned sender');
   if (reports.length !== 1 && !peerCoordination)
     throw new Error(
       peerReports.length === 1
-        ? 'Teammates can create, continue, or read team tasks; other lifecycle changes stay with the manager'
-        : 'The employee is not a direct report of this manager'
+        ? 'Workspace employees can create, continue, or read tasks; lifecycle changes stay with the assigned manager'
+        : 'The employee is not assigned to the authenticated workspace'
     );
   const employee = reports.length === 1 ? reports[0] : peerReports[0];
   const devices = normalizeRegisteredDeviceCatalog(registeredDevices).devices;

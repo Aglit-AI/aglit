@@ -401,13 +401,26 @@ describe('sseSubscriptionManager session lifecycle state', () => {
       sessionId,
       {
         type: 'tool_complete',
-        data: { toolName: 'p1_system', arguments: { action: 'request_clarification' } },
+        data: {
+          toolName: 'p1_system',
+          arguments: { action: 'request_clarification' },
+        },
       },
       'agent-1'
     );
     expect(manager.getSession(sessionId)?.awaitingUserMessage).toBe(true);
 
-    sessionEventsManagerMock.injectEvent(sessionId, { type: 'follow_up_received' });
+    manager.updateSessions([
+      makeSnapshot(sessionId, { status: 'stopped', awaitingUserMessage: true }),
+    ]);
+    expect(manager.getSession(sessionId)).toMatchObject({
+      status: 'stopped',
+      awaitingUserMessage: true,
+    });
+
+    sessionEventsManagerMock.injectEvent(sessionId, {
+      type: 'follow_up_received',
+    });
     manager.handleSessionEvent(sessionId);
     expect(manager.getSession(sessionId)).toMatchObject({
       status: 'active',

@@ -192,7 +192,6 @@ describe('WebChatDock presentation handoff', () => {
       expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith('session-1', {
         ...hydrated,
         sessionContext: {
-          ...hydrated.sessionContext,
           deviceId: chat.deviceId,
           workspaceId: chat.workspaceId,
         },

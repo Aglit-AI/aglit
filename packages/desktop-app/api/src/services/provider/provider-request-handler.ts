@@ -2904,6 +2904,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ensureDirectory: true,
         });
         await queueProviderFollowUp({
+          dispatcher: (await import('../chat/follow-up-dispatch-runtime')).getFollowUpDispatcher(),
           agentId,
           sessionId: targetSessionId,
           sessionPath: followUpSessionPath,

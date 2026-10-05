@@ -105,6 +105,7 @@ import {
 } from '../live-stream/persistentLiveStreamSelection';
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { desktopStreamTransitionName } from '../multi-chat/chatPresentationTransition';
+import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -113,7 +114,6 @@ import {
   SKETCH_WINDOW_NAME,
 } from '../sketch/sketchConstants';
 import { TextChatTimeline } from '../text/TextChatTimeline';
-import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
 import { ActivityStreamDialog } from './ActivityStreamDialog';
 import { ChatAutopilotConfirmDialog } from './ChatAutopilotConfirmDialog';
@@ -163,6 +163,7 @@ import {
   canQueueActiveFollowUp,
   canSendChatMessage,
   hasActiveToolExecution,
+  prepareChatSend,
   sendAutoLaunchMessage,
 } from './chatInputRuntimeState';
 import { useChatSettingsStore } from './chatSettingsStore';
@@ -215,6 +216,7 @@ import {
   resolveCollapsedPreviewClickAction,
   resolveCollapsedPreviewExpansionTarget,
   shouldAllowPublicSidebarStreamPane,
+  shouldOpenCollapsedPreviewHistory,
   shouldShowCollapsedStreamPreviews,
   shouldUseMobileFullscreenStreamLayout,
 } from './useLiveStreamUIHelpers';
@@ -6775,15 +6777,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       let attachmentPayloads: AttachmentPayload[] = [];
-
-      if (hasPendingAttachments) {
-        try {
-          attachmentPayloads = await buildAttachmentPayloads(pendingAttachments);
-        } catch (error) {
-          console.error('❌ [ChatDialog] Failed to read attachment:', error);
-          showError(t('chat.dialogErrors.failedPrepareAttachment'));
-          return;
-        }
+      setLocalSendPending(true);
+      try {
+        attachmentPayloads = await prepareChatSend(trimmedMessage, setMessage, () =>
+          hasPendingAttachments ? buildAttachmentPayloads(pendingAttachments) : Promise.resolve([])
+        );
+      } catch (error) {
+        setLocalSendPending(false);
+        console.error('❌ [ChatDialog] Failed to read attachment:', error);
+        showError(t('chat.dialogErrors.failedPrepareAttachment'));
+        return;
       }
 
       const attachmentTypes = Array.from(
@@ -6837,8 +6840,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       }
 
-      setMessage('');
-      setLocalSendPending(true);
       try {
         if (isVoiceMode && trimmedMessage && attachmentPayloads.length === 0) {
           setMessage('');
@@ -7136,7 +7137,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleCollapsedPreviewExpand = useCallback(
     (previewSessionId: string, stream: LiveStream) => {
-      if (stream.status === 'ended' || stream.status === 'error') {
+      if (shouldOpenCollapsedPreviewHistory(stream)) {
         setActivityDialogStream(stream);
         return;
       }
@@ -7160,38 +7161,45 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (clickAction === 'open-desktop-fullscreen' || clickAction === 'focus-target') {
         // Thumbnail clicks navigate the canonical stage. Audit frames remain available
         // from Settings > Audit without mounting a competing WebRTC viewer.
-        setActivityDialogStream(null);
-        setHasExplicitPublicStreamExpansion(true);
-        const expansionTarget = resolveCollapsedPreviewExpansionTarget({
-          stream,
-          desktopStream,
-          isCompactViewport: isCompactPublicViewport || isMobileEmbeddedPublicChat,
-        });
-        if (expansionTarget) {
-          openLiveStreamWithTracking(
-            expansionTarget.sessionId || previewSessionId,
-            expansionTarget.streamId,
-            'collapsed_preview'
-          );
-        } else {
-          // A browser/app thumbnail focuses its target but opens the computer on iPhone.
-          onRequestStreamSelect?.();
-          void handleOpenComputer({ targetSessionId: previewSessionId }).catch(error =>
-            console.warn('[ChatDialog] Failed to open thumbnail desktop:', error)
-          );
+        const openFocusedStream = () => {
+          setActivityDialogStream(null);
+          setHasExplicitPublicStreamExpansion(true);
+          const expansionTarget = resolveCollapsedPreviewExpansionTarget({
+            stream,
+            desktopStream,
+            isCompactViewport: isCompactPublicViewport || isMobileEmbeddedPublicChat,
+          });
+          if (expansionTarget) {
+            openLiveStreamWithTracking(
+              expansionTarget.sessionId || previewSessionId,
+              expansionTarget.streamId,
+              'collapsed_preview'
+            );
+          } else {
+            // A browser/app thumbnail focuses its target but opens the computer on iPhone.
+            onRequestStreamSelect?.();
+            void handleOpenComputer({ targetSessionId: previewSessionId }).catch(error =>
+              console.warn('[ChatDialog] Failed to open thumbnail desktop:', error)
+            );
+          }
+          if (isDesktopSplitLayout) {
+            setIsSplitStreamPaneCollapsed(false);
+          }
+        };
+        if (clickAction === 'open-desktop-fullscreen') {
+          openFocusedStream();
+          return;
         }
-        void focusLiveStreamPreviewTarget({
+        void openStreamAuditTarget({
           stream,
           agentId: stream.agentId || agentId,
           sessionId: stream.sessionId || previewSessionId,
           workspaceId: sharedWorkspaceId,
           deviceId: effectiveRemoteDeviceId,
-        }).catch(error => {
-          console.warn('[ChatDialog] Failed to focus collapsed stream target:', error);
+          onFocused: openFocusedStream,
+          onOpenHistory: () => setActivityDialogStream(stream),
+          onError: showInfo,
         });
-        if (isDesktopSplitLayout) {
-          setIsSplitStreamPaneCollapsed(false);
-        }
         return;
       }
     },
@@ -7207,6 +7215,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onRequestStreamSelect,
       openLiveStreamWithTracking,
       sharedWorkspaceId,
+      showInfo,
     ]
   );
 

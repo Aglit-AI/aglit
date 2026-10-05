@@ -1,9 +1,28 @@
 import { deriveSessionActivityState } from './sessionActivityState';
 
 describe('deriveSessionActivityState durable task status', () => {
+  it('distinguishes a stopped clarification wait from manual stop even with a retained provider', () => {
+    expect(
+      deriveSessionActivityState({
+        status: 'stopped',
+        awaitingUserMessage: true,
+        providerProcessAlive: true,
+      })
+    ).toMatchObject({
+      isStopped: false,
+      isUnfinished: true,
+      isNeedsAttention: true,
+      isAwaitingUserMessage: true,
+      isRunActive: false,
+      canShowRunControls: false,
+    });
+  });
   it('keeps a resuming task execution-active when stopped SSE is stale', () => {
     expect(
-      deriveSessionActivityState({ status: 'stopped', executionStatus: 'resuming' })
+      deriveSessionActivityState({
+        status: 'stopped',
+        executionStatus: 'resuming',
+      })
     ).toMatchObject({
       isStopped: false,
       isEnded: false,

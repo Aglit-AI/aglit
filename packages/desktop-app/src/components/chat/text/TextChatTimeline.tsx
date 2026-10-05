@@ -39,6 +39,7 @@ import {
   resolveDisplayUserRequestText,
 } from '../../../utils/conversationDisplayTitle';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
+import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
@@ -74,7 +75,7 @@ import {
   resolveCompletedTodoProofItemFromTodo,
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
-import { getMessageAuthor } from './messageAuthor';
+import { getMessageAuthor, resolveFallbackRequestMetadata } from './messageAuthor';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
@@ -336,9 +337,7 @@ export function buildTimelineItems(
   const visibleMessages = includeHiddenMessages
     ? allMessages
     : allMessages.filter(
-        message =>
-          message.hidden !== true &&
-          !isCompletionProofNagMessage(message)
+        message => message.hidden !== true && !isCompletionProofNagMessage(message)
       );
   // Causal event sequence is authoritative when persisted; timestamps only order legacy records
   // that predate explicit sequence metadata.
@@ -386,6 +385,7 @@ export function buildTimelineItems(
       content,
       timestamp: hiddenUser?.timestamp ?? session.startTime ?? new Date(0),
       hidden: false,
+      metadata: resolveFallbackRequestMetadata(hiddenUser, Boolean(resolveSessionTaskId(session))),
     };
   };
   if (!displayMessages.some(message => message.role === 'user')) {
@@ -3483,6 +3483,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     (behavior: 'smooth' | 'auto' = 'smooth') => {
       const container = scrollContainerRef.current;
       if (!container) return;
+      if (behavior === 'auto') cancelSmoothTimelineScroll();
       if (isTimelineAtBottom(container.scrollHeight, container.scrollTop, container.clientHeight)) {
         return;
       }
@@ -4054,13 +4055,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return;
     }
 
-    const raf = requestAnimationFrame(() => {
-      if (isAtBottomRef.current) {
-        scrollToTimelineEnd('smooth');
-      }
-    });
-
-    return () => cancelAnimationFrame(raf);
+    scrollToTimelineEnd('auto');
   }, [
     cleanStreamingText.length,
     displayItems.length,
@@ -4098,11 +4093,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         ) {
           return;
         }
-        scrollToTimelineEnd('smooth');
+        scrollToTimelineEnd('auto');
       });
     });
 
     observer.observe(content);
+    observer.observe(container);
     return () => {
       observer.disconnect();
       if (contentResizeFrameRef.current !== null) {
@@ -4369,7 +4365,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         }}
         onTouchMoveCapture={event => {
           const y = event.touches[0]?.clientY;
-          if (y !== undefined && timelineTouchYRef.current !== null && y > timelineTouchYRef.current) {
+          if (
+            y !== undefined &&
+            timelineTouchYRef.current !== null &&
+            y > timelineTouchYRef.current
+          ) {
             pauseTimelineFollowing();
           }
           timelineTouchYRef.current = y ?? null;

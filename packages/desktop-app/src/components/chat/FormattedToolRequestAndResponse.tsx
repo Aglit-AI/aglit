@@ -5,8 +5,6 @@ import { memo, useEffect, useMemo, useState } from 'react';
 
 import {
   LiveStream,
-  P1BrowserInput,
-  P1McpInput,
   P1TodoInput,
   ToolExecutionRecord,
   ToolId,
@@ -228,6 +226,7 @@ import {
   WaitRequest,
   WaitResponse,
 } from './tools';
+import { ToolPreviewBodyProvider, ToolPreviewHeader } from './tools/components/ToolPreviewHeader';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
@@ -254,6 +253,8 @@ interface FormattedToolRequestAndResponseProps {
   hideStreamPreview?: boolean;
   /** Show safe generic request fields when an approval has no specialized renderer. */
   showApprovalFallback?: boolean;
+  /** Chat timeline already presents tool identity and reason outside the artifact. */
+  showHeader?: boolean;
 }
 
 const EMPTY_STREAMS: LiveStream[] = [];
@@ -492,7 +493,6 @@ function FormattedToolRequestAndResponseComponent({
   showApprovalFallback = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
-  const isTimelinePreview = useIsTimelineToolPreview();
   const timelinePreview = useTimelineToolPreview();
   const resolvedToolId = resolveExecutionToolId(execution);
   const toolId = (
@@ -502,13 +502,13 @@ function FormattedToolRequestAndResponseComponent({
   ) as ToolId;
   const rawArgs = execution.arguments || {};
   const args = useMemo(() => {
-    if (!isTimelinePreview || !rawArgs || typeof rawArgs !== 'object') {
+    if (!rawArgs || typeof rawArgs !== 'object') {
       return rawArgs;
     }
     const timelineArgs = { ...(rawArgs as Record<string, unknown>) };
     delete timelineArgs.x_aglit_ai_tool_reason;
     return timelineArgs;
-  }, [isTimelinePreview, rawArgs]);
+  }, [rawArgs]);
   const result = execution.result;
   const argsRecord = useMemo(() => {
     if (args && typeof args === 'object') {
@@ -894,8 +894,11 @@ function FormattedToolRequestAndResponseComponent({
     }
     return (
       <BrowserJavaScriptPreview
-        code={args.script || args.code || ''}
-        reason={args.x_aglit_ai_tool_reason}
+        code={
+          (typeof args.script === 'string' ? args.script : '') ||
+          (typeof args.code === 'string' ? args.code : '')
+        }
+        reason={toTrimmedString(args.x_aglit_ai_tool_reason) ?? undefined}
         appIcon={appIcon}
         screenshotUrl={frameSrc}
         title={displayName}
@@ -923,15 +926,17 @@ function FormattedToolRequestAndResponseComponent({
       null;
     return (
       <BrowserDownloadPreview
-        url={args.url || ''}
+        url={toTrimmedString(args.url) ?? ''}
         title={
           toTrimmedString(previewMeta?.actionLabel) ??
           toTrimmedString(execution.presentation?.actionLabel) ??
           undefined
         }
         icon={downloadIcon ? <ToolIcon src={downloadIcon} /> : null}
-        fileName={(meta?.fileName as string | undefined) || args.file_name}
-        reason={args.x_aglit_ai_tool_reason}
+        fileName={
+          (meta?.fileName as string | undefined) || toTrimmedString(args.file_name) || undefined
+        }
+        reason={toTrimmedString(args.x_aglit_ai_tool_reason) ?? undefined}
         screenshotUrl={
           previewFrame && typeof previewFrame.path === 'string'
             ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
@@ -960,7 +965,7 @@ function FormattedToolRequestAndResponseComponent({
         : undefined;
     return (
       <BrowserCheckDownloadProgressPreview
-        streamId={args.streamId || (meta?.streamId as string) || ''}
+        streamId={toTrimmedString(args.streamId) || (meta?.streamId as string) || ''}
         status={meta?.status as 'running' | 'completed' | 'error' | undefined}
         progress={meta?.progress as number | undefined}
         fileName={meta?.fileName as string | undefined}
@@ -1209,7 +1214,7 @@ function FormattedToolRequestAndResponseComponent({
 
     // Browser Tools - unified p1_browser with action discriminator
     case 'p1_browser': {
-      const browserAction = (args as P1BrowserInput).action;
+      const browserAction = typeof args.action === 'string' ? args.action : undefined;
       switch (browserAction) {
         case 'list':
           if (showResponse) {
@@ -2272,7 +2277,7 @@ function FormattedToolRequestAndResponseComponent({
 
     // MCP Tools (unified: search, integrate, list, get, create, delete, status, etc.)
     case 'p1_mcp': {
-      const mcpAction = (args as P1McpInput).action;
+      const mcpAction = typeof args.action === 'string' ? args.action : undefined;
       switch (mcpAction) {
         case 'search':
           if (showResponse) {
@@ -2672,7 +2677,7 @@ export const FormattedToolRequestAndResponse = memo(
       props.sessionId ?? toTrimmedString(executionMetadata?.sessionId) ?? undefined;
     const previewContent =
       // A timeline card advances from request to response; it never stacks both.
-      isTimelinePreview && showRequest && showResponse ? (
+      showRequest && showResponse ? (
         <TimelinePreview
           request={<FormattedToolRequestAndResponseContent {...props} showResponse={false} />}
           response={
@@ -2681,17 +2686,6 @@ export const FormattedToolRequestAndResponse = memo(
             ) : null
           }
         />
-      ) : showRequest && showResponse ? (
-        <div className="space-y-2">
-          <div data-tool-preview-request>
-            <FormattedToolRequestAndResponseContent {...props} showResponse={false} />
-          </div>
-          {hasResponseData ? (
-            <div data-tool-preview-response>
-              <FormattedToolRequestAndResponseContent {...props} showResponse={true} />
-            </div>
-          ) : null}
-        </div>
       ) : (
         <FormattedToolRequestAndResponseContent {...props} />
       );
@@ -2703,8 +2697,24 @@ export const FormattedToolRequestAndResponse = memo(
         sessionId={executionSessionId ?? undefined}
       >
         <ToolPreviewPresentationProvider presentation={presentation}>
-          <div ref={previewRef} className="min-h-0 w-full">
-            {previewContent}
+          <div
+            ref={previewRef}
+            className={isTimelinePreview ? 'flex h-full min-h-0 w-full flex-col' : 'min-h-0 w-full'}
+            data-tool-execution-preview
+          >
+            {props.showHeader !== false && (
+              <div className="shrink-0 pb-1">
+                <ToolPreviewHeader title={presentation.displayName} />
+              </div>
+            )}
+            <ToolPreviewBodyProvider value={true}>
+              <div
+                className={isTimelinePreview ? 'min-h-0 flex-1 overflow-hidden' : 'min-h-0'}
+                data-tool-preview-body
+              >
+                {previewContent}
+              </div>
+            </ToolPreviewBodyProvider>
           </div>
         </ToolPreviewPresentationProvider>
       </ToolPreviewFocusProvider>

@@ -21,26 +21,30 @@ describe('stream audit thumbnail navigation', () => {
   });
   beforeEach(() => focus.mockReset());
 
-  it('focuses a legacy Chrome app tile in its employee and chat scope', async () => {
-    const props = context();
-    const stream = {
-      type: 'app',
-      appId: 'com.google.Chrome',
-      tabId: '694815873',
-      windowId: '694815649',
-    } as LiveStream;
-    focus.mockResolvedValue(true);
-    await openStreamAuditTarget({ ...props, stream });
-    expect(focus).toHaveBeenCalledWith({
-      stream,
-      agentId: props.agentId,
-      sessionId: props.sessionId,
-      deviceId: props.deviceId,
-      workspaceId: props.workspaceId,
-    });
-    expect(props.onFocused).toHaveBeenCalledTimes(1);
-    expect(props.onOpenHistory).not.toHaveBeenCalled();
-  });
+  it.each(['running', 'ended', 'error'] as const)(
+    'focuses a legacy Chrome app tile with %s capture status in its employee and chat scope',
+    async status => {
+      const props = context();
+      const stream = {
+        status,
+        type: 'app',
+        appId: 'com.google.Chrome',
+        tabId: '694815873',
+        windowId: '694815649',
+      } as LiveStream;
+      focus.mockResolvedValue(true);
+      await openStreamAuditTarget({ ...props, stream });
+      expect(focus).toHaveBeenCalledWith({
+        stream,
+        agentId: props.agentId,
+        sessionId: props.sessionId,
+        deviceId: props.deviceId,
+        workspaceId: props.workspaceId,
+      });
+      expect(props.onFocused).toHaveBeenCalledTimes(1);
+      expect(props.onOpenHistory).not.toHaveBeenCalled();
+    }
+  );
 
   it.each(['terminal', 'file', 'desktop'])('keeps %s evidence in history', async type => {
     const props = context();

@@ -32,6 +32,29 @@ jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
 }));
 
 describe('CompactChatHeader', () => {
+  it.each(['input', 'approval'] as const)(
+    'shows an accessible %s exclamation beside an expanded title',
+    attention => {
+      const { getByRole, getByText } = render(
+        <CompactChatHeader
+          attention={attention}
+          chat={{
+            sessionId: 'waiting',
+            agentId: 'agle',
+            title: 'Repair chat',
+            participants: [],
+          }}
+        />
+      );
+      expect(
+        getByRole('img', {
+          name: attention === 'input' ? 'Input needed' : 'Approval needed',
+        })
+      ).toBeTruthy();
+      expect(getByText('Repair chat')).toBeTruthy();
+      expect(getByRole('button', { name: 'Chat settings' })).toBeTruthy();
+    }
+  );
   beforeEach(() => {
     mockPersistedTaskMetadata = undefined;
     mockOpenProject.mockClear();

@@ -193,7 +193,9 @@ if (!config.asarUnpack.includes(managedBuildIdentityPattern)) {
 const sqliteStorageWorkerPatterns = [
   'dist-electron/desktop-app/api/src/services/core/sqlite-storage-worker.cjs',
   'dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs',
+  'dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs',
   'dist-electron/desktop-app/api/src/services/core/sqlite-storage-revisions.cjs',
+  'dist-electron/desktop-app/api/src/services/core/sqlite-email-routing-index.cjs',
 ];
 for (const pattern of sqliteStorageWorkerPatterns) {
   if (!config.asarUnpack.includes(pattern)) {

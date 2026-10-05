@@ -32,7 +32,13 @@ async function buildIsolatedLocalHostShell() {
     });
     // Bundled FileStorageManager resolves its SQLite worker beside the native entry.
     // Copy code assets only; do not read any installed user profile or identity material.
-    for (const name of ['sqlite-storage-worker.cjs', 'sqlite-task-list-index.cjs', 'sqlite-storage-revisions.cjs']) {
+    for (const name of [
+      'sqlite-storage-worker.cjs',
+      'sqlite-task-list-index.cjs',
+      'sqlite-task-discovery-index.cjs',
+      'sqlite-storage-revisions.cjs',
+      'sqlite-email-routing-index.cjs',
+    ]) {
       fs.copyFileSync(
         path.join(packageDir, 'api/src/services/core', name),
         path.join(outputDirectory, name)

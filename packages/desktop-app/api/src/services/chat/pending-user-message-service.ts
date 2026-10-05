@@ -444,10 +444,12 @@ export class PendingUserMessageService {
   /**
    * Check if a session has a pending message without consuming it
    */
-  hasPending(sessionId: string): boolean {
-    if (this.durableStore.enabled) return this.durableStore.hasPending(sessionId);
+  hasPending(sessionId: string, idempotencyKey?: string): boolean {
+    if (this.durableStore.enabled) return this.durableStore.hasPending(sessionId, idempotencyKey);
     const queued = this.pendingMessages.get(sessionId);
-    return Boolean(queued && queued.length > 0);
+    return Boolean(
+      queued?.some(entry => !idempotencyKey || entry.idempotencyKey === idempotencyKey)
+    );
   }
 
   /**
