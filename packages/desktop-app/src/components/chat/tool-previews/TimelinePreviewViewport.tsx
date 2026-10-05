@@ -25,17 +25,18 @@ export function TimelinePreviewViewport({
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (!content) return;
-    // Thumbnails are inert: always show the latest output. The detail dialog owns
-    // interactive scrolling, so reading earlier output there is never interrupted.
-    const followOutput = () => {
+    // Start static previews at the beginning. Only an executing tool follows new
+    // output; the larger dialog owns interactive history scrolling.
+    const isStreaming = execution.toolExecutionContext?.status === 'executing';
+    const alignOutput = (followLatest: boolean) => {
       // Set inner scroll areas first, then align their containing thumbnail.
       const viewports = [...content.querySelectorAll<HTMLElement>('div, pre')].reverse();
       viewports.push(content);
       for (const viewport of viewports) {
-        if (viewport.clientHeight <= 0 || viewport.scrollHeight <= viewport.clientHeight) continue;
+        if (viewport.clientHeight <= 0) continue;
         const overflow = getComputedStyle(viewport).overflowY;
         if (overflow === 'auto' || overflow === 'scroll' || overflow === 'hidden') {
-          viewport.scrollTop = viewport.scrollHeight;
+          viewport.scrollTop = followLatest ? viewport.scrollHeight : 0;
         }
       }
     };
@@ -44,10 +45,10 @@ export function TimelinePreviewViewport({
       if (frame !== null) return;
       frame = requestAnimationFrame(() => {
         frame = null;
-        followOutput();
+        alignOutput(isStreaming);
       });
     };
-    followOutput();
+    alignOutput(false);
     const mutations = new MutationObserver(scheduleFollow);
     mutations.observe(content, { childList: true, characterData: true, subtree: true });
     const resize =
@@ -60,7 +61,7 @@ export function TimelinePreviewViewport({
       content.removeEventListener('load', scheduleFollow, true);
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [execution.id]);
+  }, [execution.id, execution.toolExecutionContext?.status]);
   return (
     <>
       <div
