@@ -59,7 +59,10 @@ beforeEach(() => {
 test('initial employee request carries the manager author without changing execution ownership', async () => {
   const author = await getDelegatedTaskAuthor(task(), storage);
   const context = {
-    ...withTaskContinuationAuthor({ agentId: 'agle-agent', sessionId: 'employee-chat' }, author),
+    ...withTaskContinuationAuthor(
+      { id: 'execution', agentId: 'agle-agent', sessionId: 'employee-chat' },
+      author
+    ),
   };
   expect(getTaskContinuationAuthor(context)).toEqual({
     kind: 'agent',
@@ -123,4 +126,26 @@ test('continuations use the current authenticated teammate, not the original man
   await expect(
     getEmployeeCoordinationAuthor({ ...scope, sourceDeviceId: 'unknown-device' }, storage)
   ).rejects.toThrow('assignment');
+});
+
+test('source chat provenance must belong to the authenticated sending employee', async () => {
+  const origin = {
+    kind: 'chat' as const,
+    title: 'Source chat',
+    agentId: 'peer-agent',
+    sessionId: 'peer-chat',
+    deviceId: 'peer-device',
+    workspaceId: 'workspace',
+  };
+  const peerScope = { ...scope, sourceDeviceId: 'peer-device', senderOrigin: origin };
+  await expect(getEmployeeCoordinationAuthor(peerScope, storage)).resolves.toMatchObject({
+    id: 'peer-agent',
+    origin,
+  });
+  await expect(
+    getEmployeeCoordinationAuthor(
+      { ...peerScope, senderOrigin: { ...origin, agentId: 'mike-agent' } },
+      storage
+    )
+  ).rejects.toThrow('authenticated employee');
 });

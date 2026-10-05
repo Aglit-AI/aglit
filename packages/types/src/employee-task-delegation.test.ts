@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   employeeTaskOwnership,
+  parseEmployeeTaskDelegation,
   parseEmployeeTaskRequest,
   isEmployeePeerCoordinationAction,
 } from './employee-task-delegation';
@@ -26,6 +27,30 @@ const request = (parentTaskId: string | null, projectParentTaskId?: string) => (
     arguments: { action: 'update', taskId: delegation.employeeTaskId, parentTaskId },
   },
   delegation: { ...delegation, ...(projectParentTaskId ? { projectParentTaskId } : {}) },
+});
+
+test('signed source origin survives transport without changing task ownership', () => {
+  const senderOrigin = {
+    kind: 'task',
+    title: 'Branch review',
+    agentId: 'manager-agent',
+    sessionId: 'sending-chat',
+    deviceId: delegation.sourceDeviceId,
+    workspaceId: delegation.workspaceId,
+    taskId: 'sending-task',
+    ticketId: 'AGLI-2657',
+  };
+  const parsed = parseEmployeeTaskDelegation({ ...delegation, senderOrigin });
+  assert.deepEqual(parsed.senderOrigin, senderOrigin);
+  assert.deepEqual(employeeTaskOwnership(parsed), employeeTaskOwnership(delegation));
+  for (const invalid of [
+    { ...senderOrigin, deviceId: 'other-device' },
+    { ...senderOrigin, workspaceId: 'other-workspace' },
+    { ...senderOrigin, sessionId: '../receiving-chat' },
+    { ...senderOrigin, forged: true },
+  ]) {
+    assert.throws(() => parseEmployeeTaskDelegation({ ...delegation, senderOrigin: invalid }));
+  }
 });
 
 test('signed manager association requires the exact project and excludes it from ownership', () => {

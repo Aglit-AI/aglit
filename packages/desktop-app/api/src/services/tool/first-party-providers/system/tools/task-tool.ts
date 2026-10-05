@@ -41,6 +41,7 @@ import { compactDirectorSummary } from '../../../../chat/director-speak-sanitize
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
 import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
+import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { WarmSessionManager } from '../../../../core/warm-session-manager';
 import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
@@ -831,7 +832,14 @@ export class TaskTool extends BaseTool {
                 ? args.employee_id
                 : task.delegatedExecution.employeeId;
             const receiptId = task.delegatedExecution.taskId || task.id;
-            const snakeCase = ['resume', 'pause_until', 'continue', 'list_pending_approvals', 'approve_pending_tool', 'reject_pending_tool'].includes(action);
+            const snakeCase = [
+              'resume',
+              'pause_until',
+              'continue',
+              'list_pending_approvals',
+              'approve_pending_tool',
+              'reject_pending_tool',
+            ].includes(action);
             return await executeEmployeeTaskOperation(
               {
                 ...args,
@@ -1025,7 +1033,9 @@ export class TaskTool extends BaseTool {
         case 'list_pending_approvals':
         case 'approve_pending_tool':
         case 'reject_pending_tool':
-          return this.createSuccessResult(await handleTaskApprovalAction(inputArgs, context, this.taskService));
+          return this.createSuccessResult(
+            await handleTaskApprovalAction(inputArgs, context, this.taskService)
+          );
         case 'create':
           return await this.createTask(scopedArgs);
         case 'create_ephemeral_browser_link_task':
@@ -2287,8 +2297,11 @@ export class TaskTool extends BaseTool {
         return this.createErrorResult(`Task not found or inaccessible: ${top.taskId}`);
       }
       const scheduler = container.resolve(TaskSchedulerService);
-      const sender = await resolveTaskContinuationSender(context, id =>
-        (this.agentManagementService ?? container.resolve(AgentManagementService)).getAgent(id)
+      const sender = await resolveTaskContinuationSender(
+        context,
+        id =>
+          (this.agentManagementService ?? container.resolve(AgentManagementService)).getAgent(id),
+        resolveMessageOrigin
       );
       continuationRun = await scheduler.continueTaskRun(continuedTask, {
         ...sender,
@@ -2987,12 +3000,7 @@ export class TaskTool extends BaseTool {
       trigger => trigger.type === 'email' && trigger.provider === 'gmail'
     );
     const trigger = triggers[0];
-    if (
-      triggers.length !== 1 ||
-      trigger.type !== 'email' ||
-      !trigger.mailbox ||
-      !trigger.to
-    ) {
+    if (triggers.length !== 1 || trigger.type !== 'email' || !trigger.mailbox || !trigger.to) {
       return this.createErrorResult(
         'Intro requires one explicit Gmail mailbox and reply alias on the existing task.'
       );

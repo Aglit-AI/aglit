@@ -1,15 +1,7 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   SessionConversation,
@@ -52,6 +44,7 @@ import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS } from '../tool-previews/Timelin
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
+import { MessageOriginLink } from './MessageOriginLink';
 import { TimelineToolTransition } from './TimelineToolTransition';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
@@ -61,12 +54,12 @@ import {
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
 import { getMessageAuthor, resolveMessageSenderLabel } from './messageAuthor';
-import { getToolPillMouseWheelDelta } from './toolPillWheel';
 import {
   decodeCodexMarkersForPlainText,
   hasMarkdown,
   stripCodexBoldWrapper,
 } from './textMessageFormatting';
+import { getToolPillMouseWheelDelta } from './toolPillWheel';
 
 const toTimestampValue = (value: Date | string | number | undefined): number | null => {
   if (!value) return null;
@@ -1205,7 +1198,7 @@ export const MessageItem = memo(function MessageItem({
         >
           {isTodoCompletedOnlyCard ? null : (
             <>
-              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
                 <ChatParticipantAvatar name={labelText || 'Participant'} compact />
                 <span
                   className={
@@ -1221,6 +1214,7 @@ export const MessageItem = memo(function MessageItem({
                 <span className="text-[11px] text-neutral-400">
                   {formatTimestamp(displayTimestamp)}
                 </span>
+                {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}
               </div>
 
               <div className={truncateToOneLine ? 'relative min-w-0' : 'relative break-words'}>
