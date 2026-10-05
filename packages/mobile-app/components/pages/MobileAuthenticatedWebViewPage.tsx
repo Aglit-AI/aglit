@@ -14,8 +14,11 @@ import {
 } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
 
-import { buildMobileWebViewInstanceKey, isMobileWebViewDocumentHttpError } from '../../utils/mobileWebViewRuntimeRecovery';
 import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
+import {
+  buildMobileWebViewInstanceKey,
+  isMobileWebViewDocumentHttpError,
+} from '../../utils/mobileWebViewRuntimeRecovery';
 
 type WebViewSource = WebViewProps['source'];
 type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
@@ -200,6 +203,10 @@ export function MobileAuthenticatedWebViewPage({
         const message = JSON.parse(event.nativeEvent.data) as { type?: string; token?: unknown };
         if (message.type === 'mobileWebViewLiveness') {
           recoveryRef.current?.acknowledge(message.token);
+          return;
+        }
+        if (message.type === 'mobileNewChatKeyboardDismiss') {
+          Keyboard.dismiss();
           return;
         }
         if (message.type === 'mobileNewChatKeyboardRequest') {
@@ -401,10 +408,7 @@ export function MobileAuthenticatedWebViewPage({
         }}
       />
       {!ready || webViewFailed ? (
-        <View
-          pointerEvents="auto"
-          style={styles.mobileWebShellLoadingOverlay}
-        >
+        <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {loadingContent}
         </View>
       ) : null}

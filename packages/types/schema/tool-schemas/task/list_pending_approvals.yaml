@@ -1,0 +1,58 @@
+$defs:
+  P1TaskListPendingApprovalsInput:
+    type: object
+    additionalProperties: false
+    required: [action, task_id]
+    properties:
+      action: { type: string, const: list_pending_approvals }
+      task_id:
+        { type: string, minLength: 1, description: Exact authorized local or delegated task. }
+      session_id:
+        {
+          type: string,
+          minLength: 1,
+          description: Optional exact historical run session. Defaults to the newest persisted task run.,
+        }
+      limit: { type: integer, minimum: 1, maximum: 50, default: 20 }
+
+  P1TaskListPendingApprovalsOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, task_id, approvals, has_more]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: list_pending_approvals }
+      task_id: { type: string }
+      ticket_id: { type: string }
+      has_more: { type: boolean }
+      approvals:
+        type: array
+        maxItems: 50
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            [
+              tool_execution_id,
+              session_id,
+              agent_id,
+              device_id,
+              tool_name,
+              requested_at,
+              can_approve,
+              denial_reason,
+            ]
+          properties:
+            tool_execution_id: { type: string }
+            session_id: { type: string }
+            agent_id: { type: string }
+            employee_id: { type: string }
+            device_id: { type: string }
+            tool_name: { type: string }
+            action: { type: string }
+            display_name: { type: string, maxLength: 1200 }
+            reason: { type: string, maxLength: 1200 }
+            risk_score: { type: number, minimum: 0, maximum: 100 }
+            requested_at: { type: string, format: date-time }
+            can_approve: { type: boolean }
+            denial_reason: { type: string, maxLength: 1200 }

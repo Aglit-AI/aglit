@@ -137,8 +137,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     });
   };
   installRemoteRouteBridge();
-    // Only new iOS shells provide this OAuth bridge. Native owns dispatch/playback while suspended.
-    if (${JSON.stringify(Platform.OS === 'ios')}) {
+    // Native owns dispatch/playback while the iOS or Android WebView is suspended.
+    if (${JSON.stringify(Platform.OS === 'ios' || Platform.OS === 'android')}) {
       if (!window.__AGLIT_NATIVE_REALTIME_VOICE__) {
         var realtimePending = {};
         var realtimeCounter = 0;

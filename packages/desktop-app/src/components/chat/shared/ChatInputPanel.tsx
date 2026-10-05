@@ -25,7 +25,6 @@ import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSess
 import { ENABLE_QUEUE_BUTTON_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { PastedContentInput } from '../PastedContentInput';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
-import { useMobileChatViewport } from './useMobileChatViewport';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { AttachmentPill } from './AttachmentPill';
 import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
@@ -43,6 +42,7 @@ import {
   resolveChatInputPlaceholderHints,
 } from './chatInputPlaceholder';
 import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
+import { useMobileChatViewport } from './useMobileChatViewport';
 import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
 
 type MobileChatLaunchIntentPayload = {
@@ -212,8 +212,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   ]);
   const isSending = isStreaming;
   const placeholderHints = useMemo(
-    () => resolveChatInputPlaceholderHints(suggestions?.examplePhrases),
-    [suggestions?.examplePhrases]
+    () =>
+      resolveChatInputPlaceholderHints(
+        suggestions?.awaitingUserMessage ? suggestions.examplePhrases : []
+      ),
+    [suggestions?.awaitingUserMessage, suggestions?.examplePhrases]
   );
   const rotatingPlaceholder = useIntervalRotation(placeholderHints, 8000);
   const resolvedPlaceholder = useMemo(

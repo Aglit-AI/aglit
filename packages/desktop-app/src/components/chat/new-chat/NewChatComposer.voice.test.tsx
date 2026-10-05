@@ -117,33 +117,16 @@ describe('new-chat voice capture', () => {
     expect(launch).toHaveBeenCalledTimes(1);
     expect(launch).toHaveBeenCalledWith('Hello Miki');
   });
-  it('opens the scoped continuous call from Speak without acquiring a temporary recorder', async () => {
-    let finish!: () => void;
-    const openVoice = jest.fn(() => new Promise<void>(resolve => { finish = resolve; }));
-    await act(async () => root.render(
-      <NewChatComposer
-        agentId="root-agent"
-        agentDisplayName="Miki"
-        attachmentSessionId="draft"
-        draft=""
-        onDraftChange={jest.fn()}
-        onSubmit={jest.fn()}
-        onStartVoice={launch}
-        onOpenVoice={openVoice}
-        launchingText={false}
-        launchingVoice={false}
-        initializingSession={false}
-        canSend={false}
-      />
-    ));
+  it('dismisses the native text keyboard while listening without opening a chat', async () => {
+    const postMessage = jest.fn();
+    (window as any).ReactNativeWebView = { postMessage };
     await click();
-    await click();
-    expect(openVoice).toHaveBeenCalledTimes(1);
-    expect(mockRecorder.startRecording).not.toHaveBeenCalled();
-    await act(async () => mockCapture.onTranscription('A stale temporary transcript'));
+    expect(postMessage).toHaveBeenCalledWith(
+      JSON.stringify({ type: 'mobileNewChatKeyboardDismiss' })
+    );
+    expect(mockRecorder.startRecording).toHaveBeenCalledTimes(1);
     expect(launch).not.toHaveBeenCalled();
-    await act(async () => finish());
-    expect(mockRecorder.startRecording).not.toHaveBeenCalled();
+    delete (window as any).ReactNativeWebView;
   });
   it('cleans up startup that finishes after cancellation', async () => {
     let finish!: () => void;
