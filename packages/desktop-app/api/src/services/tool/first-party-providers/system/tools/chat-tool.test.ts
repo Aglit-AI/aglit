@@ -3990,12 +3990,13 @@ describe('ChatTool', () => {
 
       expect(result.isError).toBe(false);
       expect(invokeSession).toHaveBeenCalledTimes(4);
+      expect(mockPendingUserMessageService.consumeAllEntries).not.toHaveBeenCalled();
       expect(mockPendingUserMessageService.restoreEntries).not.toHaveBeenCalled();
       expect(invokeSession).toHaveBeenLastCalledWith(
         expect.objectContaining({
           agentId: 'test-agent',
           sessionId: 'task-session-123',
-          query: 'Continue once.',
+          query: expect.stringContaining('pending follow-ups in arrival order'),
         })
       );
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
@@ -4048,7 +4049,7 @@ describe('ChatTool', () => {
       expect(invokeSession).toHaveBeenCalledWith(
         expect.objectContaining({
           sessionId: 'paused-task-session',
-          query: 'Continue the paused task.',
+          query: expect.stringContaining('pending follow-ups in arrival order'),
           isRecoverySession: true,
           taskRunIdentity,
         })
@@ -4092,7 +4093,7 @@ describe('ChatTool', () => {
         expect.objectContaining({
           agentId: 'test-agent',
           sessionId: 'task-session-123',
-          query: 'Continue the task.',
+          query: expect.stringContaining('pending follow-ups in arrival order'),
         })
       );
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
@@ -4166,13 +4167,10 @@ describe('ChatTool', () => {
       expect(mockLogUserMessage).toHaveBeenCalledTimes(1);
       expect(result._meta?.resumedInactiveSession).toBe(false);
 
-      // Consuming marks this ID delivered. Ordinary queue() rejects that ID;
-      // a failed native launch must restore the original batch and its FIFO timestamp.
-      expect(mockPendingUserMessageService.restoreEntries).toHaveBeenCalledTimes(1);
-      expect(mockPendingUserMessageService.restoreEntries).toHaveBeenCalledWith(
-        'mini-chat-session',
-        [originalEntry]
-      );
+      // The accepting provider owns delivery and rollback, including failure after startup.
+      // The composer must never mark a merely dispatched message delivered.
+      expect(mockPendingUserMessageService.consumeAllEntries).not.toHaveBeenCalled();
+      expect(mockPendingUserMessageService.restoreEntries).not.toHaveBeenCalled();
 
       expect(mockLogUserMessage).toHaveBeenCalledWith(
         'mini-chat-session',
@@ -4246,6 +4244,13 @@ describe('ChatTool', () => {
     });
 
     it('resumes an existing inactive session without requiring the hidden resume flag', async () => {
+      jest.spyOn(chatTool as any, 'resolveExistingSession').mockReturnValue({
+        agentId: 'aglit-agle-agent',
+        sessionPath: path.join(TEST_SESSIONS_PATH, 'chat-mrasc5yr-4cy8nbuy'),
+      });
+      jest.spyOn(chatTool, 'sessionExists').mockReturnValue(true);
+      const { readSessionConfig } = await import('../../../../chat/chat-history-service');
+      (readSessionConfig as jest.Mock).mockReturnValue({ agentId: 'aglit-agle-agent' });
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       (invokeSession as jest.Mock).mockResolvedValueOnce(true);
 
@@ -4270,7 +4275,11 @@ describe('ChatTool', () => {
           session_id: 'chat-mrasc5yr-4cy8nbuy',
           message: 'Continue the existing QA task.',
         } as any,
-        { agentId: 'root-agent', sessionId: 'chat-mrasc5yr-4cy8nbuy' }
+        {
+          agentId: 'root-agent',
+          sessionId: 'chat-mrasc5yr-4cy8nbuy',
+          metadata: { userInitiated: true },
+        }
       );
 
       expect(result.isError).toBe(false);
@@ -4278,7 +4287,7 @@ describe('ChatTool', () => {
         expect.objectContaining({
           agentId: 'aglit-agle-agent',
           sessionId: 'chat-mrasc5yr-4cy8nbuy',
-          query: 'Continue the existing QA task.',
+          query: expect.stringContaining('pending follow-ups in arrival order'),
           suppressUserMessageLog: true,
           recordUserMessage: false,
         })
@@ -4293,6 +4302,16 @@ describe('ChatTool', () => {
     });
 
     it('restarts an inactive Codex session from the persisted Aglit timeline', async () => {
+      jest.spyOn(chatTool as any, 'resolveExistingSession').mockReturnValue({
+        agentId: 'test-agent',
+        sessionPath: path.join(TEST_SESSIONS_PATH, 'codex-queued-session'),
+      });
+      jest.spyOn(chatTool, 'sessionExists').mockReturnValue(true);
+      const { readSessionConfig } = await import('../../../../chat/chat-history-service');
+      (readSessionConfig as jest.Mock).mockReturnValue({
+        agentId: 'test-agent',
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5' },
+      });
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       (invokeSession as jest.Mock).mockResolvedValueOnce(true);
       mockAgentService.getAgent.mockResolvedValueOnce({
@@ -4319,12 +4338,17 @@ describe('ChatTool', () => {
           session_id: 'codex-queued-session',
           message: 'Continue from the timeline.',
         } as any,
-        { agentId: 'root-agent', sessionId: 'codex-queued-session' }
+        {
+          agentId: 'root-agent',
+          sessionId: 'codex-queued-session',
+          metadata: { userInitiated: true },
+        }
       );
 
+      expect(result).toMatchObject({ isError: false });
       expect(invokeSession).toHaveBeenCalledWith(
         expect.objectContaining({
-          query: 'Continue from the timeline.',
+          query: expect.stringContaining('pending follow-ups in arrival order'),
           provider: 'codex',
           codexResumeSessionId: null,
         })
