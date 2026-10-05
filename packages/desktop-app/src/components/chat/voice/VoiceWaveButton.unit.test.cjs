@@ -64,6 +64,12 @@ test('idle labeled Speak buttons are blue with a white waveform and visible text
 
 module.exports = { renderButton };
 
+test('processing Speak remains blue while showing its loading indicator', () => {
+  const html = renderButton({ recordingState: 'processing', label: 'Speak' });
+  assert.ok(html.includes('bg-blue-600'));
+  assert.ok(html.includes('<svg'));
+});
+
 test('unconfirmed connecting capture stays neutral with a loading icon', () => {
   const html = renderButton({
     recordingState: 'connecting',

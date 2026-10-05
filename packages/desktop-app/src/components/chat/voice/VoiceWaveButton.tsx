@@ -164,15 +164,11 @@ export function VoiceWaveButton({
 
   // Determine button color based on state:
   // - Red: recording/active (always red, regardless of audio detection)
-  // - Blue primary: idle "Speak" action, with or without a label
-  // - Dark: processing
+  // - Blue primary: idle or processing "Speak" action, with or without a label
   const getButtonClasses = () => {
     if (isActive) {
       // Red when active (recording/listening) - stays red regardless of audio level
       return 'bg-gradient-to-br from-red-500 to-red-600 shadow-lg shadow-red-500/30 focus:ring-red-500';
-    }
-    if (isProcessing) {
-      return 'bg-slate-700 focus:ring-slate-500';
     }
     // Idle state
     return 'bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white shadow-sm focus:ring-blue-500';
