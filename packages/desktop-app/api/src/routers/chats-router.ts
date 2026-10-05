@@ -78,6 +78,7 @@ import { createProviderRequestHandler } from '../services/provider/provider-requ
 import { SystemSettingsService } from '../services/system-settings-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
+import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-response-timing';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import {
   getAgentSessionPath,
@@ -1882,6 +1883,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
+      const startedAtMs = Date.now();
+
       const explicitAgentId =
         typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
           ? req.query.agentId.trim()
@@ -1914,7 +1917,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           messageOffset: parsePositiveIntQuery('messageOffset'),
           toolExecutionLimit: parsePositiveIntQuery('toolExecutionLimit') ?? 100,
           toolExecutionOffset: parsePositiveIntQuery('toolExecutionOffset'),
-        }
+        },
+        `${sessionId.slice(0, 8)}-${startedAtMs}`
       );
 
       if (!conversation) {
@@ -1924,10 +1928,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
-      return res.json({
-        success: true,
-        conversation,
-      });
+      return sendTimedChatDetailResponse(res, sessionId, startedAtMs, conversation);
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to get chat:', error);
       return res.status(500).json({
