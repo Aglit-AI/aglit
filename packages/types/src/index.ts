@@ -3,6 +3,17 @@
  * Shared TypeScript types for Aglit AI
  */
 export type { WorkspaceToolHint, WorkspaceEmployeeTeam } from './workspace-tool-hints';
+export {
+  selectEmployeeRealtimeVoice,
+  OPENAI_CODEX_REALTIME_VOICES,
+  OPENAI_CODEX_REALTIME_VOICE_CATALOG,
+} from './realtime-voice-selection';
+export type {
+  EmployeeVoiceGender,
+  RealtimeVoiceCatalog,
+  EmployeeRealtimeVoiceSelection,
+  OpenAiCodexRealtimeVoice,
+} from './realtime-voice-selection';
 
 // Provider types and helpers (Provider & ProviderModelSettings types come from tool-schemas)
 export {
