@@ -38,7 +38,8 @@ function createStorageRequestQueue(
   };
 
   return message => {
-    const read = ['get', 'list', 'entries', 'health'].includes(message.operation);
+    const read = ['get', 'list', 'entries', 'health'].includes(message.operation) ||
+      (message.operation === 'email-routing' && ['cursor', 'thread', 'reply', 'plans'].includes(message.action));
     const cursorWrite =
       message.operation === 'task-runtime' && message.action === 'task.advance-next-run';
     const scope = cursorWrite
@@ -1391,6 +1392,7 @@ function executeTaskRuntime(action, payload) {
   throw new Error(`Unsupported task runtime action: ${action}`);
 }
 
+const queryEmailRouting = require('./sqlite-email-routing-index.cjs')(database, runSqliteStartup);
 const queryTaskList = require('./sqlite-task-list-index.cjs')(database);
 const storageRevisions = require('./sqlite-storage-revisions.cjs')(database, change =>
   parentPort.postMessage({ change }), runSqliteStartup
@@ -1407,6 +1409,7 @@ function execute(message) {
     return executeTaskRuntime(message.action, message.payload || {});
   }
   ensureLegacyImported(namespace, legacyPath);
+  if (operation === 'email-routing') return queryEmailRouting(message.action, message.payload || {});
   if (operation === 'get') {
     const row = selectEntry.get(namespace, message.key);
     return !row || row.deleted ? null : row.value;
