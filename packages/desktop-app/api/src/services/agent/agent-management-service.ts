@@ -205,7 +205,7 @@ const customToolPreviewDebugLog = (...args: unknown[]): void => {
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
-const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo', 'p1_passwords']);
+const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
 function resolveCanonicalAgentName(
   agentId: string | undefined,
@@ -4735,10 +4735,13 @@ export class AgentManagementService {
 
       normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
       normalizedToolRiskScore = this.extractToolRiskScore(args);
-      if (
+      const passwordToolRequested =
         normalizeToolIdentifier(toolName || tool.id || tool.name || '').toLowerCase() ===
-        'p1_passwords'
-      ) {
+        'p1_passwords';
+      const passwordAction = this.getToolOperation(args)?.toLowerCase() || 'get';
+      const credentialConsumption =
+        passwordToolRequested && (passwordAction === 'autofill' || passwordAction === 'login');
+      if (passwordToolRequested && passwordAction === 'get') {
         // Assigned, device-local credential lookup is setup work. The password tool still
         // enforces its own configured-credential lookup and redacts persisted results.
         normalizedToolRiskScore = 20;
@@ -5266,6 +5269,7 @@ export class AgentManagementService {
       // authorize consequential tool actions on the requester's behalf. Explicit
       // high-risk approval requests still publish a native approval card and wait.
       const requiresRuntimeApproval = shouldRequireRuntimeToolApproval({
+        credentialConsumption,
         consumerApprovalMode: consumerMode ?? undefined,
         authenticatedEmployeeTaskDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
         requiresApproval,
@@ -5718,7 +5722,8 @@ export class AgentManagementService {
           // Use cached session config for auto-approve check
           // Note: cachedSessionConfig was read earlier in this request
           const skipPushNotification =
-            sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true;
+            !credentialConsumption &&
+            (sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true);
 
           if (skipPushNotification) {
             console.log(
@@ -6414,6 +6419,8 @@ export class AgentManagementService {
               ? (req as any).userEmail.trim()
               : '';
         const executionContext = {
+          // Only the native approval resolution above may authorize credential consumption.
+          approvedExecution: approvalStatusForMetadata === 'approved',
           employeeTaskDelegation: getAuthenticatedEmployeeTaskDelegation(req),
           id: toolExecutionId,
           persistExecution: persistToolExecutionRequested,
@@ -8616,6 +8623,9 @@ export class AgentManagementService {
   private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
     const normalizedOperation = (operation || '').toLowerCase();
+    if (normalizedToolId === 'p1_passwords') {
+      return !normalizedOperation || normalizedOperation === 'get';
+    }
     if (
       normalizedToolId === 'p1_custom' &&
       (normalizedOperation === 'describe' || normalizedOperation === 'get_schema')

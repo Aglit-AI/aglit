@@ -69,6 +69,8 @@ test('actual PasswordsTool rejects unknown fields and denied approval before cre
     const context = { id: 'execution', agentId: 'agent', sessionId: 'session', approvedExecution: true };
     assert.equal((await tool.execute({ ...args, tabId: 42 }, context)).isError, true); assert.equal(io, 0);
     assert.equal((await tool.execute(args, { ...context, approvedExecution: false }))._meta.result.reason, 'credential_consumption_not_approved'); assert.equal(io, 0);
+    const aborted = new AbortController(); aborted.abort();
+    assert.equal((await tool.execute(args, { ...context, abortSignal: aborted.signal }))._meta.result.reason, 'credential_consumption_not_approved'); assert.equal(io, 0); assert.equal(calls, 0);
     const result = await tool.execute(args, context); assert.equal(result._meta.result.success, true); assert.equal(calls, 1);
     assert.equal(JSON.stringify(result).includes('synthetic-secret'), false); assert.equal(JSON.stringify(result).includes('must-not-return'), false);
     session.remoteAuth.userEmail = 'bob@example.test'; fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session));
