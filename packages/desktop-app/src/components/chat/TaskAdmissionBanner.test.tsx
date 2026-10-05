@@ -60,6 +60,26 @@ describe('TaskAdmissionBanner', () => {
     expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
   });
 
+  it('hides a user stop with stale active task metadata and shows a later system interruption', () => {
+    const { useQuery } = jest.requireMock('@tanstack/react-query');
+    const data = { task: { status: 'active' }, durableState: {}, activeTasks: [] };
+    useQuery.mockReturnValueOnce({ isLoading: false, data });
+    const props = {
+      taskId: 'stopped-task',
+      sessionId: 'session-id',
+      agentId: 'employee-agent',
+      executionStatus: 'interrupted',
+    };
+    const view = render(<TaskAdmissionBanner {...props} userStopped />);
+    expect(screen.queryByText('Task paused')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+
+    useQuery.mockReturnValueOnce({ isLoading: false, data });
+    view.rerender(<TaskAdmissionBanner {...props} userStopped={false} />);
+    expect(screen.getByText('Task paused')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument();
+  });
+
   it('shows a retry wait when an earlier run failed', () => {
     const { useQuery } = jest.requireMock('@tanstack/react-query');
     useQuery.mockReturnValueOnce({

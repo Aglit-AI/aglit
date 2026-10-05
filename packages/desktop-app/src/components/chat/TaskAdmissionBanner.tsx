@@ -16,6 +16,7 @@ type Props = {
   sessionId: string | null;
   agentId: string;
   executionStatus?: string | null;
+  userStopped?: boolean;
   awaitingClarification?: boolean;
   deviceId?: string | null;
   workspaceId?: string | null;
@@ -55,6 +56,7 @@ export function TaskAdmissionBanner({
   sessionId,
   agentId,
   executionStatus,
+  userStopped = false,
   awaitingClarification = false,
   deviceId,
   workspaceId,
@@ -245,6 +247,7 @@ export function TaskAdmissionBanner({
 
   const bannerState = resolveTaskAdmissionBannerState({
     executionStatus,
+    userStopped,
     hasRun: query.data?.hasRun,
     taskStatus,
     taskPaused,

@@ -7151,6 +7151,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               sessionId={sessionIdForStreams ?? sessionForTimeline.id}
               agentId={agentId}
               executionStatus={chatActiveSessionEntry?.executionStatus ?? null}
+              userStopped={
+                locallyAborted ||
+                wasManuallyStoppedSession ||
+                Boolean(chatActiveSessionEntry?.recentStopAt)
+              }
               awaitingClarification={awaitingUserMessage}
               deviceId={effectiveRemoteDeviceId}
               workspaceId={workspaceId ?? remoteRouteWorkspaceId}
