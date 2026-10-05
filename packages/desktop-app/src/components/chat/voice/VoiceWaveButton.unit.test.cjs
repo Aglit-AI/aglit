@@ -53,8 +53,10 @@ for (const [recordingState, label] of [
   });
 }
 
-test('existing labeled buttons retain visible text', () => {
+test('idle labeled Speak buttons are blue with a white waveform and visible text', () => {
   const html = renderButton({ label: 'Speak' });
+  assert.ok(html.includes('bg-blue-600'));
+  assert.ok(html.includes('bg-white'));
   assert.ok(html.includes('aria-label="Speak"'));
   assert.ok(html.includes('>Speak</span>'));
   assert.ok(html.includes('min-width:102px'));
