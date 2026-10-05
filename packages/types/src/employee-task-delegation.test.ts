@@ -29,6 +29,7 @@ const workspaceAssignments: EmployeeDeviceAssignment[] = [
 ];
 const workspaceCatalog = {
   version: 1,
+  runtimeRegistrations: [],
   devices: workspaceAssignments.map(entry => ({
     descriptor: { deviceId: entry.primaryLaptopDeviceId, displayName: entry.employeeId, kind: 'laptop', capabilities: [] },
     workspaceIds: ['workspace'],
