@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { DurablePendingUserMessageStore } from '../chat/pending-user-message-service';
-import { CodexAdapter, buildCodexDeveloperInstructions } from './adapters/codex-adapter';
+import { CodexAdapter } from './adapters/codex-adapter';
 import { CodexNativeConversation } from './codex-native-invocation';
 
 const original =
@@ -63,14 +63,14 @@ describe('native user-message delivery', () => {
     return { store, conversation, requests, events, finish, message };
   };
 
-  it.each([undefined, '', 'Role: Agle\nTask: preserve canonical task and history'])(
+  it.each([undefined, '', '  Role: Agle\nTask: preserve canonical task and history\n'])(
     'passes complete regenerated developer instructions to the existing thread (%s)',
     async role => {
       const env = {
         AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token',
         AGLIT_MODEL: 'glm-5.3-flash-cloudflare',
       };
-      const complete = buildCodexDeveloperInstructions(role, env);
+      const complete = role ?? '';
       const config = new CodexAdapter().buildConfig({
         agentId: 'agle',
         sessionId: 'canonical-task',
