@@ -5,6 +5,10 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { buildMessageOrigin } from './message-origin';
+import {
+  registeredIdentityFixture,
+  type IdentityFixtureOptions,
+} from '../remote/registered-device-identity.fixture';
 import { parseEmployeeTaskRequest } from '../../../../../types/src/employee-task-delegation';
 
 const require = createRequire(import.meta.url);
@@ -24,10 +28,12 @@ const scope = {
 function resolver(
   config: Record<string, unknown>,
   readFails = false,
-  env: Record<string, string> = {}
+  identityOptions: IdentityFixtureOptions = {}
 ) {
   const storageClass = class {};
   const taskClass = class {};
+  const remoteClass = class {};
+  const { runtime } = registeredIdentityFixture(identityOptions);
   const mocks: Record<string, unknown> = {
     'fs/promises': {
       readFile: async () => {
@@ -37,12 +43,17 @@ function resolver(
     },
     tsyringe: {
       container: {
-        resolve: (token: unknown) => (token === storageClass ? {} : { getTask: async () => null }),
+        resolve: (token: unknown) =>
+          token === storageClass
+            ? {}
+            : token === remoteClass
+              ? runtime
+              : { getTask: async () => null },
       },
     },
     '../core/file-storage-manager': { FileStorageManager: storageClass },
     '../task/task-service': { TaskService: taskClass },
-    '../remote/remote-access-service': { getDeviceId: () => 'hardware-device' },
+    '../remote/remote-access-service': { RemoteAccessService: remoteClass },
     './session-path-resolver': {
       resolveSessionPath: () => '/owned/source-chat',
     },
@@ -62,7 +73,6 @@ function resolver(
   vm.runInNewContext(code, {
     module,
     exports: module.exports,
-    process: { env },
     require: (name: string) => {
       if (Object.hasOwn(mocks, name)) return mocks[name];
       if (name === 'path') return require(name);
@@ -87,8 +97,9 @@ const request = (senderOrigin: unknown) => ({
 
 test('ordinary task and chat origins use the registered managed device instead of the VM hash', async () => {
   const resolve = resolver(config, false, {
-    AGLIT_REMOTE_ACCESS_DEVICE_ID: ' managed-device ',
-    AGLIT_MANAGED_DEVICE_ID: 'secondary-device',
+    configuredDeviceId: ' managed-device ',
+    storedDeviceId: 'secondary-device',
+    managedRuntime: true,
   });
   const origin = await resolve(context);
   assert.equal(origin.deviceId, scope.sourceDeviceId);
@@ -97,12 +108,11 @@ test('ordinary task and chat origins use the registered managed device instead o
     scope.sourceDeviceId
   );
 });
-test('managed identity fallback ignores blank overrides and preserves unmanaged hardware routing', async () => {
+test('ordinary origin links preserve saved registration without an environment override', async () => {
   assert.equal(
     (
       await resolver(config, false, {
-        AGLIT_REMOTE_ACCESS_DEVICE_ID: ' ',
-        AGLIT_MANAGED_DEVICE_ID: ' managed-device ',
+        storedDeviceId: ' managed-device ',
       })(context)
     ).deviceId,
     'managed-device'
@@ -110,8 +120,7 @@ test('managed identity fallback ignores blank overrides and preserves unmanaged 
   assert.equal(
     (
       await resolver(config, false, {
-        AGLIT_REMOTE_ACCESS_DEVICE_ID: ' ',
-        AGLIT_MANAGED_DEVICE_ID: ' ',
+        storedDeviceId: ' ',
       })(context)
     ).deviceId,
     'hardware-device'
@@ -119,7 +128,8 @@ test('managed identity fallback ignores blank overrides and preserves unmanaged 
 });
 test('verified signer takes precedence over local managed overrides', async () => {
   const origin = await resolver(config, false, {
-    AGLIT_REMOTE_ACCESS_DEVICE_ID: 'other-device',
+    configuredDeviceId: 'other-device',
+    resolutionFails: true,
   })(context, scope.sourceDeviceId);
   assert.equal(origin.deviceId, scope.sourceDeviceId);
 });
@@ -151,4 +161,16 @@ test('strict contract still rejects mismatched source and unknown signed origin 
   const origin = await resolver(config)(context, scope.sourceDeviceId);
   assert.throws(() => parseEmployeeTaskRequest(request({ ...origin, deviceId: 'other-device' })));
   assert.throws(() => parseEmployeeTaskRequest(request({ ...origin, extra: true })));
+});
+
+test('failed registration identity resolution omits origin instead of emitting a VM link', async () => {
+  assert.equal(await resolver(config, false, { resolutionFails: true })(context), undefined);
+});
+
+test('ordinary origin honors the registration guard on development runtimes', async () => {
+  const origin = await resolver(config, false, {
+    configuredDeviceId: 'managed-device',
+    storedDeviceId: 'development-device',
+  })(context);
+  assert.equal(origin.deviceId, 'development-device');
 });

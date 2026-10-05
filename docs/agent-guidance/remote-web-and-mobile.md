@@ -3,10 +3,23 @@
 ## Sending-conversation device identity
 
 Task and chat origin links use the verified signing device identity when supplied.
-Otherwise, use `AGLIT_REMOTE_ACCESS_DEVICE_ID`, then `AGLIT_MANAGED_DEVICE_ID`,
-then the hardware ID for unmanaged machines. A managed VM's hostname hash may
-be unregistered and yield a device-unavailable page. Preserve the sending session
-and workspace; never substitute the receiving conversation or infer access from a link.
+Otherwise, use `RemoteAccessService.getRegisteredDeviceId()`, the same resolver
+used by device registration. It preserves configured managed-runtime guards and
+the persisted `remoteAccessDeviceId`; a VM hostname hash is only the registration
+fallback. Never duplicate this policy in provenance with environment/hardware
+fallbacks. If resolution fails, omit the origin rather than emit an unreachable link.
+Preserve the sending session and workspace; never substitute the receiving
+conversation or infer access from a link.
+
+```mermaid
+flowchart LR
+  Registration[Remote device registration] --> Identity[Registered device ID resolver]
+  Provenance[Sending chat or task provenance] --> Signer{Verified signer supplied?}
+  Signer -->|No| Identity
+  Signer -->|Yes| Signed[Verified signing device ID]
+  Identity --> Origin[Source session and workspace link]
+  Signed --> Origin
+```
 
 ## Agent settings: permissions and team access
 

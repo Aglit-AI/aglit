@@ -3,7 +3,7 @@ import path from 'path';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
-import { getDeviceId } from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveSessionPath } from './session-path-resolver';
 import { buildMessageOrigin } from './message-origin';
@@ -34,13 +34,10 @@ export async function resolveMessageOrigin(
       {
         agentId: context.agentId,
         sessionId: context.sessionId,
-        // Prefer the verified signer, then the configured managed remote-access identity.
-        // A VM hardware hash can be unregistered and produce dead source-chat links.
+        // Registration owns routing identity, including its persisted device ID and runtime
+        // guards. Never recreate that policy from environment variables or VM hardware.
         deviceId:
-          signingDeviceId ??
-          (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-            process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-            getDeviceId()),
+          signingDeviceId ?? (await container.resolve(RemoteAccessService).getRegisteredDeviceId()),
       },
       config,
       task

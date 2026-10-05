@@ -1228,7 +1228,8 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
+  /** The routing identity used by registration, chat provenance, and external links. */
+  public async getRegisteredDeviceId(): Promise<string> {
     const systemSettingsService = await this.resolveSystemSettingsService();
     const rawManagedOverrides = getManagedRemoteAccessDeviceOverrides();
     const managedOverrides: ReturnType<typeof getManagedRemoteAccessDeviceOverrides> =
@@ -1245,13 +1246,6 @@ export class RemoteAccessService extends EventEmitter {
           })()
         : rawManagedOverrides;
     let remoteAccessDeviceId = managedOverrides.deviceId ?? '';
-    const storedRemoteAccessDeviceName = systemSettingsService
-      ? await systemSettingsService
-          .getSetting<string>('remoteAccessDeviceName')
-          .catch(() => undefined)
-      : undefined;
-    const remoteAccessDeviceName =
-      managedOverrides.deviceName ?? storedRemoteAccessDeviceName ?? undefined;
     if (systemSettingsService) {
       remoteAccessDeviceId =
         remoteAccessDeviceId ||
@@ -1275,10 +1269,23 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
     }
+    return remoteAccessDeviceId || getDeviceId();
+  }
+
+  private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
+    const deviceId = await this.getRegisteredDeviceId();
+    const systemSettingsService = await this.resolveSystemSettingsService();
+    const storedRemoteAccessDeviceName = systemSettingsService
+      ? await systemSettingsService
+          .getSetting<string>('remoteAccessDeviceName')
+          .catch(() => undefined)
+      : undefined;
+    const remoteAccessDeviceName =
+      getManagedRemoteAccessDeviceOverrides().deviceName ?? storedRemoteAccessDeviceName ?? undefined;
     const info = await getDetailedDeviceInfo(remoteAccessDeviceName);
     return {
       ...info,
-      deviceId: remoteAccessDeviceId || info.deviceId,
+      deviceId,
     };
   }
 
