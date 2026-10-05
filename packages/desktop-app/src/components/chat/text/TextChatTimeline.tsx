@@ -1,5 +1,6 @@
 import {
   Fragment,
+  type ReactNode,
   memo,
   useCallback,
   useEffect,
@@ -43,6 +44,7 @@ import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
+import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolIcon } from '../shared/ToolIcon';
@@ -1658,6 +1660,8 @@ interface TextChatTimelineProps {
   streamingText?: string;
   isStreamingTextSyntheticFiller?: boolean;
   pendingToolApprovalOverride?: SessionPausedAction | null;
+  /** Task fallback for the same area that displays pending tool approvals. */
+  taskActionCard?: ReactNode;
   showHiddenMessages?: boolean;
   conversationOnly?: boolean;
   userMessageSentCounter?: number;
@@ -2285,6 +2289,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   streamingText,
   isStreamingTextSyntheticFiller,
   pendingToolApprovalOverride,
+  taskActionCard,
   showHiddenMessages,
   conversationOnly = false,
   userMessageSentCounter,
@@ -4146,30 +4151,24 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     streamingPreviewVisibleRef.current = streamingPreviewVisible;
   }, [streamingPreviewVisible, trackTimelineEvent]);
 
-  const pendingApprovalBannerElement =
-    isNativeApprovalPausedAction(pendingApproval) && canOpenApprovalDialog ? (
-      <div
-        className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}
-        data-testid="tool-approval-banner"
-      >
-        <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4 !border-black !bg-black !text-white">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-white">
-              {t('chat.timeline.toolApprovalPending')}
-            </p>
-            <p className="text-xs text-white/75">{t('chat.timeline.reviewRequestApproveReject')}</p>
-          </div>
-          <button
-            type="button"
-            className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black hover:!bg-neutral-200"
-            data-testid="tool-approval-review-button"
-            onClick={handleOpenApprovalDialog}
-          >
-            {t('chat.timeline.review')}
-          </button>
-        </div>
-      </div>
-    ) : null;
+  const userActionCardElement = (
+    <UserActionChatDialogArea
+      className={timelineMessagePaddingClass}
+      approval={
+        isNativeApprovalPausedAction(pendingApproval) && canOpenApprovalDialog
+          ? {
+              title: t('chat.timeline.toolApprovalPending'),
+              description: t('chat.timeline.reviewRequestApproveReject'),
+              reviewLabel: t('chat.timeline.review'),
+              reviewTestId: 'tool-approval-review-button',
+              testId: 'tool-approval-banner',
+              onReview: handleOpenApprovalDialog,
+            }
+          : null
+      }
+      taskAction={taskActionCard}
+    />
+  );
 
   if (displayItems.length === 0) {
     const shouldShowConversationLoadingState =
@@ -4320,7 +4319,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               )}
             </div>
           ) : null}
-          {pendingApprovalBannerElement}
+          {userActionCardElement}
         </div>
       </div>
     );
@@ -4408,7 +4407,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : null}
           <TimelineRows rows={renderedItems} />
           {streamingTextElement}
-          {pendingApprovalBannerElement}
+          {userActionCardElement}
         </div>
       </div>
 

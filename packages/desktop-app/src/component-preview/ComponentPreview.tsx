@@ -5,10 +5,19 @@ import { PillButton } from '../components/PillButton';
 
 const TaskStatesPreview = lazy(() => import('./TaskStatesPreview'));
 const PageControlsPreview = lazy(() => import('./PageControlsPreview'));
+const UserActionCardsPreview = lazy(() => import('./UserActionCardsPreview'));
 
 export function ComponentPreview() {
   const [active, setActive] = useState('Tasks');
   const [clicks, setClicks] = useState(0);
+
+  if (new URLSearchParams(window.location.search).get('surface') === 'user-actions') {
+    return (
+      <Suspense fallback={<p>Loading action cards…</p>}>
+        <UserActionCardsPreview />
+      </Suspense>
+    );
+  }
 
   if (new URLSearchParams(window.location.search).get('surface') === 'tasks') {
     return (
