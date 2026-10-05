@@ -369,21 +369,25 @@ export function isEmployeePeerCoordinationAction(action: string | undefined): bo
   return typeof action === 'string' && PEER_COORDINATION_ACTIONS.has(action);
 }
 
-/** Siblings who share a manager; signer is sourceDeviceId, recipient is employeeId. */
+/** Workspace colleagues; signer is sourceDeviceId, recipient is employeeId.
+ * Assignment and catalog membership are required on both sides. This relationship
+ * authorizes only coordination actions, never manager lifecycle operations.
+ */
 export function resolveEmployeePeerAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope,
   assignments: readonly EmployeeDeviceAssignment[]
 ) {
-  const sender = assignments.find(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
-  const recipient = assignments.find(entry => entry.employeeId === scope.employeeId);
+  const senders = assignments.filter(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
+  const recipients = assignments.filter(entry => entry.employeeId === scope.employeeId);
+  if (senders.length !== 1 || recipients.length !== 1) return null;
+  const sender = senders[0];
+  const recipient = recipients[0];
   if (
     !sender ||
     !recipient ||
     sender.employeeId === recipient.employeeId ||
     sender.primaryLaptopDeviceId === recipient.primaryLaptopDeviceId ||
-    !sender.managerEmployeeId ||
-    sender.managerEmployeeId !== recipient.managerEmployeeId ||
-    scope.managerEmployeeId !== sender.managerEmployeeId ||
+    scope.managerEmployeeId !== (sender.managerEmployeeId ?? sender.employeeId) ||
     scope.targetDeviceId !== recipient.primaryLaptopDeviceId ||
     scope.agentId !== recipient.agentId
   ) {
