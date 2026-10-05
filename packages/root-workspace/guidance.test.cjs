@@ -23,6 +23,7 @@ function loader(revision) {
     assert.deepEqual(compiled.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error), []);
     const module = { exports: {} }; cache.set(relative, module);
     const localRequire = id => {
+      if (id === '@aglit-ai/root-workspace') return shared;
       if (!id.startsWith('.')) return createRequire(filename)(id);
       const target = path.normalize(path.join(path.dirname(relative), id)).replace(/\.js$/, '');
       return load(target.endsWith('.ts') ? target : `${target}.ts`);
@@ -74,7 +75,9 @@ test('manager composition preserves custom objectives, role boundaries and idemp
   const old = loader(baseline)(file); const current = loader()(file);
   const assignments = [{ employeeId: 'lead', agentId: 'manager' }, { employeeId: 'worker', agentId: 'worker', managerEmployeeId: 'lead' }];
   for (const prompt of [undefined, '', 'Deliver the user-defined objective.']) {
-    for (const agent of ['manager', 'worker', 'unassigned']) assert.equal(current.withManagerRolePrompt(prompt, agent, assignments), old.withManagerRolePrompt(prompt, agent, assignments));
+    for (const agent of ['worker', 'unassigned']) assert.equal(current.withManagerRolePrompt(prompt, agent, assignments), old.withManagerRolePrompt(prompt, agent, assignments));
+    const objective = typeof prompt === 'string' ? prompt.trim() : '';
+    assert.equal(current.withManagerRolePrompt(prompt, 'manager', assignments), [objective, shared.ROOT_MANAGER_ROLE_PROMPT].filter(Boolean).join('\n\n'));
   }
   const objective = 'Deliver the user-defined objective.';
   const composed = current.withManagerRolePrompt(objective, 'manager', assignments);
