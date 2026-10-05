@@ -48,31 +48,53 @@ describe('attachment preparation draft lifecycle', () => {
 describe('post-tool composer state', () => {
   const executions = [{ metadata: { isExecuting: true } }];
 
-  it('does not keep Stop active after a tool-bearing session completes', () => {
-    expect(
-      hasActiveToolExecution({
-        awaitingUserMessage: false,
-        sessionEnded: true,
-        sessionStopped: false,
-        executions,
-      })
-    ).toBe(false);
+  it.each([false, true])(
+    'does not keep Stop active after completion with cached loading %j',
+    loading => {
+      expect(
+        hasActiveToolExecution({
+          awaitingUserMessage: false,
+          sessionEnded: true,
+          sessionStopped: false,
+          executions,
+        })
+      ).toBe(false);
+      expect(
+        deriveChatInputRuntimeState({
+          loading,
+          hasExecutingToolExecution: true,
+          awaitingUserMessage: false,
+          isChatActive: true,
+          wasManuallyStoppedSession: false,
+          effectivePendingApprovalPending: false,
+          isVoiceMode: false,
+          message: 'Follow up',
+          isVisiblePendingApprovalPending: false,
+          canSend: true,
+          hasPendingApprovalForMessage: false,
+          activeSessionEntry: { status: 'ended', executionStatus: 'completed' },
+        })
+      ).toMatchObject({ stopAvailable: false, sendDisabled: false });
+    }
+  );
+
+  it('shows Stop for an explicit new send after completion', () => {
     expect(
       deriveChatInputRuntimeState({
-        loading: false,
-        hasExecutingToolExecution: false,
+        loading: true,
+        localSendPending: true,
         awaitingUserMessage: false,
-        isChatActive: false,
+        isChatActive: true,
         wasManuallyStoppedSession: false,
         effectivePendingApprovalPending: false,
         isVoiceMode: false,
-        message: 'Follow up',
+        message: '',
         isVisiblePendingApprovalPending: false,
         canSend: true,
         hasPendingApprovalForMessage: false,
         activeSessionEntry: { status: 'ended', executionStatus: 'completed' },
       })
-    ).toMatchObject({ stopAvailable: false, sendDisabled: false });
+    ).toMatchObject({ stopAvailable: true });
   });
 
   it('still keeps Stop available while a tool is actually executing', () => {
