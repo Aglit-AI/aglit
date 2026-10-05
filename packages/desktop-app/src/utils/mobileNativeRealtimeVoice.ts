@@ -3,7 +3,7 @@ import type { RealtimeVoiceEvent } from '@aglit-ai/types';
 export type NativeRealtimeVoiceBridge = {
   start(
     ownerId: string,
-    scope: { agentId: string; sessionId: string; deviceId?: string | null }
+    scope: { agentId: string; sessionId: string; deviceId?: string | null; voice?: string }
   ): Promise<void>;
   stop(ownerId: string): void;
 };
@@ -28,6 +28,7 @@ export class MobileNativeRealtimeVoice {
     agentId: string;
     sessionId: string;
     deviceId?: string | null;
+    voice?: string;
   }): Promise<void> {
     this.ownerId = crypto.randomUUID();
     window.addEventListener('aglitNativeRealtimeVoiceEvent', this.receive);

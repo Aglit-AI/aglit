@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook } from '@testing-library/react';
-jest.mock('../config/app-execution-context', () => ({ isElectronDesktopContext: () => false }));
-jest.mock('./useVoiceService', () => ({ useVoiceService: () => ({}) }));
+jest.mock('../config/app-execution-context', () => ({ isElectronDesktopContext: () => true }));
+jest.mock('./useVoiceService', () => ({ useVoiceService: jest.fn(() => ({})) }));
 jest.mock('../utils/oauthRealtimeVoice', () => ({ OAuthRealtimeVoice: jest.fn() }));
 jest.mock('../stores/voiceServiceStore', () => {
   const { create } = require('zustand');
@@ -18,18 +18,21 @@ import { OAuthRealtimeVoice } from '../utils/oauthRealtimeVoice';
 import { useOAuthRealtimeVoice } from './useOAuthRealtimeVoice';
 import { useVoiceServiceStore } from '../stores/voiceServiceStore';
 import { resolveChatVoiceSessionScope } from '../components/chat/dialog/resolveChatVoiceSessionScope';
+import { useVoiceService } from './useVoiceService';
+import { selectEmployeeRealtimeVoice, OPENAI_CODEX_REALTIME_VOICE_CATALOG } from '@aglit-ai/types';
 
 describe('voice recognition to chat callback', () => {
   let calls: any[];
   beforeEach(() => {
     calls = [];
     delete window.__AGLIT_NATIVE_REALTIME_VOICE__;
-    (OAuthRealtimeVoice as jest.Mock).mockImplementation((emit: any) => {
+    (OAuthRealtimeVoice as jest.Mock).mockImplementation((emit: any, settings: any) => {
       const call = {
         emit,
         start: jest.fn().mockResolvedValue(undefined),
         stop: jest.fn(),
         speak: jest.fn(),
+        voice: selectEmployeeRealtimeVoice(settings, OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice,
       };
       calls.push(call);
       return call;
@@ -59,6 +62,7 @@ describe('voice recognition to chat callback', () => {
     expect(bridge.start).toHaveBeenCalledWith(expect.any(String), {
       agentId: 'employee',
       sessionId: 'chat-one',
+      voice: 'sol',
     });
     const ownerId = bridge.start.mock.calls[0][0];
     act(() => {
@@ -95,6 +99,45 @@ describe('voice recognition to chat callback', () => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     delete window.__AGLIT_NATIVE_REALTIME_VOICE__;
     uuid.mockRestore();
+  });
+  it.each([
+    [{ voiceGender: 'feminine' }, undefined, 'juniper'],
+    [{ voiceGender: 'masculine' }, undefined, 'cove'],
+    [{}, undefined, 'sol'],
+    [{ voiceGender: 'masculine', realtimeVoice: 'maple' }, undefined, 'maple'],
+    [{ voiceGender: 'feminine' }, 'ember', 'ember'],
+  ])('passes current employee preferences to desktop realtime calls', async (settings, override, voice) => {
+    const { result, unmount } = renderHook(() => useOAuthRealtimeVoice({
+      agentId: 'employee', sessionId: 'chat-one',
+      providerSettings: settings as any, ttsVoiceOverride: override,
+    }));
+    await act(async () => { await result.current.startRecording(); });
+    expect(calls[0].voice).toBe(voice);
+    expect(useVoiceService).not.toHaveBeenCalled();
+    unmount();
+  });
+  it('passes resolved employee gender to the native bridge without granting scope access', async () => {
+    const bridge = { start: jest.fn(async () => {}), stop: jest.fn() };
+    window.__AGLIT_NATIVE_REALTIME_VOICE__ = bridge;
+    const uuid = jest.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000001');
+    const { result, unmount } = renderHook(() => useOAuthRealtimeVoice({
+      agentId: 'employee', sessionId: 'chat-one', providerSettings: { voiceGender: 'masculine' },
+    }));
+    await act(async () => { await result.current.startRecording(); });
+    expect(bridge.start).toHaveBeenCalledWith(expect.any(String), {
+      agentId: 'employee', sessionId: 'chat-one', voice: 'cove',
+    });
+    unmount();
+    uuid.mockRestore();
+  });
+  it('rejects unsupported settings before claiming a microphone', async () => {
+    const { result, unmount } = renderHook(() => useOAuthRealtimeVoice({
+      agentId: 'employee', sessionId: 'chat-one', providerSettings: { realtimeVoice: 'marin' },
+    }));
+    await act(async () => { await expect(result.current.startRecording()).rejects.toThrow(/not supported/); });
+    expect(calls).toHaveLength(0);
+    expect(result.current.recordingState).toBe('idle');
+    unmount();
   });
   it('does not dispatch partial speech and delivers successive completed turns to the current chat handler', async () => {
     const first = jest.fn(),

@@ -76,7 +76,6 @@ import {
   resolveManagedAgentSource,
 } from '../../../utils/aglitWorkspace';
 import { resolveConversationDisplayTitle } from '../../../utils/conversationDisplayTitle';
-import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import {
@@ -3810,7 +3809,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (
       !isVoiceMode ||
       sessionIdForStreams ||
-      ENABLE_VOICE_SERVER_LOOP ||
       voiceModeTransitioningRef.current
     ) {
       return;
@@ -4119,7 +4117,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [queueTTSAudioAndWait]
   );
 
-  const voiceServerLoopEnabled = isElectronDesktopContext() && ENABLE_VOICE_SERVER_LOOP;
+  // Realtime endpointing dispatches through the canonical chat handler on every platform.
+  const voiceServerLoopEnabled = false;
 
   const {
     recordingState,
@@ -4140,6 +4139,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId: sessionIdForStreams ?? '',
     agentId, // Required prop - validation is done before starting voice mode
     agentName: resolvedAgentName, // For intent classification context
+    providerSettings: agent?.providerSettings,
     ttsVoiceOverride: agent?.providerSettings?.ttsVoice ?? null,
     ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone

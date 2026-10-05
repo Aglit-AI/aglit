@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OAuthRealtimeVoice } from '../utils/oauthRealtimeVoice';
 import { MobileNativeRealtimeVoice } from '../utils/mobileNativeRealtimeVoice';
-import {
-  useVoiceService,
-  type UseVoiceServiceOptions,
-  type UseVoiceServiceResult,
+import type {
+  UseVoiceServiceOptions,
+  UseVoiceServiceResult,
 } from './useVoiceService';
-import { isElectronDesktopContext } from '../config/app-execution-context';
+import { selectEmployeeRealtimeVoice, OPENAI_CODEX_REALTIME_VOICE_CATALOG, type ProviderModelSettings } from '@aglit-ai/types';
 import { useVoiceServiceStore } from '../stores/voiceServiceStore';
 
 // Stop the previous microphone synchronously before opening another chat's call.
 let stopActiveBrowserVoice: (() => void) | null = null;
 
 export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
+  /** Settings from the authorized employee record rendered by the chat. */
+  providerSettings?: ProviderModelSettings | null;
   /** Completed OpenAI turns bypass all legacy Cartesia transcript processing. */
   onRealtimeTurn?: (text: string) => void;
   /** Recognition preview only; never an invitation to dispatch a partial turn. */
@@ -25,11 +26,6 @@ export function useOAuthRealtimeVoice(
 ): UseVoiceServiceResult & {
   speakText: (text: string) => void;
 } {
-  const isLocalDesktop = isElectronDesktopContext();
-  const desktopVoice = useVoiceService({
-    ...options,
-    disabled: !isLocalDesktop || options.disabled,
-  });
   const callbacks = useRef(options);
   callbacks.current = options;
   const call = useRef<OAuthRealtimeVoice | MobileNativeRealtimeVoice | null>(null);
@@ -61,6 +57,12 @@ export function useOAuthRealtimeVoice(
       const sessionId = overrideSessionId ?? callbacks.current.sessionId;
       if (!sessionId || !callbacks.current.agentId)
         throw new Error('Select a chat before starting voice.');
+      const voiceSettings = {
+        ...callbacks.current.providerSettings,
+        ttsVoice: callbacks.current.ttsVoiceOverride ?? callbacks.current.providerSettings?.ttsVoice,
+      };
+      // Reject unsupported preferences before acquiring microphone ownership.
+      const voice = selectEmployeeRealtimeVoice(voiceSettings, OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice;
       stopActiveBrowserVoice?.();
       stopActiveBrowserVoice = stop;
       setError(null);
@@ -107,13 +109,14 @@ export function useOAuthRealtimeVoice(
       };
       const next = nativeBridge
         ? new MobileNativeRealtimeVoice(receive, nativeBridge)
-        : new OAuthRealtimeVoice(receive);
+        : new OAuthRealtimeVoice(receive, voiceSettings);
       call.current = next;
       try {
         if (next instanceof MobileNativeRealtimeVoice) {
           await next.start({
             agentId: callbacks.current.agentId,
             sessionId,
+            voice,
             // The native shell selects the remote device; deviceId here is a microphone ID.
           });
         } else {
@@ -162,7 +165,6 @@ export function useOAuthRealtimeVoice(
     if (scope.current && scope.current !== `${activeAgentId}:${activeSessionId}`) stop();
   }, [activeAgentId, activeSessionId, stop]);
   const speakText = useCallback((text: string) => call.current?.speak(text), []);
-  if (isLocalDesktop) return { ...desktopVoice, speakText: () => {} };
   return {
     recordingState,
     audioLevel,

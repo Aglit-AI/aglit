@@ -1,6 +1,10 @@
 /** @jest-environment jsdom */
 import { act, renderHook } from '@testing-library/react';
 import { Platform } from 'react-native';
+jest.mock('@aglit-ai/types', () => ({
+  ...jest.requireActual('@aglit-ai/types'),
+  RealtimeVoiceSession: jest.fn((_emit, environment) => ({ environment })),
+}));
 jest.mock('react-native', () => ({
   Platform: { OS: 'ios' },
   AppState: { addEventListener: () => ({ remove() {} }) },
@@ -37,6 +41,7 @@ import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
 import { MobileVoiceOutbox } from '../voice/mobileVoiceOutbox';
 import { MobileRealtimeVoiceController } from '../voice/mobileRealtimeVoiceController';
 import { useMobileOAuthRealtimeVoice } from './useMobileOAuthRealtimeVoice';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 describe('native OAuth Voice shell boundary', () => {
   let start: jest.Mock,
     stop: jest.Mock,
@@ -57,6 +62,36 @@ describe('native OAuth Voice shell boundary', () => {
     runtimeUrl: () => 'https://example.invalid',
     refreshAccessTokenSafely: async () => {},
     repairRemoteSessionAuth: async () => false,
+  });
+  it.each(['juniper', 'cove', 'maple'])('sends the resolved cosmetic voice %s through the authenticated native gateway', async voice => {
+    const invoke = jest.fn(async () => ({ sdp: 'answer' }));
+    (createMobilePublicApiClient as jest.Mock).mockReturnValue({ invoke });
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart', ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat', voice },
+      });
+    });
+    const call = controllerDependencies.createCall(jest.fn());
+    const signal = new AbortController().signal;
+    await call.environment.answerOffer('offer', signal);
+    expect(invoke).toHaveBeenCalledWith('/models/voice/realtime', { sdp: 'offer', voice }, { signal });
+    expect(resolve).toHaveBeenCalled();
+    unmount();
+  });
+  it('rejects an unsupported native voice before requesting microphone permission', async () => {
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart', id: 'unsupported', ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat', voice: 'marin' },
+      });
+    });
+    expect(permission).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(inject.mock.calls.at(-1)[0]).toContain('not supported');
+    unmount();
   });
   beforeEach(() => {
     (Platform as any).OS = 'ios';

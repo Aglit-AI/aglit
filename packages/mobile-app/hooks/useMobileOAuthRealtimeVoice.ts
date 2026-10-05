@@ -3,7 +3,13 @@ import { AppState, Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as ExpoCrypto from 'expo-crypto';
 import * as WebRTC from 'react-native-webrtc';
-import { RealtimeVoiceSession, type RealtimeVoiceEvent } from '@aglit-ai/types';
+import {
+  RealtimeVoiceSession,
+  selectEmployeeRealtimeVoice,
+  OPENAI_CODEX_REALTIME_VOICE_CATALOG,
+  type OpenAiCodexRealtimeVoice,
+  type RealtimeVoiceEvent,
+} from '@aglit-ai/types';
 import type { RemoteSessionCryptoProvider } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
@@ -41,7 +47,7 @@ type NativeMessage = {
   type?: string;
   id?: string;
   ownerId?: string;
-  scope?: { agentId?: string; sessionId?: string; deviceId?: string | null };
+  scope?: { agentId?: string; sessionId?: string; deviceId?: string | null; voice?: string };
 };
 
 /** The native shell owns scope/auth, microphone, completed turns, and audited replies even with a suspended WebView. */
@@ -50,6 +56,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
   current.current = options;
   const owner = useRef<string | null>(null);
   const activeScope = useRef<MobileVoiceScope | null>(null);
+  const activeVoice = useRef<OpenAiCodexRealtimeVoice>('sol');
   const lastEvent = useRef<RealtimeVoiceEvent | null>(null);
   const nativeAudio = useMobileNativeVoiceSession();
   const audio = useRef(nativeAudio);
@@ -135,7 +142,11 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
               const client = createMobilePublicApiClient(current.current.apiBaseUrl, {
                 resolveHeaders: () => current.current.buildAuthHeaders(),
               });
-              const result = await client.invoke('/models/voice/realtime', { sdp }, { signal });
+              const result = await client.invoke(
+                '/models/voice/realtime',
+                { sdp, voice: activeVoice.current },
+                { signal }
+              );
               if (current.current.accountId !== accountId)
                 throw new Error('Voice account changed.');
               return result;
@@ -223,9 +234,13 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
           sessionId: input.sessionId.trim(),
         };
         selected.resolveCredentials(scope); // Existing native device keys only. Server read validates agent/session ownership.
+        // A catalog voice is cosmetic only; supplied identity never grants chat access.
+        const voice = selectEmployeeRealtimeVoice({ realtimeVoice: input.voice }, OPENAI_CODEX_REALTIME_VOICE_CATALOG)
+          .voice as OpenAiCodexRealtimeVoice;
         const stopping = service.current!.controller.stop();
         owner.current = message.ownerId;
         activeScope.current = scope;
+        activeVoice.current = voice;
         lastEvent.current = null;
         await stopping;
         if (owner.current !== message.ownerId) throw new Error('Voice start was cancelled.');

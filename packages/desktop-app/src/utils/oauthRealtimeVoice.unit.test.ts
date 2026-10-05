@@ -34,12 +34,23 @@ describe('browser voice stage boundaries', () => {
     await voice.start('selected-mic');
     expect(capture).toHaveBeenCalledWith({ audio: expect.objectContaining({ deviceId: { ideal: 'selected-mic' } }) });
     expect(peer.addTrack).toHaveBeenCalledWith(track, expect.anything());
-    expect(invoke).toHaveBeenCalledWith('/models/voice/realtime', { sdp: expect.stringContaining('m=audio') }, expect.anything());
+    expect(invoke).toHaveBeenCalledWith('/models/voice/realtime', { sdp: expect.stringContaining('m=audio'), voice: 'sol' }, expect.anything());
     expect(peer.setRemoteDescription).toHaveBeenCalledWith({ type: 'answer', sdp: 'answer' });
     frame({ type: 'session.started' });
     await jest.advanceTimersByTimeAsync(150);
     expect(emit).toHaveBeenCalledWith({ type: 'ready' });
     expect(emit).toHaveBeenCalledWith({ type: 'level', value: expect.closeTo(0.6) });
+  });
+  it.each([
+    [{ voiceGender: 'feminine' }, 'juniper'],
+    [{ voiceGender: 'masculine' }, 'cove'],
+    [{ voiceGender: 'feminine', realtimeVoice: 'maple' }, 'maple'],
+  ])('negotiates the employee voice through the authenticated offer', async (settings, selected) => {
+    voice = new OAuthRealtimeVoice(emit, settings as any);
+    await voice.start();
+    expect(invoke).toHaveBeenCalledWith('/models/voice/realtime', {
+      sdp: expect.stringContaining('m=audio'), voice: selected,
+    }, expect.anything());
   });
 
   it('keeps partial recognition separate, then automatically dispatches two endpointed turns', async () => {
