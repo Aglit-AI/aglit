@@ -40,6 +40,8 @@ interface CompanyEmailLoginDialogProps {
   isOpen: boolean;
   onSuccess: (payload?: CompanyEmailLoginSuccessPayload) => void;
   contextPanel?: ReactNode;
+  /** Verify the account without bootstrapping a device the invitee cannot access yet. */
+  userGlobal?: boolean;
 }
 
 interface WorkspaceAccessPayload {
@@ -202,6 +204,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   isOpen,
   onSuccess,
   contextPanel = null,
+  userGlobal = false,
 }: CompanyEmailLoginDialogProps) {
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
@@ -226,17 +229,17 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   }, []);
 
   const workspaceId = useMemo(() => {
-    if (typeof window === 'undefined') {
+    if (userGlobal || typeof window === 'undefined') {
       return null;
     }
     return getRemoteWorkspaceIdFromLocation();
-  }, []);
+  }, [userGlobal]);
   const deviceId = useMemo(() => {
-    if (typeof window === 'undefined') {
+    if (userGlobal || typeof window === 'undefined') {
       return null;
     }
     return getRemoteDeviceId();
-  }, []);
+  }, [userGlobal]);
   const remoteResolvedContext = useRemoteScopeStore(state => state.activeContext);
   const publicLoginHint = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -360,6 +363,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   }, [companyScopedEmailDomainHint, isRemoteScopedLink]);
   const validateCompanyScopedEmail = useCallback(
     (rawEmail: string): string | null => {
+      if (userGlobal) return null;
       const normalizedEmail = rawEmail.trim().toLowerCase();
       if (isCompanyLoginTestBypassEmail(normalizedEmail)) {
         return null;
@@ -380,7 +384,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       }
       return `Use your @${companyScopedEmailDomainHint} email to access this app.`;
     },
-    [companyScopedEmailDomainHint, resolvedAllowedEmailPatterns]
+    [companyScopedEmailDomainHint, resolvedAllowedEmailPatterns, userGlobal]
   );
   const companyLogoSrc = useMemo(() => {
     let raw: string | null = null;

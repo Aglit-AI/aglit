@@ -44,9 +44,9 @@ import {
   resolveEmployeeAuthContext,
 } from './employee-auth-context';
 import managedDeviceRegistryRaw from '../managed-device-registry.json';
-import { isManagedDeviceViewerAuthorized } from './managed-device-viewer-access';
+import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './managed-device-viewer-access';
 
-export { isManagedDeviceViewerAuthorized };
+export { isManagedDeviceViewerAuthorized, isManagedDeviceViewerAuthorizedWithTeamAccess } from './managed-device-viewer-access';
 import {
   normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
   type ManagedDeviceRegistryEntry,
@@ -590,10 +590,11 @@ const applyManagedRegistryMetadataToDeviceRegistration = (
 /** Code-owned managed-device restrictions are a ceiling on stored sharing records.
  * A true result for an unmanaged device leaves ordinary ownership checks in charge.
  */
-const loadManagedRegistryDeviceForViewer = (
+const loadManagedRegistryDeviceForViewer = async (
+  env: import('../team-access-state').TeamAccessEnv,
   requestedDeviceId: string | null | undefined,
   viewerEmail: string | null | undefined
-): ScopedRemoteDeviceRecord | null => {
+): Promise<ScopedRemoteDeviceRecord | null> => {
   const normalizedDeviceId = typeof requestedDeviceId === 'string' ? requestedDeviceId.trim() : '';
   if (!normalizedDeviceId) {
     return null;
@@ -608,16 +609,10 @@ const loadManagedRegistryDeviceForViewer = (
 
   const normalizedViewerEmail =
     typeof viewerEmail === 'string' ? viewerEmail.trim().toLowerCase() : '';
-  const ownerEmail = entry.remoteAccess?.ownerEmail?.trim().toLowerCase() || '';
-  const registeredByEmail = entry.remoteAccess?.registeredByEmail?.trim().toLowerCase() || '';
   const allowedPatterns = normalizeRemoteAccessAllowedEmailPatterns(
     entry.remoteAccessAllowedEmailPatterns
   );
-  const canView =
-    normalizedViewerEmail &&
-    (normalizedViewerEmail === ownerEmail ||
-      normalizedViewerEmail === registeredByEmail ||
-      isAllowedEmailForPatterns(normalizedViewerEmail, allowedPatterns));
+  const canView = await isManagedDeviceViewerAuthorizedWithTeamAccess(env, normalizedDeviceId, normalizedViewerEmail);
   if (!canView) {
     return null;
   }
@@ -4244,7 +4239,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   const env = getRemoteEnv(c);
   // Resolve authorization before any stored sharing record, owner tunnel, or
   // deterministic alias can be mistaken for evidence of viewer access.
-  if (requestedDeviceId && !isManagedDeviceViewerAuthorized(requestedDeviceId, viewerEmail)) {
+  if (requestedDeviceId && !(await isManagedDeviceViewerAuthorizedWithTeamAccess(env, requestedDeviceId, viewerEmail))) {
     return { tunnelInfo: null, ownerUserId: userId, sharedDevice: null };
   }
   if (!requestedDeviceId) {
@@ -4274,7 +4269,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
       ? await loadCompanyScopedSharedDeviceForEmailDomain(env, viewerEmail, requestedDeviceId)
       : null) ??
     globalDeviceRegistration ??
-    loadManagedRegistryDeviceForViewer(requestedDeviceId, viewerEmail) ??
+    (await loadManagedRegistryDeviceForViewer(env, requestedDeviceId, viewerEmail)) ??
     (await loadScopedSharedDeviceByDeviceId(env, requestedDeviceId));
   const directPinnedDevice =
     directTunnelInfo && requestedDeviceId

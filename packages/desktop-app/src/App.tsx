@@ -89,6 +89,7 @@ import {
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
+import { TeamInvitationPage } from './components/settings/TeamInvitationPage';
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
@@ -293,6 +294,8 @@ export default function App(props: AppProps = {}) {
   ) {
     return <HostedLoginHandoff />;
   }
+  const inviteTeamId = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('team_invite') : null;
+  if (isHostedBrowser && inviteTeamId && /^[a-z0-9-]{1,80}$/.test(inviteTeamId)) return <TeamInvitationPage teamId={inviteTeamId} />;
   if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser) {
     return <RemoteScopedApp />;
   }

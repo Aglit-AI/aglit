@@ -8,6 +8,8 @@ export type GmailSendEnv = {
 
 export type GmailSendOptions = {
   refreshTokenOverride?: string | null;
+  /** Must be an accepted Send-as address of the delegated mailbox. Never a group login. */
+  fromEmail?: string;
 };
 
 export type GmailSendDelivery = 'gmail-service-account';
@@ -85,14 +87,15 @@ const resolveGmailServiceAccount = (env: GmailSendEnv): GmailServiceAccount | nu
 const generateServiceAccountJwt = async (
   serviceAccount: GmailServiceAccount,
   delegatedUserEmail: string,
-  tokenUri: string
+  tokenUri: string,
+  scopes = GMAIL_SEND_SCOPE
 ): Promise<string> => {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT' };
   const payload = {
     iss: serviceAccount.client_email,
     sub: delegatedUserEmail,
-    scope: GMAIL_SEND_SCOPE,
+    scope: scopes,
     aud: tokenUri,
     iat: now,
     exp: now + 3600,
@@ -110,7 +113,8 @@ const generateServiceAccountJwt = async (
 };
 
 const getServiceAccountAccessToken = async (
-  env: GmailSendEnv
+  env: GmailSendEnv,
+  verifyAlias = false
 ): Promise<{ accessToken: string; delegatedUserEmail: string }> => {
   const serviceAccount = resolveGmailServiceAccount(env);
   const delegatedUserEmail = env.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?.trim();
@@ -121,7 +125,7 @@ const getServiceAccountAccessToken = async (
   }
 
   const tokenUri = serviceAccount.token_uri || GOOGLE_TOKEN_URI;
-  const assertion = await generateServiceAccountJwt(serviceAccount, delegatedUserEmail, tokenUri);
+  const assertion = await generateServiceAccountJwt(serviceAccount, delegatedUserEmail, tokenUri, verifyAlias ? `${GMAIL_SEND_SCOPE} https://www.googleapis.com/auth/gmail.settings.basic` : GMAIL_SEND_SCOPE);
   const response = await fetch(tokenUri, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -165,20 +169,35 @@ export const getGmailSendFromEmail = (env: GmailSendEnv, fallback: string): stri
 export const sendGmailRawMessage = async (
   env: GmailSendEnv,
   rawMimeMessage: string,
-  _options: GmailSendOptions = {}
+  options: GmailSendOptions = {}
 ): Promise<{ delivery: GmailSendDelivery }> => {
-  const serviceAccountToken = await getServiceAccountAccessToken(env);
-  const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+  const serviceAccountToken = await getServiceAccountAccessToken(env, Boolean(options.fromEmail));
+  if (options.fromEmail) {
+    if (!/^[^\s@<>]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(options.fromEmail)) throw new Error('Invalid sender alias');
+    const verification = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs/${encodeURIComponent(options.fromEmail)}`, {
+      headers: { authorization: `Bearer ${serviceAccountToken.accessToken}` }, signal: AbortSignal.timeout(15_000),
+    });
+    const alias = await verification.json().catch(() => null) as { sendAsEmail?: string; verificationStatus?: string; isPrimary?: boolean } | null;
+    if (!verification.ok || alias?.sendAsEmail?.toLowerCase() !== options.fromEmail.toLowerCase() ||
+      (alias.isPrimary !== true && alias.verificationStatus !== 'accepted')) throw new Error('Manager Send-as alias is not verified in the delegated Gmail mailbox. No email was sent.');
+  }
+  let response: Response;
+  try {
+    response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
     method: 'POST',
     headers: {
       authorization: `Bearer ${serviceAccountToken.accessToken}`,
       'content-type': 'application/json',
     },
     body: JSON.stringify({ raw: base64urlEncode(new TextEncoder().encode(rawMimeMessage)) }),
-  });
+    });
+  } catch { throw new GmailSendUncertainError('Gmail send response was interrupted; inspect Sent before retrying.'); }
   if (!response.ok) {
+    if (response.status >= 500) throw new GmailSendUncertainError('Gmail returned a server error; inspect Sent before retrying.');
     const text = await response.text().catch(() => '');
     throw new Error(`Failed to send Gmail message: ${text || response.status}`);
   }
   return { delivery: 'gmail-service-account' };
 };
+
+export class GmailSendUncertainError extends Error {}
