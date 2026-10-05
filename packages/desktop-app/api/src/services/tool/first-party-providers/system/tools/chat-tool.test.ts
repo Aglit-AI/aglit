@@ -65,6 +65,7 @@ const mockPendingUserMessageService = {
   queue: jest.fn(),
   consume: jest.fn(),
   consumeAllEntries: jest.fn().mockReturnValue([]),
+  restoreEntries: jest.fn(),
   peek: jest.fn(),
 };
 const mockLogUserMessage = jest.fn().mockResolvedValue(undefined);
@@ -430,6 +431,7 @@ describe('ChatTool', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPendingUserMessageService.consumeAllEntries.mockReset().mockReturnValue([]);
     globalSessionSubscribers.clear();
     mockHasSessionTimelineEntries.mockReset();
     mockHasSessionTimelineEntries.mockReturnValue(false);
@@ -3944,6 +3946,7 @@ describe('ChatTool', () => {
     });
 
     it('keeps retrying a completed-chat follow-up through a generation handoff', async () => {
+      jest.spyOn(chatTool, 'sessionExists').mockReturnValue(true);
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       const { readSessionConfig } = await import('../../../../chat/chat-history-service');
       (readSessionConfig as jest.Mock).mockReturnValue({
@@ -3987,6 +3990,7 @@ describe('ChatTool', () => {
 
       expect(result.isError).toBe(false);
       expect(invokeSession).toHaveBeenCalledTimes(4);
+      expect(mockPendingUserMessageService.restoreEntries).not.toHaveBeenCalled();
       expect(invokeSession).toHaveBeenLastCalledWith(
         expect.objectContaining({
           agentId: 'test-agent',
@@ -4105,8 +4109,18 @@ describe('ChatTool', () => {
     });
 
     it('durably queues an interactive mini-chat follow-up when inactive resume dispatch fails', async () => {
+      jest.spyOn(chatTool, 'sessionExists').mockReturnValue(true);
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       (invokeSession as jest.Mock).mockResolvedValue(false);
+      const originalEntry = {
+        message: 'Continue from the mini chat.',
+        displayMessage: 'Continue from the mini chat.',
+        hiddenFromConversation: false,
+        source: 'queued_user_message',
+        idempotencyKey: 'client-message-1',
+        queuedAt: 123,
+      };
+      mockPendingUserMessageService.consumeAllEntries.mockReturnValueOnce([originalEntry]);
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
@@ -4130,7 +4144,11 @@ describe('ChatTool', () => {
           client_message_id: 'client-message-1',
           resume_inactive_session: true,
         } as any,
-        { agentId: 'root-agent', sessionId: 'mini-chat-session' }
+        {
+          agentId: 'test-agent',
+          sessionId: 'mini-chat-session',
+          metadata: { userInitiated: true },
+        }
       );
 
       expect(result.isError).toBe(false);
@@ -4139,6 +4157,7 @@ describe('ChatTool', () => {
         'mini-chat-session',
         'Continue from the mini chat.',
         {
+          displayMessage: 'Continue from the mini chat.',
           hiddenFromConversation: false,
           source: 'queued_user_message',
           idempotencyKey: 'client-message-1',
@@ -4146,6 +4165,14 @@ describe('ChatTool', () => {
       );
       expect(mockLogUserMessage).toHaveBeenCalledTimes(1);
       expect(result._meta?.resumedInactiveSession).toBe(false);
+
+      // Consuming marks this ID delivered. Ordinary queue() rejects that ID;
+      // a failed native launch must restore the original batch and its FIFO timestamp.
+      expect(mockPendingUserMessageService.restoreEntries).toHaveBeenCalledTimes(1);
+      expect(mockPendingUserMessageService.restoreEntries).toHaveBeenCalledWith(
+        'mini-chat-session',
+        [originalEntry]
+      );
 
       expect(mockLogUserMessage).toHaveBeenCalledWith(
         'mini-chat-session',

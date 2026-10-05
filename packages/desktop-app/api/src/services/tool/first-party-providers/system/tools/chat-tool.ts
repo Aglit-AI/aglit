@@ -930,14 +930,9 @@ export class ChatTool extends ChatInvocationTool {
                   .trim() || deliveryMessage;
               let directResumeAccepted = false;
               const restorePendingEntries = () => {
-                for (const entry of pendingEntriesForDirectResume) {
-                  pendingMessageService.queue(sessionId, entry.message, {
-                    displayMessage: entry.displayMessage,
-                    hiddenFromConversation: entry.hiddenFromConversation,
-                    source: entry.source,
-                    idempotencyKey: entry.idempotencyKey,
-                  });
-                }
+                // Consumption marks these IDs delivered. Re-queueing them would be
+                // deduplicated away even though no provider accepted the turn.
+                pendingMessageService.restoreEntries(sessionId, pendingEntriesForDirectResume);
               };
               const invokeInactiveFollowUp = async () => {
                 const accepted = await invokeSession({
