@@ -1,3 +1,4 @@
+import { selectRuntimeRecoverySeed } from './runtime-recovery-seed';
 import { createGenerationProxyAgent } from './generation-proxy-agent';
 import { readProviderInvocationRegistry } from './provider-invocation-registry';
 import { CoalescedStateWriter } from './coalesced-state-writer';
@@ -156,6 +157,8 @@ const isRemoteDesktopInputRequest = (req: http.IncomingMessage): boolean => {
 type SupervisorState = {
   activeGenerationId: string | null;
   generations: Record<string, RuntimeGeneration>;
+  /** Independent of process-row retirement, so missing-active recovery cannot change releases. */
+  lastPromotedGeneration?: RuntimeGeneration;
   sessionPins: Record<string, string>;
   updatedAt: number;
   /** Monotonic within one supervisor ownership epoch; stale queued snapshots are ignored. */
@@ -1825,6 +1828,7 @@ export const shouldInstallManagedAppViaCanonicalPath = (
 const clonePublicState = (state: SupervisorState): SupervisorState => ({
   revision: state.revision,
   activeGenerationId: state.activeGenerationId,
+  lastPromotedGeneration: state.lastPromotedGeneration ? { ...state.lastPromotedGeneration } : undefined,
   updatedAt: state.updatedAt,
   sessionPins: { ...state.sessionPins },
   generations: Object.fromEntries(
@@ -2854,6 +2858,8 @@ export class RuntimeGenerationSupervisor {
             typeof stored.activeGenerationId === 'string' ? stored.activeGenerationId : null,
           generations:
             stored.generations && typeof stored.generations === 'object' ? stored.generations : {},
+          lastPromotedGeneration: stored.lastPromotedGeneration ??
+            (stored.activeGenerationId ? stored.generations?.[stored.activeGenerationId] : undefined),
           sessionPins:
             stored.sessionPins && typeof stored.sessionPins === 'object' ? stored.sessionPins : {},
           updatedAt: typeof stored.updatedAt === 'number' ? stored.updatedAt : now(),
@@ -2903,6 +2909,8 @@ export class RuntimeGenerationSupervisor {
           typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId : null,
         generations:
           parsed.generations && typeof parsed.generations === 'object' ? parsed.generations : {},
+        lastPromotedGeneration: parsed.lastPromotedGeneration ??
+          (parsed.activeGenerationId ? parsed.generations?.[parsed.activeGenerationId] : undefined),
         sessionPins:
           parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
@@ -3454,6 +3462,9 @@ export class RuntimeGenerationSupervisor {
   ): void {
     const generation = this.state.generations[id];
     const wasActive = this.state.activeGenerationId === id;
+    if (wasActive && generation?.promotedAt) {
+      this.state.lastPromotedGeneration = { ...generation };
+    }
     const shouldRecover =
       Boolean(generation) &&
       wasActive &&
@@ -3507,20 +3518,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   private selectRecoverySeedGeneration(): RuntimeGeneration | null {
-    const selected = this.state.activeGenerationId
-      ? this.state.generations[this.state.activeGenerationId]
-      : null;
-    if (selected) {
-      return selected;
-    }
-    // Missing files are a recovery failure, never permission to select older code.
-    // Promotion order is authoritative; a stale successful health probe is not.
-    const generations = Object.values(this.state.generations).sort((a, b) => {
-      const aTime = a.promotedAt ?? 0;
-      const bTime = b.promotedAt ?? 0;
-      return bTime - aTime || b.startedAt - a.startedAt;
-    });
-    return generations[0] ?? null;
+    return selectRuntimeRecoverySeed(this.state);
   }
 
   private selectExistingBootstrapCandidate(): RuntimeGeneration | null {
@@ -4482,6 +4480,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     next.status = 'ready';
     next.promotedAt = now();
+    this.state.lastPromotedGeneration = { ...next };
     const previousIdForTracking = this.state.activeGenerationId;
     this.state.activeGenerationId = id;
     if (previousIdForTracking && previousIdForTracking !== id) {
