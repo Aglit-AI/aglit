@@ -5,6 +5,20 @@ import {
 } from './messageAuthor';
 
 describe('message author presentation', () => {
+  it('distinguishes a same-agent handoff from the receiving assistant reply', () => {
+    const message = {
+      metadata: {
+        source: 'manager_task_follow_up',
+        author: { kind: 'agent', id: 'aglit-agle-agent', displayName: 'Agle' },
+      },
+    };
+    expect(
+      resolveMessageSenderLabel({ message, isAssistantMessage: false, agentName: 'Agle' })
+    ).toBe('Agle · Agent follow-up');
+    expect(
+      resolveMessageSenderLabel({ message, isAssistantMessage: true, agentName: 'Agle' })
+    ).toBe('Agle');
+  });
   it('renders the backend speaker independently of the provider message role', () => {
     expect(
       getMessageAuthor({
@@ -60,7 +74,7 @@ describe('message author presentation', () => {
         isAssistantMessage: false,
         requesterEmail: 'allen@aglit.ai',
       })
-    ).toBe('Mike');
+    ).toBe('Mike · Agent follow-up');
   });
 
   it('does not infer an unlabeled sender from the task requester', () => {
@@ -163,7 +177,7 @@ describe('message author presentation', () => {
         },
         isAssistantMessage: false,
       })
-    ).toBe('Verified speaker');
+    ).toBe(kind === 'agent' ? 'Verified speaker · Agent follow-up' : 'Verified speaker');
   });
 
   it.each([
