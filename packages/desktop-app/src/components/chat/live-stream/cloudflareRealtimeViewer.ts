@@ -98,7 +98,6 @@ const isMissingPublisherTrackError = (error: unknown): boolean => {
       ? String((error as { code?: unknown }).code ?? payloadCode ?? '')
       : String(payloadCode ?? '');
   return (
-    code === 'publisher_not_ready' ||
     code === 'source_track_not_ready' ||
     normalized.includes('not_found_track') ||
     normalized.includes('track not found') ||

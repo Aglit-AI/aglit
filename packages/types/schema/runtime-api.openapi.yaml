@@ -1405,6 +1405,8 @@ paths:
       description: >-
         Authenticated worker-identity GET. Returns only publishers owned by this
         device process. Path/query device identifiers are ignored for selection.
+        Accept: text/event-stream subscribes to an initial snapshot and committed lease changes;
+        authorization is identical to JSON discovery and idle connections expire after 30 seconds.
       tags: [Session]
       parameters:
         - name: streamId
@@ -1415,6 +1417,8 @@ paths:
         '200':
           description: Live publishers on this device.
           content:
+            text/event-stream:
+              schema: { type: string }
             application/json:
               schema:
                 type: object
