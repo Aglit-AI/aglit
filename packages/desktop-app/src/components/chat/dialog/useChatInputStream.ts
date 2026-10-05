@@ -8,6 +8,7 @@ import { typedApi } from '../../../api/desktop-api';
 import { getUserNotificationPreferences } from '../../../config/notificationPreferences';
 import analyticsService from '../../../analytics';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
+import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { ProviderInvocationHttpError } from '../../../hooks/useProviderInvocationStream';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -18,7 +19,7 @@ import {
   resolveCompletedSessionSendGates,
   shouldQueueDurableSessionFollowUp,
 } from './chatInputSessionActivity';
-import { resolveInvocationAgentId } from './resolveInvocationAgentId';
+import { resolveInvocationAgentId, resolveSessionActionAgentId } from './resolveInvocationAgentId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
 
@@ -119,9 +120,11 @@ export const useChatInputStream = (
         onDeliveryFailure,
       } = payload;
       let deliveryFailureReported = false;
+      let rollbackLocalTurn: (() => void) | undefined;
       const reportDeliveryFailure = () => {
         if (deliveryFailureReported) return;
         deliveryFailureReported = true;
+        rollbackLocalTurn?.();
         onDeliveryFailure?.();
       };
       const trimmed = userMessage.trim();
@@ -167,6 +170,14 @@ export const useChatInputStream = (
         ),
       });
       if ((isKnownEndedSession || isKnownStoppedSession) && activeSessionId) {
+        const turnAgentId = resolveSessionActionAgentId(
+          activeSessionId,
+          useSessionConversationStore.getState().getConversation(activeSessionId),
+          currentSession,
+          null
+        );
+        if (turnAgentId)
+          rollbackLocalTurn = sseSubscriptionManager.beginLocalTurn(activeSessionId, turnAgentId);
         // Completion can reach the UI before the previous request's finally block and persisted
         // provider lease finish releasing. A follow-up is a new turn, so an ended session must not
         // inherit those transient busy gates and fall into the active-session queue.

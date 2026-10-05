@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { SessionConversation, SessionMessage, ToolExecutionRequest } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
+import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { useAgentStore } from '../../../stores/agentStore';
 import {
   scopedConversationKey,
@@ -236,6 +237,10 @@ export const useChatInputQueue = (runtime: any) => {
       };
       queueSubmittingRef.current[activeSessionId] = true;
       setQueueSubmitting(true);
+      const rollbackLocalTurn = sseSubscriptionManager.beginLocalTurn(
+        activeSessionId,
+        activeAgentId
+      );
       useSessionStreamingStore.getState().clearLocalStoppedSession(activeSessionId);
       markSessionActive(activeSessionId, {
         agentId: activeAgentId ?? undefined,
@@ -375,6 +380,7 @@ export const useChatInputQueue = (runtime: any) => {
           isStreaming: false,
           awaitingUserMessage: false,
         });
+        rollbackLocalTurn();
         console.error('❌ [ChatDialog] Queued message retry exhausted:', error);
         showError('Failed to send follow-up message. Please try again.');
       };
