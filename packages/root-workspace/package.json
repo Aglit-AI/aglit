@@ -19,6 +19,8 @@
     "roles.cjs",
     "skills.cjs",
     "agent-configuration.cjs",
-    "skills/agent-configuration/SKILL.md"
+    "skills/agent-configuration/SKILL.md",
+    "employee-email-setup.cjs",
+    "skills/employee-email-setup/SKILL.md"
   ]
 }
