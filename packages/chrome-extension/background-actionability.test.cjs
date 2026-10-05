@@ -67,3 +67,73 @@ test('a cold debugger activates the renderer before enabling runtime events', as
     'Network.enable',
   ]);
 });
+
+test('a lost focus callback preserves time for one scripting execution', async () => {
+  const h = harness();
+  let executions = 0;
+  h.context.sendDebuggerCommand = (_id, method, _args, timeoutMs) => {
+    assert.equal(method, 'Emulation.setFocusEmulationEnabled');
+    assert.ok(timeoutMs > 0 && timeoutMs <= 1000);
+    return new Promise((_, reject) => setTimeout(() =>
+      reject(new Error('Debugger command Emulation.setFocusEmulationEnabled timed out')), 15));
+  };
+  h.context.executeScriptWithFallback = async (id, code, deadlineAt) => {
+    assert.equal(id, 42);
+    assert.ok(deadlineAt > Date.now() + 1000);
+    executions++;
+    return { ok: true, result: code };
+  };
+  const result = await h.context.handleExecuteScript({ tabId: 42, code: 'document.title' });
+  assert.equal(result.ok, true);
+  assert.match(result.focusWarning, /timed out/);
+  assert.equal(executions, 1);
+});
+
+test('cold debugger timeout does not block the independent scripting channel', async () => {
+  const h = harness();
+  let executions = 0;
+  h.context.withDebugger = async (_id, _fn, deadlineAt) => {
+    assert.ok(deadlineAt <= Date.now() + 1000);
+    throw new Error('Debugger attach timed out');
+  };
+  h.context.executeScriptWithFallback = async () => {
+    executions++;
+    return { ok: true, result: 'page state' };
+  };
+  assert.equal((await h.context.handleExecuteScript({ tabId: 42, code: '1' })).ok, true);
+  assert.equal(executions, 1);
+});
+
+test('a closed tab or denied debugger is not treated as a recoverable timeout', async () => {
+  const h = harness();
+  h.context.sendDebuggerCommand = async () => { throw new Error('No tab with id: 42'); };
+  await assert.rejects(h.context.handleExecuteScript({ tabId: 42, code: '1' }), /No tab/);
+  assert.equal(h.calls.length, 0);
+});
+
+test('a script timeout is returned without another execution', async () => {
+  const h = harness();
+  let executions = 0;
+  h.context.executeScriptWithFallback = async () => {
+    executions++;
+    return { ok: false, error: 'Script execution timed out; outcome unknown' };
+  };
+  const result = await h.context.handleExecuteScript({ tabId: 42, code: 'submit()' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /outcome unknown/);
+  assert.equal(executions, 1);
+});
+
+test('the request deadline still prevents a late script after focus recovery', async () => {
+  const h = harness();
+  let now = 100;
+  h.context.Date = { now: () => now };
+  h.context.withDebugger = async () => {
+    now = 10101;
+    throw new Error('Debugger attach timed out');
+  };
+  h.context.executeScriptWithFallback = async () => { throw new Error('must not execute'); };
+  const result = await h.context.handleExecuteScript({ tabId: 42, code: 'submit()' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /expired before execution/);
+});

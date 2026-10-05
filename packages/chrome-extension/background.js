@@ -3353,6 +3353,23 @@ async function handleDetach(message) {
   return { ok: true, tabId };
 }
 
+async function captureCreatedClickPopups(parentTabId, click) {
+  const createdTabs = [];
+  const onCreated = tab => {
+    if (tab.openerTabId === parentTabId &&
+        Number.isSafeInteger(tab.id) && Number.isSafeInteger(tab.windowId)) {
+      createdTabs.push({ id: tab.id, windowId: tab.windowId, openerTabId: parentTabId });
+    }
+  };
+  chrome.tabs.onCreated.addListener(onCreated);
+  try {
+    const inputTiming = await click();
+    return { inputTiming, createdTabs };
+  } finally {
+    chrome.tabs.onCreated.removeListener(onCreated);
+  }
+}
+
 async function handleExecuteScript(message) {
   const deadlineAt = Date.now() + resolveNativeMessageTimeoutMs(message);
   const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
@@ -3381,15 +3398,30 @@ async function handleExecuteScript(message) {
     // A hidden renderer can leave animation-driven loading overlays pending.
     // Establish its browser-native active context before reading actionability,
     // not only after a hit test has already refused input behind that overlay.
-    return withDebugger(tab.id, async () => {
-      await sendDebuggerCommand(tab.id, 'Emulation.setFocusEmulationEnabled', {
-        enabled: true,
-      }, Math.max(1, deadlineAt - Date.now()));
-      return executeScriptWithFallback(tab.id, message.code, deadlineAt);
-    }, deadlineAt);
+    // Focus emulation helps hidden renderers, but its missing Chrome callback must
+    // not consume the script's entire budget. Scripting is an independent channel;
+    // only a pre-script timeout may continue there, never replay an injected script.
+    const focusDeadlineAt = Math.min(deadlineAt, Date.now() + 1000);
+    let focusWarning;
+    try {
+      await withDebugger(tab.id, () =>
+        sendDebuggerCommand(tab.id, 'Emulation.setFocusEmulationEnabled', {
+          enabled: true,
+        }, Math.max(1, focusDeadlineAt - Date.now())),
+        focusDeadlineAt
+      );
+    } catch (error) {
+      if (!/timed out|still settling/i.test(error?.message || '')) throw error;
+      focusWarning = error.message;
+    }
+    if (Date.now() >= deadlineAt) {
+      return { ok: false, error: 'Script expired before execution; no action was started.' };
+    }
+    const scriptResult = await executeScriptWithFallback(tab.id, message.code, deadlineAt);
+    return focusWarning ? { ...scriptResult, focusWarning } : scriptResult;
   });
   if (result.ok) {
-    return { ok: true, tabId: tab.id, result: result.result };
+    return { ok: true, tabId: tab.id, result: result.result, ...(result.focusWarning ? { focusWarning: result.focusWarning } : {}) };
   }
   return { ok: false, error: result.error || 'Script execution failed' };
 }
@@ -5168,8 +5200,10 @@ async function handleNativeMessageCore(message) {
           return { ok: false, error: 'Target tab not found.' };
         }
         try {
-          const inputTiming = await dispatchMouseClick(tab.id, message);
-          return { ok: true, tabId: tab.id, inputTiming };
+          const { inputTiming, createdTabs } = await captureCreatedClickPopups(
+            tab.id, () => dispatchMouseClick(tab.id, message)
+          );
+          return { ok: true, tabId: tab.id, inputTiming, createdTabs };
         } catch (error) {
           return { ok: false, error: error?.message || 'Failed to dispatch mouse click' };
         }

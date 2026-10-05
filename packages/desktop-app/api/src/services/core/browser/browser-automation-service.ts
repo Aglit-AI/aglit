@@ -1723,6 +1723,27 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     fs.renameSync(temporary, file);
   }
 
+  private persistCreatedPopupOwnership(
+    record: ExtensionSessionRecord,
+    parentTabId: number,
+    createdTabs: Array<{ id: number; windowId: number; openerTabId: number }> = []
+  ): void {
+    // Only Chrome's onCreated events during this session's successful click
+    // establish a child relationship. Requested IDs or live inventory never do.
+    if (record.browserType !== 'chrome' || record.tabId !== parentTabId) return;
+    for (const child of createdTabs) {
+      if (!child || !Number.isSafeInteger(child.id) || child.id < 0 ||
+          !Number.isSafeInteger(child.windowId) || child.windowId < 0 ||
+          child.id === parentTabId || child.openerTabId !== parentTabId) continue;
+      const existingOwner = this.extensionSessionsByTabId.get(String(child.id));
+      if (existingOwner && existingOwner !== record.sessionId) continue;
+      this.persistExtensionOwnership({
+        ...record, tabId: child.id, browserWindowId: child.windowId,
+        windowId: String(child.windowId),
+      });
+    }
+  }
+
   private forgetExtensionOwnership(sessionId: string, tabId: number): void {
     const record = this.getExtensionSession(sessionId);
     if (!record || record.browserType !== 'chrome') return;
@@ -4641,6 +4662,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         const resolvedTabId = typeof tabId === 'number' ? tabId : cdpResult.tabId;
         if (extensionSession && typeof resolvedTabId === 'number') {
           this.updateExtensionSessionTab(sessionId, resolvedTabId);
+          this.persistCreatedPopupOwnership(extensionSession, resolvedTabId, cdpResult.createdTabs);
         }
         return {
           success: true,
