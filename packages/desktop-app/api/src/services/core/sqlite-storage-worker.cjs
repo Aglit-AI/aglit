@@ -5,6 +5,73 @@ const path = require('node:path');
 const Module = require('node:module');
 const { parentPort, workerData } = require('node:worker_threads');
 
+const { performance } = require('node:perf_hooks');
+
+const isBusy = error =>
+  /SQLITE_(?:BUSY|LOCKED)|database(?: table| schema)? is (?:locked|busy)/i.test(
+    `${error?.code || ''} ${error instanceof Error ? error.message : String(error)}`
+  ) || [5, 6].includes(Number(error?.errcode) & 0xff);
+
+// Keep mutations in arrival order across namespaces, and reads behind earlier requests in
+// their namespace. An external writer must not strand unrelated WAL reads behind its retry.
+function createStorageRequestQueue(
+  execute,
+  { retryWindowMs = 15_000, retryDelayMs = 25, maxRetryDelayMs = 250 } = {}
+) {
+  const scopes = new Map();
+  let mutations = Promise.resolve();
+  const retry = async message => {
+    const deadline = performance.now() + retryWindowMs;
+    let attempts = 0;
+    for (;;) {
+      try {
+        return execute(message);
+      } catch (error) {
+        const remaining = deadline - performance.now();
+        if (!isBusy(error) || remaining <= 0) throw error;
+        // Every transactional attempt has rolled back before reaching this wait. Yield the
+        // worker event loop instead of sleeping synchronously while holding up other scopes.
+        const delay = Math.min(retryDelayMs * ++attempts, maxRetryDelayMs, remaining);
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+  };
+
+  return message => {
+    const read = ['get', 'list', 'entries', 'health'].includes(message.operation);
+    const cursorWrite =
+      message.operation === 'task-runtime' && message.action === 'task.advance-next-run';
+    const scope = cursorWrite
+      ? JSON.stringify(['storage', message.payload?.namespace || ''])
+      : JSON.stringify([
+          ['health', 'task-runtime', 'task-list'].includes(message.operation)
+            ? message.operation
+            : 'storage',
+          message.namespace || '',
+        ]);
+    const previous = scopes.get(scope) || Promise.resolve();
+    const dependency = read ? previous : Promise.all([previous, mutations]);
+    const result = dependency.then(() => retry(message));
+    // Failure belongs to this caller. It must not poison later reads or mutations.
+    const settled = result.then(
+      () => undefined,
+      () => undefined
+    );
+    scopes.set(scope, settled);
+    if (!read) mutations = settled;
+    settled.then(() => {
+      if (scopes.get(scope) === settled) scopes.delete(scope);
+    });
+    return result;
+  };
+}
+
+// The queue is also exported for focused tests; requiring it does not open a runtime database.
+if (!parentPort) {
+  module.exports = createStorageRequestQueue;
+  return;
+}
+
 function resolveSqliteRoot(betterSqlitePath) {
   if (typeof betterSqlitePath !== 'string' || !betterSqlitePath) {
     return null;
@@ -123,28 +190,6 @@ try {
 database.exec('PRAGMA busy_timeout = 5000');
 
 const sqliteBusyWait = new Int32Array(new SharedArrayBuffer(4));
-function runWithSqliteBusyRetry(operation, attempts = 3) {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return operation();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!/database is (?:locked|busy)/i.test(message) || attempt >= attempts) throw error;
-      // A promoted generation and its provider-owning predecessor legitimately share the WAL
-      // during a drain. busy_timeout covers the common short writer overlap; retry the complete
-      // atomic transaction when that overlap outlives one timeout instead of dropping a durable
-      // task claim or heartbeat. This worker thread may block without freezing Electron's main
-      // event loop, and every failed transaction has already rolled back before this wait.
-      Atomics.wait(sqliteBusyWait, 0, 0, Math.min(25 * attempt, 100));
-    }
-  }
-}
-
-const createTransaction = runTransaction;
-runTransaction = fn => {
-  const transaction = createTransaction(fn);
-  return (...args) => runWithSqliteBusyRetry(() => transaction(...args));
-};
 
 function runSqliteStartup(sql, attempts = 20) {
   for (let attempt = 1; ; attempt += 1) {
@@ -1367,11 +1412,11 @@ function execute(message) {
     return !row || row.deleted ? null : row.value;
   }
   if (operation === 'put') {
-    runWithSqliteBusyRetry(() => putEntry.run(namespace, message.key, message.value, message.updatedAt));
+    putEntry.run(namespace, message.key, message.value, message.updatedAt);
     return null;
   }
   if (operation === 'delete') {
-    runWithSqliteBusyRetry(() => deleteEntry.run(namespace, message.key, message.updatedAt));
+    deleteEntry.run(namespace, message.key, message.updatedAt);
     return null;
   }
   if (operation === 'list') {
@@ -1417,18 +1462,23 @@ function execute(message) {
   throw new Error(`Unsupported storage operation: ${operation}`);
 }
 
+// Schema startup retains its longer busy wait. Once ready, short native attempts and asynchronous
+// retries preserve the same bounded write budget without blocking unrelated auth/settings reads.
+database.exec('PRAGMA busy_timeout = 25');
+const enqueue = createStorageRequestQueue(execute);
 parentPort.on('message', message => {
-  try {
-    parentPort.postMessage({ id: message.id, result: execute(message) });
-  } catch (error) {
-    parentPort.postMessage({
-      id: message.id,
-      error: `${message.operation || 'unknown'}${
-        message.action ? `:${message.action}` : ''
-      } failed: ${error instanceof Error ? error.message : String(error)}`,
-    });
-  }
-  storageRevisions.check();
+  enqueue(message)
+    .then(
+      result => parentPort.postMessage({ id: message.id, result }),
+      error =>
+        parentPort.postMessage({
+          id: message.id,
+          error: `${message.operation || 'unknown'}${
+            message.action ? `:${message.action}` : ''
+          } failed: ${error instanceof Error ? error.message : String(error)}`,
+        })
+    )
+    .then(() => storageRevisions.check());
 });
 
 parentPort.postMessage({ ready: true });
