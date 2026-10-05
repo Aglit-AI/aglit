@@ -12,6 +12,21 @@ import {
 describe('WebChatDock runtime lifecycle and workload', () => {
   beforeEach(resetWebChatDockTestState);
 
+  it('passes the optimistic first turn to the window before history hydration resolves', () => {
+    mockDock.mockConversation = {
+      id: chat.sessionId,
+      agentId: chat.agentId,
+      messages: [{ role: 'user', content: 'Show this immediately', status: 'queued' }],
+    };
+    mockDock.mockGetChat.mockImplementation(() => new Promise(() => {}));
+    const { getByTestId } = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    expect(getByTestId('chat-dialog-probe').textContent).toContain('Show this immediately');
+    expect(getByTestId('chat-dialog-probe').getAttribute('data-windowed')).toBe('true');
+    expect(mockDock.mockAutoLaunchCount).toBe(0);
+  });
+
   it('atomically consumes a launch and does not replay it after restore or expansion', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: chat.sessionId,

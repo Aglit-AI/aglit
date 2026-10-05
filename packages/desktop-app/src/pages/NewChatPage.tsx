@@ -1,5 +1,3 @@
-import { collectConfiguredExamplePhraseStrings } from '../utils/configuredExamplePhrases';
-import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import { typedApi } from '@/api/desktop-api';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
@@ -94,6 +92,7 @@ import { chatPresentationTransitionName } from '../components/chat/multi-chat/ch
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   NewChatSubmissionPreview,
+  NewChatSubmissionWindow,
   useNewChatSubmissionPreview,
 } from '../components/chat/new-chat/NewChatSubmissionPreview';
 import {
@@ -136,11 +135,12 @@ import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
-  resolveMiniChatTitle,
   miniChatIdentityKey,
+  resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
+import { collectConfiguredExamplePhraseStrings } from '../utils/configuredExamplePhrases';
 import {
   detectMobileEmbed,
   hasMobileRemoteAuthMaterial,
@@ -148,7 +148,12 @@ import {
   requestMobileComposerDraftFromNative,
   requestMobileRemoteSessionMaterial,
 } from '../utils/mobileEmbed';
+import {
+  appendNewChatLaunchMessage,
+  markNewChatLaunchMessageSent,
+} from '../utils/newChatLaunchMessage';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
@@ -1682,12 +1687,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     );
   }, []);
 
-  const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
   const queuePendingRemoteNewChatLaunch = React.useCallback(
     async (input: {
       sessionId: string;
       agentId: string;
       workspaceId: string | null;
+      deviceId?: string | null;
       message: string;
       attachments?: SendMessageAttachmentInput[] | null;
     }) => {
@@ -1697,29 +1702,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
 
-      const clientMessageId = `remote-new-chat-${input.sessionId}`;
-
-      if (trimmedMessage && clientMessageId) {
-        appendConversationMessage(
-          input.sessionId,
-          {
-            clientMessageId,
-            role: 'user',
-            content: trimmedMessage,
-            timestamp: new Date(),
-            status: 'queued',
-            ...(attachments
-              ? {
-                  attachments: attachments as any,
-                }
-              : {}),
-            metadata: {
-              source: 'remote_new_chat_handoff',
-            },
-          },
-          { agentId: input.agentId }
-        );
-      }
+      const clientMessageId = appendNewChatLaunchMessage(input);
 
       markOptimisticRemoteSessionActive(input.sessionId, input.agentId);
 
@@ -1748,7 +1731,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (!sendResult?.success) {
           throw new Error('Failed to persist the new chat message');
         }
-        useSessionConversationStore.getState().markMessageAsSent(input.sessionId, clientMessageId);
+        markNewChatLaunchMessageSent(input, clientMessageId);
         useRemoteNewChatLaunchStore.getState().clearLaunch(input.sessionId);
       } catch (error) {
         // A stop or expiry while the request was in flight must not resurrect it.
@@ -1773,7 +1756,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         throw error;
       }
     },
-    [appendConversationMessage]
+    []
   );
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
@@ -2755,7 +2738,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [isDocumentVisible]);
   const [initializingSession, setInitializingSession] = React.useState(false);
   const [launchingText, setLaunchingText] = React.useState(false);
-  const { pendingSubmission, beginSubmission, endSubmission } = useNewChatSubmissionPreview();
+  const { pendingSubmission, beginSubmission, hideSubmission, endSubmission } =
+    useNewChatSubmissionPreview();
   const [launchingVoice, setLaunchingVoice] = React.useState(false);
   const [inlineVoiceSession, setInlineVoiceSession] = React.useState<{
     sessionId: string;
@@ -4497,7 +4481,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
           (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
         userInitiated: true as const,
         autoApproveTools: resolvedAutoApproveTools,
-        ...(typeof options?.focus === 'boolean' ? { focus: options.focus } : {}),
+        // Presentation belongs to the caller; initialization must not open a full-screen chat.
+        focus: options?.focus ?? false,
         ...(options?.provider ? { provider: options.provider } : {}),
       };
       const result = await runtimeAPI.initSession(initSessionParams);
@@ -6518,6 +6503,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (
           !beginSubmission({
             message: effectiveDraft.trim(),
+            windowed: shouldOpenNewChatAsMiniChat(),
+            agentName: agentDisplayName,
             attachmentNames: pendingAttachments.map(
               attachment => attachment.name || attachment.file.name
             ),
@@ -6554,12 +6541,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
             launchAgentId,
           });
           markOptimisticRemoteSessionActive(resolvedSessionId, launchAgentId, agentDisplayName);
-          // Surface the session before waiting for a slow or interrupted dispatch.
-          openLaunchedTextChat(resolvedSessionId, launchAgentId);
+          // Seed the scoped transcript synchronously before mounting its canonical window.
+          // Dispatch acknowledgement may arrive much later than initialization.
+          let dispatch: Promise<void> | undefined;
           if (trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0) {
-            await queuePendingRemoteNewChatLaunch({
+            dispatch = queuePendingRemoteNewChatLaunch({
               sessionId: resolvedSessionId,
               agentId: launchAgentId,
+              deviceId: effectiveRemoteDeviceId,
               workspaceId:
                 effectiveRemoteWorkspaceTaskScopeId ||
                 (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
@@ -6567,6 +6556,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
               attachments: initialAttachments,
             });
           }
+          openLaunchedTextChat(resolvedSessionId, launchAgentId);
+          hideSubmission();
+          await dispatch;
           useAttachmentStore.getState().clearPendingAttachment(attachmentSessionId);
           setQueuedMessages([]);
           setDraftSessionId(null);
@@ -6654,7 +6646,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [
       agentDisplayName,
       beginSubmission,
+      hideSubmission,
       endSubmission,
+      effectiveRemoteDeviceId,
+      shouldOpenNewChatAsMiniChat,
       isDefaultSelectedWorkspace,
       canUseWindowedOverlay,
       sessionLaunchAgentId,
@@ -6722,6 +6717,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               message: transcript.trim(),
               agentId: voiceAgentId,
               sessionId: voiceSessionId,
+              deviceId: effectiveRemoteDeviceId,
               workspaceId:
                 effectiveRemoteWorkspaceTaskScopeId ||
                 (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
@@ -6760,6 +6756,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           message: transcript.trim(),
           agentId: voiceAgentId,
           sessionId: voiceSessionId,
+          deviceId: effectiveRemoteDeviceId,
           workspaceId:
             effectiveRemoteWorkspaceTaskScopeId ||
             (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
@@ -6784,6 +6781,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       selectedWorkspace.id,
       openChatViewForSession,
       queuePendingRemoteNewChatLaunch,
+      effectiveRemoteDeviceId,
     ]
   );
 
@@ -7076,7 +7074,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ) : (
       defaultCompactDesktopPreview
     );
-  const rightChatPanelOpen = Boolean(activeChatSessionId || pendingSubmission);
+  const rightChatPanelOpen = Boolean(
+    activeChatSessionId || (pendingSubmission && !pendingSubmission.windowed)
+  );
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat') return;
     const frame = window.requestAnimationFrame(() => {
@@ -7785,7 +7785,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
               </div>
 
-              {!activeChatSessionId && !pendingSubmission && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
+              {!activeChatSessionId &&
+              !pendingSubmission &&
+              !isRemoteLaunchedDesktopView &&
+              !fullscreenLiveStreamId ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
                   {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
                     <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
@@ -7863,10 +7866,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     }))}
                     onEmbeddedClose={closeActiveChatPanel}
                   />
-                ) : pendingSubmission ? (
+                ) : pendingSubmission && !pendingSubmission.windowed ? (
                   <NewChatSubmissionPreview submission={pendingSubmission} />
                 ) : null}
               </aside>
+              {pendingSubmission?.windowed ? (
+                <NewChatSubmissionWindow submission={pendingSubmission} />
+              ) : null}
             </section>
           )}
         </main>

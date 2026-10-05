@@ -78,6 +78,7 @@ jest.mock('../dialog/ChatDialog', () => ({
   ChatDialog: (props: {
     autoLaunch?: boolean;
     initialMessage?: string;
+    initialSession?: { messages?: Array<{ content?: string }> };
     layout?: string;
     onAutoLaunchComplete?: () => void;
     suppressPublicStreamPane?: boolean;
@@ -104,6 +105,9 @@ jest.mock('../dialog/ChatDialog', () => ({
         data-windowed={String(props.windowed)}
         data-preserve-stream={String(props.preserveLiveStreamOnPresentationChange)}
       >
+        {props.initialSession?.messages?.map((message, index) => (
+          <p key={index}>{message.content}</p>
+        ))}
         {props.additionalStreamPreview}
         <video data-testid="stream-video-probe" />
       </div>
