@@ -18,8 +18,10 @@ it('opens the sending chat when the source header is clicked and stops card prop
               kind: 'agent',
               id: 'agle',
               origin: {
-                kind: 'project',
-                title: 'Mobile release',
+                kind: 'task',
+                title: 'Review historical branches and deliveries',
+                ticketId: 'AGLI-2657',
+                taskId: 'source-task',
                 agentId: 'agle',
                 sessionId: 'source-chat',
                 deviceId: 'source-device',
@@ -31,7 +33,7 @@ it('opens the sending chat when the source header is clicked and stops card prop
       />
     </div>
   );
-  const link = screen.getByRole('link', { name: 'Sent from Project Mobile release' });
+  const link = screen.getByRole('link', { name: 'Sent from task AGLI-2657' });
   fireEvent.click(link);
   expect(navigateEmployeeChatLink).toHaveBeenCalledWith(
     '/employees/source-device/chats/source-chat?workspaceId=workspace',

@@ -1214,8 +1214,8 @@ export const MessageItem = memo(function MessageItem({
                 <span className="text-[11px] text-neutral-400">
                   {formatTimestamp(displayTimestamp)}
                 </span>
-                {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}
               </div>
+              {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}
 
               <div className={truncateToOneLine ? 'relative min-w-0' : 'relative break-words'}>
                 {truncateToOneLine ? (
