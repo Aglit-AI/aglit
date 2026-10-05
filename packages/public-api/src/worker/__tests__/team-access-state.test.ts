@@ -346,6 +346,125 @@ describe('consistent accepted team access', () => {
       applyTeamOperation(policy, team, { action: 'retry_invitation', ...target })
     ).toThrow('inspect uncertain');
   });
+  it('archives over 250 decisions without exhausting requests or forgetting rejection and approval audit', async () => {
+    const values = new Map<string, unknown>();
+    const storage = {
+      transaction: async (fn: any) => {
+        const pending = new Map(values);
+        const result = await fn({
+          get: async (key: string) => structuredClone(pending.get(key)),
+          put: async (key: string, value: unknown) => pending.set(key, structuredClone(value)),
+        });
+        values.clear();
+        for (const [key, value] of pending) values.set(key, value);
+        return result;
+      },
+    };
+    let instance = new TeamAccessState({ storage } as unknown as DurableObjectState);
+    const call = async (operation: Record<string, unknown>) => {
+      const response = await instance.fetch(
+        new Request('https://private/policy', {
+          method: 'POST',
+          body: JSON.stringify({ team, operation }),
+        })
+      );
+      return { status: response.status, body: (await response.json()) as any };
+    };
+    await call({ action: 'add_pattern', ...admin, value: '*@eligible.net' });
+    let firstId = '';
+    for (let i = 0; i < 260; i++) {
+      const value = `person${i}@eligible.net`;
+      const created = await call({
+        action: 'invite',
+        email: 'allen@aglit.ai',
+        value,
+        reason: 'Project collaborator',
+      });
+      expect(created.status).toBe(200);
+      const request = created.body.invitationRequests.find((r: any) => r.email === value);
+      if (!i) firstId = request.id;
+      expect(
+        (await call({ action: 'reject_invite', ...admin, value, requestId: request.id })).status
+      ).toBe(200);
+    }
+    instance = new TeamAccessState({ storage } as unknown as DurableObjectState);
+    expect((values.get('policy') as any).invitationRequests).toHaveLength(20);
+    expect(values.get(`invitation-request:${firstId}`)).toMatchObject({
+      reason: 'Project collaborator',
+      reviewedBy: admin.email,
+      status: 'rejected',
+    });
+    expect((await call({ action: 'accept', email: 'allen@aglit.ai' })).status).toBe(403);
+    expect(
+      (
+        await call({
+          action: 'reject_invite',
+          ...admin,
+          value: 'allen@aglit.ai',
+          requestId: firstId,
+        })
+      ).status
+    ).toBe(200);
+    const next = await call({
+      action: 'invite',
+      email: 'allen@aglit.ai',
+      value: 'allen@aglit.ai',
+      reason: 'New collaboration',
+    });
+    expect(next.status).toBe(200);
+    const approvedId = next.body.invitationRequests.find(
+      (r: any) => r.email === 'allen@aglit.ai'
+    ).id;
+    expect(
+      (
+        await call({
+          action: 'approve_invite',
+          ...admin,
+          value: 'allen@aglit.ai',
+          requestId: approvedId,
+        })
+      ).status
+    ).toBe(200);
+    // Force this approval cold without adding members.
+    for (let i = 260; i < 281; i++) {
+      const value = `person${i}@eligible.net`;
+      const created = await call({
+        action: 'invite',
+        email: 'allen@aglit.ai',
+        value,
+        reason: 'Project collaborator',
+      });
+      const id = created.body.invitationRequests.find((r: any) => r.email === value).id;
+      await call({ action: 'reject_invite', ...admin, value, requestId: id });
+    }
+    expect(values.get(`invitation-request:${approvedId}`)).toMatchObject({
+      status: 'approved',
+      reason: 'New collaboration',
+      reviewedBy: admin.email,
+    });
+    expect(
+      (
+        await call({
+          action: 'approve_invite',
+          ...admin,
+          value: 'allen@aglit.ai',
+          requestId: approvedId,
+        })
+      ).status
+    ).toBe(200);
+    expect((await call({ action: 'accept', email: 'allen@aglit.ai' })).status).toBe(200);
+    const repeat = await call({
+      action: 'invite',
+      email: 'allen@aglit.ai',
+      value: 'allen@aglit.ai',
+      reason: 'Repeat',
+    });
+    expect(
+      repeat.body.invitationRequests.some(
+        (r: any) => r.email === 'allen@aglit.ai' && r.status === 'pending'
+      )
+    ).toBe(false);
+  });
   it('seeds legacy policy only once and persists independent invitations without losing writes', async () => {
     const values = new Map<string, unknown>();
     let serial = Promise.resolve();

@@ -45,7 +45,14 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
     return () => controller.abort();
   }, [load]);
   const mutate = async (
-    action: 'invite' | 'approve_invite' | 'reject_invite' | 'add_pattern' | 'remove_pattern' | 'revoke' | 'retry_invitation',
+    action:
+      | 'invite'
+      | 'approve_invite'
+      | 'reject_invite'
+      | 'add_pattern'
+      | 'remove_pattern'
+      | 'revoke'
+      | 'retry_invitation',
     value: string,
     requestId?: string
   ) => {
@@ -53,12 +60,19 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
     setBusy(true);
     setError(null);
     try {
-      setPolicy(await client.invoke('/companies/teams/:teamId/access', {
-        teamId, action, value,
-        ...(action === 'invite' && !policy?.canManage ? { reason: reason.trim() } : {}),
-        ...(requestId ? { requestId } : {}),
-      }));
-      if (action === 'invite') { setEmail(''); setReason(''); }
+      setPolicy(
+        await client.invoke('/companies/teams/:teamId/access', {
+          teamId,
+          action,
+          value,
+          ...(action === 'invite' && !policy?.canManage ? { reason: reason.trim() } : {}),
+          ...(requestId ? { requestId } : {}),
+        })
+      );
+      if (action === 'invite') {
+        setEmail('');
+        setReason('');
+      }
       if (action === 'add_pattern') setPattern('');
     } catch (failure) {
       setError(errorText(failure));
@@ -126,7 +140,11 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                 />
               </label>
             )}
-            <button type="submit" className={buttonStyle} disabled={busy || !email.trim() || (!policy.canManage && !reason.trim())}>
+            <button
+              type="submit"
+              className={buttonStyle}
+              disabled={busy || !email.trim() || (!policy.canManage && !reason.trim())}
+            >
               {policy.canManage ? 'Send invitation' : 'Request invitation'}
             </button>
           </form>
@@ -135,20 +153,33 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
               ? 'The manager sends a welcome email. New invitees gain access after clicking Accept. Delivery failures appear below.'
               : 'Your manager reviews your reason before a welcome invitation is sent or access is granted.'}
           </p>
+          <p className="text-slate-400">Pending requests and recent decisions appear below.</p>
           <ul aria-label="Invitation requests" className="space-y-2">
             {(policy.invitationRequests ?? []).map(request => (
               <li key={request.id} className="rounded-xl border border-slate-700/60 p-3">
-                <p className="break-all">{request.email} · {request.status}</p>
-                <p className="mt-1 text-slate-400">Requested by {request.requesterName} ({request.requestedBy})</p>
+                <p className="break-all">
+                  {request.email} · {request.status}
+                </p>
+                <p className="mt-1 text-slate-400">
+                  Requested by {request.requesterName} ({request.requestedBy})
+                </p>
                 <p className="mt-2 whitespace-pre-wrap break-words">{request.reason}</p>
                 {policy.canApprove && request.status === 'pending' && (
                   <div className="mt-3 flex gap-3">
-                    <button type="button" className={buttonStyle} disabled={busy}
-                      onClick={() => void mutate('approve_invite', request.email, request.id)}>
+                    <button
+                      type="button"
+                      className={buttonStyle}
+                      disabled={busy}
+                      onClick={() => void mutate('approve_invite', request.email, request.id)}
+                    >
                       Approve invitation
                     </button>
-                    <button type="button" className="text-rose-300" disabled={busy}
-                      onClick={() => void mutate('reject_invite', request.email, request.id)}>
+                    <button
+                      type="button"
+                      className="text-rose-300"
+                      disabled={busy}
+                      onClick={() => void mutate('reject_invite', request.email, request.id)}
+                    >
                       Reject request
                     </button>
                   </div>
@@ -156,104 +187,106 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
               </li>
             ))}
           </ul>
-          {policy.canManage && <>
-          <ul className="space-y-2">
-            {policy.members.map(member => (
-              <li key={member.email} className="rounded-xl border border-slate-700/60 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 break-all">
-                    {member.email}
-                    <span className="ml-2 text-slate-400">
-                      {member.role === 'team_admin' ? 'Team admin' : 'Member'} · {member.status}
+          {policy.canManage && (
+            <>
+              <ul className="space-y-2">
+                {policy.members.map(member => (
+                  <li key={member.email} className="rounded-xl border border-slate-700/60 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 break-all">
+                        {member.email}
+                        <span className="ml-2 text-slate-400">
+                          {member.role === 'team_admin' ? 'Team admin' : 'Member'} · {member.status}
+                        </span>
+                      </div>
+                      {member.status !== 'revoked' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void mutate('revoke', member.email)}
+                          className="text-rose-300"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                    {member.delivery && (
+                      <p className="mt-1 text-slate-400">
+                        Invitation:{' '}
+                        {member.delivery === 'not_sent' ? 'Awaiting delivery' : member.delivery}
+                      </p>
+                    )}
+                    {member.deliveryError && (
+                      <p className="mt-1 text-amber-200">{member.deliveryError}</p>
+                    )}
+                    {member.delivery === 'failed' && member.status === 'pending' && (
+                      <button
+                        type="button"
+                        className="mt-2 text-sky-300"
+                        disabled={busy}
+                        onClick={() => void mutate('retry_invitation', member.email)}
+                      >
+                        Retry invitation
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <div>
+                <h3 className="font-semibold">Email patterns</h3>
+                <p className="mt-1 text-slate-400">
+                  New patterns allow matching users to accept an invitation. Existing patterns
+                  retain their original device access.
+                </p>
+              </div>
+              <form
+                className="flex gap-2"
+                onSubmit={event => {
+                  event.preventDefault();
+                  void mutate('add_pattern', pattern);
+                }}
+              >
+                <input
+                  aria-label="Eligible email pattern"
+                  className={inputStyle}
+                  required
+                  value={pattern}
+                  onChange={event => setPattern(event.target.value)}
+                  placeholder="*@example.com"
+                  disabled={busy}
+                />
+                <button type="submit" className={buttonStyle} disabled={busy || !pattern.trim()}>
+                  Add pattern
+                </button>
+              </form>
+              <ul className="space-y-2">
+                {policy.patterns.map(rule => (
+                  <li
+                    key={rule.id}
+                    className="flex flex-wrap justify-between gap-2 rounded-xl border border-slate-700/60 p-3"
+                  >
+                    <span className="break-all">
+                      {rule.pattern}{' '}
+                      <span className="text-slate-400">
+                        ·{' '}
+                        {rule.grandfathered
+                          ? `Existing access (${rule.deviceIds.length} devices)`
+                          : 'Acceptance required'}
+                      </span>
                     </span>
-                  </div>
-                  {member.status !== 'revoked' && (
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() => void mutate('revoke', member.email)}
                       className="text-rose-300"
+                      disabled={busy}
+                      onClick={() => void mutate('remove_pattern', rule.pattern)}
                     >
-                      Revoke
+                      Remove
                     </button>
-                  )}
-                </div>
-                {member.delivery && (
-                  <p className="mt-1 text-slate-400">
-                    Invitation:{' '}
-                    {member.delivery === 'not_sent' ? 'Awaiting delivery' : member.delivery}
-                  </p>
-                )}
-                {member.deliveryError && (
-                  <p className="mt-1 text-amber-200">{member.deliveryError}</p>
-                )}
-                {member.delivery === 'failed' && member.status === 'pending' && (
-                  <button
-                    type="button"
-                    className="mt-2 text-sky-300"
-                    disabled={busy}
-                    onClick={() => void mutate('retry_invitation', member.email)}
-                  >
-                    Retry invitation
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          <div>
-            <h3 className="font-semibold">Email patterns</h3>
-            <p className="mt-1 text-slate-400">
-              New patterns allow matching users to accept an invitation. Existing patterns retain
-              their original device access.
-            </p>
-          </div>
-          <form
-            className="flex gap-2"
-            onSubmit={event => {
-              event.preventDefault();
-              void mutate('add_pattern', pattern);
-            }}
-          >
-            <input
-              aria-label="Eligible email pattern"
-              className={inputStyle}
-              required
-              value={pattern}
-              onChange={event => setPattern(event.target.value)}
-              placeholder="*@example.com"
-              disabled={busy}
-            />
-            <button type="submit" className={buttonStyle} disabled={busy || !pattern.trim()}>
-              Add pattern
-            </button>
-          </form>
-          <ul className="space-y-2">
-            {policy.patterns.map(rule => (
-              <li
-                key={rule.id}
-                className="flex flex-wrap justify-between gap-2 rounded-xl border border-slate-700/60 p-3"
-              >
-                <span className="break-all">
-                  {rule.pattern}{' '}
-                  <span className="text-slate-400">
-                    ·{' '}
-                    {rule.grandfathered
-                      ? `Existing access (${rule.deviceIds.length} devices)`
-                      : 'Acceptance required'}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  className="text-rose-300"
-                  disabled={busy}
-                  onClick={() => void mutate('remove_pattern', rule.pattern)}
-                >
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-          </>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </>
       )}
     </div>

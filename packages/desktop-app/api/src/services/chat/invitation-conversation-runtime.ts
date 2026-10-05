@@ -102,6 +102,9 @@ function readConfig(configPath: string): Record<string, unknown> | null {
     throw error;
   }
 }
+function timelineMessage(entry: unknown): Record<string, unknown> {
+  return entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+}
 type Dependencies = {
   storage: FileStorageManager;
   tasks: Pick<TaskService, 'ensureTaskForChatSession' | 'resolveTaskBySessionId'>;
@@ -129,8 +132,12 @@ export async function readInvitationConversation(
   const welcomeReady = readSessionTimelineEntries(sessionPath, {
     limit: 1,
     roles: ['assistant'],
-    predicate: entry => entry.clientMessageId === messageId,
-  }).some(entry => entry.clientMessageId === messageId && entry.text === input.welcome);
+    predicate: entry => timelineMessage(entry).clientMessageId === messageId,
+  }).some(
+    entry =>
+      timelineMessage(entry).clientMessageId === messageId &&
+      timelineMessage(entry).text === input.welcome
+  );
   return {
     companyId: input.companyId,
     teamId: input.teamId,
@@ -226,9 +233,10 @@ async function prepareInvitationConversationSerial(
   const timeline = readSessionTimelineEntries(sessionPath, {
     limit: 2,
     predicate: entry =>
-      entry.clientMessageId === messageId || entry.clientMessageId === messageId + ':approval',
+      timelineMessage(entry).clientMessageId === messageId ||
+      timelineMessage(entry).clientMessageId === messageId + ':approval',
   });
-  if (!timeline.some(entry => entry.clientMessageId === messageId + ':approval'))
+  if (!timeline.some(entry => timelineMessage(entry).clientMessageId === messageId + ':approval'))
     appendSessionTimelineEntry(sessionPath, {
       role: 'user',
       timestamp,
@@ -241,7 +249,7 @@ async function prepareInvitationConversationSerial(
         input.inviterEmail +
         '.',
     });
-  if (!timeline.some(entry => entry.clientMessageId === messageId))
+  if (!timeline.some(entry => timelineMessage(entry).clientMessageId === messageId))
     appendSessionTimelineEntry(sessionPath, {
       role: 'assistant',
       timestamp,

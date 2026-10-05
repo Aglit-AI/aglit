@@ -226,7 +226,7 @@ export function applyTeamOperation(
           (request.status === 'approved' && targetMember && targetMember.status !== 'revoked'))
     );
     if (!existing) {
-      if (requests.length >= 250)
+      if (requests.filter(request => request.status === 'pending').length >= 250)
         throw new TeamPolicyError('Invitation request limit reached', 409);
       requests.push({
         id: crypto.randomUUID(),
@@ -526,8 +526,51 @@ export class TeamAccessState {
       return await this.ctx.storage.transaction(async transaction => {
         const existing = await transaction.get<TeamPolicy>('policy');
         const policy = existing ?? initialTeamPolicy(body.team);
+        assertTeamScope(policy, body.team);
         const before = JSON.stringify(existing);
-        const result = applyTeamOperation(policy, body.team, body.operation);
+        const operation = body.operation;
+        const requests = (policy.invitationRequests ??= []);
+        // Cold decisions remain separately persisted. Rehydrate only the exact
+        // record needed for rejection enforcement or retry idempotency.
+        const archiveKey =
+          operation.action === 'accept'
+            ? `invitation-rejection:${normalizedEmail(operation.email)}`
+            : operation.action === 'approve_invite' || operation.action === 'reject_invite'
+              ? `invitation-request:${operation.requestId}`
+              : operation.action === 'invite'
+                ? `invitation-approved:${JSON.stringify([normalizedEmail(operation.email), normalizedEmail(operation.value ?? '')])}`
+                : null;
+        if (archiveKey) {
+          const archived = await transaction.get<TeamInvitationRequest>(archiveKey);
+          if (archived && !requests.some(request => request.id === archived.id))
+            requests.push(archived);
+        }
+        let result = applyTeamOperation(policy, body.team, body.operation);
+        // Keep pending work plus twenty recent decisions in the hot policy.
+        // Every evicted decision retains its full reason, reviewer and timestamps
+        // under a tenant-scoped durable key, never a discarded audit record.
+        const reviewed = requests
+          .filter(request => request.status !== 'pending')
+          .sort((a, b) =>
+            (a.reviewedAt ?? a.requestedAt).localeCompare(b.reviewedAt ?? b.requestedAt)
+          );
+        const evicted = reviewed.slice(0, Math.max(0, reviewed.length - 20));
+        for (const record of evicted) {
+          await transaction.put(`invitation-request:${record.id}`, record);
+          if (record.status === 'rejected')
+            await transaction.put(`invitation-rejection:${record.email}`, record);
+          else
+            await transaction.put(
+              `invitation-approved:${JSON.stringify([record.requestedBy, record.email])}`,
+              record
+            );
+        }
+        if (evicted.length) {
+          const ids = new Set(evicted.map(record => record.id));
+          policy.invitationRequests = requests.filter(record => !ids.has(record.id));
+          if (operation.action === 'view')
+            result = applyTeamOperation(policy, body.team, operation);
+        }
         if (before !== JSON.stringify(policy)) await transaction.put('policy', policy);
         return Response.json(result);
       });
