@@ -37,6 +37,42 @@
 - Feature tasks must update relevant durable documentation for new behavior or changed architecture, including sequence diagrams or flow diagrams when interactions, ownership, auth boundaries, or multi-step state transitions materially change. Documentation evidence is part of completion when applicable.
 - Never deploy, publish, promote, roll back, or change production/canary traffic unless the user explicitly asks for that deployment action in the current conversation. A request to fix, test, validate, finish, or make a feature work authorizes local implementation and validation only; it does not imply deployment authority. Before any authorized deployment, state the exact target and report the focused validation that has passed.
 
+## Sparse worktree defaults
+
+Create new coding checkouts through the repository helper:
+
+```sh
+python3 scripts/dev/create-task-worktree.py /private/tmp/aglit-my-task \
+  --branch fix/my-task --base origin/master \
+  --include packages/desktop-app/api/src/services/chat \
+  --include packages/types/src
+```
+
+`--base` is required and resolved to a commit once. Fetch and review it before creation.
+`--include` accepts literal repo-relative source/test files or directories. The versioned
+`scripts/dev/task-worktree-profile.json` adds root configuration, the helper, agent guidance
+and the development runbook. It excludes proof/media archives, coverage, tracked
+`node_modules`, dist/cache outputs and environment files, even when a selected parent
+directory contains them. A task that explicitly needs archived media can add
+`--with-proof-media`; secret/dependency/generated-output exclusions remain in force.
+
+The helper refuses an existing destination, checks disk headroom, creates with
+`--no-checkout`, writes per-worktree rules, materializes the resolved commit, and verifies
+excluded tracked files are absent. It never changes another worktree's sparse selection.
+If setup fails after creation it retains that exact new checkout for inspection rather
+than deleting data. Plain Git commands can bypass this helper: the mandatory agent rule
+is the repo convention, not a Git-wide interception hook. Do not rely on
+`core.sparseCheckout=true` alone; shared config can report true without a path file.
+
+Keep the initial checkout dependency-free. Do not copy an existing `node_modules` tree or
+repoint one checkout at another's writable dependencies. Prefer dependency-free checks
+when sufficient. When installation is required, select only the needed package and its
+workspace dependency closure, materialize its manifests/source explicitly, and use the
+package manager's supported filtered install in this checkout. Inspect the resulting
+scope and disk use; a filter does not guarantee root development dependencies disappear.
+Sparse Git rules do not constrain untracked installs. Only an immutable package store
+may be reused; generated sources, native outputs and caches remain task-local.
+
 ## Repository Workflow
 
 - Summarize repository changes before committing.
