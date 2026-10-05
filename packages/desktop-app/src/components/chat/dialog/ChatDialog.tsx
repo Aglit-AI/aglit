@@ -7302,15 +7302,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const chatPaneContent = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="relative flex flex-1 min-h-0 flex-col">
-        {/* Collapsed stream previews float in voice mode and sit above active public chats. */}
+        {/* Reserve the same thumbnail space in voice and text modes. */}
         {visibleCollapsedStreams.length > 0 || props.additionalStreamPreview ? (
           <div
             className={
-              isVoiceMode && !isPublicLayout
-                ? 'absolute top-2 right-2 z-20 left-2 pointer-events-auto'
-                : isPublicLayout || windowed
-                  ? 'flex items-center justify-start px-3 pt-2 pb-1'
-                  : 'flex items-center justify-start pl-2 pr-2 pt-2 pb-1'
+              isPublicLayout || windowed
+                ? 'flex shrink-0 items-center justify-start px-3 pt-2 pb-1'
+                : 'flex shrink-0 items-center justify-start pl-2 pr-2 pt-2 pb-1'
             }
           >
             <div className="flex min-w-0 max-w-full items-center justify-start gap-2">

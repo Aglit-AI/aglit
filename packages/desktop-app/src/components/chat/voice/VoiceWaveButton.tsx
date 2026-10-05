@@ -194,6 +194,7 @@ export function VoiceWaveButton({
 
   return (
     <button
+      data-voice-control="true"
       data-icon-only={iconOnly ? 'true' : undefined}
       onClick={handleClick}
       disabled={disabled}
