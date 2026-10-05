@@ -681,6 +681,13 @@ p1_agent:
           ttsVoice:
             type: string
             description: Voice ID for TTS.
+          voiceGender:
+            type: string
+            enum: [feminine, masculine]
+            description: Configured employee voice gender; omitted means a neutral default. Never infer from a name.
+          realtimeVoice:
+            type: string
+            description: Explicit OpenAI OAuth realtime voice preference, validated against the supported gateway catalog before call creation.
           ttsEndpointId:
             type: string
             description: Custom endpoint ID when ttsProvider is.
