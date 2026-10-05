@@ -3883,6 +3883,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
       let previousScrollTop = node.scrollTop;
       let previousScrollHeight = node.scrollHeight;
+      let previousClientHeight = node.clientHeight;
       const updateScrollState = (allowOlderHistoryRequest = false) => {
         const currentScrollTop = node.scrollTop;
         // Minimized panes may have zero-height layout by the time they unmount.
@@ -3908,10 +3909,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           node.scrollHeight,
           previousScrollHeight,
           node.clientHeight,
-          smoothScrollFrameRef.current !== null || Boolean(olderHistoryRestoreRef.current?.pending)
+          smoothScrollFrameRef.current !== null || Boolean(olderHistoryRestoreRef.current?.pending),
+          previousClientHeight
         );
         previousScrollTop = currentScrollTop;
         previousScrollHeight = node.scrollHeight;
+        previousClientHeight = node.clientHeight;
         if (isAtBottomRef.current !== nextFollowing) {
           isAtBottomRef.current = nextFollowing;
           setIsAtBottom(nextFollowing);

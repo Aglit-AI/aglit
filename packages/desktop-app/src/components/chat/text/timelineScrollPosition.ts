@@ -12,14 +12,17 @@ export const resolveTimelineFollowing = (
   scrollHeight: number,
   previousScrollHeight: number,
   clientHeight: number,
-  isAutoScrolling: boolean
+  isAutoScrolling: boolean,
+  previousClientHeight: number = clientHeight
 ): boolean => {
   if (isAutoScrolling) return following;
   // A user can return to the tail in the same frame that a new card arrives.
   if (scrollTop > previousScrollTop && isTimelineAtBottom(scrollHeight, scrollTop, clientHeight)) {
     return true;
   }
-  if (scrollHeight !== previousScrollHeight) return following;
+  if (scrollHeight !== previousScrollHeight || clientHeight !== previousClientHeight) {
+    return following;
+  }
   if (scrollTop < previousScrollTop) return false;
   return (
     following ||
