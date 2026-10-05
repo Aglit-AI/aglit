@@ -708,6 +708,8 @@ export function WebChatDock({
 }: WebChatDockProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  const chatRevealRequest = useWebChatDockStore(state => state.chatRevealRequest);
+  const acknowledgeChatReveal = useWebChatDockStore(state => state.acknowledgeChatReveal);
   const [hydrationQueue] = useState(() => new IdentityBoundedQueue(2));
   const [floatingChatViewport, setFloatingChatViewport] = useState(
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
@@ -776,6 +778,30 @@ export function WebChatDock({
       hasPresentedChatsRef.current = false;
       return;
     }
+    // A deliberate open takes precedence over passive saved-window restoration.
+    const requestedTarget =
+      chatRevealRequest &&
+      chats.some(chat => miniChatIdentityKey(chat) === chatRevealRequest.identityKey)
+        ? Array.from(scrollContainer.querySelectorAll<HTMLElement>('[data-chat-identity]')).find(
+            element => element.dataset.chatIdentity === chatRevealRequest.identityKey
+          )
+        : null;
+    if (requestedTarget && chatRevealRequest) {
+      hasPresentedChatsRef.current = true;
+      hasUserScrollIntentRef.current = true;
+      const viewport = scrollContainer.getBoundingClientRect();
+      const card = requestedTarget.getBoundingClientRect();
+      const delta =
+        card.right > viewport.right
+          ? card.right - viewport.right
+          : card.left < viewport.left
+            ? card.left - viewport.left
+            : 0;
+      if (delta)
+        scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
+      acknowledgeChatReveal(chatRevealRequest);
+      return;
+    }
     if (!hasPresentedChatsRef.current || reservePendingPositions) {
       hasPresentedChatsRef.current = true;
       if (!hasUserScrollIntentRef.current) {
@@ -808,7 +834,15 @@ export function WebChatDock({
       if (delta)
         scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
     }
-  }, [accountScopeKey, chats, layoutChats, floatingChatViewport, reservePendingPositions]);
+  }, [
+    accountScopeKey,
+    chats,
+    layoutChats,
+    floatingChatViewport,
+    reservePendingPositions,
+    chatRevealRequest,
+    acknowledgeChatReveal,
+  ]);
 
   if (
     (chats.length === 0 && (!reservePendingPositions || layoutChats.length === 0)) ||

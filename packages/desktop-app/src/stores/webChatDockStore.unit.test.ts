@@ -4,6 +4,7 @@ import { retainChatOnEmployeeSwitch } from '../utils/retainChatOnEmployeeSwitch'
 import {
   type MiniChatDescriptor,
   buildWebChatDockAccountScopeKey,
+  miniChatIdentityKey,
   filterDockChatsForEmployee,
   filterUniversalDockChats,
   readPersistedChats,
@@ -325,6 +326,28 @@ describe('web chat dock persistence', () => {
     expect(
       JSON.parse(readDockStorage()).map((item: { sessionId: string }) => item.sessionId)
     ).toEqual(['first', 'second']);
+  });
+
+  it('requests each explicit open without changing order or replaying stale acknowledgements', () => {
+    const first = chat('same-session', 'device-mike', 'workspace-1');
+    const second = { ...first, deviceId: 'device-agle' };
+    const store = useWebChatDockStore.getState();
+    store.openChats([first, second]);
+    store.openChat(first);
+    const firstRequest = useWebChatDockStore.getState().chatRevealRequest!;
+    store.openChat(first);
+    const repeatedRequest = useWebChatDockStore.getState().chatRevealRequest!;
+    expect(repeatedRequest).toEqual({ identityKey: miniChatIdentityKey(first) });
+    expect(repeatedRequest).not.toBe(firstRequest);
+    store.acknowledgeChatReveal(firstRequest);
+    expect(useWebChatDockStore.getState().chatRevealRequest).toBe(repeatedRequest);
+    store.acknowledgeChatReveal(repeatedRequest);
+    expect(useWebChatDockStore.getState().chatRevealRequest).toBeNull();
+    store.openChat(second);
+    expect(useWebChatDockStore.getState().chatRevealRequest).toEqual({ identityKey: miniChatIdentityKey(second) });
+    expect(useWebChatDockStore.getState().chats.map(miniChatIdentityKey)).toEqual([miniChatIdentityKey(first), miniChatIdentityKey(second)]);
+    store.setAccountScope(ACCOUNT_B);
+    expect(useWebChatDockStore.getState().chatRevealRequest).toBeNull();
   });
 
   it('keeps distinct authenticated owners when their session IDs collide', () => {
