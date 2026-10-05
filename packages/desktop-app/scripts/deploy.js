@@ -6062,6 +6062,7 @@ async function prepareManagedMacFastPayload({
     // SDK transport is part of every runtime candidate, even when the changed-file set
     // contains only Electron/API/UI code or comes from cached build outputs.
     stageManagedMacSdkRuntime(unpackedDir);
+    stageManagedMacTypesRuntime(unpackedDir);
     // A runtime candidate must be self-describing at the native boundary. Carry unchanged signed
     // helpers from the packaged baseline instead of relying on guest-side inference/merging, then
     // bind build-info.json to the exact bytes in this payload.
@@ -7113,6 +7114,49 @@ function validatePreparedManagedMacSdkRuntime(
   }
 }
 
+function fingerprintManagedMacTypesPackage(packageDir) {
+  for (const relative of ['package.json', 'dist/index.js', 'dist/employee-task-delegation.js', 'schema/runtime-api.openapi.yaml']) {
+    if (!fs.existsSync(path.join(packageDir, relative))) {
+      throw new Error(`Managed macOS types package is incomplete: ${path.join(packageDir, relative)}`);
+    }
+  }
+  const hash = crypto.createHash('sha256');
+  const visit = relative => {
+    const absolute = path.join(packageDir, relative);
+    if (fs.statSync(absolute).isDirectory()) {
+      for (const name of fs.readdirSync(absolute).sort()) visit(path.join(relative, name));
+    } else {
+      hash.update(relative);
+      hash.update('\0');
+      hash.update(fs.readFileSync(absolute));
+      hash.update('\0');
+    }
+  };
+  for (const relative of ['package.json', 'dist', 'schema']) visit(relative);
+  return hash.digest('hex');
+}
+
+function stageManagedMacTypesRuntime(unpackedRootDir, sourceDir = path.join(REPO_ROOT, 'packages', 'types')) {
+  const sourceFingerprint = fingerprintManagedMacTypesPackage(sourceDir);
+  const target = path.join(unpackedRootDir, 'node_modules', '@aglit-ai', 'types');
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.mkdirSync(target, { recursive: true });
+  fs.copyFileSync(path.join(sourceDir, 'package.json'), path.join(target, 'package.json'));
+  for (const relative of ['dist', 'schema']) {
+    fs.cpSync(path.join(sourceDir, relative), path.join(target, relative), { recursive: true });
+  }
+  if (fingerprintManagedMacTypesPackage(target) !== sourceFingerprint) {
+    throw new Error('Managed macOS staged types changed during packaging; prepare a fresh runtime delta.');
+  }
+}
+
+function validatePreparedManagedMacTypesRuntime(unpackedRootDir, sourceDir = path.join(REPO_ROOT, 'packages', 'types')) {
+  const target = path.join(unpackedRootDir, 'node_modules', '@aglit-ai', 'types');
+  if (fingerprintManagedMacTypesPackage(target) !== fingerprintManagedMacTypesPackage(sourceDir)) {
+    throw new Error('Prepared managed macOS runtime delta contains stale types. Prepare a fresh runtime delta before retrying.');
+  }
+}
+
 function copyManagedMacUnpackedRootNodeModules(unpackedRootDir) {
   const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
   const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
@@ -7576,6 +7620,9 @@ function reusePreparedManagedFastPayloads({ hosts, preferUnpackedRuntimeOnly = f
       );
     }
     validatePreparedManagedMacSdkRuntime(
+      path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources', 'app.asar.unpacked')
+    );
+    validatePreparedManagedMacTypesRuntime(
       path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources', 'app.asar.unpacked')
     );
     log(
@@ -12009,6 +12056,8 @@ module.exports = {
   validateManagedMacUnpackedRootNodeModules,
   stageManagedMacSdkRuntime,
   validatePreparedManagedMacSdkRuntime,
+  stageManagedMacTypesRuntime,
+  validatePreparedManagedMacTypesRuntime,
   shouldRunManagedDesktopTarget,
   shouldIncludeManagedRendererDelta,
   startManagedDeviceHealthSampler,

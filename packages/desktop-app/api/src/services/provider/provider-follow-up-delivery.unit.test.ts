@@ -53,6 +53,8 @@ describe('provider startup follow-up delivery', () => {
     };
     store.queue('miki', original);
     const delivery = takeProviderFollowUps(mailbox, 'miki');
+    // The failed-resume bug used ordinary queue(), which rejects a consumed ID.
+    expect(store.queue('miki', original)).toBe(false);
     store.queue('miki', { message: 'Later clarification', queuedAt: 2 });
     expect(delivery.appendTo('First attempt')).toContain(original.message);
     expect(delivery.appendTo('Retry attempt')).toContain(original.message);

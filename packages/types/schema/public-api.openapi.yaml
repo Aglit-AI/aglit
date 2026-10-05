@@ -795,6 +795,10 @@ paths:
                 sdp:
                   type: string
                   maxLength: 65536
+                voice:
+                  type: string
+                  enum: [juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove]
+                  description: Cosmetic voice preference selected from authorized employee settings. Does not identify an employee or grant access. Omitted means sol; model, credentials and instructions remain gateway-owned.
       responses:
         '200':
           description: WebRTC answer

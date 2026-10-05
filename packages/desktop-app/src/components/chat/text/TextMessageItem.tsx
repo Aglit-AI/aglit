@@ -40,7 +40,7 @@ import {
   isSystemExecuteToolsTool,
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
-import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS } from '../tool-previews/TimelineToolPreviewContext';
+import { TimelinePreviewViewport } from '../tool-previews/TimelinePreviewViewport';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
@@ -1452,16 +1452,17 @@ export const MessageItem = memo(function MessageItem({
                   </div>
                 ) : null}
                 {formattedPreviewTool && !isWaitPreviewExecution(formattedPreviewTool) ? (
-                  <div
-                    data-prevent-assistant-dialog
-                    data-timeline-tool-preview-card
-                    className={`relative mt-3 w-full max-w-[56rem] overflow-x-hidden overflow-y-auto text-neutral-900 ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
+                  <TimelinePreviewViewport
+                    execution={formattedPreviewTool}
+                    sessionId={session.id}
+                    onOpen={onToolBadgeClick}
+                    className="mt-3 max-w-[56rem]"
                   >
                     <TimelineToolTransition
                       execution={formattedPreviewTool}
                       sessionId={session.id}
                     />
-                  </div>
+                  </TimelinePreviewViewport>
                 ) : null}
               </>
             );

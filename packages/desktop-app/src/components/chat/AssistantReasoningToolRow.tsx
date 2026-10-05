@@ -15,8 +15,8 @@ import {
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { buildToolPillExecutions } from './shared/executeToolsModel';
 import { resolveToolPillStreamIcon } from './shared/toolPreviewStreamIcon';
+import { TimelinePreviewViewport } from './tool-previews/TimelinePreviewViewport';
 import {
-  TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS,
   TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX,
   TimelineToolPreviewProvider,
 } from './tool-previews/TimelineToolPreviewContext';
@@ -179,7 +179,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const previewNode = hasFormatted ? (
     <LazyPreview minHeight={previewMinHeight}>
-      <div className={`w-full overflow-hidden ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}>
+      <TimelinePreviewViewport execution={row.tool} sessionId={sessionId} onOpen={onToolClick}>
         <TimelineToolPreviewProvider value={timelinePreviewValue}>
           <FormattedToolRequestAndResponse
             execution={row.tool}
@@ -188,27 +188,8 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
             sessionId={sessionId}
           />
         </TimelineToolPreviewProvider>
-        {canOpenStream && (
-          <div className="mt-2 border-t border-neutral-200 pt-2">
-            <button
-              type="button"
-              onClick={e => {
-                e.stopPropagation();
-                onStreamPreviewClick?.(row.streamId!, row.frameTimestamp);
-              }}
-              className="flex items-center gap-1.5 text-xs text-neutral-700 transition-colors hover:text-neutral-950"
-            >
-              <ExternalLink size={12} />
-              View live stream
-            </button>
-          </div>
-        )}
-      </div>
-    </LazyPreview>
-  ) : canOpenStream ? (
-    <LazyPreview minHeight={previewMinHeight}>
-      <div className="w-full border border-neutral-200 bg-white p-3 shadow-sm">
-        <div className="py-2 text-center text-xs text-neutral-600">{row.toolDisplayName}</div>
+      </TimelinePreviewViewport>
+      {canOpenStream && (
         <div className="mt-2 border-t border-neutral-200 pt-2">
           <button
             type="button"
@@ -222,6 +203,25 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
             View live stream
           </button>
         </div>
+      )}
+    </LazyPreview>
+  ) : canOpenStream ? (
+    <LazyPreview minHeight={previewMinHeight}>
+      <TimelinePreviewViewport execution={row.tool} sessionId={sessionId} onOpen={onToolClick}>
+        <div className="py-2 text-center text-xs text-neutral-600">{row.toolDisplayName}</div>
+      </TimelinePreviewViewport>
+      <div className="mt-2 border-t border-neutral-200 pt-2">
+        <button
+          type="button"
+          onClick={e => {
+            e.stopPropagation();
+            onStreamPreviewClick?.(row.streamId!, row.frameTimestamp);
+          }}
+          className="flex items-center gap-1.5 text-xs text-neutral-700 transition-colors hover:text-neutral-950"
+        >
+          <ExternalLink size={12} />
+          View live stream
+        </button>
       </div>
     </LazyPreview>
   ) : null;
