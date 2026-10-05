@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { useTimelineActivityFollow } from './useTimelineActivityFollow';
+import { resolveTimelineFollowing } from './timelineScrollPosition';
 
 describe('timeline activity follows only the bottom', () => {
   let frames: Map<number, FrameRequestCallback>;
@@ -54,6 +55,26 @@ describe('timeline activity follows only the bottom', () => {
     const { options, rerender } = setup(true);
     rerender({ ...options, activity: [...options.activity, { key: 'reply', timestamp: 2 }] });
     flush();
+    expect(options.scrollToEnd).toHaveBeenCalledWith('smooth');
+  });
+  it('follows tool growth then a speak card after a small upward movement', () => {
+    const { options, rerender } = setup(true);
+    options.atBottomRef.current = resolveTimelineFollowing(true, 460, 500, 1000, 1000, 500, false);
+    // The tool result grows without a new activity key, then speak adds a card.
+    options.atBottomRef.current = resolveTimelineFollowing(
+      options.atBottomRef.current,
+      460,
+      460,
+      1300,
+      1000,
+      500,
+      false
+    );
+    rerender({ ...options, activity: [...options.activity] });
+    flush();
+    rerender({ ...options, activity: [...options.activity, { key: 'speak', timestamp: 2 }] });
+    flush();
+    expect(options.scrollToEnd).toHaveBeenCalledTimes(1);
     expect(options.scrollToEnd).toHaveBeenCalledWith('smooth');
   });
   it('does not override paused reading intent with an existing animation', () => {

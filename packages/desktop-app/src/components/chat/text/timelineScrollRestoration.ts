@@ -1,4 +1,4 @@
-import { isTimelineAtBottom } from './timelineScrollPosition';
+import { isTimelineNearBottom } from './timelineScrollPosition';
 
 type TimelineScrollSnapshot = { scrollTop: number; followEnd: boolean };
 
@@ -20,7 +20,7 @@ export const createTimelineScrollRestoration = (limit = 128) => {
       snapshots.delete(sessionId);
       snapshots.set(sessionId, {
         scrollTop: Math.max(0, scrollTop),
-        followEnd: isTimelineAtBottom(scrollHeight, scrollTop, clientHeight),
+        followEnd: isTimelineNearBottom(scrollHeight, scrollTop, clientHeight),
       });
       while (snapshots.size > Math.max(1, limit)) {
         const oldest = snapshots.keys().next().value;
