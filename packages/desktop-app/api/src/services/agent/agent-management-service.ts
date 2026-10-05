@@ -10701,8 +10701,13 @@ export class AgentManagementService {
     await this.logApprovedToolExecutionStart(agentId, entry);
 
     const { arguments: toolArgs, sessionId, sessionPath } = entry;
-    if (sessionId) {
-      // Approving a durable pending execution is an explicit request to continue this
+    if (decisionOptions) {
+      // A manager decision never resumes a user-held session. Recheck after the durable
+      // write, which can yield long enough for a user to stop or pause the task.
+      await decisionOptions.beforeDecision(pendingApproval);
+      this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
+    } else if (sessionId) {
+      // A direct user approval is an explicit request to continue this
       // session, even if its original provider turn has already exited or was stopped.
       // Clear both in-memory and persisted terminal gates before executing so the
       // approved result can resume the same native conversation.
