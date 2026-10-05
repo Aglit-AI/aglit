@@ -1,0 +1,48 @@
+$defs:
+  P1TaskRecordProjectProgressInput:
+    type: object
+    additionalProperties: false
+    required: [action, task_id, operation, evidence_id]
+    properties:
+      action:
+        type: string
+        const: record_project_progress
+      task_id:
+        type: string
+        minLength: 1
+        description: Canonical project ID in the authenticated manager workspace.
+      operation:
+        type: string
+        enum: [declare_scope, review, deployment]
+      evidence_id:
+        type: string
+        minLength: 1
+        maxLength: 2048
+        description: Audited evidence reference for this explicit manager decision; never a task/run status.
+      deliverable_ids:
+        type: array
+        maxItems: 100
+        uniqueItems: true
+        items: { type: string, minLength: 1 }
+        description: Required only for declare_scope. Freeze original canonical deliverables once, including an explicitly empty scope.
+      deliverable_id:
+        type: string
+        minLength: 1
+        description: Required for review and deployment; must belong to the original scope.
+      decision:
+        type: string
+        enum: [pending, accepted, rejected]
+        description: Required only for review. Acceptance is independent of implementation and deployment.
+      deployment_state:
+        type: string
+        enum: [deployed, not_deployed]
+        description: Required only for deployment and requires an accepted original deliverable.
+  P1TaskRecordProjectProgressOutput:
+    type: object
+    additionalProperties: false
+    required: [action, success, task]
+    properties:
+      action: { type: string, const: record_project_progress }
+      success: { type: boolean, const: true }
+      task:
+        $ref: '#/$defs/TaskDef'
