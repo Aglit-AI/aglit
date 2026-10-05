@@ -314,6 +314,8 @@ components:
         projectParentTaskId:
           $ref: '#/components/schemas/EmployeeDelegationId'
           description: Signed manager assertion for a locally verified project in this workspace; mutable per request and never part of task ownership.
+        senderOrigin:
+          $ref: '#/components/schemas/MessageOrigin'
         requestId:
           $ref: '#/components/schemas/EmployeeDelegationId'
         creationRequestId:
@@ -773,7 +775,24 @@ components:
         role:
           type: string
           description: Optional presentation role, such as reviewer.
+        origin:
+          $ref: '#/components/schemas/MessageOrigin'
       required: [kind, id, displayName]
+
+    MessageOrigin:
+      type: object
+      additionalProperties: false
+      description: Authenticated sending conversation. Presentation and navigation context only; opening it still requires authorization.
+      required: [kind, title, agentId, sessionId, deviceId, workspaceId]
+      properties:
+        kind: { type: string, enum: [task, chat, project] }
+        title: { type: string, minLength: 1, maxLength: 300 }
+        agentId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        sessionId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        deviceId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        workspaceId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        taskId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        ticketId: { type: string, maxLength: 100 }
 
     ToolCall:
       type: object
@@ -1029,7 +1048,13 @@ components:
         notificationType:
           type: string
           enum:
-            [task_created, task_updated, session_completed, task_clarification_required, tool_approval_required]
+            [
+              task_created,
+              task_updated,
+              session_completed,
+              task_clarification_required,
+              tool_approval_required,
+            ]
         attentionKind:
           type: string
           enum: [speak, reply, clarification, approval, open_window]
@@ -1141,8 +1166,18 @@ paths:
       description: Only the isolated non-production bootstrap mounts this metadata-free public callback. Requires an unexpired cryptographic single-use state held by that fresh process. Exchanges the code through the configured Aglit public API and persists only to the private temporary profile. Never mounted by this change in the managed runtime.
       security: []
       parameters:
-        - { name: code, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 4096 } }
-        - { name: state, in: query, required: true, schema: { type: string, minLength: 43, maxLength: 43 } }
+        - {
+            name: code,
+            in: query,
+            required: true,
+            schema: { type: string, minLength: 1, maxLength: 4096 },
+          }
+        - {
+            name: state,
+            in: query,
+            required: true,
+            schema: { type: string, minLength: 43, maxLength: 43 },
+          }
         - { name: scope, in: query, schema: { type: string, maxLength: 4096 } }
         - { name: authuser, in: query, schema: { type: string, maxLength: 32 } }
         - { name: prompt, in: query, schema: { type: string, maxLength: 32 } }

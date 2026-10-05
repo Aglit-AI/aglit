@@ -227,6 +227,7 @@ import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
+import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
 import {
   ChatOrchestratorService,
   clearClarificationFlag,
@@ -392,7 +393,17 @@ export class ChatTool extends ChatInvocationTool {
       return {};
     }
     const author = await this.agentService.getAgent(sourceAgentId).catch(() => null);
-    return author ? { author: { kind: 'agent', id: author.id, displayName: author.name } } : {};
+    const origin = author ? await resolveMessageOrigin(context) : undefined;
+    return author
+      ? {
+          author: {
+            kind: 'agent',
+            id: author.id,
+            displayName: author.name,
+            ...(origin ? { origin } : {}),
+          },
+        }
+      : {};
   }
 
   private async prepareAttributedMessage(

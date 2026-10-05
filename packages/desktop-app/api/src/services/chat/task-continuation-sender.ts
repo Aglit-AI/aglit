@@ -15,7 +15,8 @@ export type TaskContinuationSender = {
  */
 export async function resolveTaskContinuationSender(
   context: ToolExecutionContext | undefined,
-  getAgent: (id: string) => Promise<{ name?: string } | null | undefined>
+  getAgent: (id: string) => Promise<{ name?: string } | null | undefined>,
+  getOrigin?: (context?: ToolExecutionContext) => Promise<TaskContinuationAuthor['origin']>
 ): Promise<TaskContinuationSender> {
   const author = getTaskContinuationAuthor(context);
   if (author) return { author };
@@ -35,11 +36,13 @@ export async function resolveTaskContinuationSender(
     return { author: { kind: 'agent', id: 'task-runtime', displayName: 'Task runtime' } };
   }
   const profile = await getAgent(sourceAgentId);
+  const origin = await getOrigin?.(context);
   return {
     author: {
       kind: 'agent',
       id: sourceAgentId,
       displayName: profile?.name?.trim() || sourceAgentId,
+      ...(origin ? { origin } : {}),
     },
   };
 }

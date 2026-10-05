@@ -133,6 +133,7 @@ export type {
   GetSessionAssetInput,
   // Endpoint type
   RuntimeApiEndpointType,
+  MessageOrigin,
 } from './generated/runtime-api-types';
 // Endpoint constants and route lists (runtime values)
 export {
@@ -425,8 +426,22 @@ export { isTextProofPath } from './proof-path-policy';
 
 export { normalizePrimaryDesktopStreamId } from './remote-desktop-stream-identity';
 
-export { RealtimeVoiceSession, RealtimeVoiceTurnDispatcher, voiceUtf8Length } from './realtime-voice-session';
-export type { RealtimeVoiceEvent, RealtimeVoiceEnvironment, RealtimeVoiceOutput, RealtimeVoicePeer, RealtimeVoiceStream, RealtimeVoiceTrackEvent, RealtimeVoiceTrack, RealtimeVoiceChannel, RealtimeVoiceDescription } from './realtime-voice-session';
+export {
+  RealtimeVoiceSession,
+  RealtimeVoiceTurnDispatcher,
+  voiceUtf8Length,
+} from './realtime-voice-session';
+export type {
+  RealtimeVoiceEvent,
+  RealtimeVoiceEnvironment,
+  RealtimeVoiceOutput,
+  RealtimeVoicePeer,
+  RealtimeVoiceStream,
+  RealtimeVoiceTrackEvent,
+  RealtimeVoiceTrack,
+  RealtimeVoiceChannel,
+  RealtimeVoiceDescription,
+} from './realtime-voice-session';
 
 export { getVoiceSpeechEntries, type VoiceSpeechEntry } from './realtime-voice-speech';
 
