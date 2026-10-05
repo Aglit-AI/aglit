@@ -1377,6 +1377,7 @@ describe('TaskEmailRelayService', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-eligibility-'));
     const storage = routingStorage(root);
     const entries = [];
+    const routeUpdatedAt = Date.now();
     for (let i = 0; i < 33; i++) {
       const sessionId = 'candidate-' + String(i).padStart(2, '0');
       const dir = path.join(root, 'agents', 'owner-agent', 'sessions', sessionId);
@@ -1385,7 +1386,7 @@ describe('TaskEmailRelayService', () => {
         recipientEmail: i === 32 ? 'owner@example.com' : 'other@example.com',
       }));
       entries.push({
-        sessionId, agentId: 'owner-agent', subject: 'shared report', updatedAt: Date.now() - i,
+        sessionId, agentId: 'owner-agent', subject: 'shared report', updatedAt: routeUpdatedAt - i,
         target: { threadId: 'shared-thread', toEmail: 'owner@example.com',
           subject: 'Shared report', references: [], internetMessageId: '<candidate-' + i + '>' },
       });
