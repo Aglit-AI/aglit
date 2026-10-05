@@ -1,3 +1,5 @@
+import type { LiveStream } from '@aglit-ai/types';
+
 import {
   collapseTerminalStreamsToLatest,
   compareStreamThumbnailOrder,
@@ -5,6 +7,7 @@ import {
   getSessionFileActivityCollapsedStreams,
   getVisibleCollapsedStreams,
   resolveCollapsedPreviewClickAction,
+  shouldOpenCollapsedPreviewHistory,
   resolveCollapsedPreviewExpansionTarget,
   resolveStreamCreationTimestamp,
   shouldMountCollapsedPreviewActivityDialog,
@@ -104,6 +107,32 @@ describe('collapseTerminalStreamsToLatest', () => {
 });
 
 describe('resolveCollapsedPreviewClickAction', () => {
+  it.each(['ended', 'error'] as const)(
+    'activates a completed browser target with status %s',
+    status => {
+      expect(
+        shouldOpenCollapsedPreviewHistory({
+          type: 'browser',
+          appId: 'browser',
+          status,
+        } as LiveStream)
+      ).toBe(false);
+      expect(
+        shouldOpenCollapsedPreviewHistory({
+          type: 'app',
+          appId: 'com.google.Chrome',
+          status,
+        } as LiveStream)
+      ).toBe(false);
+      expect(
+        shouldOpenCollapsedPreviewHistory({
+          type: 'terminal',
+          appId: 'terminal',
+          status,
+        } as LiveStream)
+      ).toBe(true);
+    }
+  );
   it('opens a terminal dialog, file preview, or focuses the live target', () => {
     expect(
       resolveCollapsedPreviewClickAction({
