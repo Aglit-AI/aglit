@@ -3,7 +3,7 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 import registeredDevices from '../../../../../public-api/src/worker/registered-device-catalog.json';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { getDeviceId } from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import {
@@ -60,10 +60,7 @@ export async function listManagedEmployees(
   if (workspace.workspaceIdSource !== 'explicit' && workspace.workspaceIdSource !== 'session') {
     throw new Error('Employee discovery requires an explicit or session company pack');
   }
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   if (assignments.length === 0)
     return { success: true, action: 'list', self: null, employees: [], teammates: [] };
@@ -232,10 +229,7 @@ export async function getManagedEmployeeComputerLoad(
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, { workspaceId }, context);
   if (!workspace.workspaceId) throw new Error('Employee load requires a company pack');
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');

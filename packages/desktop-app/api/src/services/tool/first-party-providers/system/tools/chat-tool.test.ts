@@ -50,7 +50,7 @@ jest.mock('electron', () => ({
 
 // Mock base-router (in utils/) to break Electron import chain
 jest.mock('../../../../remote/remote-access-service', () => ({
-  getDeviceId: () => 'test-device',
+  RemoteAccessService: class {},
 }));
 
 jest.mock('../../../../../utils/base-router', () => ({

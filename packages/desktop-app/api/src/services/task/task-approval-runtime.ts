@@ -8,7 +8,7 @@ import { AgentManagementService } from '../agent/agent-management-service';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
 import { readSessionTerminalReason } from '../chat/session-lifecycle-state-service';
-import { getDeviceId } from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import { getTaskDefinitionAgentId } from './task-definition-contract';
 import { assertEmployeeTaskBinding } from '../devices/employee-task-binding';
 import { resolveEmployeeActor } from '../devices/employee-directory';
@@ -42,10 +42,7 @@ export async function handleTaskApprovalAction(
   const storage = container.resolve(FileStorageManager);
   const paused = container.resolve(PausedToolService);
   const management = container.resolve(AgentManagementService);
-  const deviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const delegation = context.employeeTaskDelegation;
   const authorize = async (taskId: string): Promise<ApprovalScope> => {
     if (!isEmployeeDelegationId(taskId)) throw new Error('Invalid task identifier.');

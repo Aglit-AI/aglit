@@ -3,7 +3,7 @@ import path from 'path';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
-import { getDeviceId } from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveSessionPath } from './session-path-resolver';
 import { buildMessageOrigin } from './message-origin';
@@ -34,9 +34,10 @@ export async function resolveMessageOrigin(
       {
         agentId: context.agentId,
         sessionId: context.sessionId,
-        // Signed employee requests must use their verified managed identity, which can differ
-        // from the hardware hash of the VM. This value comes from the internal signer only.
-        deviceId: signingDeviceId ?? getDeviceId(),
+        // Registration owns routing identity, including its persisted device ID and runtime
+        // guards. Never recreate that policy from environment variables or VM hardware.
+        deviceId:
+          signingDeviceId ?? (await container.resolve(RemoteAccessService).getRegisteredDeviceId()),
       },
       config,
       task

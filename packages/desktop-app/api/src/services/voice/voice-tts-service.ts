@@ -553,7 +553,7 @@ class VoiceTTSService {
         } else {
           await ensureFileParentDir(cachePath);
           ttsLog(`🎤 [TTS] Generating single clip: voice=${voice}, speed=${speed}, lang=${lang}`);
-          ttsLog('[TTS] Signed 3P device', getCartesiaSignedDeviceDiagnostics());
+          ttsLog('[TTS] Signed 3P device', await getCartesiaSignedDeviceDiagnostics());
           const synthStart = Date.now();
           await synthesizeCartesiaToFile(clipText, {
             outputPath: cachePath,

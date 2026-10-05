@@ -78,8 +78,14 @@ function harness() {
   service = load(path.join(__dirname, 'employee-task-discovery.ts'), {
     tsyringe: {
       container: {
-        resolve: () => {
+        resolve: token => {
           state.resolved++;
+          if (token.name === 'RemoteAccessService') return {
+            getRegisteredDeviceId: async () => {
+              if (state.remote === 'identity-unavailable') throw new Error('Identity unavailable');
+              return 'agle-device';
+            },
+          };
           return storage;
         },
       },
@@ -107,7 +113,7 @@ function harness() {
     '../../../../../public-api/src/worker/registered-device-catalog.json': {},
     '../../config/remote-config': { getPublicApiBaseUrl: () => 'https://unused.invalid' },
     '../core/file-storage-manager': { FileStorageManager: class {} },
-    '../remote/remote-access-service': { getDeviceId: () => 'agle-device' },
+    '../remote/remote-access-service': { RemoteAccessService: class RemoteAccessService {} },
     '../workspace/workspace-service': {
       getManagedWorkspaceDeviceAssignments: async (_, workspaceId) =>
         workspaceId === 'squad' ? state.assignments : [],

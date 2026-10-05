@@ -78,11 +78,11 @@ export class RegistrationError extends Error {
 // =============================================================================
 
 /**
- * Generate a stable device ID for this machine.
+ * Generate the hardware hash used only to seed first registration and report diagnostics.
  * Uses hostname, platform, and arch to create a consistent identifier
  * that persists across app restarts but is unique per machine.
  */
-export function getDeviceId(): string {
+function getHardwareDeviceId(): string {
   const parts = [os.hostname(), os.platform(), os.arch()];
   return crypto.createHash('sha256').update(parts.join(':')).digest('hex').slice(0, 16);
 }
@@ -110,7 +110,7 @@ export function getDeviceInfo(deviceNameOverride?: string | null): {
   deviceName: string;
 } {
   return {
-    deviceId: getDeviceId(),
+    deviceId: getHardwareDeviceId(),
     deviceName: resolveDeviceName(deviceNameOverride),
   };
 }
@@ -1228,7 +1228,8 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
+  /** The routing identity used by registration, chat provenance, and external links. */
+  public async getRegisteredDeviceId(): Promise<string> {
     const systemSettingsService = await this.resolveSystemSettingsService();
     const rawManagedOverrides = getManagedRemoteAccessDeviceOverrides();
     const managedOverrides: ReturnType<typeof getManagedRemoteAccessDeviceOverrides> =
@@ -1245,13 +1246,6 @@ export class RemoteAccessService extends EventEmitter {
           })()
         : rawManagedOverrides;
     let remoteAccessDeviceId = managedOverrides.deviceId ?? '';
-    const storedRemoteAccessDeviceName = systemSettingsService
-      ? await systemSettingsService
-          .getSetting<string>('remoteAccessDeviceName')
-          .catch(() => undefined)
-      : undefined;
-    const remoteAccessDeviceName =
-      managedOverrides.deviceName ?? storedRemoteAccessDeviceName ?? undefined;
     if (systemSettingsService) {
       remoteAccessDeviceId =
         remoteAccessDeviceId ||
@@ -1261,7 +1255,7 @@ export class RemoteAccessService extends EventEmitter {
           .catch(() => '')) ||
         '';
       if (!remoteAccessDeviceId) {
-        remoteAccessDeviceId = getDeviceId();
+        remoteAccessDeviceId = getHardwareDeviceId();
         try {
           await systemSettingsService.updateSettings({
             remoteAccessDeviceId,
@@ -1275,10 +1269,23 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
     }
+    return remoteAccessDeviceId || getHardwareDeviceId();
+  }
+
+  private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
+    const deviceId = await this.getRegisteredDeviceId();
+    const systemSettingsService = await this.resolveSystemSettingsService();
+    const storedRemoteAccessDeviceName = systemSettingsService
+      ? await systemSettingsService
+          .getSetting<string>('remoteAccessDeviceName')
+          .catch(() => undefined)
+      : undefined;
+    const remoteAccessDeviceName =
+      getManagedRemoteAccessDeviceOverrides().deviceName ?? storedRemoteAccessDeviceName ?? undefined;
     const info = await getDetailedDeviceInfo(remoteAccessDeviceName);
     return {
       ...info,
-      deviceId: remoteAccessDeviceId || info.deviceId,
+      deviceId,
     };
   }
 

@@ -8,7 +8,7 @@ jest.mock('tsyringe', () => ({ container: { resolve: jest.fn() } }));
 jest.mock('../core/file-storage-manager', () => ({ FileStorageManager: class {} }));
 jest.mock('../chat/chat-history-service', () => ({ readSessionConfig: jest.fn() }));
 jest.mock('../task/task-service', () => ({ TaskService: class {} }));
-jest.mock('../remote/remote-access-service', () => ({ getDeviceId: () => 'employee-device' }));
+jest.mock('../remote/remote-access-service', () => ({ RemoteAccessService: class {} }));
 
 const input = () => ({
   task: {
@@ -45,7 +45,7 @@ describe('persisted employee dispatch scope', () => {
     (container.resolve as jest.Mock).mockImplementation(service =>
       service === FileStorageManager
         ? { getFullFilePath: (parts: string[]) => parts.join('/') }
-        : { getTask }
+        : { getTask, getRegisteredDeviceId: async () => 'employee-device' }
     );
     (readSessionConfig as jest.Mock).mockReturnValue({ taskId: 'task', workspaceId: 'workspace' });
     getTask.mockResolvedValue(input().task);

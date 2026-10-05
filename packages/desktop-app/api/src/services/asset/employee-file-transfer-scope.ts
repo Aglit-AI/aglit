@@ -12,7 +12,7 @@ import { TaskService } from '../task/task-service';
 import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
 import { getAgentSessionPath } from '../chat/session-path-resolver';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
-import { getDeviceId } from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveExactEmployeeTransferRun } from './employee-file-transfer-run-binding';
@@ -35,10 +35,7 @@ export async function validateEmployeeTransferDestination(
     manifest.direction === 'to_manager'
       ? relationship?.manager
       : (relationship?.employee ?? peer?.recipient);
-  const receivingDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const receivingDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const sessionRoot = getAgentSessionPath(
     storage,
     manifest.targetAgentId,
@@ -91,10 +88,7 @@ export async function resolveEmployeeTransferSource(
   const scope = await resolveWorkspaceScope(storage, {}, context);
   if (scope.workspaceIdSource !== 'session' || !scope.workspaceId)
     throw new Error('Current session workspace required');
-  const deviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
   const senders = assignments.filter(
     a => a.agentId === context.agentId && a.primaryLaptopDeviceId === deviceId
