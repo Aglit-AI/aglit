@@ -82,9 +82,6 @@ export const resolveMessageSenderLabel = ({
 }): string => {
   const speaker = getPersistedMessageSpeaker(message);
   if (speaker?.displayName) {
-    if (speaker.kind === 'agent' && !isAssistantMessage) {
-      return `${speaker.displayName} · Agent follow-up`;
-    }
     return speaker.displayName;
   }
   if (isAssistantMessage) {
