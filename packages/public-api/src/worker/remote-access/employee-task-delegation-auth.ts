@@ -180,6 +180,7 @@ export async function authenticateEmployeeRequest(
           : relationship!.employee.agentId);
     const peerAction = file ? 'get' : capacity ? 'capacity' : taskAction;
     const peerAuthorized =
+      !managerAuthorized &&
       direction === 'to_employee' &&
       Boolean(peer) &&
       isEmployeePeerCoordinationAuthorized(scope, assignments, catalog, peerAction) &&

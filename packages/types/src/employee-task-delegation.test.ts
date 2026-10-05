@@ -50,12 +50,15 @@ test('workspace employee can follow up to their manager and a different reportin
 test('workspace coordination rejects forged identity, ambiguous assignment and cross-workspace devices', () => {
   const scope = { ...delegation, sourceDeviceId: 'employee-device', employeeId: 'manager', targetDeviceId: 'manager-device', agentId: 'manager-agent' };
   for (const invalid of [
-    { ...scope, managerEmployeeId: 'forged' }, { ...scope, agentId: 'other-agent' },
+    { ...scope, agentId: 'other-agent' },
     { ...scope, targetDeviceId: 'other-device' }, { ...scope, workspaceId: 'other-workspace' },
     { ...scope, sourceDeviceId: 'unassigned-device' },
   ]) assert.equal(isEmployeePeerCoordinationAuthorized(invalid, workspaceAssignments, workspaceCatalog, 'continue'), false);
   assert.equal(isEmployeePeerCoordinationAuthorized(scope, [...workspaceAssignments, workspaceAssignments[1]], workspaceCatalog, 'continue'), false);
   assert.equal(isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, { ...workspaceCatalog, devices: workspaceCatalog.devices.filter(entry => entry.descriptor.deviceId !== 'manager-device') }, 'continue'), false);
+  // Reporting metadata is not an authorization credential; the signed source and team are.
+  assert.equal(isEmployeePeerCoordinationAuthorized({ ...scope, managerEmployeeId: 'unrelated-manager' }, workspaceAssignments, workspaceCatalog, 'continue'), true);
+  assert.equal(isEmployeePeerCoordinationAuthorized({ ...scope, managerEmployeeId: 'unrelated-manager' }, workspaceAssignments, workspaceCatalog, 'cancel'), false);
 });
 
 const request = (parentTaskId: string | null, projectParentTaskId?: string) => ({

@@ -192,8 +192,7 @@ export function isEmployeeTaskDiscoveryAuthorized(
     target = targets[0];
   if (
     target.primaryLaptopDeviceId !== scope.targetDeviceId ||
-    target.agentId !== scope.agentId ||
-    scope.managerEmployeeId !== (source.managerEmployeeId ?? source.employeeId)
+    target.agentId !== scope.agentId
   )
     return false;
   // The reviewed workspace roster permits cross-reporting-team read coordination.
@@ -567,7 +566,6 @@ export function resolveEmployeePeerAssignments(
     !recipient ||
     sender.employeeId === recipient.employeeId ||
     sender.primaryLaptopDeviceId === recipient.primaryLaptopDeviceId ||
-    scope.managerEmployeeId !== (sender.managerEmployeeId ?? sender.employeeId) ||
     scope.targetDeviceId !== recipient.primaryLaptopDeviceId ||
     scope.agentId !== recipient.agentId
   ) {
