@@ -84,6 +84,8 @@ type TaskBoardPanelProps = {
   syncing?: boolean;
   searchQuery?: string;
   showHeader?: boolean;
+  showActions?: boolean;
+  hydrateConversations?: boolean;
   boardHref?: string;
   listHref?: string;
   onViewChange?: (view: 'board' | 'list') => void;
@@ -776,6 +778,8 @@ export function TaskBoardPanel({
   onOpenParentTask,
   searchQuery = '',
   showHeader = true,
+  showActions = true,
+  hydrateConversations = true,
   boardHref,
   listHref,
   onViewChange,
@@ -864,11 +868,12 @@ export function TaskBoardPanel({
   }, [activeMobileColumnId, visibleColumns]);
 
   React.useEffect(() => {
+    if (!hydrateConversations) return;
     if (getRemoteRuntime().enabled && !isRemoteAccessAuthReady()) {
       return;
     }
     void loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, { force: true });
-  }, [loadRecentConversations]);
+  }, [loadRecentConversations, hydrateConversations]);
 
   const cycleColumnSortMode = React.useCallback((columnId: TaskBoardColumnId) => {
     setColumnSortModes(current => {
@@ -1274,25 +1279,27 @@ export function TaskBoardPanel({
                   <ArrowDownWideNarrow className="h-3.5 w-3.5" />
                 )}
               </button>
-              <button
-                type="button"
-                onClick={event => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setOpenColumnMenuId(current => (current === column.id ? null : column.id));
-                }}
-                disabled={columnActionState != null}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50"
-                aria-label={`${column.title} settings`}
-                aria-expanded={openColumnMenuId === column.id}
-              >
-                {columnActionState?.columnId === column.id ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Settings2 className="h-3.5 w-3.5" />
-                )}
-              </button>
-              {openColumnMenuId === column.id ? (
+              {showActions ? (
+                <button
+                  type="button"
+                  onClick={event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setOpenColumnMenuId(current => (current === column.id ? null : column.id));
+                  }}
+                  disabled={columnActionState != null}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50"
+                  aria-label={`${column.title} settings`}
+                  aria-expanded={openColumnMenuId === column.id}
+                >
+                  {columnActionState?.columnId === column.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Settings2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              ) : null}
+              {showActions && openColumnMenuId === column.id ? (
                 <div className="absolute right-3 top-11 z-20 w-44 overflow-hidden rounded-lg border border-neutral-200 bg-white py-1 text-left shadow-xl">
                   <button
                     type="button"
@@ -1486,7 +1493,7 @@ export function TaskBoardPanel({
                               )}
                               <span className="line-clamp-3">{blockedReason}</span>
                             </div>
-                            {pendingApprovalId ? (
+                            {showActions && pendingApprovalId ? (
                               <button
                                 type="button"
                                 onClick={event => handleApproveTask(event, summary)}

@@ -1,5 +1,4 @@
 import type { P1ChatInput } from '@aglit-ai/types';
-
 import type { AglitTaskTemplate } from '../template-types';
 
 type ChatArguments = Omit<
@@ -30,7 +29,7 @@ const MANAGERS: readonly ManagerCadence[] = [
   },
 ];
 
-const HOURLY_STANDUP = `Run the authorized team’s standup using aglit-team-standup in this same chat. Count distinct canonical tasks completed in the preceding30minutes, list IDs/names, and distinguish newly started tasks from older active work. Verify and complete accepted canonical tasks. For linked unmerged PRs, reuse current reviews or create missing review tasks as the manager; the original agent may review its own work, then normally merge when authorized and required gates pass. Managers coordinate, review and accept; employees do implementation. Split projects into small useful child tasks targeting about 30 minutes of employee work, each with one employee owner, concrete output and independently verifiable pass/fail acceptance. Keep parent criteria intact. Maintain five runnable assignments total across available team capacity, including runnable reviews; blocked/paused/dependency-waiting tasks do not fill slots. Reuse matching children and verify actual useful activity. Accept finished children each occurrence and assign the next bounded work. Aim for accepted team task completions each standup window. If none finish, investigate and clear actual stalls or allocate ready deliverables; longer healthy tasks can continue without automatic timeout or reassignment. Never create children merely to inflate completion counts. Send each authenticated requesting user a separate summary of changes to their own authorized tasks: finished count, task IDs/names, newly started work/owners and changed blockers. Use supported recipient-scoped mobile notifications and configured email with verified media or task/PR links; honor opt-outs/holds, skip duplicates and verify each channel. Record an unsupported mobile action honestly. Preserve item-specific holds, pauses and access boundaries. Use existing task/PR links; no cross-task messaging, mailboxes, SCP, copies or artifact transfers for review. Keep one checkpoint and this chat’s30-minute cadence. Reply with3–5 short bullets, at most80 words, leading with outcomes/actions; no tables, heading, date preamble or housekeeping.`;
+const HOURLY_STANDUP = `Continue this team’s standup in the same original chat every30minutes using aglit-team-standup. Managers review, complete accepted tasks and allocate; employees implement. Split projects into small useful tasks targeting about30minutes, one employee owner and concrete acceptance. Maintain five runnable assignments total, excluding blocked/paused work. Reuse matching tasks, verify useful activity, accept finished work and assign the next. Longer healthy tasks can continue; if the team completes nothing, find and fix actual stalls or allocate ready work. Managers assign PR reviews; self-review is allowed; merge normally when authorized and required checks pass. Use original evidence, no cross-task communication or transfers. Preserve genuine holds and access boundaries. Send each authenticated user a meaningful personal email/mobile summary through supported delivery, honoring opt-outs, dedupe and actual verification. Reply in3–5 short bullets, <=80words: preceding30minutes completed task count/IDs, new tasks/employees, changed blockers and actual sends. Exclude old completions/milestones/failed launches. No table, heading or date preamble.`;
 
 function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
   // Preserve the existing standup identity and run history as its cadence changes.
@@ -48,7 +47,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
     runMode: 'scheduled',
     installOnManager: { teamId: manager.teamId, agentId: manager.agentId },
     task: {
-      name: 'Standup',
+      name: 'Team Standup',
       icon: 'meeting',
       description: `${manager.managerName} verifies and completes finished tasks, assigns the next useful work, and reports concise bullets in the same chat every 30 minutes.`,
       status: 'active',
@@ -70,8 +69,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
           id: `task-node-${id}`,
           type: 'call-tool',
           label: 'Run standup',
-          description:
-            'Run the team standup and delivery retrospective with the configured manager.',
+          description: 'Follow up in the existing team standup chat.',
           config: {
             toolId: 'p1_chat',
             agentId: manager.agentId,

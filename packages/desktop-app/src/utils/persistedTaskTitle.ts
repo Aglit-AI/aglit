@@ -30,6 +30,7 @@ export const readPersistedTaskTitle = (task: unknown): string => {
 
 export type PersistedTaskPresentationMetadata = {
   title: string;
+  kind?: 'task' | 'project';
   icon?: Task['icon'];
   ticketLabel: string;
   requestedByEmail: string;
@@ -63,6 +64,7 @@ export const readPersistedTaskPresentationMetadata = (
   const projectColor = readString(isProject ? record?.projectColor : reference?.projectColor);
   return {
     title: readPersistedTaskTitle(record),
+    ...(record?.kind === 'project' || record?.kind === 'task' ? { kind: record.kind } : {}),
     ...(record?.icon ? { icon: record.icon as Task['icon'] } : {}),
     ticketLabel: readString(record?.ticketId) || readString(record?.ticket_id),
     requestedByEmail: (

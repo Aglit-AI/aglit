@@ -1,5 +1,3 @@
-import { getEmployeeCoordinationAuthor } from '../../../../chat/delegated-task-author';
-import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -25,62 +23,73 @@ import {
   TaskStatus,
   UpdateTaskRequest,
 } from '@aglit-ai/types';
-
-import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { TaskService } from '../../../../task/task-service';
-import { getTaskDefinitionAgentId } from '../../../../task/task-definition-contract';
-import {
-  getConfiguredTaskAgentId,
-  TaskSchedulerService,
-} from '../../../../task/task-scheduler-service';
-import { TaskWebhookService } from '../../../../task/task-webhook-service';
-import { AgentManagementService } from '../../../../agent/agent-management-service';
-import { BaseTool } from '../../base-tool';
-import { ToolExecutionContext } from '../../../tool-provider-types';
+import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import { createHash } from 'node:crypto';
-import { ChatHistoryService, readSessionConfig } from '../../../../chat/chat-history-service';
 import path from 'node:path';
+import { container } from 'tsyringe';
+
 import { PathManager } from '../../../../../utils/path-manager';
+import { AgentLearningService } from '../../../../agent/agent-learning-service';
+import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { ChatHistoryService, readSessionConfig } from '../../../../chat/chat-history-service';
 import {
   getAutomaticProviderCapacity,
   hasProviderInvocationOwnerForSession,
 } from '../../../../chat/chat-orchestrator-service';
-import { readTaskRunActivity } from '../../../../task/task-run-activity';
+import { getEmployeeCoordinationAuthor } from '../../../../chat/delegated-task-author';
+import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
+import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
+import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
+import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { WarmSessionManager } from '../../../../core/warm-session-manager';
+import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
+import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
+import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
+import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
+import { SystemSettingsService } from '../../../../system-settings-service';
+import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
+import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
+import { getTaskDefinitionAgentId } from '../../../../task/task-definition-contract';
 import {
-  resolveTaskImageAttachments,
+  TaskEmailRelayService,
+  matchesInboundEmailTrigger,
+} from '../../../../task/task-email-relay-service';
+import {
   type TaskImageAttachment,
+  resolveTaskImageAttachments,
 } from '../../../../task/task-image-context';
-
+import { getOrCreateTaskIntroSession } from '../../../../task/task-intro-session';
 import { compactTasksForList, summarizeTaskForNavigation } from '../../../../task/task-list-output';
 import { createTaskProjectResolver } from '../../../../task/task-project-reference';
-import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
-import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
-import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
-import { container } from 'tsyringe';
-import { ToolsProviderService } from '../../../tools-provider-service';
+import { readTaskRunActivity } from '../../../../task/task-run-activity';
 import {
-  resolveManagedWorkspacePrimaryAgentId,
-  getManagedWorkspaceDeviceAssignments,
+  TaskSchedulerService,
+  getConfiguredTaskAgentId,
+} from '../../../../task/task-scheduler-service';
+import { TaskService } from '../../../../task/task-service';
+import { TaskWebhookService } from '../../../../task/task-webhook-service';
+import {
   getManagedWorkspaceAgent,
+  getManagedWorkspaceDeviceAssignments,
+  resolveManagedWorkspacePrimaryAgentId,
 } from '../../../../workspace/workspace-service';
-import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
-import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
-import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
-import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
-import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { ToolsProviderService } from '../../../tools-provider-service';
+import { BaseTool } from '../../base-tool';
+import {
+  MANAGER_ROUTED_TASK_ACTIONS,
+  authorizeTaskAction,
+  isTaskPauseAction,
+  taskActionIdentifier,
+  taskActionNeedsManagedEmployeeCheck,
+} from './task-action-authorization';
 import {
   buildTaskWorkspaceSource,
   getAgentWorkspaceId,
   isTaskAccessibleForWorkspaceScope,
   resolveWorkspaceScope,
 } from './workspace-scope';
-import {
-  authorizeTaskAction,
-  isTaskPauseAction,
-  MANAGER_ROUTED_TASK_ACTIONS,
-  taskActionNeedsManagedEmployeeCheck,
-  taskActionIdentifier,
-} from './task-action-authorization';
 
 type FlattenGeneratedInput<T> = {
   [K in T extends unknown ? keyof T : never]?: T extends { [P in K]?: infer V } ? V : never;
@@ -772,7 +781,8 @@ export class TaskTool extends BaseTool {
         requestedTaskId &&
         (MANAGER_ROUTED_TASK_ACTIONS.has(action) ||
           managedEmployeeHasManager ||
-          action === 'add_participant')
+          action === 'add_participant' ||
+          action === 'send_intro_email')
       ) {
         requestedTask = await this.taskService.getTaskForExecution(requestedTaskId);
       }
@@ -787,6 +797,7 @@ export class TaskTool extends BaseTool {
         managedEmployeeHasManager,
         requireLocalOwnership:
           action === 'add_participant' ||
+          action === 'send_intro_email' ||
           ((context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio') &&
             isTaskPauseAction(args)),
         delegation: context?.employeeTaskDelegation,
@@ -1030,6 +1041,8 @@ export class TaskTool extends BaseTool {
           return await this.listTasks(scopedArgs);
         case 'get':
           return await this.getTask(scopedArgs);
+        case 'send_intro_email':
+          return await this.sendIntroEmail(scopedArgs);
         case 'add_participant':
           return await this.addTaskParticipant(scopedArgs);
         case 'open_project_chat':
@@ -2872,9 +2885,10 @@ export class TaskTool extends BaseTool {
       {
         success: true,
         action: 'list',
-        tasks: args.summary_only === true
-          ? materializeTasksForOutput(enriched).map(summarizeTaskForNavigation)
-          : compactTasksForList(materializeTasksForOutput(enriched)),
+        tasks:
+          args.summary_only === true
+            ? materializeTasksForOutput(enriched).map(summarizeTaskForNavigation)
+            : compactTasksForList(materializeTasksForOutput(enriched)),
         total,
         hasMore,
         ...(nextCursor ? { nextCursor } : {}),
@@ -2941,6 +2955,116 @@ export class TaskTool extends BaseTool {
           : {}),
       },
       this.formatTaskSummary(task)
+    );
+  }
+
+  private async sendIntroEmail(args: TaskToolArgs): Promise<CallToolResult> {
+    if (!args.taskId || !args.recipientEmail || !args._contextAgentId) {
+      return this.createErrorResult(
+        'Intro requires a task, recipient chat, email, and authenticated local agent context.'
+      );
+    }
+    const task = await this.resolveAccessibleTask(args.taskId, args, { requireExecutable: true });
+    if (
+      !task ||
+      task.status !== 'active' ||
+      getTaskDefinitionAgentId(task) !== args._contextAgentId
+    ) {
+      return this.createErrorResult(
+        'Intro requires the calling agent’s existing active email-trigger task.'
+      );
+    }
+    const triggers = task.trigger.filter(
+      trigger => trigger.type === 'email' && trigger.provider === 'gmail'
+    );
+    const trigger = triggers[0];
+    if (
+      triggers.length !== 1 ||
+      trigger.type !== 'email' ||
+      !trigger.mailbox ||
+      !trigger.to
+    ) {
+      return this.createErrorResult(
+        'Intro requires one explicit Gmail mailbox and reply alias on the existing task.'
+      );
+    }
+    const agentManagementService =
+      this.agentManagementService ?? container.resolve(AgentManagementService);
+    const agent = await agentManagementService.getAgent(args._contextAgentId, {
+      skipProviderHydration: true,
+    });
+    const agentName = agent?.name?.trim();
+    if (!agentName) return this.createErrorResult('The sender agent name is unavailable.');
+    const relay = container.resolve(TaskEmailRelayService);
+    const recipientEmail = args.recipientEmail.trim().toLowerCase();
+    const inbound = {
+      eventType: 'gmail.message_received',
+      messageId: 'intro-policy-check',
+      threadId: 'intro-policy-check',
+      subject: `Re: Meet ${agentName} — your Aglit assistant`,
+      text: 'Please help with this task.',
+      fromEmail: recipientEmail,
+      toEmails: [trigger.to],
+      ccEmails: [],
+      references: [],
+      receivedAt: new Date().toISOString(),
+    };
+    if (!matchesInboundEmailTrigger(inbound, trigger)) {
+      return this.createErrorResult(
+        'The existing email trigger does not accept replies from this recipient.'
+      );
+    }
+    const access = await relay.evaluateAccessPolicyForInbound(inbound, trigger);
+    if (!access.allowed) {
+      return this.createErrorResult(
+        'The recipient is not authorized by the existing email access policy. No access was granted.'
+      );
+    }
+    if (!task.workspaceId)
+      return this.createErrorResult('The email task has no canonical workspace scope.');
+    const sessionId =
+      args.session_id ||
+      (await getOrCreateTaskIntroSession(
+        {
+          taskId: task.id,
+          agentId: args._contextAgentId,
+          workspaceId: task.workspaceId,
+          recipientEmail,
+        },
+        {
+          agentManagementService,
+          storageManager: container.resolve(FileStorageManager),
+          warmSessionManager: container.resolve(WarmSessionManager),
+          systemSettingsService: container.resolve(SystemSettingsService),
+          pendingUserMessageService: container.resolve(PendingUserMessageService),
+          agentLearningService: container.resolve(AgentLearningService),
+          terminalProfileService: container.resolve(TerminalProfileService),
+          taskService: this.taskService,
+        }
+      ));
+    const result = await relay.sendIntroEmail({
+      agentId: args._contextAgentId,
+      sessionId,
+      recipientEmail,
+      mailboxEmail: trigger.mailbox!,
+      replyAlias: trigger.to!,
+      agentName,
+      workspaceId: task.workspaceId,
+      emailTaskId: task.id,
+    });
+    if (!result.sent)
+      return this.createErrorResult(result.error || result.reason || 'Intro was not sent.');
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'send_intro_email',
+        taskId: task.id,
+        session_id: sessionId,
+        ...result,
+      },
+      result.alreadySent
+        ? 'Intro already sent; returning its original Gmail receipt.'
+        : 'Intro sent; recipient login and reply verification remain pending.'
     );
   }
 

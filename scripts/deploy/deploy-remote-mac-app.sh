@@ -3778,51 +3778,13 @@ printf '%s\\n' "$$" > "$lock_dir/owner-pid"
 trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
 /usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
 
-path_is_running() {{
-  # Chrome owns its native-messaging bridge, so a generation remains live while any process
-  # references that generation rather than only while the Electron main binary is running.
-  escaped_path="$(printf '%s' "$1/" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
-  pgrep -f "$escaped_path" >/dev/null 2>&1
-}}
-
 while :; do
   rm -f "$lock_dir/rerun"
-  cutoff_epoch="$(($(date +%s) - 60))"
-  keep_file="$lock_dir/keep"
-  : > "$keep_file"
-
-  for marker in "$deploy_root"/current/*.app-path; do
-    [ -f "$marker" ] || continue
-    app_path="$(sed -n '1p' "$marker" 2>/dev/null || true)"
-    retained_path="${{app_path%/Aglit AI.app}}"
-    case "$retained_path" in
-      "$deploy_root"/generations/*|"$deploy_root"/*.stage)
-        [ -d "$retained_path" ] && printf '%s\\n' "$retained_path" >> "$keep_file"
-        ;;
-    esac
-  done
-
-  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/deploy-*.canonical-incoming.app "$deploy_root"/.deploy-*.canonical-incoming.app.*.tmp "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
-    [ -d "$candidate" ] || continue
-    grep -Fxq "$candidate" "$keep_file" && continue
-    candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
-    [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-    path_is_running "$candidate" && continue
-    /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-  done
-
-  if [ -d "$deploy_root/backups" ]; then
-    find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
-      while IFS=' ' read -r candidate_mtime candidate; do
-        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-      done
-  fi
-
+  # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
   # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} || echo "Generation retention deferred; see error above."
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} --include-retired-artifacts || echo "Generation retention deferred; see error above."
 
-  rm -f "$keep_file" "$lock_dir/owner-pid"
+  rm -f "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then
     continue
   fi
@@ -8870,51 +8832,13 @@ printf '%s\\n' "$$" > "$lock_dir/owner-pid"
 trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
 /usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
 
-path_is_running() {{
-  # Chrome owns its native-messaging bridge, so a generation remains live while any process
-  # references that generation rather than only while the Electron main binary is running.
-  escaped_path="$(printf '%s' "$1/" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
-  pgrep -f "$escaped_path" >/dev/null 2>&1
-}}
-
 while :; do
   rm -f "$lock_dir/rerun"
-  cutoff_epoch="$(($(date +%s) - 60))"
-  keep_file="$lock_dir/keep"
-  : > "$keep_file"
-
-  for marker in "$deploy_root"/current/*.app-path; do
-    [ -f "$marker" ] || continue
-    app_path="$(sed -n '1p' "$marker" 2>/dev/null || true)"
-    retained_path="${{app_path%/Aglit AI.app}}"
-    case "$retained_path" in
-      "$deploy_root"/generations/*|"$deploy_root"/*.stage)
-        [ -d "$retained_path" ] && printf '%s\\n' "$retained_path" >> "$keep_file"
-        ;;
-    esac
-  done
-
-  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/deploy-*.canonical-incoming.app "$deploy_root"/.deploy-*.canonical-incoming.app.*.tmp "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
-    [ -d "$candidate" ] || continue
-    grep -Fxq "$candidate" "$keep_file" && continue
-    candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
-    [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-    path_is_running "$candidate" && continue
-    /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-  done
-
-  if [ -d "$deploy_root/backups" ]; then
-    find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
-      while IFS=' ' read -r candidate_mtime candidate; do
-        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-      done
-  fi
-
+  # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
   # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} || echo "Generation retention deferred; see error above."
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} --include-retired-artifacts || echo "Generation retention deferred; see error above."
 
-  rm -f "$keep_file" "$lock_dir/owner-pid"
+  rm -f "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then
     continue
   fi

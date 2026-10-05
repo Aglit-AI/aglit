@@ -31,3 +31,8 @@ sequenceDiagram
 Browser notification taps translate `aglit-ai://employees/<device>/chats/<session>`
 links to the exact scoped web chat route, preserving the session ID and task query
 context. They must not substitute the caller's chat or a generic new-chat route.
+
+Native iPhone/Android notification taps parse the same employee chat links into
+explicit device/session targets. Employee links may omit workspace scope; the
+notification payload supplies it at the native handoff. Legacy workspace and
+session links remain supported.

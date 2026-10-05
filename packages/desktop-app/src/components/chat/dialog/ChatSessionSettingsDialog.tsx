@@ -11,12 +11,14 @@ import {
 import { Download, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
+import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
 import { Dialog } from '../../Dialog';
 import { GlassSelectMenu } from '../../shared/GlassSelectMenu';
 import { SecureImage } from '../../shared/SecureMedia';
+import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ToolSummaryList } from '../shared/ToolSummaryRow';
@@ -31,6 +33,7 @@ import { SessionSecurityTab } from './SessionSecurityTab';
 export type { SessionConfigSummary, ProfileSecurityData, SessionProfilesSummary };
 
 export type ChatSessionSettingsTab =
+  | 'tasks'
   | 'participants'
   | 'approval'
   | 'audit'
@@ -171,6 +174,12 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   deviceId,
 }: ChatSessionSettingsDialogProps) {
   const { t } = useTypedTranslation();
+  const identity = useChatSettingsIdentity({
+    sessionId,
+    agentId: analyticsContext?.agentId,
+    deviceId,
+    workspaceId,
+  });
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
   void _onNavigateToTerminalProfile;
@@ -311,7 +320,8 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     { id: 'participants', label: 'Participants' },
     { id: 'approval', label: 'Approval method' },
     { id: 'audit', label: 'Audit' },
-    { id: 'details', label: t('common.sessionSettings.tabs.details') },
+    { id: 'details', label: identity.label },
+    ...(identity.kind === 'project' ? [{ id: 'tasks' as const, label: 'Tasks' }] : []),
     { id: 'models', label: 'Models' },
     { id: 'audio', label: t('common.sessionSettings.tabs.audio') },
     { id: 'tools', label: t('common.sessionSettings.tabs.tools') },
@@ -369,7 +379,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   const customHeader = (
     <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-800/60 border-b border-slate-700/40 flex-shrink-0">
       <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">
-        {t('common.sessionSettings.title')}
+        {identity.settingsLabel}
       </h2>
       <div className="flex items-center gap-1">
         {hasExportData && (
@@ -536,6 +546,15 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
               </div>
             )}
           </div>
+        ) : null}
+        {activeTab === 'tasks' && identity.kind === 'project' ? (
+          <ProjectSettingsTasksTab
+            projectId={identity.taskId}
+            agentId={identity.agentId || 'root-agent'}
+            deviceId={deviceId}
+            workspaceId={workspaceId}
+            onClose={onClose}
+          />
         ) : null}
         {activeTab === 'details' || activeTab === 'session' ? (
           <SessionDetailsTab

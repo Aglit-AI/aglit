@@ -14,7 +14,7 @@ test('parses scoped mobile chat routes as session targets', () => {
       sessionId: 'session-1',
       mode: 'chat',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
+      workspaceId: null,
       audit: true,
       loginToken: 'login-1',
       followUp: null,
@@ -27,7 +27,7 @@ test('keeps scoped mobile chat collection routes as start targets', () => {
     type: 'start',
     deviceId: 'device-1',
     mode: 'chat',
-    workspaceId: 'workspace-1',
+    workspaceId: null,
   });
 });
 
@@ -37,7 +37,7 @@ test('preserves an explicit agent on scoped mobile chat collection routes', () =
     agentId: 'aglit-agle-agent',
     deviceId: 'device-1',
     mode: 'chat',
-    workspaceId: 'workspace-1',
+    workspaceId: null,
   });
 });
 
@@ -48,7 +48,7 @@ test('uses root-agent when scoped session routes omit agentId', () => {
     sessionId: 'session-1',
     mode: null,
     deviceId: 'device-1',
-    workspaceId: 'workspace-1',
+    workspaceId: null,
     audit: false,
     loginToken: null,
     followUp: null,
@@ -91,9 +91,24 @@ test('decodes scoped mobile chat route path segments', () => {
     sessionId: 'session 1',
     mode: null,
     deviceId: 'device 1',
-    workspaceId: 'workspace 1',
+    workspaceId: null,
     audit: false,
     loginToken: null,
     followUp: null,
   });
+});
+
+test('preserves explicit workspace scope and follow-up on employee session links', () => {
+  const target = parseDeepLink(
+    'aglit-ai://employees/device-1/chats/session-1?workspaceId=workspace-1&followup=Show+proof'
+  );
+  assert.equal(target?.type, 'session');
+  if (target?.type !== 'session') assert.fail('Expected session target');
+  assert.equal(target.workspaceId, 'workspace-1');
+  assert.equal(target.followUp, 'Show proof');
+});
+
+test('rejects malformed employee routes', () => {
+  assert.equal(parseDeepLink('aglit-ai://employees/device-1/tasks/session-1'), null);
+  assert.equal(parseDeepLink('aglit-ai://employees/device%ZZ/chats/session-1'), null);
 });

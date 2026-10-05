@@ -1,34 +1,32 @@
+import {
+  type EmailTrigger,
+  type ToolPresentation,
+  buildRemoteBrowserRoutePath,
+  matchRemoteBrowserRoute,
+} from '@aglit-ai/types';
+import { renderAglitTaskEmail } from '@aglit-ai/types/task-email-template';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import {
-  buildRemoteBrowserRoutePath,
-  matchRemoteBrowserRoute,
-  type EmailTrigger,
-  type ToolPresentation,
-} from '@aglit-ai/types';
-
-import { renderAglitTaskEmail } from '@aglit-ai/types/task-email-template';
-
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { PathManager } from '../../utils/path-manager';
-import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
-import { FileStorageManager } from '../core/file-storage-manager';
+import {
+  createDesktopPublicApiClient,
+  normalizePublicApiRefreshProvider,
+} from '../../utils/public-api-client';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
-import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import {
   PUBLIC_CHAT_SESSION_TTL_MS,
   RemoteAccessService,
   getDeviceId,
   getManagedRemoteAccessDeviceOverrides,
 } from '../remote/remote-access-service';
-import {
-  createDesktopPublicApiClient,
-  normalizePublicApiRefreshProvider,
-} from '../../utils/public-api-client';
+import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 
 const EMAIL_EVENT_TYPES = new Set([
   'email.received',
@@ -167,6 +165,7 @@ export interface EmailSessionRelayTarget {
   threadId: string;
   toEmail: string;
   replyMailboxEmail?: string;
+  senderMailboxEmail?: string;
   subject: string;
   sourceMessageId?: string;
   internetMessageId?: string;
@@ -204,6 +203,8 @@ export interface EmailAuditLink {
 }
 
 export interface EmailPostOptions {
+  expectedMailboxEmail?: string;
+  introduction?: { internetMessageId: string };
   attachments?: EmailRelayAttachment[];
   auditLink?: EmailAuditLink | null;
   agentName?: string;
@@ -214,6 +215,13 @@ export interface EmailPostOptions {
 
 export interface EmailPostResult {
   sent: boolean;
+  sentMessageId?: string;
+  sentThreadId?: string;
+  alreadySent?: boolean;
+  internetMessageId?: string;
+  fromEmail?: string;
+  toEmail?: string;
+  replyToEmail?: string;
   reason?:
     | 'no_target'
     | 'auth_missing'
@@ -2147,7 +2155,7 @@ export class TaskEmailRelayService {
       directHasPendingApproval = Boolean(
         directSessionDir && (await this.sessionHasPendingToolApproval(directSessionDir))
       );
-      if (directHasPendingApproval) {
+      if (directHasPendingApproval && this.isIntroReplySenderAllowed(direct, inbound)) {
         this.appendDebugLog('resolveSessionForInbound', {
           threadId: inbound.threadId,
           subject: inbound.subject,
@@ -2170,7 +2178,7 @@ export class TaskEmailRelayService {
       mappedHasPendingApproval = Boolean(
         mappedSessionDir && (await this.sessionHasPendingToolApproval(mappedSessionDir))
       );
-      if (mappedHasPendingApproval) {
+      if (mappedHasPendingApproval && this.isIntroReplySenderAllowed(mapped, inbound)) {
         this.appendDebugLog('resolveSessionForInbound', {
           threadId: inbound.threadId,
           subject: inbound.subject,
@@ -2186,10 +2194,12 @@ export class TaskEmailRelayService {
     const fallback = this.shouldAttemptPersistedInboundFallback(inbound)
       ? await this.resolvePersistedSessionForInboundFallback(inbound)
       : null;
-    const selected =
+    const candidate =
       fallback ??
       (mapped && !mappedIsOriginMessage ? mapped : null) ??
       (direct && !directIsOriginMessage ? direct : null);
+    const selected =
+      candidate && this.isIntroReplySenderAllowed(candidate, inbound) ? candidate : null;
     this.appendDebugLog('resolveSessionForInbound', {
       threadId: inbound.threadId,
       subject: inbound.subject,
@@ -2223,7 +2233,25 @@ export class TaskEmailRelayService {
     }
     const internetMessageId = toNonEmptyString(inbound.internetMessageId) ?? '';
     const references = coerceStringArray(inbound.references).join(',');
-    return `${threadId}\0${internetMessageId}\0${references}`;
+    return `${threadId}\0${inbound.messageId ?? ''}\0${internetMessageId}\0${references}\0${normalizeEmailAddress(inbound.fromEmail) ?? ''}`;
+  }
+
+  private isIntroReplySenderAllowed(
+    sessionId: string,
+    inbound: Partial<EmailInboundMessage>
+  ): boolean {
+    const sessionDir = this.findSessionDirectory(sessionId, false);
+    if (!sessionDir) return true;
+    const receiptPath = path.join(sessionDir, 'intro-email-receipt.json');
+    if (!fs.existsSync(receiptPath)) return true;
+    try {
+      const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+      return (
+        normalizeEmailAddress(inbound.fromEmail) === normalizeEmailAddress(receipt.recipientEmail)
+      );
+    } catch {
+      return false;
+    }
   }
 
   private cacheInboundSessionResolution(cacheKey: string | null, sessionId: string | null): void {
@@ -2330,7 +2358,7 @@ export class TaskEmailRelayService {
     if (!trimmedSessionId) {
       return;
     }
-    const existing = this.sessionTargets.get(trimmedSessionId);
+    const existing = this.getSessionRelayTarget(trimmedSessionId);
     const replyMailboxEmail =
       normalizeEmailAddress(replyMailboxEmailOverride) ??
       normalizeEmailAddress(existing?.replyMailboxEmail) ??
@@ -2339,7 +2367,9 @@ export class TaskEmailRelayService {
     this.threadToSession.set(inbound.threadId, trimmedSessionId);
     this.setSessionRelayTarget(trimmedSessionId, {
       threadId: inbound.threadId,
-      toEmail: inbound.replyToEmail ?? inbound.fromEmail,
+      toEmail: existing?.senderMailboxEmail
+        ? existing.toEmail
+        : (inbound.replyToEmail ?? inbound.fromEmail),
       replyMailboxEmail,
       subject: inbound.subject,
       sourceMessageId: inbound.messageId,
@@ -2359,6 +2389,7 @@ export class TaskEmailRelayService {
       threadId: target.threadId,
       toEmail: target.toEmail,
       replyMailboxEmail: target.replyMailboxEmail ?? existing?.replyMailboxEmail,
+      senderMailboxEmail: target.senderMailboxEmail ?? existing?.senderMailboxEmail,
       subject: target.subject || existing?.subject || '',
       sourceMessageId: target.sourceMessageId ?? existing?.sourceMessageId,
       internetMessageId: target.internetMessageId ?? existing?.internetMessageId,
@@ -2858,7 +2889,30 @@ export class TaskEmailRelayService {
     options?: EmailPostOptions
   ): Promise<EmailPostResult> {
     const startedAt = Date.now();
-    const connectedMailboxEmail = await this.getConnectedGoogleMailboxEmail();
+    let connectedMailboxEmail = await this.getConnectedGoogleMailboxEmail();
+    let selectedAccessToken: string | undefined;
+    if (options?.expectedMailboxEmail || target.senderMailboxEmail) {
+      const expectedMailboxEmail = normalizeEmailAddress(
+        options?.expectedMailboxEmail ?? target.senderMailboxEmail
+      );
+      const tokens = await UserOAuthRouter.getGoogleAccessTokensForScopes(
+        this.storageManager,
+        GMAIL_SEND_REQUIRED_SCOPES
+      );
+      const selected = tokens.ok
+        ? tokens.tokens.find(entry => normalizeEmailAddress(entry.email) === expectedMailboxEmail)
+        : undefined;
+      if (!selected || !expectedMailboxEmail) {
+        return {
+          sent: false,
+          reason: 'auth_missing',
+          error:
+            'The configured sender mailbox needs an existing Gmail send connection on its owning device.',
+        };
+      }
+      connectedMailboxEmail = expectedMailboxEmail;
+      selectedAccessToken = selected.accessToken;
+    }
     const deliveryEmail = normalizeEmailAddress(target.toEmail);
     const replyToEmail = normalizeEmailAddress(target.replyMailboxEmail);
     const loopRecipient = getEmailRelayLoopRecipient(
@@ -2886,10 +2940,12 @@ export class TaskEmailRelayService {
           : 'Refusing to send an email reply without a valid recipient',
       };
     }
-    const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
-      this.storageManager,
-      GMAIL_SEND_REQUIRED_SCOPES
-    );
+    const tokenResult = selectedAccessToken
+      ? { ok: true as const, accessToken: selectedAccessToken }
+      : await UserOAuthRouter.getGoogleAccessTokenForScopes(
+          this.storageManager,
+          GMAIL_SEND_REQUIRED_SCOPES
+        );
     if (!tokenResult.ok) {
       return { sent: false, reason: 'auth_missing', error: tokenResult.message };
     }
@@ -2915,9 +2971,41 @@ export class TaskEmailRelayService {
     const senderDisplayName =
       resolveEmailAgentDisplayName(options?.agentName) ??
       resolveEmailAgentLabelFromAddress(senderIdentityEmail);
-    const fromEmail = connectedMailboxEmail ?? senderIdentityEmail;
+    // Intro threads retain their configured employee identity through completion.
+    // The team mailbox is the transport account, not permission to impersonate an alias.
+    let fromEmail = connectedMailboxEmail ?? senderIdentityEmail;
+    if (
+      (options?.introduction || target.senderMailboxEmail) &&
+      replyToEmail &&
+      replyToEmail !== connectedMailboxEmail
+    ) {
+      try {
+        const aliases = await this.fetchGmailJson<{
+          sendAs?: Array<{ sendAsEmail?: string; verificationStatus?: string }>;
+        }>('/settings/sendAs', accessToken);
+        const verified = aliases.sendAs?.some(
+          alias =>
+            normalizeEmailAddress(alias.sendAsEmail) === replyToEmail &&
+            alias.verificationStatus === 'accepted'
+        );
+        if (!verified) {
+          return {
+            sent: false,
+            reason: 'auth_missing',
+            error: `Verify ${replyToEmail} as a Gmail send-as address on the configured mailbox before sending. No shared-address fallback was sent.`,
+          };
+        }
+        fromEmail = replyToEmail;
+      } catch {
+        return {
+          sent: false,
+          reason: 'auth_missing',
+          error: 'Could not verify the employee send-as address on the configured Gmail connection. No email was sent.',
+        };
+      }
+    }
     const fromHeader = fromEmail ? buildAddressHeader(senderDisplayName, fromEmail) : null;
-    const replyToHeader = null;
+    const replyToHeader = options?.introduction || target.senderMailboxEmail ? replyToEmail : null;
     const text = markdownToEmailText(
       appendOutboundEmailTextSections(normalizedMarkdown, target, options)
     );
@@ -2939,6 +3027,7 @@ export class TaskEmailRelayService {
     const mimeLines = [
       ...(fromHeader ? [`From: ${fromHeader}`] : []),
       ...(replyToHeader ? [`Reply-To: ${replyToHeader}`] : []),
+      ...(options?.introduction ? [`Message-ID: ${options.introduction.internetMessageId}`] : []),
       `To: ${deliveryEmail}`,
       `Subject: ${formatReplySubject(target.subject, false)}`,
       'MIME-Version: 1.0',
@@ -3128,7 +3217,178 @@ export class TaskEmailRelayService {
     console.log(
       `✉️ [TaskEmailRelay] Gmail reply sent threadId=${target.threadId} sentThreadId=${sentThreadId ?? 'unknown'} to=${deliveryEmail} durationMs=${Date.now() - startedAt}`
     );
-    return { sent: true };
+    return {
+      sent: true,
+      ...(sentMessageId ? { sentMessageId } : {}),
+      ...(sentThreadId ? { sentThreadId } : {}),
+      ...(fromEmail ? { fromEmail } : {}),
+      ...(deliveryEmail ? { toEmail: deliveryEmail } : {}),
+      ...(replyToHeader ? { replyToEmail: replyToHeader } : {}),
+    };
+  }
+
+  public async sendIntroEmail(input: {
+    agentId: string;
+    sessionId: string;
+    recipientEmail: string;
+    mailboxEmail: string;
+    replyAlias: string;
+    agentName: string;
+    workspaceId: string;
+    emailTaskId: string;
+  }): Promise<EmailPostResult> {
+    const recipientEmail = normalizeEmailAddress(input.recipientEmail);
+    const mailboxEmail = normalizeEmailAddress(input.mailboxEmail);
+    const replyAlias = normalizeEmailAddress(input.replyAlias);
+    const sessionDir = this.findSessionDirectory(input.sessionId, false);
+    if (!sessionDir || this.resolveAgentIdForSession(input.sessionId) !== input.agentId) {
+      return {
+        sent: false,
+        reason: 'no_target',
+        error: 'Intro requires an existing chat on the sender agent device.',
+      };
+    }
+    const config = JSON.parse(
+      fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf8')
+    );
+    if (
+      !recipientEmail ||
+      !mailboxEmail ||
+      !replyAlias ||
+      !input.workspaceId || config.workspaceId !== input.workspaceId ||
+      (normalizeEmailAddress(config.remoteAuth?.userEmail) ??
+        (config.emailIntro?.emailTaskId === input.emailTaskId
+          ? normalizeEmailAddress(config.emailIntro?.recipientEmail)
+          : null)) !== recipientEmail
+    ) {
+      return {
+        sent: false,
+        reason: 'no_target',
+        error:
+          'Intro recipient must match the existing authenticated chat recipient. No access was granted.',
+      };
+    }
+    const existing = this.getSessionRelayTarget(input.sessionId);
+    if (existing && normalizeEmailAddress(existing.toEmail) !== recipientEmail) {
+      return {
+        sent: false,
+        reason: 'no_target',
+        error: 'This chat already belongs to a different email recipient.',
+      };
+    }
+    const receiptPath = path.join(sessionDir, 'intro-email-receipt.json');
+    const internetMessageId = `<aglit-intro-${crypto.randomUUID()}@aglit.ai>`;
+    // An exclusive durable claim also protects concurrent calls and process restarts.
+    // Unknown delivery remains claimed: check Sent before any operator recovery.
+    try {
+      fs.writeFileSync(
+        receiptPath,
+        JSON.stringify({ status: 'sending', recipientEmail, internetMessageId }),
+        { flag: 'wx' }
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+      if (receipt.status === 'sent' && receipt.recipientEmail === recipientEmail) {
+        this.setSessionRelayTarget(input.sessionId, receipt.target);
+        this.threadToSession.set(receipt.target.threadId, input.sessionId);
+        return { ...receipt.result, alreadySent: true };
+      }
+      return {
+        sent: false,
+        reason: 'duplicate',
+        error:
+          'An intro send is pending or unconfirmed. Inspect Gmail Sent using the saved Message-ID before recovery; do not resend.',
+      };
+    }
+    const subject = `Meet ${input.agentName} — your Aglit assistant`;
+    const target: EmailSessionRelayTarget = {
+      threadId: `session:${input.sessionId}`,
+      toEmail: recipientEmail,
+      replyMailboxEmail: replyAlias,
+      senderMailboxEmail: mailboxEmail,
+      subject,
+      references: [],
+      progressRelayMode: 'first',
+    };
+    try {
+      const auditLink = await this.createRecipientAuditLink(
+        input.agentId,
+        input.sessionId,
+        recipientEmail
+      );
+      if (!auditLink) {
+        fs.unlinkSync(receiptPath);
+        return {
+          sent: false,
+          reason: 'no_target',
+          error: 'A recipient-bound login link could not be created. No email was sent.',
+        };
+      }
+      const result = await this.postMessage(
+        target,
+        [
+          `Hi, I’m ${input.agentName}, your Aglit assistant.`,
+          '',
+          'I can help with research, projects, recurring work, and everyday tasks.',
+          '',
+          'Use the login button below to open your chat, or reply to this email with the work you want me to do. I’ll reply in this thread when it’s finished.',
+        ].join('\n'),
+        {
+          agentName: input.agentName,
+          auditLink,
+          auditLinkLabel: 'Open Aglit',
+          expectedMailboxEmail: mailboxEmail,
+          introduction: { internetMessageId },
+        }
+      );
+      if (!result.sent) {
+        // These failures occur before Gmail receives a send request.
+        if (result.reason === 'auth_missing' || result.reason === 'loop_prevention') {
+          fs.unlinkSync(receiptPath);
+        }
+        return result;
+      }
+      if (!result.sentMessageId || !result.sentThreadId) {
+        return {
+          sent: false,
+          reason: 'api_error',
+          error:
+            'Gmail accepted the send without complete message/thread receipts. Inspect Sent before recovery; do not resend.',
+        };
+      }
+      const sentTarget = {
+        ...target,
+        threadId: result.sentThreadId,
+        sourceMessageId: result.sentMessageId,
+        internetMessageId,
+        references: [internetMessageId],
+      };
+      const receiptResult = { ...result, internetMessageId };
+      fs.writeFileSync(
+        receiptPath,
+        JSON.stringify(
+          {
+            status: 'sent',
+            recipientEmail,
+            target: sentTarget,
+            result: receiptResult,
+          },
+          null,
+          2
+        )
+      );
+      this.setSessionRelayTarget(input.sessionId, sentTarget);
+      this.threadToSession.set(sentTarget.threadId, input.sessionId);
+      return receiptResult;
+    } catch (error) {
+      // Retain the claim if delivery or persistence is uncertain.
+      return {
+        sent: false,
+        reason: 'api_error',
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   public async createAuditLink(
@@ -3144,7 +3404,15 @@ export class TaskEmailRelayService {
     if (!trimmedAgentId || !trimmedSessionId || !target) {
       return null;
     }
+    return this.createRecipientAuditLink(trimmedAgentId, trimmedSessionId, target.toEmail, options);
+  }
 
+  private async createRecipientAuditLink(
+    trimmedAgentId: string,
+    trimmedSessionId: string,
+    recipientEmail: string,
+    options?: { workspaceUrl?: string | null }
+  ): Promise<EmailAuditLink | null> {
     let remoteAccessService: RemoteAccessService;
     try {
       remoteAccessService = container.resolve(RemoteAccessService);
@@ -3167,7 +3435,7 @@ export class TaskEmailRelayService {
       remoteAccessService.createPublicChatLoginLink(
         trimmedAgentId,
         trimmedSessionId,
-        target.toEmail,
+        recipientEmail,
         { ttlMs: PUBLIC_CHAT_SESSION_TTL_MS }
       );
 
@@ -3178,7 +3446,7 @@ export class TaskEmailRelayService {
     return {
       url: url.toString(),
       expiresAt: new Date(expiresAtMs).toISOString(),
-      recipientEmail: target.toEmail,
+      recipientEmail,
       sessionId: trimmedSessionId,
       agentId: trimmedAgentId,
       loginToken,
@@ -3575,6 +3843,7 @@ export class TaskEmailRelayService {
         threadId,
         toEmail,
         replyMailboxEmail: toNonEmptyString(parsed.replyMailboxEmail) ?? undefined,
+        senderMailboxEmail: toNonEmptyString(parsed.senderMailboxEmail) ?? undefined,
         subject,
         sourceMessageId: toNonEmptyString(parsed.sourceMessageId) ?? undefined,
         internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,

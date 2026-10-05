@@ -6,6 +6,7 @@ import type { Provider } from '@aglit-ai/types';
 import { Bot, UserPlus, Zap } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
+import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
@@ -77,6 +78,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   workspaceId,
 }: SessionDetailsTabProps) {
   const { t } = useTypedTranslation();
+  const identity = useChatSettingsIdentity({ sessionId: displaySessionId, deviceId, workspaceId });
   const currentSession = useSessionConversationStore(
     state => state.conversations[displaySessionId] ?? null
   );
@@ -219,7 +221,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
       {onSaveChatTitle ? (
         <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2 flex items-center gap-2">
           <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">
-            {t('common.sessionSettings.chatName')}
+            {identity.label} name
           </span>
           <input
             type="text"

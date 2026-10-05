@@ -3091,7 +3091,9 @@ export class ChatHistoryService {
       !hasTerminalData &&
       extractedInfo.defaultStarred !== true &&
       extractedInfo.hiddenUntilUserMessage !== true &&
-      extractedInfo.awaitingUserMessage !== true
+      extractedInfo.awaitingUserMessage !== true &&
+      // A task preallocates its chat before the first message; it is a valid empty chat.
+      !extractedInfo.taskId
     ) {
       return null;
     }

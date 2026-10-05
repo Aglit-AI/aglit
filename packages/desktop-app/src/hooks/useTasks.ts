@@ -815,6 +815,14 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
       workspaceId?: string;
       defaultWorkspaceId?: string;
     }): Promise<RunTaskResponse> => {
+      const mutationScope = requireMutationScope();
+      const targetWorkspaceId = mutationScope?.workspaceId ?? workspaceId;
+      if (
+        (workspaceId && targetWorkspaceId && workspaceId !== targetWorkspaceId) ||
+        (defaultWorkspaceId && targetWorkspaceId && defaultWorkspaceId !== targetWorkspaceId)
+      ) {
+        throw new Error('The task workspace changed. Reopen the task before changing it.');
+      }
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
@@ -824,11 +832,11 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
           ...(parameters ? { parameters } : {}),
           ...(toolArguments ? { arguments: toolArguments } : {}),
           ...(executionContext ? { executionContext } : {}),
-          ...(workspaceId ? { workspaceId } : {}),
-          ...(defaultWorkspaceId ? { default_workspace_id: defaultWorkspaceId } : {}),
-          ...(workspaceId ? { strict_workspace_scope: true } : {}),
+          ...(targetWorkspaceId
+            ? { workspaceId: targetWorkspaceId, strict_workspace_scope: true }
+            : {}),
         },
-        ...requireMutationScope(),
+        ...mutationScope,
         x_aglit_ai_tool_reason: 'UI: Run task now',
         x_aglit_ai_risk_score: 45,
         hiddenFromConversation: false,

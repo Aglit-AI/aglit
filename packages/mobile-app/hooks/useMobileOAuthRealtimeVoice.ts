@@ -95,7 +95,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
         ExpoCrypto.digestStringAsync(ExpoCrypto.CryptoDigestAlgorithm.SHA256, value)
       ),
       deliver: transport.deliver,
-      onError: (_error, turn) => {
+      onError: (error, turn) => {
         const scope = activeScope.current;
         if (
           turn &&
@@ -106,6 +106,13 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
             turn.scope.agentId !== scope.agentId ||
             turn.scope.sessionId !== scope.sessionId)
         ) return;
+        const status =
+          error && typeof error === 'object' && 'status' in error
+            ? Number((error as { status: unknown }).status)
+            : null;
+        // The outbox retains and retries an unconfirmed turn with its original ID.
+        // A slow receipt or temporary network failure must not end the audio call.
+        if (turn && ![401, 403, 404, 409].includes(status ?? 0)) return;
         emit({
           type: 'error',
           message: 'Voice request is saved. Open this chat to reconnect and send it.',
