@@ -150,7 +150,11 @@ describe('sseSubscriptionManager session lifecycle state', () => {
       await Promise.resolve();
       expect(globalThis.fetch).toHaveBeenCalledTimes(1);
       manager.abortController.abort();
-      respond({ ok: false, status: 401, text: async () => '{"error":"unauthorized"}' });
+      respond({
+        ok: false,
+        status: 401,
+        text: async () => '{"error":"unauthorized"}',
+      });
       await Promise.resolve();
       await Promise.resolve();
       expect(authFailure).not.toHaveBeenCalled();
@@ -187,7 +191,10 @@ describe('sseSubscriptionManager session lifecycle state', () => {
   it('keeps a sent follow-up active across old terminal and absent snapshots', () => {
     const sessionId = 'optimistic-follow-up';
     manager.updateSessions([
-      makeSnapshot(sessionId, { status: 'stopped', executionStatus: 'completed' }),
+      makeSnapshot(sessionId, {
+        status: 'stopped',
+        executionStatus: 'completed',
+      }),
     ]);
     manager.beginLocalTurn(sessionId, 'agent-1');
     expect(manager.getSession(sessionId)?.status).toBe('active');
@@ -240,7 +247,10 @@ describe('sseSubscriptionManager session lifecycle state', () => {
   it('keeps the event transport active only during the shared background automation lease', () => {
     const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
     jest.useFakeTimers();
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    });
     try {
       expect(manager.computeIsClientActive()).toBe(false);
       window.dispatchEvent(new Event('aglitBrowserAutomationActivity'));
@@ -277,6 +287,34 @@ describe('sseSubscriptionManager session lifecycle state', () => {
     ).toBe(true);
   });
 
+  it('preserves the actual approval when a pending waiter starts', () => {
+    const sessionId = 'session-approval-waiter';
+    const originalApproval = makePausedAction(sessionId);
+    manager.updateSessions([
+      makeSnapshot(sessionId, {
+        hasPendingApproval: true,
+        pausedAction: originalApproval,
+      }),
+    ]);
+
+    manager.handleGlobalSessionEvent(
+      sessionId,
+      {
+        type: 'tool_start',
+        data: {
+          id: 'waiter',
+          toolName: 'p1_system',
+          arguments: { action: 'wait', tool_execution_id: originalApproval.id },
+          metadata: { status: 'pending' },
+        },
+      },
+      'agent-1'
+    );
+
+    expect(manager.getSession(sessionId).hasPendingApproval).toBe(true);
+    expect(manager.getSession(sessionId).pausedAction).toEqual(originalApproval);
+  });
+
   it('clears streaming and pending approval state on global session_stop', () => {
     const sessionId = 'session-stop';
     manager.updateSessions([
@@ -306,7 +344,10 @@ describe('sseSubscriptionManager session lifecycle state', () => {
   it('does not revive a locally stopped session from newer activity on the same stream', () => {
     const sessionId = 'session-stop-race';
     manager.updateSessions([
-      makeSnapshot(sessionId, { streamId: 'stream-stop-race', lastActivity: 1000 }),
+      makeSnapshot(sessionId, {
+        streamId: 'stream-stop-race',
+        lastActivity: 1000,
+      }),
     ]);
 
     manager.markSessionStoppedLocally(sessionId, { suppressEnded: true });
@@ -329,7 +370,10 @@ describe('sseSubscriptionManager session lifecycle state', () => {
     manager.updateSessions([makeSnapshot(sessionId)]);
     manager.markSessionStoppedLocally(sessionId, { suppressEnded: true });
 
-    sessionEventsManagerMock.injectEvent(sessionId, { type: 'text_delta', text: 'too late' });
+    sessionEventsManagerMock.injectEvent(sessionId, {
+      type: 'text_delta',
+      text: 'too late',
+    });
     manager.handleSessionEvent(sessionId);
 
     expect(manager.getSession(sessionId)).toMatchObject({
@@ -440,7 +484,10 @@ describe('sseSubscriptionManager session lifecycle state', () => {
 
       manager.handleGlobalSessionEvent(
         sessionId,
-        { type: 'tool_complete', data: { toolName: 'p1_system', arguments: { action } } },
+        {
+          type: 'tool_complete',
+          data: { toolName: 'p1_system', arguments: { action } },
+        },
         'agent-1'
       );
 
@@ -450,7 +497,9 @@ describe('sseSubscriptionManager session lifecycle state', () => {
         toolExecutionActive: false,
       });
 
-      sessionEventsManagerMock.injectEvent(sessionId, { type: 'follow_up_received' });
+      sessionEventsManagerMock.injectEvent(sessionId, {
+        type: 'follow_up_received',
+      });
       manager.handleSessionEvent(sessionId);
       expect(manager.getSession(sessionId)?.status).toBe('active');
     }

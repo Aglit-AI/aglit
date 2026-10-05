@@ -93,7 +93,7 @@ const resolveIsPendingToolApproval = ({
   }
 
   const metadataStatus = toNonEmptyString(toolMeta?.status)?.toLowerCase() ?? null;
-  if (metadataStatus === 'pending' || metadataStatus === 'pending_approval') {
+  if (metadataStatus === 'awaiting_approval' || metadataStatus === 'pending_approval') {
     return true;
   }
 
@@ -765,7 +765,10 @@ class SSESubscriptionManager {
     )
       return () => {};
     if (this.localPendingTurns.has(sessionId)) return () => {};
-    const pending = { startedAt: Date.now(), previous: previous ? { ...previous } : undefined };
+    const pending = {
+      startedAt: Date.now(),
+      previous: previous ? { ...previous } : undefined,
+    };
     this.localPendingTurns.set(sessionId, pending);
     this.localStoppedSessions.delete(sessionId);
     this.recentlyEndedSessions.delete(sessionId);
@@ -794,7 +797,10 @@ class SSESubscriptionManager {
       else this.sessions.delete(sessionId);
       if (!pending.previous || pending.previous.status !== 'active') {
         this.markSessionEnded(sessionId);
-        this.localStoppedSessions.set(sessionId, { agentId, stoppedAt: pending.startedAt });
+        this.localStoppedSessions.set(sessionId, {
+          agentId,
+          stoppedAt: pending.startedAt,
+        });
       }
       this.notifyListeners(true);
     };
@@ -1161,7 +1167,9 @@ class SSESubscriptionManager {
         if (queryClient?.invalidateQueries) {
           queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
           if (updatedAgentId) {
-            queryClient.invalidateQueries({ queryKey: agentKeys.detail(updatedAgentId) });
+            queryClient.invalidateQueries({
+              queryKey: agentKeys.detail(updatedAgentId),
+            });
           }
           queryClient.invalidateQueries({ queryKey: ['memories'] });
         }
@@ -1605,10 +1613,7 @@ class SSESubscriptionManager {
    */
   private getSnapshotScope(): string {
     const scope = useRemoteScopeStore.getState();
-    return JSON.stringify([
-      scope.enabled,
-      scope.deviceId ?? scope.activeContext?.deviceId ?? null,
-    ]);
+    return JSON.stringify([scope.enabled, scope.deviceId ?? scope.activeContext?.deviceId ?? null]);
   }
 
   private updateSessions(
@@ -2177,7 +2182,9 @@ class SSESubscriptionManager {
     const useIdleCallback = typeof window.requestIdleCallback === 'function';
     const schedule = (callback: () => void): number => {
       if (useIdleCallback) {
-        return window.requestIdleCallback(callback, { timeout: 800 }) as unknown as number;
+        return window.requestIdleCallback(callback, {
+          timeout: 800,
+        }) as unknown as number;
       }
       return window.setTimeout(callback, 800);
     };
