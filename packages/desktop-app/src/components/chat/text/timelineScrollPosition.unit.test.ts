@@ -30,4 +30,11 @@ describe('persistent timeline following', () => {
   it('does not interpret a shrinking tool card during animation as scrolling up', () => {
     expect(resolveTimelineFollowing(true, 300, 500, 800, 1000, 500, true)).toBe(true);
   });
+  it('keeps following when viewport growth lowers scrollTop at the end', () => {
+    expect(resolveTimelineFollowing(true, 400, 500, 1000, 1000, 600, false, 500)).toBe(true);
+    expect(resolveTimelineFollowing(true, 400, 400, 1000, 1000, 600, false, 600)).toBe(true);
+  });
+  it('preserves history reading while the viewport changes size', () => {
+    expect(resolveTimelineFollowing(false, 300, 400, 1000, 1000, 600, false, 500)).toBe(false);
+  });
 });
