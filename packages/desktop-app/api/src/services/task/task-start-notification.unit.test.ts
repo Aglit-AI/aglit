@@ -10,11 +10,13 @@ function setup() {
     claimProgressUpdate: jest.fn(async ({ eventKey }: { eventKey: string }) => {
       if (claims.has(eventKey)) return false;
       claims.add(eventKey);
+      events.set(eventKey, { type: 'task_progress_update' });
       return true;
     }),
-    releaseProgressUpdate: jest.fn(async ({ eventKey }: { eventKey: string }) =>
-      claims.delete(eventKey)
-    ),
+    releaseProgressUpdate: jest.fn(async ({ eventKey }: { eventKey: string }) => {
+      events.delete(eventKey);
+      return claims.delete(eventKey);
+    }),
     appendEvent: jest.fn(async ({ idempotencyKey }: { idempotencyKey: string }) => {
       events.set(idempotencyKey, {});
     }),
@@ -77,5 +79,12 @@ describe('initial task speech delivery', () => {
     );
     expect(next).not.toHaveBeenCalled();
     expect(s.runtime.releaseProgressUpdate).not.toHaveBeenCalled();
+    const dueProgress = await resolveTaskProgressCheckpoint(
+      s.runtime as never,
+      { metadata: { taskId: 'task', taskRunId: 'run' } } as never,
+      1000 + c.intervalMs,
+      true
+    );
+    expect(dueProgress).toMatchObject({ interval: 1, eventKey: 'task-progress:task:run:1' });
   });
 });
