@@ -65,8 +65,15 @@ export const resolveTaskProgressCheckpoint = async (
 
   const intervalMs = getTaskProgressIntervalMs();
   const initialEventKey = `task-progress:${taskId}:${runId}:0`;
-  const initialSpeak = includeInitialSpeak && !(await runtime.getEvent(initialEventKey));
-  const interval = initialSpeak ? 0 : Math.floor((now - startedAt) / intervalMs);
+  const elapsedInterval = Math.floor((now - startedAt) / intervalMs);
+  // A retained start claim prevents duplicate delivery when the marker write fails.
+  // Once progress is due, do not let the missing marker pin every speak to interval zero.
+  const initialSpeak =
+    includeInitialSpeak &&
+    !(await runtime.getEvent(initialEventKey)) &&
+    (elapsedInterval < 1 ||
+      !(await runtime.getEvent(`task-start-speak:${taskId}:${runId}`)));
+  const interval = initialSpeak ? 0 : elapsedInterval;
   if (interval < 1 && !initialSpeak) return null;
 
   const eventKey = `task-progress:${taskId}:${runId}:${interval}`;
