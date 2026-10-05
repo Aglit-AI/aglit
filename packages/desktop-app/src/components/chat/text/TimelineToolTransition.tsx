@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useState } from 'react';
 
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 
@@ -6,10 +6,10 @@ import { FormattedToolRequestAndResponse } from '../FormattedToolRequestAndRespo
 import { TimelineToolPreviewProvider } from '../tool-previews/TimelineToolPreviewContext';
 import { resolveToolExecutionKey } from '../toolIdentifiers';
 
-const TRANSITION_MS = 320;
+const TRANSITION_MS = 180;
 
 /** Keep the outgoing preview mounted during a short, non-interactive crossfade. */
-export function TimelineToolTransition({
+export const TimelineToolTransition = memo(function TimelineToolTransition({
   execution,
   sessionId,
 }: {
@@ -31,42 +31,6 @@ export function TimelineToolTransition({
     // Keep the latest result without restarting the transition for streamed updates.
     setFrames({ ...frames, execution });
   }
-  const containerRef = useRef<HTMLDivElement>(null);
-  const currentRef = useRef<HTMLDivElement>(null);
-  const lastHeightRef = useRef<number | null>(null);
-  const heightAnimationRef = useRef<Animation | null>(null);
-
-  useLayoutEffect(() => {
-    const container = containerRef.current;
-    const current = currentRef.current;
-    if (!container || !current) return;
-    const resize = () => {
-      const nextHeight = current.getBoundingClientRect().height;
-      const previousHeight = lastHeightRef.current;
-      if (previousHeight === nextHeight || nextHeight <= 0) return;
-      const fromHeight = container.getBoundingClientRect().height;
-      heightAnimationRef.current?.cancel();
-      lastHeightRef.current = nextHeight;
-      if (
-        previousHeight === null ||
-        !container.animate ||
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      )
-        return;
-      heightAnimationRef.current = container.animate(
-        [
-          { height: `${fromHeight === nextHeight ? previousHeight : fromHeight}px` },
-          { height: `${nextHeight}px` },
-        ],
-        { duration: TRANSITION_MS, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
-      );
-    };
-    resize();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize);
-    observer?.observe(current);
-    return () => observer?.disconnect();
-  }, [key]);
-
   useLayoutEffect(() => {
     if (!frames.previous) return;
     const timer = window.setTimeout(
@@ -76,25 +40,22 @@ export function TimelineToolTransition({
     return () => window.clearTimeout(timer);
   }, [frames.key, frames.previous]);
 
-  useLayoutEffect(() => () => heightAnimationRef.current?.cancel(), []);
-
   const visibleFrames = frames.previous
     ? [frames.previous, { key, execution }]
     : [{ key, execution }];
   return (
-    <div ref={containerRef} className="timeline-tool-transition">
+    <div className="timeline-tool-transition h-full">
       {visibleFrames.map(frame => {
         const outgoing = frame.key !== key;
         return (
           <div
             key={frame.key}
-            ref={outgoing ? undefined : currentRef}
             className={
               outgoing
-                ? 'timeline-tool-outgoing'
+                ? 'timeline-tool-outgoing h-full'
                 : frames.previous
-                  ? 'timeline-tool-incoming'
-                  : undefined
+                  ? 'timeline-tool-incoming h-full'
+                  : 'h-full'
             }
             aria-hidden={outgoing || undefined}
             inert={outgoing || undefined}
@@ -105,6 +66,7 @@ export function TimelineToolTransition({
                 execution={frame.execution}
                 showRequest
                 showResponse
+                showHeader={false}
                 sessionId={sessionId}
               />
             </TimelineToolPreviewProvider>
@@ -113,4 +75,4 @@ export function TimelineToolTransition({
       })}
     </div>
   );
-}
+});

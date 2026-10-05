@@ -337,9 +337,7 @@ export function buildTimelineItems(
   const visibleMessages = includeHiddenMessages
     ? allMessages
     : allMessages.filter(
-        message =>
-          message.hidden !== true &&
-          !isCompletionProofNagMessage(message)
+        message => message.hidden !== true && !isCompletionProofNagMessage(message)
       );
   // Causal event sequence is authoritative when persisted; timestamps only order legacy records
   // that predate explicit sequence metadata.
@@ -3485,6 +3483,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     (behavior: 'smooth' | 'auto' = 'smooth') => {
       const container = scrollContainerRef.current;
       if (!container) return;
+      if (behavior === 'auto') cancelSmoothTimelineScroll();
       if (isTimelineAtBottom(container.scrollHeight, container.scrollTop, container.clientHeight)) {
         return;
       }
@@ -4056,13 +4055,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return;
     }
 
-    const raf = requestAnimationFrame(() => {
-      if (isAtBottomRef.current) {
-        scrollToTimelineEnd('smooth');
-      }
-    });
-
-    return () => cancelAnimationFrame(raf);
+    scrollToTimelineEnd('auto');
   }, [
     cleanStreamingText.length,
     displayItems.length,
@@ -4100,11 +4093,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         ) {
           return;
         }
-        scrollToTimelineEnd('smooth');
+        scrollToTimelineEnd('auto');
       });
     });
 
     observer.observe(content);
+    observer.observe(container);
     return () => {
       observer.disconnect();
       if (contentResizeFrameRef.current !== null) {
@@ -4371,7 +4365,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         }}
         onTouchMoveCapture={event => {
           const y = event.touches[0]?.clientY;
-          if (y !== undefined && timelineTouchYRef.current !== null && y > timelineTouchYRef.current) {
+          if (
+            y !== undefined &&
+            timelineTouchYRef.current !== null &&
+            y > timelineTouchYRef.current
+          ) {
             pauseTimelineFollowing();
           }
           timelineTouchYRef.current = y ?? null;
