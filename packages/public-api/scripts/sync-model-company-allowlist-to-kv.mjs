@@ -441,26 +441,17 @@ const buildRecords = generated => {
   return records;
 };
 
-export const validateDeviceCompanyScope = (registry, deviceId) => {
-  const device = registry.find(entry => entry.deviceId === deviceId);
-  const companyId = normalizeCompanyId(device?.remoteAccess?.companyId);
-  if (
-    !device ||
-    device.rolloutEnabled !== true ||
-    device.remoteAccess?.enabled !== true ||
-    device.remoteAccess?.scopeType !== 'company' ||
-    normalizeCompanyId(device.remoteAccess.scopeId) !== companyId ||
-    !companyId ||
-    [...collectWorkspaceCompanies(device).keys()].some(id => id !== companyId)
-  ) {
-    throw new Error(`Device requires one verified enabled company scope: ${deviceId}`);
-  }
-  return companyId;
-};
-
 export const selectDeviceRecords = (records, registry, deviceId) => {
-  const companyId = validateDeviceCompanyScope(registry, deviceId);
-  const keys = [`${COMPANY_KEY_PREFIX}${companyId}`, `${DEVICE_KEY_PREFIX}${deviceId}`];
+  const device = registry.find(entry => entry.deviceId === deviceId);
+  if (!device || device.rolloutEnabled !== true) {
+    throw new Error(`Unknown or disabled managed device: ${deviceId}`);
+  }
+  // Model company configuration follows workspaces. Tunnel routing metadata is
+  // independent; neither record grants device access (team permissions do).
+  const keys = [
+    ...[...collectWorkspaceCompanies(device).keys()].sort().map(id => `${COMPANY_KEY_PREFIX}${id}`),
+    `${DEVICE_KEY_PREFIX}${deviceId}`,
+  ];
   if (keys.some(key => !records.has(key))) {
     throw new Error(`Missing allowlist records for device: ${deviceId}`);
   }

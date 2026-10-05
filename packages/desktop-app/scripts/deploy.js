@@ -11479,14 +11479,6 @@ async function main() {
         managedOs,
         managedAll,
       });
-      if (managedDeviceIds.length) {
-        const { validateDeviceCompanyScope } = await import(
-          toFileUrlPath(MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH)
-        );
-        for (const deviceId of managedDeviceIds) {
-          validateDeviceCompanyScope(readManagedDeviceRegistry(), deviceId);
-        }
-      }
       if (!isDryRun) {
         preflightManagedRolloutTransports({ hosts: rolloutHosts });
         for (const host of rolloutHosts.filter(entry => entry.platform === 'mac')) {
