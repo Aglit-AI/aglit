@@ -648,6 +648,7 @@ const MiniChat = memo(function MiniChat({
             workspaceId={chat.workspaceId}
             deviceId={chat.deviceId}
             sessionId={chat.sessionId}
+            initialSession={conversation ?? undefined}
             agentConfigOverride={agentConfigOverride}
             mode="text"
             windowed={true}

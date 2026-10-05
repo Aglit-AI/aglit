@@ -82,6 +82,7 @@ import { isTimelineAtBottom } from './timelineScrollPosition';
 import { timelineScrollRestoration } from './timelineScrollRestoration';
 import { fingerprintToolRecord } from './toolTimelineFingerprint';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
+import { useTimelineActivityFollow } from './useTimelineActivityFollow';
 import { useTimelineEntryMotion } from './useTimelineEntryMotion';
 
 const resolveSystemAction = (
@@ -3504,38 +3505,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     ],
     [session.messages, stableToolExecutions]
   );
-  const previousLiveActivityRef = useRef<{
-    sessionId: string;
-    keys: Set<string>;
-    latest: number;
-  } | null>(null);
-  useEffect(() => {
-    const previous = previousLiveActivityRef.current;
-    const latest = liveActivity.reduce((value, entry) => Math.max(value, entry.timestamp), 0);
-    previousLiveActivityRef.current = {
-      sessionId: session.id,
-      keys: new Set(liveActivity.map(entry => entry.key)),
-      latest,
-    };
-    if (
-      !previous ||
-      previous.sessionId !== session.id ||
-      !previous.keys.size ||
-      effectiveLoadingOlderHistory ||
-      olderHistoryRestoreRef.current?.pending
-    )
-      return;
-    // Paginated history and initial hydration never steal the viewport. A newly
-    // arriving message or tool follows even when the user was reading above it.
-    if (
-      !liveActivity.some(
-        entry => !previous.keys.has(entry.key) && entry.timestamp >= previous.latest
-      )
-    )
-      return;
-    const frame = requestAnimationFrame(() => scrollToTimelineEnd('smooth'));
-    return () => cancelAnimationFrame(frame);
-  }, [liveActivity, session.id, effectiveLoadingOlderHistory, scrollToTimelineEnd]);
+  useTimelineActivityFollow({
+    sessionId: session.id,
+    activity: liveActivity,
+    loadingHistory: effectiveLoadingOlderHistory,
+    historyRestoreRef: olderHistoryRestoreRef,
+    atBottomRef: isAtBottomRef,
+    scrollFrameRef: smoothScrollFrameRef,
+    scrollToEnd: scrollToTimelineEnd,
+  });
 
   useEffect(() => cancelSmoothTimelineScroll, [cancelSmoothTimelineScroll, session.id]);
 
@@ -3680,8 +3658,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     // Use RAF to ensure DOM is fully rendered
     const raf = requestAnimationFrame(() => {
-      scrollToTimelineEnd('auto');
-      setIsAtBottom(true);
+      if (isAtBottomRef.current) {
+        scrollToTimelineEnd('auto');
+        setIsAtBottom(true);
+      }
     });
 
     return () => cancelAnimationFrame(raf);
@@ -4052,7 +4032,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
 
     const raf = requestAnimationFrame(() => {
-      scrollToTimelineEnd('smooth');
+      if (isAtBottomRef.current || smoothScrollFrameRef.current !== null) {
+        scrollToTimelineEnd('smooth');
+      }
     });
 
     return () => cancelAnimationFrame(raf);

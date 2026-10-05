@@ -30,6 +30,10 @@ import {
   scopedConversationKey,
   useSessionConversationStore,
 } from './sessionConversationStore';
+import {
+  appendNewChatLaunchMessage,
+  markNewChatLaunchMessageSent,
+} from '../utils/newChatLaunchMessage';
 
 const a = {
   deviceId: 'device-a',
@@ -59,6 +63,38 @@ beforeEach(() => {
   mockChats.splice(0, mockChats.length, a, b, c);
   window.sessionStorage.clear();
   useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
+});
+
+it('shows the first launch turn in its exact scope before any hydration or model reply', () => {
+  const input = { ...a, message: 'My first message', attachments: [] };
+  const id = appendNewChatLaunchMessage(input);
+  const store = useSessionConversationStore.getState();
+  expect(selectScopedConversation(store.conversations, a.sessionId, a)?.messages[0]).toMatchObject({
+    content: 'My first message',
+    role: 'user',
+    status: 'queued',
+    clientMessageId: id,
+  });
+  expect(selectScopedConversation(store.conversations, a.sessionId, b)).toBeNull();
+  markNewChatLaunchMessageSent(input, id);
+  expect(store.getConversation(a.sessionId, a)?.messages[0].status).toBe('sent');
+  store.updateConversation(a.sessionId, { ...conversation(a, 'empty hydrate'), messages: [] });
+  expect(store.getConversation(a.sessionId, a)?.messages.map(message => message.content)).toEqual([
+    'My first message',
+  ]);
+  store.updateConversation(a.sessionId, {
+    ...conversation(a, 'server echo'),
+    messages: [
+      {
+        clientMessageId: id,
+        role: 'user',
+        content: input.message,
+        status: 'sent',
+        timestamp: new Date(),
+      },
+    ],
+  });
+  expect(store.getConversation(a.sessionId, a)?.messages).toHaveLength(1);
 });
 
 it('keeps independent transcripts when colliding employee/team responses arrive after selection changes', () => {
