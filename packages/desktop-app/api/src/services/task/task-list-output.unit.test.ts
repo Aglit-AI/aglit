@@ -40,6 +40,12 @@ describe('compactTaskForList', () => {
 
 
 describe('agent task navigation summary', () => {
+  it('preserves actionable attention in bounded navigation output', () => {
+    expect(summarizeTaskForNavigation({ id: 'task', status: 'active', attentionReason: 'Owner: finish proof and mark complete' } as any))
+      .toMatchObject({ attentionReason: 'Owner: finish proof and mark complete' });
+    expect(summarizeTaskForNavigation({ id: 'task', status: 'completed', attentionReason: null } as any))
+      .toMatchObject({ attentionReason: null });
+  });
   it.each([null, 0, 50])('preserves canonical progress and its nullable percentage %s', percentageComplete => {
     const progress = { percentageComplete, completed: percentageComplete === null ? null : percentageComplete / 25,
       total: percentageComplete === null ? null : 4, basis: 'original_acceptance_todos',

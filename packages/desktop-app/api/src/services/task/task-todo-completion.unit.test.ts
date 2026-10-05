@@ -17,6 +17,10 @@ const todo = (status = "completed", overrides = {}) =>
   }) as SessionTodoItem;
 
 describe("completed todo task transition", () => {
+  it("preserves an acceptance gap despite a completed checklist", () => {
+    expect(completedTodoTaskUpdate(task({ attentionReason: 'Missing working proof' }), [todo()])).toBeNull();
+    expect(completedTodoTaskUpdate(task({ attentionReason: null }), [todo()])).toMatchObject({ status: 'completed' });
+  });
   it("completes the one-off task and clears future scheduling", () => {
     expect(
       completedTodoTaskUpdate(task({ nextRunAt: "2026-10-06T00:00:00Z" }), [

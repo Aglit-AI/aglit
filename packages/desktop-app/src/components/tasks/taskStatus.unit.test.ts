@@ -1,8 +1,9 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
-import { getTaskStatusBucket } from './taskStatus';
+import { getTaskAttentionReason, getTaskStatusBucket } from './taskStatus';
 
 type TaskSummaryOverrides = Partial<Omit<P1ChatConversationSummary, 'sessionContext'>> & {
+  completedAt?: string;
   sessionContext?: Record<string, unknown>;
 };
 
@@ -33,6 +34,15 @@ const makeSummary = (overrides: TaskSummaryOverrides = {}): P1ChatConversationSu
   }) as P1ChatConversationSummary;
 
 describe('getTaskStatusBucket', () => {
+  it('shows a persisted acceptance gap as Needs attention while the task runs', () => {
+    const summary = makeSummary({ sessionContext: { task: { status: 'active', latestRunStatus: 'running', attentionReason: ' Owner: attach proof ' } } });
+    expect(getTaskStatusBucket(summary)).toBe('paused');
+    expect(getTaskAttentionReason(summary)).toBe('Owner: attach proof');
+    const finished = makeSummary({ sessionContext: { task: { status: 'completed', resolution: 'completed', attentionReason: null } } });
+    expect(getTaskStatusBucket(finished)).toBe('completed');
+    expect(getTaskAttentionReason(finished)).toBeNull();
+    expect(getTaskAttentionReason(makeSummary({ sessionContext: { attentionReason: 'Stale gap', task: { attentionReason: null } } }))).toBeNull();
+  });
   it('keeps an enabled task without an execution in backlog', () => {
     expect(getTaskStatusBucket(makeSummary())).toBe('draft');
   });

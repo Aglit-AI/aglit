@@ -194,6 +194,7 @@ type ManagedTaskRuntimeState = {
   complexity?: Task['complexity'];
   resolution?: Task['resolution'];
   resolutionNote?: string;
+  attentionReason?: Task['attentionReason'];
   waitingReason?: Task['waitingReason'];
   waitingResourceKey?: Task['waitingResourceKey'];
   waitingCondition?: Task['waitingCondition'];
@@ -2246,7 +2247,10 @@ export class TaskService {
         : {}),
       ...(runtime.resolution !== undefined ? { resolution: runtime.resolution } : {}),
       ...(runtime.resolutionNote !== undefined ? { resolutionNote: runtime.resolutionNote } : {}),
+      ...(runtime.status !== undefined && runtime.status !== 'completed'
+        ? { resolution: undefined, resolutionNote: undefined } : {}),
       ...(runtime.waitingReason !== undefined ? { waitingReason: runtime.waitingReason } : {}),
+      ...(runtime.attentionReason !== undefined ? { attentionReason: runtime.attentionReason } : {}),
       ...(runtime.waitingResourceKey !== undefined ? { waitingResourceKey: runtime.waitingResourceKey } : {}),
       ...(runtime.waitingCondition !== undefined ? { waitingCondition: runtime.waitingCondition } : {}),
       ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
@@ -4317,6 +4321,11 @@ export class TaskService {
     if (Object.prototype.hasOwnProperty.call(updates, 'delegatedExecution')) {
       throw new Error('Delegated execution ownership is read-only');
     }
+    if (updates.attentionReason !== undefined && updates.attentionReason !== null &&
+        (typeof updates.attentionReason !== 'string' || !updates.attentionReason.trim() ||
+         updates.attentionReason.length > 2000)) {
+      throw new Error('Invalid task attentionReason');
+    }
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
     if (managedTask) {
@@ -4337,6 +4346,7 @@ export class TaskService {
           key !== 'complexity' &&
           key !== 'resolution' &&
           key !== 'resolutionNote' &&
+          key !== 'attentionReason' &&
           key !== 'waitingReason' &&
           key !== 'waitingResourceKey' &&
           key !== 'waitingCondition'
@@ -4376,11 +4386,18 @@ export class TaskService {
           ? undefined
           : toOptionalTaskResolution(updateRecord.resolution);
       const nextStatus = (
-        requestedResolution ? 'completed' : (updates.status ?? runtime.status ?? existing.status)
+        requestedResolution ? 'completed' : (updates.status ??
+          (updates.attentionReason?.trim() && existing.status === 'completed'
+            ? 'active' : runtime.status ?? existing.status))
       ) as TaskStatus;
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
         status: nextStatus,
+        ...(nextStatus === 'completed'
+          ? { attentionReason: null }
+          : updates.attentionReason !== undefined
+            ? { attentionReason: updates.attentionReason?.trim() ?? null }
+            : {}),
         ...(updates.nextRunAt !== undefined ? { nextRunAt: updates.nextRunAt ?? undefined } : {}),
         ...(updates.complexity !== undefined
           ? { complexity: taskComplexity(updates.complexity) }
@@ -4527,7 +4544,8 @@ export class TaskService {
         ? undefined
         : toOptionalTaskResolution(updateRecord.resolution);
     const resolvedStatus = (
-      requestedResolution ? 'completed' : (updates.status ?? existing.status)
+      requestedResolution ? 'completed' : (updates.status ??
+        (updates.attentionReason?.trim() && existing.status === 'completed' ? 'active' : existing.status))
     ) as TaskStatus;
     const clearsResolutionForReopen = resolvedStatus !== 'completed';
     const resolution = clearsResolutionForReopen
@@ -4585,6 +4603,11 @@ export class TaskService {
         ? withDefaultTaskExecutionMetadata(updates.sequence)
         : existing.sequence,
       status: resolvedStatus,
+      attentionReason: resolvedStatus === 'completed'
+        ? null
+        : updates.attentionReason !== undefined
+          ? updates.attentionReason?.trim() ?? null
+          : existing.attentionReason,
       updatedAt: now,
     };
     if (!priority) {

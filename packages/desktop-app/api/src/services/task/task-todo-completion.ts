@@ -5,7 +5,7 @@ export function completedTodoTaskUpdate(
   task: Task,
   items: SessionTodoItem[],
 ): UpdateTaskRequest | null {
-  if (task.status !== "active" || task.kind === "project" || task.resolution)
+  if (task.status !== "active" || task.kind === "project" || task.resolution || task.attentionReason?.trim())
     return null;
   if (
     task.trigger.some(

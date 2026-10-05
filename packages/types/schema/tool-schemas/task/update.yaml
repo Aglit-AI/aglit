@@ -13,6 +13,11 @@ $defs:
       taskId:
         type: string
         description: Exact task ID to update. An assigned manager accepts reviewed delegated work on its canonical manager record using status=completed; employee execution controls use p1_employee.
+      attention_reason:
+        type: [string, 'null']
+        minLength: 1
+        maxLength: 2000
+        description: Persist an actionable acceptance or review gap and exact remaining work in Needs attention without pausing execution. Null clears the gap after verification. Complete verified work with status=completed; completion clears attention. An assigned manager updates attention separately on its canonical manager record; employee execution edits use p1_employee.
       complexity:
         type: string
         enum: [low, medium, high]

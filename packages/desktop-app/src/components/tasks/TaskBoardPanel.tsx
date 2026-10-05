@@ -59,6 +59,7 @@ import { partitionRecurringTaskSummaries } from './taskRecurrence';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
+  getTaskAttentionReason,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
 } from './taskStatus';
@@ -490,6 +491,8 @@ const getTaskCardTitle = (
 };
 
 const getBlockedReason = (summary: P1ChatConversationSummary): string | null => {
+  const attentionReason = getTaskAttentionReason(summary);
+  if (attentionReason) return attentionReason;
   const waitingReason = getTaskWaitingReason(summary);
   if (waitingReason) {
     return waitingReason;
