@@ -815,6 +815,15 @@ export function WebChatDock({
       return;
     }
 
+    // Passive updates must not move a chat while someone is typing in its composer.
+    // A deliberate reveal is handled above and still scrolls the requested chat into view.
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.closest('.pasted-content-input[contenteditable="true"]')
+    ) {
+      return;
+    }
+
     if (hasNewChat || hasReorderedRightmostChat) {
       scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth, behavior: 'smooth' });
       return;
