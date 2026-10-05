@@ -44,9 +44,7 @@ import {
   type SystemDeepLinkBuildResult,
 } from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
-import {
-  stampDeferredToolResultViewed,
-} from '../../deferred-tool-execution-hints';
+import { stampDeferredToolResultViewed } from '../../deferred-tool-execution-hints';
 import {
   buildDeferredActionAudit,
   buildDeferredActionResult,
@@ -470,7 +468,16 @@ export class SystemToolsProvider {
           cancelledType
         );
       },
-      async ({ agentId, sessionId, todoId, todoContent, completionSummary, imageUrl }) => {
+      async ({
+        agentId,
+        sessionId,
+        todoId,
+        todoContent,
+        completionSummary,
+        imageUrl,
+        toolExecutionId,
+        toolName,
+      }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCompletedPushNotification(
           agentId,
@@ -479,7 +486,8 @@ export class SystemToolsProvider {
           todoId,
           todoContent,
           completionSummary,
-          imageUrl
+          imageUrl,
+          { toolExecutionId, toolName }
         );
       }
     );
@@ -1971,8 +1979,7 @@ export class SystemToolsProvider {
   ): Promise<CallToolResult> {
     try {
       // Validate intent before consuming messages or performing any side effect.
-      const responseIntent =
-        args.response_intent === undefined ? 'reply' : args.response_intent;
+      const responseIntent = args.response_intent === undefined ? 'reply' : args.response_intent;
       if (responseIntent !== 'reply' && responseIntent !== 'complete_task') {
         return this.createErrorResult('response_intent must be reply or complete_task.');
       }

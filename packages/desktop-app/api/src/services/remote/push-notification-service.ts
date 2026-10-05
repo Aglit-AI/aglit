@@ -2421,6 +2421,8 @@ export class PushNotificationService {
       deviceId?: string;
       workspaceId?: string;
       imageUrl?: string;
+      toolExecutionId?: string;
+      toolName?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
@@ -2471,6 +2473,8 @@ export class PushNotificationService {
     const sensitivePayload = {
       type: 'todo_completed',
       todoId: options.todoId,
+      toolExecutionId: options.toolExecutionId,
+      toolName: options.toolName,
       ...notificationActionCredentialPayload(actionCredential),
       title,
       body,
@@ -2498,6 +2502,8 @@ export class PushNotificationService {
         workspaceId: options.workspaceId,
         deepLink,
         preferenceCategory: 'todoCompleted',
+        toolExecutionId: options.toolExecutionId,
+        toolName: options.toolName,
         ...(options.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
       ...notificationProofImagePayload(options.imageUrl),

@@ -1737,6 +1737,8 @@ describe('PushNotificationService todo completed notifications', () => {
     await service.sendTodoCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {
       agentName: 'Agle',
       todoId: 'todo-1',
+      toolExecutionId: 'iphone-execution-1',
+      toolName: 'p1_iphone',
       todoContent: 'Capture physical iPhone proof',
       completionSummary: 'Captured proof from the physical iPhone.',
       taskTicketId: 'AGLE-904',
@@ -1764,11 +1766,15 @@ describe('PushNotificationService todo completed notifications', () => {
         deviceId: 'remote-device-1',
         workspaceId: 'workspace-1',
         deepLink: expectedDeepLink,
+        toolExecutionId: 'iphone-execution-1',
+        toolName: 'p1_iphone',
         proofImageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
       },
     });
     expect(sensitivePayload).toMatchObject({
       type: 'todo_completed',
+      toolExecutionId: 'iphone-execution-1',
+      toolName: 'p1_iphone',
       deviceId: 'remote-device-1',
       workspaceId: 'workspace-1',
       deepLink: expectedDeepLink,
