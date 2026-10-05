@@ -56,6 +56,7 @@ import {
   type DurableTaskExecutionEvidence,
 } from './durable-task-runtime-store';
 import { projectTaskExecution } from './task-execution-projection';
+import { completedTodoTaskUpdate } from './task-todo-completion';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -2046,9 +2047,38 @@ export class TaskService {
       updatedAt: new Date().toISOString(),
     } as Task;
 
+    if (await isManagedTaskId(this.storageManager, task.id)) {
+      // Managed definitions are immutable. Persist lifecycle state in the same
+      // runtime overlay the dashboard reads, rather than a shadow local task.
+      return this.updateTask(task.id, {
+        status: nextStatus,
+        waitingReason: nextWaitingReason ?? null,
+        resolution: nextResolution ?? null,
+        resolutionNote: nextResolutionNote ?? null,
+      });
+    }
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
     this.clearTaskListCache();
     return nextTask;
+  }
+
+  async reconcileChatSessionTaskTodos(sessionId: string, agentId: string): Promise<Task | null> {
+    const task = await this.resolveTaskBySessionId(sessionId);
+    if (!task || getTaskDefinitionAgentId(task) !== agentId) return null;
+    try {
+      const sessionPath = resolveSessionPath(this.storageManager, { sessionId, agentId });
+      const todoList = JSON.parse(
+        await fs.promises.readFile(path.join(sessionPath, 'todo-list.json'), 'utf8')
+      );
+      if (!Array.isArray(todoList?.items)) return null;
+      const updates = completedTodoTaskUpdate(task, todoList.items);
+      return updates ? this.updateTask(task.id, updates) : null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn('[TaskService] Failed to reconcile completed task todos:', error);
+      }
+      return null;
+    }
   }
 
   async applyChatSessionTaskLifecycleEvent(

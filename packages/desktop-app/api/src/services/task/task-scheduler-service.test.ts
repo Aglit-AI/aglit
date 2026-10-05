@@ -92,6 +92,20 @@ type PrivateTaskSchedulerService = {
 };
 
 describe('cross-generation task process discovery', () => {
+  it('closes a todo-completed task run after an ordinary audited reply', async () => {
+    const service = createService() as any;
+    const task = { id: 'todo-completed-task', name: 'Finish checklist', status: 'completed', resolution: 'completed', trigger: [] };
+    const run = { id: 'todo-completed-run', taskId: task.id, status: 'running', startedAt: '2026-10-05T00:00:00Z' };
+    const result = await service.recordUserHandoffRunningTaskRun(task, run, {
+      type: 'handoff', action: 'respond_to_user', responseIntent: 'reply',
+    }, new Date('2026-10-05T01:00:00Z'));
+    expect(result).toBe('completed');
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(task.id,
+      expect.objectContaining({ id: run.id, status: 'succeeded' }));
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id,
+      expect.objectContaining({ status: 'completed', nextRunAt: null }));
+  });
+
   it('projects a verified running provider over a pending persisted run', async () => {
     const service = createService() as any;
     const run = {

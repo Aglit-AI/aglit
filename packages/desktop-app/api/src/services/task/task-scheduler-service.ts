@@ -7822,6 +7822,7 @@ export class TaskSchedulerService {
         task.chatSessionId === reconciledRun.chatSessionId;
       if (
         !recurringReportHandoff &&
+        !(task.status === 'completed' && task.resolution === 'completed') &&
         (terminalReason.type === 'final_message' ||
           (terminalReason.type === 'handoff' && terminalReason.responseIntent === 'reply'))
       ) {
