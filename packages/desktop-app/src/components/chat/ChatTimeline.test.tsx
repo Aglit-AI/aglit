@@ -566,10 +566,12 @@ describe('ChatTimeline', () => {
       },
     }));
     expect(collapseAssistantTimelineItems(items).map(item => item.data.content)).toEqual([
-      '',
       'Reply from agent-a',
-      '',
       'Reply from agent-b',
+    ]);
+    expect(collapseAssistantTimelineItems(items).map(item => item.data.metadata.author.id)).toEqual([
+      'agent-a',
+      'agent-b',
     ]);
   });
 
@@ -1041,6 +1043,51 @@ describe('ChatTimeline', () => {
       'answer-1',
       'answer-2',
     ]);
+  });
+
+  it('shows authored agent coordination while preserving explicitly private turns', () => {
+    const session = {
+      id: 'agent-message-chat',
+      agentId: 'recipient',
+      messages: [
+        {
+          role: 'user',
+          content: 'Original request',
+          timestamp: new Date('2026-10-05T04:00:00Z'),
+        },
+        {
+          role: 'user',
+          content: 'Full report\n\nSecond paragraph.',
+          timestamp: new Date('2026-10-05T04:01:00Z'),
+          metadata: {
+            source: 'agent_coordination',
+            author: { kind: 'agent', agentId: 'sender', name: 'Sender' },
+          },
+        },
+        {
+          role: 'user',
+          content: 'Private coordination',
+          timestamp: new Date('2026-10-05T04:02:00Z'),
+          hidden: true,
+          metadata: { source: 'agent_coordination' },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+    const messages = buildTimelineItems(session as any).filter(
+      item => item.type === 'message' && item.data?.role === 'user'
+    );
+    expect(messages.map(item => item.data.content)).toEqual([
+      'Original request',
+      'Full report Second paragraph.',
+    ]);
+    expect(messages[1].data.metadata.author.agentId).toBe('sender');
+    const privateOnly = buildTimelineItems({
+      ...session,
+      messages: [session.messages[2]],
+    } as any);
+    expect(privateOnly.filter(item => item.type === 'message')).toEqual([]);
   });
 
   it('surfaces a sanitized hidden task request when no visible user message exists', () => {

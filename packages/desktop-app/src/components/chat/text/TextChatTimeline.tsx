@@ -338,7 +338,6 @@ export function buildTimelineItems(
     : allMessages.filter(
         message =>
           message.hidden !== true &&
-          message.metadata?.source !== 'agent_coordination' &&
           !isCompletionProofNagMessage(message)
       );
   // Causal event sequence is authoritative when persisted; timestamps only order legacy records
