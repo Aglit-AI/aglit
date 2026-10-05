@@ -26,9 +26,18 @@ const createService = async (
     syncChatSessionTaskMetadata?: jest.Mock;
     applyChatSessionTaskLifecycleEvent?: jest.Mock;
   },
-  storageOverride?: Record<string, unknown>
+  storageOverride?: Record<string, unknown>,
+  messageRuntimeOnly = false
 ) => {
   jest.resetModules();
+  if (messageRuntimeOnly) {
+    jest.doMock('./chat-orchestrator-service', () => ({
+      emitEventToSession: jest.fn(), isSessionActive: () => false, wasSessionFinalized: () => false,
+    }));
+    jest.doMock('../agent/paused-tool-service', () => ({ PausedToolService: class PausedToolService {} }));
+    jest.doMock('../task/task-service', () => ({ TaskService: class TaskService {} }));
+    jest.doMock('../remote/remote-access-service', () => ({ getManagedRemoteAccessDeviceOverrides: () => ({}) }));
+  }
   // Avoid pulling in the full default agent configuration stack (which drags in undici/web APIs).
   jest.doMock('../agent/default-agent-service', () => ({
     DefaultAgentService: {
@@ -71,6 +80,12 @@ const createService = async (
 };
 
 describe('ChatHistoryService', () => {
+  afterEach(() => {
+    jest.dontMock('./chat-orchestrator-service');
+    jest.dontMock('../agent/paused-tool-service');
+    jest.dontMock('../task/task-service');
+    jest.dontMock('../remote/remote-access-service');
+  });
   it('discovers an old indexed stand-up outside the recent window with unchanged pagination and workspace denial', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-indexed-history-'));
     try {
@@ -1669,7 +1684,7 @@ describe('ChatHistoryService', () => {
 
   it('publishes persisted employee reports to the open chat without exposing hidden reports', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-employee-live-'));
-    const service = await createService(tmpRoot);
+    const service = await createService(tmpRoot, undefined, undefined, undefined, true);
     const orchestrator = await import('./chat-orchestrator-service');
     const emit = jest.spyOn(orchestrator, 'emitEventToSession').mockReturnValue(true);
     try {
@@ -1707,9 +1722,41 @@ describe('ChatHistoryService', () => {
     }
   });
 
+  it('publishes agent coordination live and restores its full authored message from history', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-agent-coordination-'));
+    const service = await createService(tmpRoot, undefined, undefined, undefined, true);
+    const orchestrator = await import('./chat-orchestrator-service');
+    const emit = jest.spyOn(orchestrator, 'emitEventToSession').mockReturnValue(true);
+    try {
+      const author = { kind: 'agent', id: 'sender-agent', displayName: 'Miki' };
+      const content = 'The fix is verified.\n\nFull evidence: preserve this second paragraph.';
+      await service.logUserMessage('recipient-chat', 'recipient', {
+        content, timestamp: new Date(), metadata: { source: 'agent_coordination', author },
+      });
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenCalledWith('recipient-chat', expect.objectContaining({
+        type: 'message_added',
+        message: expect.objectContaining({ content, metadata: expect.objectContaining({ author }) }),
+      }));
+      const conversation = await service.getConversationById('recipient-chat', 'recipient');
+      expect(conversation?.messages.map(message => message.content)).toEqual([content]);
+      expect(conversation?.messages[0].metadata?.author).toEqual(author);
+      await service.logUserMessage('recipient-chat', 'recipient', {
+        content: 'Explicitly private review', timestamp: new Date(),
+        metadata: { source: 'agent_coordination', author, hiddenFromConversation: true },
+      });
+      expect(emit).toHaveBeenCalledTimes(1);
+      const refreshed = await service.getConversationById('recipient-chat', 'recipient');
+      expect(refreshed?.messages.map(message => message.content)).toEqual([content]);
+    } finally {
+      emit.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('publishes a persisted spoken user turn live and keeps hidden coordination private', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-spoken-live-'));
-    const service = await createService(tmpRoot);
+    const service = await createService(tmpRoot, undefined, undefined, undefined, true);
     const orchestrator = await import('./chat-orchestrator-service');
     const emit = jest.spyOn(orchestrator, 'emitEventToSession').mockReturnValue(true);
     try {
@@ -1730,7 +1777,7 @@ describe('ChatHistoryService', () => {
       }));
       await service.logUserMessage('voice-chat', 'employee', {
         content: 'Private coordination.', timestamp: new Date(),
-        metadata: { source: 'agent_coordination' },
+        metadata: { source: 'agent_coordination', hiddenFromConversation: true },
       });
       expect(emit).toHaveBeenCalledTimes(1);
     } finally {

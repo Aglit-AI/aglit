@@ -4,6 +4,7 @@ import {
   releaseBackgroundMessageAuthor,
 } from '../utils/background-message-author';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
+import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
 import managedDeviceRegistrations from '../../../../public-api/src/worker/registered-device-catalog.json';
 import {
@@ -1576,80 +1577,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   // Handler for queuing a pending user message
   // The message will be injected into the next tool call response as x_aglit_user_msg
-  const queuePendingUserMessageHandler = async (req: Request, res: Response) => {
-    if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
-      return;
-    }
-    const remoteReq = req as RemoteAccessRequest;
-    const { sessionId } = req.params;
-    const { message } = req.body ?? {};
-
-    if (!sessionId) {
-      return res.status(400).json({ error: 'Missing sessionId' });
-    }
-
-    if (!message || typeof message !== 'string' || !message.trim()) {
-      return res.status(400).json({ error: 'Missing or empty message' });
-    }
-
-    try {
-      const trimmedMessage = message.trim();
-      pendingUserMessageService.queue(sessionId, trimmedMessage);
-
-      const bodyAgentId =
-        req.body && typeof req.body.agentId === 'string' && req.body.agentId.trim().length > 0
-          ? req.body.agentId.trim()
-          : undefined;
-      const queryAgentId =
-        typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
-          ? req.query.agentId.trim()
-          : undefined;
-      const resolvedAgentId = resolveAgentIdForSession(
-        sessionId,
-        bodyAgentId ?? queryAgentId ?? remoteReq.agentId,
-        storageManager
-      );
-
-      if (resolvedAgentId) {
-        const timestamp = new Date();
-        try {
-          await chatHistoryService.logUserMessage(sessionId, resolvedAgentId, {
-            content: trimmedMessage,
-            timestamp,
-            metadata: {
-              source: 'queued_user_message',
-              sourceDetail: 'pending-message-endpoint',
-            },
-          });
-          emitEventToSession(sessionId, {
-            type: 'message_added',
-            message: {
-              role: 'user',
-              content: trimmedMessage,
-              timestamp: timestamp.toISOString(),
-              metadata: {
-                source: 'queued_user_message',
-                sourceDetail: 'pending-message-endpoint',
-              },
-            },
-          });
-        } catch (logError) {
-          console.warn('⚠️ [ChatsRouter] Failed to log queued pending message:', logError);
-        }
-      }
-
-      const resumeResult = resumePausedSession(sessionId);
-      res.json({
-        success: true,
-        sessionId,
-        queued: true,
-        resumed: resumeResult.resumed,
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to queue pending user message:', error);
-      res.status(500).json({ error: error.message || 'Failed to queue message' });
-    }
-  };
+  const queuePendingUserMessageHandler = createPendingChatMessageHandler({
+    decrypt: decryptRemoteAccessBodyIfNeeded,
+    resolveAgentId: (sessionId, agentId) => resolveAgentIdForSession(sessionId, agentId, storageManager),
+    executeTool: (toolId, args, context) => {
+      if (!toolsProviderService) throw new Error('Chat tools are unavailable');
+      return toolsProviderService.executeTool(toolId, args, context);
+    },
+    resumePausedSession,
+  });
 
   const providerStreamAliasHandler = async (req: Request, res: Response) => {
     const remoteReq = req as RemoteAccessRequest;
