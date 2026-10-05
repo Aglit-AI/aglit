@@ -18,6 +18,9 @@ export const MANAGER_ROUTED_TASK_ACTIONS = new Set([
   'list_runs',
   'update',
   'cancel',
+  'list_pending_approvals',
+  'approve_pending_tool',
+  'reject_pending_tool',
 ]);
 const DELEGATED_ACTIONS = new Set(['create', ...MANAGER_ROUTED_TASK_ACTIONS]);
 
@@ -25,7 +28,7 @@ export const taskActionIdentifier = (
   action: string,
   args: { task_id?: unknown; taskId?: unknown }
 ): string | undefined => {
-  const value = ['resume', 'pause_until', 'continue', 'add_participant'].includes(action)
+  const value = ['resume', 'pause_until', 'continue', 'add_participant', 'list_pending_approvals', 'approve_pending_tool', 'reject_pending_tool'].includes(action)
     ? args.task_id
     : args.taskId;
   return typeof value === 'string' && value ? value : undefined;

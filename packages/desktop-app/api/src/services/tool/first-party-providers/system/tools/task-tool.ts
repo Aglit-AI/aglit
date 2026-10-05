@@ -68,6 +68,9 @@ import {
   getConfiguredTaskAgentId,
 } from '../../../../task/task-scheduler-service';
 import { TaskService } from '../../../../task/task-service';
+import { handleTaskApprovalAction } from '../../../../task/task-approval-runtime';
+import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
+import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import {
   getManagedWorkspaceAgent,
@@ -756,6 +759,8 @@ export class TaskTool extends BaseTool {
 
     try {
       const requestedTaskId = taskActionIdentifier(action, args);
+      if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_task', args).ok)
+        return this.createErrorResult('Invalid scoped approval input.');
       let requestedTask: Task | null = null;
       let managedEmployeeHasManager = false;
       if (
@@ -826,7 +831,7 @@ export class TaskTool extends BaseTool {
                 ? args.employee_id
                 : task.delegatedExecution.employeeId;
             const receiptId = task.delegatedExecution.taskId || task.id;
-            const snakeCase = ['resume', 'pause_until', 'continue'].includes(action);
+            const snakeCase = ['resume', 'pause_until', 'continue', 'list_pending_approvals', 'approve_pending_tool', 'reject_pending_tool'].includes(action);
             return await executeEmployeeTaskOperation(
               {
                 ...args,
@@ -1017,6 +1022,10 @@ export class TaskTool extends BaseTool {
 
       // Exhaustive switch ensures all actions are handled
       switch (typedAction) {
+        case 'list_pending_approvals':
+        case 'approve_pending_tool':
+        case 'reject_pending_tool':
+          return this.createSuccessResult(await handleTaskApprovalAction(inputArgs, context, this.taskService));
         case 'create':
           return await this.createTask(scopedArgs);
         case 'create_ephemeral_browser_link_task':
