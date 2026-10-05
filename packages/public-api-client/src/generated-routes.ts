@@ -81,6 +81,7 @@ export interface GeneratedPublicApiRoutes {
   '/models/voice/realtime': {
     input: {
   "sdp": string;
+  "voice"?: "juniper" | "maple" | "spruce" | "ember" | "vale" | "breeze" | "arbor" | "sol" | "cove";
 };
     output: {
   "sdp": string;
@@ -601,7 +602,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["sdp"],
+    requestBodyKeys: ["sdp","voice"],
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',

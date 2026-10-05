@@ -1,0 +1,31 @@
+# Employee realtime voice selection
+
+Employee voice gender is canonical configuration (`ProviderModelSettings.voiceGender`), not a name heuristic. Workspace assistant defaults retain their declared gender explicitly. `realtimeVoice` is an explicit OAuth voice override. The shared selector preserves supported explicit preferences before gender defaults, migrates the two code-owned Cartesia presets, and uses the neutral default for missing configuration. Unsupported explicit preferences fail before microphone capture rather than being silently replaced.
+
+The installed Codex Desktop 26.930.31730 selection enum observed by Agle contains juniper, maple, spruce, ember, vale, breeze, arbor, sol and cove. The proposed defaults are juniper for feminine, cove for masculine and sol for unset configuration. Installed selection names are not audio acceptance: authenticated gateway creation, non-silent output, voice assessment and teardown must be verified before releasing these presets. The older direct OAuth prototype is not managed-proxy evidence.
+
+```mermaid
+sequenceDiagram
+  participant Config as Authorized employee configuration
+  participant Client as Shared voice adapter
+  participant Gateway as Authenticated model gateway
+  participant Call as OAuth realtime call
+  Config->>Client: Configured gender and explicit preferences
+  Client->>Client: Resolve supported voice before capture
+  Client->>Gateway: SDP and cosmetic voice preference
+  Gateway->>Gateway: Authenticate, allowlist, reject unknown inputs
+  Gateway->>Call: Fixed model, delegation, audited speech rules and validated voice
+  Call-->>Client: SDP answer and audio
+```
+
+The offer's optional `voice` field is a supported cosmetic preference. Employee IDs, claimed gender, credentials, model overrides and instructions are rejected. The gateway retains OAuth credentials, its existing authentication/allowlist boundary, and instructions that delegate requests to the normal chat dispatcher. Speech remains limited to audited Speak actions, final replies and approval requests. Voice preference grants no access to any employee, chat or workspace.
+
+The browser adapter accepts already-authorized employee settings. Its calling lifecycle owner must pass the current configuration and preserve explicit overrides. Desktop provider switching and native/mobile configuration must be coordinated with that owner. This contract change alone does not remove the legacy Electron voice branch or Cartesia API synthesis, STT, warmup, replay and dictation execution paths; those remain separate unfinished consolidation work until their replacements are verified. Native crash and continuity acceptance remain prerequisites for mobile publication.
+
+Focused checks:
+
+- `node --test packages/types/scripts/realtime-voice-selection.test.cjs`
+- `node --test packages/public-api/src/worker/__tests__/realtime-call-contract.test.cjs`
+- `tsc -p packages/types/scripts/realtime-voice-selection.tsconfig.json`
+
+Regenerate API/tool/public client contracts from the edited schemas. Keep generated output and compiler caches in the owning task worktree. No direct provider fallback is allowed.
