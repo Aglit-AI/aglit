@@ -1004,8 +1004,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             document && document.body && typeof document.body.innerText === 'string'
               ? document.body.innerText.trim().slice(0, 500)
               : '';
-          window.ReactNativeWebView.postMessage(
-            JSON.stringify({
+          var documentState = {
               type: 'webViewDocumentState',
               bridgeElapsedMs:
                 (typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -1031,8 +1030,21 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                   ? document.visibilityState
                   : null,
               isSecureContext: Boolean(window.isSecureContext),
-            })
-          );
+            };
+          var serializedDocumentState;
+          try {
+            serializedDocumentState = JSON.stringify(documentState);
+          } catch (diagnosticSerializationError) {
+            // Optional diagnostics must never hide a rendered shell or ready chat.
+            delete documentState.mainDebug;
+            delete documentState.remoteAuthDebug;
+            delete documentState.remoteTerminalDebug;
+            delete documentState.remoteComputerDebug;
+            delete documentState.newChatStreamDebug;
+            delete documentState.remoteDesktopWebRtcDebug;
+            serializedDocumentState = JSON.stringify(documentState);
+          }
+          window.ReactNativeWebView.postMessage(serializedDocumentState);
         } catch (postStateError) {
           console.warn('aglit-mobile-bridge-document-state-error', postStateError);
         }
