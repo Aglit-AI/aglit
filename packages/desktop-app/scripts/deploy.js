@@ -8234,6 +8234,7 @@ async function packageManagedMacBundle({
     throw new Error(`Managed rollout bundle missing: ${appPath}`);
   }
 
+  syncManagedChromeExtensionResources(path.join(appPath, 'Contents', 'Resources'));
   verifyManagedBundleIsolation(appPath, { stripSource: true });
   await validateManagedMacBundle({ releaseDir });
   writeManagedMacBundleMetadata({
