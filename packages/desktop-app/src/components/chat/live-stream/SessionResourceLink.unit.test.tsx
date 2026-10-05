@@ -5,11 +5,25 @@ import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
+import { selectMiniChatDesktop } from '../multi-chat/miniChatNavigation';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { SessionResourceLink } from './SessionResourceLink';
 import { parseSessionResourceUri } from './sessionResourceUri';
 
-jest.mock('../multi-chat/miniChatNavigation', () => ({ selectMiniChatDesktop: jest.fn() }));
+jest.mock('../multi-chat/miniChatNavigation', () => ({
+  selectMiniChatDesktop: jest.fn(),
+}));
+jest.mock('../../../hooks/useToolsAPI', () => ({ executeTool: jest.fn() }));
+jest.mock('../dialog/TerminalMirroringDialog', () => ({
+  TerminalMirroringDialog: (props: any) => (
+    <div role="dialog" aria-label="Terminal">
+      <output data-testid="terminal-target">{JSON.stringify(props.initialTerminalSession)}</output>
+      <output data-testid="terminal-device">{props.deviceId}</output>
+      <output data-testid="terminal-can-launch">{String(props.allowSessionActions)}</output>
+      <button onClick={props.onClose}>Close terminal</button>
+    </div>
+  ),
+}));
 
 jest.mock('../../../stores/liveStreamStore', () => ({
   useLiveStreamStore: { getState: jest.fn() },
@@ -19,13 +33,24 @@ jest.mock('../../../stores/liveStreamStore', () => ({
 jest.mock('../../../stores/focusedLiveStreamStore', () => ({
   useFocusedLiveStreamStore: { getState: jest.fn() },
 }));
-jest.mock('../tool-previews/preview-focus', () => ({ focusLiveStreamPreviewTarget: jest.fn() }));
+jest.mock('../tool-previews/preview-focus', () => ({
+  focusLiveStreamPreviewTarget: jest.fn(),
+}));
 jest.mock('../../../api/runtime-api', () => ({ getRuntimeAPI: jest.fn() }));
 jest.mock('../dialog/chatDialogStateLiveStreams', () => ({
   snapshotToLiveStreamEvent: (snapshot: unknown) => snapshot,
 }));
-const scope = { agentId: 'agent', sessionId: 'session', workspaceId: 'workspace' };
-const stream = { agentId: 'agent', sessionId: 'session', streamId: 'browser:42', tabId: 42 };
+const scope = {
+  agentId: 'agent',
+  sessionId: 'session',
+  workspaceId: 'workspace',
+};
+const stream = {
+  agentId: 'agent',
+  sessionId: 'session',
+  streamId: 'browser:42',
+  tabId: 42,
+};
 const select = jest.fn();
 const getLiveStreamState = jest.fn();
 const hydrateStreams = jest.fn();
@@ -35,7 +60,9 @@ beforeEach(() => {
     streams: { session: { 'browser:42': stream } },
     hydrateStreams,
   });
-  (useFocusedLiveStreamStore.getState as jest.Mock).mockReturnValue({ focusStream: select });
+  (useFocusedLiveStreamStore.getState as jest.Mock).mockReturnValue({
+    focusStream: select,
+  });
   (focusLiveStreamPreviewTarget as jest.Mock).mockResolvedValue(true);
   (getRuntimeAPI as jest.Mock).mockReturnValue({ getLiveStreamState });
   getLiveStreamState.mockResolvedValue({});
@@ -57,7 +84,10 @@ it('selects the exact existing stream and delegates native focus with current sc
   );
   fireEvent.click(screen.getByRole('link'));
   await waitFor(() =>
-    expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({ stream, ...scope })
+    expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({
+      stream,
+      ...scope,
+    })
   );
   expect(select).toHaveBeenCalledWith({
     sessionId: 'session',
@@ -83,7 +113,10 @@ it.each([
   expect(select).not.toHaveBeenCalled();
 });
 it('recovers the exact published target after a chat reload', async () => {
-  (useLiveStreamStore.getState as jest.Mock).mockReturnValue({ streams: {}, hydrateStreams });
+  (useLiveStreamStore.getState as jest.Mock).mockReturnValue({
+    streams: {},
+    hydrateStreams,
+  });
   getLiveStreamState.mockResolvedValue({ 'browser:42': stream });
   render(
     <SessionResourceLink scope={scope} href="/session-resources/agent/session/browser%3A42">
@@ -92,14 +125,22 @@ it('recovers the exact published target after a chat reload', async () => {
   );
   fireEvent.click(screen.getByRole('link'));
   await waitFor(() =>
-    expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({ stream, ...scope })
+    expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({
+      stream,
+      ...scope,
+    })
   );
   expect(getLiveStreamState).toHaveBeenCalledWith('session', 'agent', 'workspace', undefined);
   expect(hydrateStreams).toHaveBeenCalledWith('session', [stream], 'agent');
 });
 it('does not adopt a foreign target returned during recovery', async () => {
-  (useLiveStreamStore.getState as jest.Mock).mockReturnValue({ streams: {}, hydrateStreams });
-  getLiveStreamState.mockResolvedValue({ 'browser:42': { ...stream, sessionId: 'other' } });
+  (useLiveStreamStore.getState as jest.Mock).mockReturnValue({
+    streams: {},
+    hydrateStreams,
+  });
+  getLiveStreamState.mockResolvedValue({
+    'browser:42': { ...stream, sessionId: 'other' },
+  });
   render(
     <SessionResourceLink scope={scope} href="/session-resources/agent/session/browser%3A42">
       Open browser
@@ -111,7 +152,10 @@ it('does not adopt a foreign target returned during recovery', async () => {
   expect(focusLiveStreamPreviewTarget).not.toHaveBeenCalled();
 });
 it('allows retry after a failed lookup without duplicate concurrent requests', async () => {
-  (useLiveStreamStore.getState as jest.Mock).mockReturnValue({ streams: {}, hydrateStreams });
+  (useLiveStreamStore.getState as jest.Mock).mockReturnValue({
+    streams: {},
+    hydrateStreams,
+  });
   getLiveStreamState.mockRejectedValueOnce(new Error('offline'));
   render(
     <SessionResourceLink scope={scope} href="/session-resources/agent/session/browser%3A42">
@@ -137,7 +181,7 @@ it('reports native focus failure without creating another resource', async () =>
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('could not be brought'));
 });
 
-it.each(['terminal', 'desktop'])(
+it.each(['desktop'])(
   'selects existing %s control without opening a native replacement',
   async appId => {
     (useLiveStreamStore.getState as jest.Mock).mockReturnValue({
@@ -159,9 +203,82 @@ it.each(['terminal', 'desktop'])(
   }
 );
 
+it('opens the exact terminal dialog without changing the employee stage', async () => {
+  const terminal = { ...stream, appId: 'terminal', windowId: 'pty-exact' };
+  (useLiveStreamStore.getState as jest.Mock).mockReturnValue({
+    streams: { session: { 'browser:42': terminal } },
+  });
+  render(
+    <SessionResourceLink
+      scope={{ ...scope, deviceId: 'device' }}
+      href="/session-resources/agent/session/browser%3A42?deviceId=device"
+    >
+      Open terminal
+    </SessionResourceLink>
+  );
+  fireEvent.click(screen.getByRole('link'));
+  await screen.findByRole('dialog', { name: 'Terminal' });
+  expect(JSON.parse(screen.getByTestId('terminal-target').textContent!)).toEqual({
+    sessionId: 'session',
+    streamId: 'browser:42',
+    terminalSessionId: 'pty-exact',
+    agentId: 'agent',
+  });
+  expect(screen.getByTestId('terminal-device')).toHaveTextContent('device');
+  expect(screen.getByTestId('terminal-can-launch')).toHaveTextContent('false');
+  expect(selectMiniChatDesktop).not.toHaveBeenCalled();
+  expect(select).not.toHaveBeenCalled();
+  expect(focusLiveStreamPreviewTarget).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Close terminal' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(screen.getByRole('link'));
+  await screen.findByRole('dialog', { name: 'Terminal' });
+});
+
+it('opens an authorized participant terminal with the participant session and device', async () => {
+  const employee = {
+    agentId: 'employee',
+    sessionId: 'employee-chat',
+    deviceId: 'employee-device',
+  };
+  (getRuntimeAPI as jest.Mock).mockReturnValue({
+    requestEndpoint: jest.fn().mockResolvedValue({ participants: [employee] }),
+    getLiveStreamState: jest.fn().mockResolvedValue({
+      'terminal-exact': {
+        ...employee,
+        appId: 'terminal',
+        streamId: 'terminal-exact',
+        windowId: 'pty-exact',
+      },
+    }),
+  });
+  render(
+    <SessionResourceLink
+      scope={{ ...scope, deviceId: 'manager-device' }}
+      href="/session-resources/employee/employee-chat/terminal-exact?deviceId=employee-device"
+    >
+      Open employee terminal
+    </SessionResourceLink>
+  );
+  fireEvent.click(screen.getByRole('link'));
+  await screen.findByRole('dialog', { name: 'Terminal' });
+  expect(JSON.parse(screen.getByTestId('terminal-target').textContent!)).toEqual({
+    sessionId: 'employee-chat',
+    streamId: 'terminal-exact',
+    terminalSessionId: 'pty-exact',
+    agentId: 'employee',
+  });
+  expect(screen.getByTestId('terminal-device')).toHaveTextContent('employee-device');
+  expect(selectMiniChatDesktop).not.toHaveBeenCalled();
+});
+
 it('selects the authorized employee device before focusing its exact tab', async () => {
   const origin = { ...scope, deviceId: 'manager-device' };
-  const employee = { agentId: 'employee', sessionId: 'employee-chat', deviceId: 'employee-device' };
+  const employee = {
+    agentId: 'employee',
+    sessionId: 'employee-chat',
+    deviceId: 'employee-device',
+  };
   const employeeStream = { ...stream, ...employee };
   (getRuntimeAPI as jest.Mock).mockReturnValue({
     requestEndpoint: jest.fn().mockResolvedValue({ participants: [employee] }),
@@ -217,7 +334,10 @@ it('rejects a device mismatch even when agent and session match an authorized pa
   const requestEndpoint = jest.fn().mockResolvedValue({
     participants: [{ agentId: 'agent', sessionId: 'session', deviceId: 'allowed-device' }],
   });
-  (getRuntimeAPI as jest.Mock).mockReturnValue({ requestEndpoint, getLiveStreamState });
+  (getRuntimeAPI as jest.Mock).mockReturnValue({
+    requestEndpoint,
+    getLiveStreamState,
+  });
   render(
     <SessionResourceLink
       scope={{ ...scope, deviceId: 'manager-device' }}
@@ -239,7 +359,9 @@ it('loads an explicitly authorized device instead of using a same-id cached reso
   const remoteStream = { ...stream, tabId: 99 };
   (getRuntimeAPI as jest.Mock).mockReturnValue({
     requestEndpoint: jest.fn().mockResolvedValue({ participants: [employee] }),
-    getLiveStreamState: getLiveStreamState.mockResolvedValue({ 'browser:42': remoteStream }),
+    getLiveStreamState: getLiveStreamState.mockResolvedValue({
+      'browser:42': remoteStream,
+    }),
   });
   render(
     <SessionResourceLink
@@ -251,7 +373,10 @@ it('loads an explicitly authorized device instead of using a same-id cached reso
   );
   fireEvent.click(screen.getByRole('link'));
   await waitFor(() =>
-    expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({ stream: remoteStream, ...employee })
+    expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({
+      stream: remoteStream,
+      ...employee,
+    })
   );
   expect(getLiveStreamState).toHaveBeenCalledWith(
     'session',

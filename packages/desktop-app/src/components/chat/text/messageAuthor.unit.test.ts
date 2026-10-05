@@ -35,7 +35,7 @@ describe('message author presentation', () => {
         message: { metadata },
         isAssistantMessage: false,
       })
-    ).toBe('Mike · Agent follow-up');
+    ).toBe('Mike');
   });
 
   it('keeps an unattributed hidden authored message unknown even inside a task', () => {
@@ -47,7 +47,7 @@ describe('message author presentation', () => {
       })
     ).toBe('Unknown sender');
   });
-  it('distinguishes a same-agent handoff from the receiving assistant reply', () => {
+  it('labels a same-agent handoff and assistant reply with the authored name', () => {
     const message = {
       metadata: {
         source: 'manager_task_follow_up',
@@ -60,7 +60,7 @@ describe('message author presentation', () => {
         isAssistantMessage: false,
         agentName: 'Agle',
       })
-    ).toBe('Agle · Agent follow-up');
+    ).toBe('Agle');
     expect(
       resolveMessageSenderLabel({
         message,
@@ -142,7 +142,7 @@ describe('message author presentation', () => {
         isAssistantMessage: false,
         requesterEmail: 'allen@aglit.ai',
       })
-    ).toBe('Mike · Agent follow-up');
+    ).toBe('Mike');
   });
 
   it('does not infer an unlabeled sender from the task requester', () => {
@@ -252,7 +252,7 @@ describe('message author presentation', () => {
         },
         isAssistantMessage: false,
       })
-    ).toBe(kind === 'agent' ? 'Verified speaker · Agent follow-up' : 'Verified speaker');
+    ).toBe('Verified speaker');
   });
 
   it.each([

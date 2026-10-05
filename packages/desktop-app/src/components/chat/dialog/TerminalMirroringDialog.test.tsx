@@ -94,6 +94,46 @@ describe('TerminalMirroringDialog', () => {
     useLiveStreamStore.getState().clearAll();
   });
 
+  it('opens a dialog with the referenced PTY selected without launching a terminal', async () => {
+    const executeTool = jest.fn<any>();
+    await act(async () => {
+      render(
+        <TerminalMirroringDialog
+          {...baseProps}
+          embedded={false}
+          targetSessionId="referenced-chat"
+          agentId="referenced-agent"
+          workspaceId="workspace-1"
+          deviceId="referenced-device"
+          allowSessionActions={false}
+          executeTool={executeTool}
+          initialTerminalSession={{
+            sessionId: 'referenced-chat',
+            streamId: 'referenced-stream',
+            terminalSessionId: 'referenced-pty',
+            agentId: 'referenced-agent',
+          }}
+        />
+      );
+    });
+    await waitFor(() => expect(screen.getByTestId('terminal-stream-view')).toBeTruthy());
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(mockUseTerminalStreamCalls).toContainEqual(
+      expect.objectContaining({
+        sessionId: 'referenced-chat',
+        streamId: 'referenced-stream',
+        terminalSessionId: 'referenced-pty',
+        agentId: 'referenced-agent',
+        enabled: true,
+        metadata: expect.objectContaining({
+          deviceId: 'referenced-device',
+          workspaceId: 'workspace-1',
+        }),
+      })
+    );
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+
   it('lets workspace-scoped remote terminal launches resolve the workspace agent on the backend', async () => {
     const executeTool = jest.fn<any>().mockResolvedValue({
       success: true,
