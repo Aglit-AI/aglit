@@ -86,6 +86,8 @@ jest.mock('../useAgents', () => ({
 }));
 
 import { sseSubscriptionManager } from './sseSubscriptionManager';
+import { deriveChatInputRuntimeState } from '../../components/chat/dialog/chatInputRuntimeState';
+import { deriveSessionActivityState } from '../../stores/sessionActivityState';
 
 const manager = sseSubscriptionManager as any;
 
@@ -133,6 +135,73 @@ const resetManager = () => {
 };
 
 describe('sseSubscriptionManager session lifecycle state', () => {
+  it.each(['session_stop', 'session_finalized'])(
+    'clears Stop for a %s event with a resident provider and stale loading flags',
+    eventType => {
+      manager.updateSessions([
+        makeSnapshot('terminal-turn', {
+          executionStatus: 'running',
+          providerProcessAlive: true,
+        }),
+      ]);
+      manager.handleGlobalSessionEvent('terminal-turn', { type: eventType }, 'agent-1');
+      const entry = manager.getSession('terminal-turn');
+      expect(deriveSessionActivityState(entry)).toMatchObject({
+        isStopped: true,
+        isUnfinished: true,
+        isRunActive: false,
+        canShowRunControls: false,
+      });
+      expect(
+        deriveChatInputRuntimeState({
+          loading: true,
+          hasExecutingToolExecution: true,
+          awaitingUserMessage: false,
+          isChatActive: true,
+          wasManuallyStoppedSession: false,
+          effectivePendingApprovalPending: false,
+          isVoiceMode: false,
+          message: '',
+          isVisiblePendingApprovalPending: false,
+          canSend: true,
+          hasPendingApprovalForMessage: false,
+          activeSessionEntry: entry,
+        }).stopAvailable
+      ).toBe(false);
+      manager.updateSessions([
+        makeSnapshot('terminal-turn', {
+          lastActivity: Date.now() + 1,
+          executionStatus: 'running',
+          providerProcessAlive: true,
+        }),
+      ]);
+      expect(deriveSessionActivityState(manager.getSession('terminal-turn')).isRunActive).toBe(
+        false
+      );
+      manager.handleGlobalSessionEvent('terminal-turn', { type: 'follow_up_received' }, 'agent-1');
+      expect(deriveSessionActivityState(manager.getSession('terminal-turn')).isRunActive).toBe(
+        true
+      );
+    }
+  );
+
+  it.each(['session_stop', 'session_finalized', 'session_end'])(
+    'clears Stop through the dedicated %s stream before another snapshot',
+    eventType => {
+      manager.updateSessions([
+        makeSnapshot('dedicated-terminal', {
+          executionStatus: 'running',
+          providerProcessAlive: true,
+        }),
+      ]);
+      sessionEventStores.set('dedicated-terminal', [{ type: eventType }]);
+      manager.handleSessionEvent('dedicated-terminal');
+      expect(deriveSessionActivityState(manager.getSession('dedicated-terminal')).isRunActive).toBe(
+        false
+      );
+    }
+  );
+
   it('ignores a late authentication failure from an aborted employee connection', async () => {
     const previousFetch = globalThis.fetch;
     let respond!: (response: unknown) => void;
