@@ -118,7 +118,13 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
   const parsed = exact(
     value,
     ['version', ...ids],
-    [...ticketFields, 'requestedByEmail', 'creationRequestId', 'projectParentTaskId']
+    [
+      ...ticketFields,
+      'requestedByEmail',
+      'creationRequestId',
+      'projectParentTaskId',
+      'senderOrigin',
+    ]
   );
   if (
     parsed.requestedByEmail !== undefined &&
@@ -138,6 +144,29 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
   )
     throw new Error('Invalid employee delegation scope');
   const hasTicket = ticketFields.some(key => parsed[key] !== undefined);
+  if (parsed.senderOrigin !== undefined) {
+    const origin = exact(
+      parsed.senderOrigin,
+      ['kind', 'title', 'agentId', 'sessionId', 'deviceId', 'workspaceId'],
+      ['taskId', 'ticketId']
+    );
+    if (
+      !['task', 'chat', 'project'].includes(String(origin.kind)) ||
+      typeof origin.title !== 'string' ||
+      !origin.title.trim() ||
+      origin.title.length > 300 ||
+      ['agentId', 'sessionId', 'deviceId', 'workspaceId'].some(
+        key => !isEmployeeDelegationId(origin[key])
+      ) ||
+      origin.deviceId !== parsed.sourceDeviceId ||
+      origin.workspaceId !== parsed.workspaceId ||
+      (origin.taskId !== undefined && !isEmployeeDelegationId(origin.taskId)) ||
+      (origin.ticketId !== undefined &&
+        (typeof origin.ticketId !== 'string' || origin.ticketId.length > 100))
+    ) {
+      throw new Error('Invalid sending conversation origin');
+    }
+  }
   if (
     hasTicket &&
     (typeof parsed.canonicalTicketId !== 'string' ||
@@ -156,6 +185,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
       ...(hasTicket ? ticketFields : []),
       ...(parsed.requestedByEmail ? ['requestedByEmail'] : []),
       ...(parsed.projectParentTaskId ? ['projectParentTaskId'] : []),
+      ...(parsed.senderOrigin ? ['senderOrigin'] : []),
     ].map(key => [key, parsed[key]])
   ) as unknown as EmployeeTaskDelegation;
 }
@@ -172,6 +202,7 @@ export function employeeTaskOwnership(scope: EmployeeTaskDelegation): Record<str
     canonicalTicketId: _ticket,
     canonicalTicketNumber: _number,
     projectParentTaskId: _project,
+    senderOrigin: _senderOrigin,
     ...ownership
   } = scope;
   return ownership;
@@ -218,7 +249,14 @@ export function assertEmployeeTaskArguments(
     ],
   };
   if (!fields[action]) throw new Error('This task operation is not delegatable');
-  const snakeScope = ['resume', 'pause_until', 'continue', 'list_pending_approvals', 'approve_pending_tool', 'reject_pending_tool'].includes(action);
+  const snakeScope = [
+    'resume',
+    'pause_until',
+    'continue',
+    'list_pending_approvals',
+    'approve_pending_tool',
+    'reject_pending_tool',
+  ].includes(action);
   const workspaceField = snakeScope ? 'workspace_id' : 'workspaceId';
   const allowed = [
     'action',
