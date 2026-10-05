@@ -5,54 +5,65 @@ exports.ROOT_CODING_SKILL = void 0;
 const root_workspace_1 = require("./guidance.cjs");
 /** Shared coding workflow: reduce waiting and repeated checks without relaxing acceptance. */
 exports.ROOT_CODING_SKILL = {
-    id: 'focused_coding_delivery',
-    name: 'Implement and verify coding tasks efficiently',
-    description: 'Implement coding tasks with scoped inspection, focused serial tests, reused local dev, and inspected product evidence; avoid repeated schema reads and self-polling.',
-    kind: 'general',
-    tags: ['coding', 'implementation', 'testing', 'development', 'performance', 'review'],
-    content: [
-        'Use the existing assigned task and an isolated task branch/worktree from an explicit base. Read prepare_worktree before checkout, install or build; no initial full checkout. Record the owner and path; isolate writable generated/build outputs and task ports. Keep master for reviewed integration, preserve existing dirty/staged work, and never copy production credentials or device identities. Read AGENTS.md and the relevant repository runbook once, inspect current owned changes and upstream work, then define the smallest observable behavior to change and the checks that will prove it. Preserve concurrent edits. Managers assign independent outcomes and file ownership; do not make several employees independently reproduce, implement, or validate the same change.',
-        root_workspace_1.ROOT_TASK_CONTEXT_GUIDANCE,
-        'Include a todo to capture and inspect a screenshot of the actual GitHub PR, then attach that image as the todo’s proof; it complements the required actual feature images/videos.',
-        'Batch independent repository searches and reads by symbol and exact paths before editing. Use the registered action schemas; consult view_action_input_schema only when required by a runbook, when an action is not registered with its details, or when a validation error identifies a missing contract. Retain that schema for the task instead of fetching it before each call. A completed tool result needs no extra wait or second read merely to confirm it completed. Read a referenced large result only when a needed fact was omitted.',
-        'Do not repeatedly poll your own task with get_run while already executing it. The manager observes your existing task and receives your normal progress/completion reports. Use a bounded wait only for an actual unfinished command, dependency, employee, or requested condition; inspect new output or a state change. Never wait for your own completion, a manager acceptance you have not requested, or a completed artifact. Report a real unavailable decision or access path precisely and keep independent work moving.',
-        'Choose tests by changed behavior, not by the size of the repository. Read the validation action below before running checks. Reuse a healthy local dev stack and its authenticated surface. Start with focused behavioral/component tests and modular checks. Full-app E2E is not a default coding completion gate. Use targeted product/device evidence when the changed native, auth, transport or visual boundary requires it, and report any unverified boundary separately. After relevant checks pass, do not repeat them without a new change, failure, or unresolved concern. Stop only task-owned temporary processes after saving evidence.',
-    ].join('\n\n'),
-    actions: [
-        {
-            id: 'prepare_worktree',
-            name: 'Prepare a bounded worktree and resource budget',
-            description: 'Plan sparse materialization, dependencies, concurrency and safe task-owned cleanup.',
-            tags: ['worktree', 'storage', 'resources'],
-            content: root_workspace_1.ROOT_WORKTREE_GUIDANCE,
-        },
-        {
-            id: 'review_pr',
-            name: 'Review PR quality at an exact SHA',
-            description: 'Inspect an assigned PR revision and return an evidence-backed quality verdict.',
-            tags: ['review', 'quality', 'security'],
-            content: 'Work in the separate reviewer task assigned for this PR and exact SHA; reuse it rather than creating a duplicate PR/SHA review. Prefer another existing employee as reviewer. Read relevant existing project chat requirements, acceptance, decisions, blockers and prior findings through authorized access before review. Inspect the complete diff, ancestry and conflicts, feature correctness, targeted regression test results, acceptance/UI evidence for affected behavior, and security/access boundaries. Return an explicit pass or request-changes verdict with exact SHA, inspected evidence, findings and remaining gates; link the concise outcome back to project chat without secrets or unrelated context. A receipt or completed review task alone is not quality evidence. Changed SHA requires renewed relevant review and a recorded superseded verdict. Keep unrelated work moving while a review is blocked; preserve enforced protections and release holds.',
-        },
-        {
-            id: 'validate_change',
-            name: 'Validate a coding change',
-            description: 'Select and run the smallest checks that prove the changed behavior.',
-            tags: ['tests', 'typecheck', 'local-dev'],
-            content: [
-                'Select the existing focused test file that exercises the changed contract or previously observed failure. Use the repository’s documented focused test command. Run files serially on a shared device. For finite builds/type checks, use node scripts/dev/low-resource-run.js -- <command>; do not bypass its resource admission or start competing equivalent checks. While a required check is running, inspect the diff or prepare the actual product verification rather than repeatedly requesting unchanged terminal output.',
-                'Use the relevant incremental type check from the repository validation guidance. Do not run unrelated packages or whole suites. Expand only if a focused failure, cross-surface change, explicit request, or release gate justifies it. Document pre-existing failures separately from the change; do not weaken checks or rewrite unrelated code to obtain green output.',
-                'Focused behavioral/component checks can complete a coding task. Exercise the changed journey on the canonical authenticated local surface only when the affected boundary requires it, reusing a healthy stack that serves the intended commit. HMR covers API/UI/tool code; Electron main/preload changes require one deliberate restart. Inspect the resulting UI/file/output, attach its exact original proof to the matching todo, and keep unverified acceptance open. Preserve tool previews, unknown-field rejection, authorization, and per-action evidence.',
-            ].join('\n\n'),
-        },
-        {
-            id: 'handoff_change',
-            name: 'Handoff a verified change',
-            description: 'Attach the scoped PR, checks and inspected proof to the implementation task for separate review.',
-            tags: ['commit', 'evidence', 'manager'],
-            content: "Review the final owned diff and publish the scoped change from your isolated branch as a draft PR with its exact head SHA through supported GitHub API/CLI. Attach the PR artifact, focused check results and required inspected original proof to this implementation task. Keep the required PR screenshot and feature images/videos. A separate reviewer task inspects that SHA and returns pass or request-changes; fix relevant findings in the implementation task. No manager-session file transfer, receiving task, notification receipt or manager acknowledgement is needed to finish implementation. Review, sprint planning, normal protected merge and authorized deployment are separately scoped outcomes. Preserve repository protections, auth boundaries, release holds and original evidence; never claim unverified acceptance. Do not rebuild unchanged code or recreate proof merely for a status report.",
-        },
-    ],
+  "id": "focused_coding_delivery",
+  "name": "Implement and verify coding tasks efficiently",
+  "description": "Finish an assigned coding outcome with focused checks and original evidence.",
+  "kind": "general",
+  "tags": [
+    "coding",
+    "implementation",
+    "testing",
+    "development",
+    "performance",
+    "review"
+  ],
+  "content": "Work in the existing task. Follow AGENTS.md and the relevant skill; preserve other owners’ work and use an isolated branch. Implement the smallest useful change, run focused checks, and record results and remaining blockers in the task. Improve reusable skills from verified lessons.",
+  "actions": [
+    {
+      "id": "prepare_worktree",
+      "name": "Prepare an isolated worktree",
+      "description": "Preserve other work and isolate generated output.",
+      "tags": [
+        "worktree",
+        "resources"
+      ],
+      "content": "Use an isolated task branch from a known base; preserve dirty and staged work. Materialize only needed paths, reuse immutable dependencies, isolate generated outputs and respect shared resource admission."
+    },
+    {
+      "id": "review_pr",
+      "name": "Review a change",
+      "description": "Assess the current change and evidence.",
+      "tags": [
+        "review",
+        "quality",
+        "security"
+      ],
+      "content": "Managers assign reviews; self-review is allowed unless protections require otherwise. Inspect the current diff, focused checks and relevant product evidence. Record the verdict and concrete findings in the existing task or PR."
+    },
+    {
+      "id": "validate_change",
+      "name": "Validate a coding change",
+      "description": "Prove the changed behavior with proportionate checks.",
+      "tags": [
+        "tests",
+        "typecheck"
+      ],
+      "content": "Use the smallest behavioral test and relevant modular check. Run serially through the repository resource guard. Use actual product/device evidence when the changed boundary needs it. Report unverified results honestly and stop owned temporary processes."
+    },
+    {
+      "id": "handoff_change",
+      "name": "Record and publish a verified change",
+      "description": "Keep original results with the task and PR.",
+      "tags": [
+        "commit",
+        "evidence"
+      ],
+      "content": "Commit coherent owned changes and publish the task branch and PR with focused check results and original evidence. Keep them in the implementation task; no copied receipts, separate receiving task or manager acknowledgment is needed. Respect repository protections and separately authorized deployment."
+    }
+  ]
 };
+exports.ROOT_CODING_SKILL.content += "\n\n" + root_workspace_1.ROOT_COMMIT_GUIDANCE;
+exports.ROOT_CODING_SKILL.actions.find(action => action.id === "review_pr").content += "\n\n" + root_workspace_1.ROOT_COMMIT_GUIDANCE;
 
 }
 {
@@ -149,9 +160,6 @@ exports.ROOT_DEVICE_MANAGEMENT_SKILL = {
 };
 
 }
-exports.ROOT_MANAGER_SKILL = { id: 'root_manager_delivery', name: 'Manage delegated work and review delivery', description: 'Delegate bounded work and review exact evidence before acceptance.', kind: 'general', tags: ['manager', 'delivery', 'review'], content: 'Read recent task sessions; follow up directly when feature quality is lacking.' + '\n\n' + require('./guidance.cjs').ROOT_MANAGER_DELIVERY_GUIDANCE };
+exports.ROOT_MANAGER_SKILL = { id: 'root_manager_delivery', name: 'Manage delegated work and review delivery', description: 'Delegate useful outcomes and unblock delivery.', kind: 'general', tags: ['manager', 'delivery', 'review'], content: require('./guidance.cjs').ROOT_MANAGER_ROLE_PROMPT + '\n\n' + require('./guidance.cjs').ROOT_MANAGER_DELIVERY_GUIDANCE + '\n\nRead recent task sessions; follow up directly when feature quality is lacking.' };
 exports.ROOT_AGENT_CONFIGURATION_SKILL = require('./agent-configuration.cjs').ROOT_AGENT_CONFIGURATION_SKILL;
 exports.ROOT_GENERAL_SKILLS = [exports.ROOT_AGENT_CONFIGURATION_SKILL, exports.ROOT_CODING_SKILL, exports.ROOT_MANAGER_SKILL, exports.ROOT_DEVICE_MANAGEMENT_SKILL];
-
-exports.ROOT_CODING_SKILL.content += "\n\n" + require("./guidance.cjs").ROOT_COMMIT_GUIDANCE;
-exports.ROOT_CODING_SKILL.actions.find(action => action.id === "review_pr").content += "\n\n" + require("./guidance.cjs").ROOT_COMMIT_GUIDANCE;

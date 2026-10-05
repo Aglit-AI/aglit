@@ -352,6 +352,63 @@ describe('authenticated task cache boundaries', () => {
   });
 });
 
+describe('task Run contract', () => {
+  it('starts a scoped task using only fields admitted by the strict Run schema', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const schema = require(
+      path.join(path.dirname(require.resolve('yaml/package.json')), 'dist/index.js')
+    ).parse(
+      fs.readFileSync(
+        path.resolve(__dirname, '../../../types/schema/tool-schemas/task/run.yaml'),
+        'utf8'
+      )
+    ).$defs.P1TaskRunInput;
+    const validate = new (require('ajv'))({ strict: false, validateFormats: false }).compile(
+      schema
+    );
+    mockExecute.mockImplementation(async request => {
+      expect(validate(request.args)).toBe(true);
+      expect(request).toMatchObject({
+        deviceId: managerScope.deviceId,
+        agentId: managerScope.agentId,
+        args: { workspaceId: managerScope.workspaceId, strict_workspace_scope: true },
+      });
+      return {
+        success: true,
+        data: { runId: 'run-started', sessionId: 'chat-started', agentId: managerScope.agentId },
+      };
+    });
+    const { result } = renderHook(() => useRunTask(managerScope), { wrapper: wrapper() });
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({
+          taskId: 'canonical-task',
+          workspaceId: managerScope.workspaceId,
+          defaultWorkspaceId: managerScope.workspaceId,
+        })
+      ).resolves.toMatchObject({ runId: 'run-started', sessionId: 'chat-started' });
+    });
+    expect(mockExecute).toHaveBeenCalledTimes(1);
+    expect(
+      validate({ action: 'run', taskId: 'canonical-task', default_workspace_id: 'workspace-a' })
+    ).toBe(false);
+  });
+
+  it.each(['workspaceId', 'defaultWorkspaceId'])(
+    'rejects mismatched %s before dispatch',
+    async field => {
+      const { result } = renderHook(() => useRunTask(managerScope), { wrapper: wrapper() });
+      await act(async () => {
+        await expect(
+          result.current.mutateAsync({ taskId: 'canonical-task', [field]: 'workspace-b' })
+        ).rejects.toThrow('The task workspace changed');
+      });
+      expect(mockExecute).not.toHaveBeenCalled();
+    }
+  );
+});
+
 describe('Tasks mutation directory readiness', () => {
   it.each(['loading', 'error'])('blocks every action while directory is %s', async () => {
     const { result } = renderHook(useActions, {

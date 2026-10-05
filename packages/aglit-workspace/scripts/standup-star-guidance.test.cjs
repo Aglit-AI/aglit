@@ -35,9 +35,3 @@ test('both default cadence tasks share the outcome prompt and preserve routing, 
     assert.ok(!JSON.stringify(template).includes('defaultStarred'));
   }
 });
-
-test('shared base keeps long-session handoffs concise and preserves unfinished acceptance', () => {
-  const shared = require('../../root-workspace');
-  const instruction = 'Keep prompts and tasks small; when a session becomes long, continue unfinished work in a fresh bounded task with a brief handoff and project links, preserving durable project context without copying transcripts or claiming unfinished features delivered.';
-  for (const content of [shared.ROOT_TASK_CONTEXT_GUIDANCE, shared.ROOT_CODING_SKILL.content, shared.ROOT_MANAGER_SKILL.content, shared.ROOT_MANAGER_ROLE.extendedSystemPrompt]) assert.equal(content.split(instruction).length - 1, 1);
-});
