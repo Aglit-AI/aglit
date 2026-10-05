@@ -47,9 +47,9 @@ exports.ROOT_CODING_SKILL = {
         {
             id: 'handoff_change',
             name: 'Handoff a verified change',
-            description: 'Send one coherent commit, check results, and original evidence to the manager.',
+            description: 'Attach the scoped PR, checks and inspected proof to the implementation task for separate review.',
             tags: ['commit', 'evidence', 'manager'],
-            content: 'Review the final owned diff and publish the complete dependency chain from your isolated branch as a draft PR with exact head SHA through supported GitHub API/CLI. Do not require splitting a mixed PR. The manager reviews that SHA, names one conflict resolver, and requires focused checks and review on the final SHA before normal protected merge. Preserve repository protections and release holds. Transfer the smallest required original evidence together using p1_file transfer files, with unique names, to the originating manager session. Return the commit, changed behavior, exact checks, inspected proof paths/receipts, and any remaining acceptance gap. Reuse this task for corrections. The manager reviews the delivered proof once and asks for a targeted repair; neither party rebuilds unchanged code or re-creates proof just to make another status report.',
+            content: "Review the final owned diff and publish the scoped change from your isolated branch as a draft PR with its exact head SHA through supported GitHub API/CLI. Attach the PR artifact, focused check results and required inspected original proof to this implementation task. Keep the required PR screenshot and feature images/videos. A separate reviewer task inspects that SHA and returns pass or request-changes; fix relevant findings in the implementation task. No manager-session file transfer, receiving task, notification receipt or manager acknowledgement is needed to finish implementation. Review, sprint planning, normal protected merge and authorized deployment are separately scoped outcomes. Preserve repository protections, auth boundaries, release holds and original evidence; never claim unverified acceptance. Do not rebuild unchanged code or recreate proof merely for a status report.",
         },
     ],
 };
