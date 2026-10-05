@@ -915,35 +915,16 @@ export class ChatTool extends ChatInvocationTool {
                 `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
               );
             } else if (provider) {
-              // A stopped provider should resume with the follow-up itself. The durable mailbox
-              // remains the delivery fallback, but using a synthetic "inspect your mailbox"
-              // prompt as the primary native resume makes the agent narrate transport details and
-              // delays the user's instruction by an extra tool turn. Drain the messages we just
-              // persisted, pass them directly to the native session, and restore them only when
-              // startup fails or another generation wins the ownership race.
-              const pendingEntriesForDirectResume =
-                pendingMessageService.consumeAllEntries(sessionId);
-              const directResumePrompt =
-                pendingEntriesForDirectResume
-                  .map(entry => entry.message)
-                  .join('\n\n')
-                  .trim() || deliveryMessage;
-              let directResumeAccepted = false;
-              const restorePendingEntries = () => {
-                for (const entry of pendingEntriesForDirectResume) {
-                  pendingMessageService.queue(sessionId, entry.message, {
-                    displayMessage: entry.displayMessage,
-                    hiddenFromConversation: entry.hiddenFromConversation,
-                    source: entry.source,
-                    idempotencyKey: entry.idempotencyKey,
-                  });
-                }
-              };
+              // Wake the owner without consuming its input. Non-native providers claim and
+              // restore the batch in takeProviderFollowUps; native Codex acknowledges the exact
+              // user item only after it is persisted. A startup event is not message delivery.
+              const resumePrompt =
+                'Continue this existing conversation. Process pending follow-ups in arrival order before resuming prior work.';
               const invokeInactiveFollowUp = async () => {
                 const accepted = await invokeSession({
                   agentId,
                   sessionId,
-                  query: directResumePrompt,
+                  query: resumePrompt,
                   provider,
                   model,
                   requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
@@ -962,7 +943,6 @@ export class ChatTool extends ChatInvocationTool {
                   );
                   return false;
                 });
-                directResumeAccepted ||= accepted;
                 return accepted;
               };
               resumedInactiveSession = await invokeInactiveFollowUp();
@@ -980,9 +960,6 @@ export class ChatTool extends ChatInvocationTool {
                   break;
                 }
                 resumedInactiveSession = await invokeInactiveFollowUp();
-              }
-              if (!directResumeAccepted) {
-                restorePendingEntries();
               }
               if (resumedInactiveSession) {
                 console.log(
