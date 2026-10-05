@@ -33,7 +33,10 @@ const claimAgeMs = (claimPath: string, now: number): number => {
 export const attachRollbackCause = (error: unknown, rollbackError: unknown): Error => {
   const original = error instanceof Error ? error : new Error(String(error));
   (original as Error & { rollbackError?: unknown }).rollbackError = rollbackError;
-  if (!Object.prototype.hasOwnProperty.call(original, 'cause') || original.cause === undefined) {
+  if (
+    !Object.prototype.hasOwnProperty.call(original, 'cause') ||
+    (original as Error & { cause?: unknown }).cause === undefined
+  ) {
     (original as Error & { cause?: unknown }).cause = rollbackError;
   }
   return original;

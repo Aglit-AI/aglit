@@ -103,8 +103,10 @@ export class DiscoverCapabilitiesTool extends BaseTool {
         const shaped = probe.structuredContent as Record<string, any> | undefined;
         raw = shaped?.result?.result;
         if (raw === undefined) {
-          const text = probe.content.find(c => c.type === 'text');
-          if (text?.type === 'text') raw = JSON.parse(text.text).result;
+          const text = Array.isArray(probe.content)
+            ? probe.content.find(c => c?.type === 'text' && typeof c.text === 'string')
+            : undefined;
+          if (text) raw = JSON.parse(text.text).result;
         }
         if (typeof raw === 'string') raw = JSON.parse(raw);
       }

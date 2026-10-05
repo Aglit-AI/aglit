@@ -3571,7 +3571,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         stderrLineOmitted = false;
       };
 
-      const buildProviderErrorLogPayload = (eventType: string, event: Record<string, unknown>) => {
+      const buildProviderErrorLogPayload = (
+        eventType: string,
+        event: Record<string, unknown>
+      ): { message: string; attributes: Record<string, unknown> } => {
         const policyFailure = sanitizeProviderPolicyFailure(event);
         if (policyFailure) {
           return {
