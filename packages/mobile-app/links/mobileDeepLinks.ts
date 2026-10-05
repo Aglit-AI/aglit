@@ -146,6 +146,33 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       };
     }
 
+    if (host === 'employees' && pathParts.length >= 2) {
+      const [deviceIdFromPath, chatsSegment, sessionIdFromPath] = pathParts;
+      if (deviceIdFromPath.trim() && chatsSegment === 'chats') {
+        const agentIdFromQuery = readQueryParam(queryParams.agentId);
+        if (sessionIdFromPath?.trim()) {
+          return {
+            type: 'session',
+            agentId: agentIdFromQuery || 'root-agent',
+            sessionId: sessionIdFromPath.trim(),
+            mode,
+            deviceId: deviceIdFromPath.trim(),
+            workspaceId,
+            audit,
+            loginToken,
+            followUp,
+          };
+        }
+        return {
+          type: 'start',
+          ...(agentIdFromQuery ? { agentId: agentIdFromQuery } : {}),
+          deviceId: deviceIdFromPath.trim(),
+          mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
+          workspaceId,
+        };
+      }
+    }
+
     if (host === 'devices' && pathParts.length >= 4) {
       const [deviceIdFromPath, workspacesSegment, workspaceIdFromPath, chatsSegment] = pathParts;
       if (
