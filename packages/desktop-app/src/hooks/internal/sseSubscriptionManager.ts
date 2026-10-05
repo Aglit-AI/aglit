@@ -188,6 +188,7 @@ class SSESubscriptionManager {
   private recentlyEndedSessions: Map<string, number> = new Map();
   // Sessions that user has locally marked as stopped - persists until backend confirms or page refresh
   private localStoppedSessions: Map<string, { agentId?: string; stoppedAt: number }> = new Map();
+  private localPendingTurns = new Map<string, { startedAt: number; previous?: ActiveSession }>();
   private visibilityHandler: (() => void) | null = null;
   private pageHideHandler: (() => void) | null = null;
   private pageShowHandler: (() => void) | null = null;
@@ -675,6 +676,7 @@ class SSESubscriptionManager {
   }
 
   private markSessionEnded(sessionId: string): void {
+    this.localPendingTurns.delete(sessionId);
     this.recentlyEndedSessions.set(sessionId, Date.now());
   }
 
@@ -712,6 +714,7 @@ class SSESubscriptionManager {
    * The override clears only when backend confirms stop/end via SSE (or page refresh).
    */
   markSessionStoppedLocally(sessionId: string, options?: { suppressEnded?: boolean }): void {
+    this.localPendingTurns.delete(sessionId);
     debugLog(`🛑 [SSEManager] Local stop requested for session: ${sessionId}`);
 
     const session = this.sessions.get(sessionId);
@@ -744,6 +747,54 @@ class SSESubscriptionManager {
       session.status = 'active';
     }
     this.notifyListeners(true);
+  }
+
+  /** An explicit send owns the optimistic transition until the runtime confirms the turn. */
+  beginLocalTurn(sessionId: string, agentId: string): () => void {
+    const previous = this.sessions.get(sessionId);
+    if (previous?.agentId && previous.agentId !== agentId) return () => {};
+    if (
+      previous?.status === 'active' &&
+      previous.executionStatus !== 'completed' &&
+      !previous.awaitingUserMessage &&
+      !previous.prewarm &&
+      !this.localStoppedSessions.has(sessionId)
+    )
+      return () => {};
+    if (this.localPendingTurns.has(sessionId)) return () => {};
+    const pending = { startedAt: Date.now(), previous: previous ? { ...previous } : undefined };
+    this.localPendingTurns.set(sessionId, pending);
+    this.localStoppedSessions.delete(sessionId);
+    this.recentlyEndedSessions.delete(sessionId);
+    this.sessions.set(sessionId, {
+      ...previous,
+      sessionId,
+      agentId,
+      streamId: previous?.streamId ?? sessionId,
+      startTime: previous?.startTime ?? pending.startedAt,
+      lastActivity: pending.startedAt,
+      status: 'active',
+      executionStatus: undefined,
+      prewarm: false,
+      awaitingUserMessage: false,
+      pausedAction: null,
+      hasPendingApproval: false,
+      recentStopAt: undefined,
+      messageStreamActive: false,
+    });
+    this.notifyListeners(true);
+    return () => {
+      // A newer runtime event or user Stop wins over a late delivery failure.
+      if (this.localPendingTurns.get(sessionId) !== pending) return;
+      this.localPendingTurns.delete(sessionId);
+      if (pending.previous) this.sessions.set(sessionId, pending.previous);
+      else this.sessions.delete(sessionId);
+      if (!pending.previous || pending.previous.status !== 'active') {
+        this.markSessionEnded(sessionId);
+        this.localStoppedSessions.set(sessionId, { agentId, stoppedAt: pending.startedAt });
+      }
+      this.notifyListeners(true);
+    };
   }
 
   /**
@@ -1116,7 +1167,6 @@ class SSESubscriptionManager {
       toolMeta?: Record<string, unknown>;
       toolName: string | null;
       toolAction?: string;
-      hasFinalMessage: boolean;
       executionId: string | null;
     } => {
       const toolData = payload?.data ?? null;
@@ -1214,6 +1264,7 @@ class SSESubscriptionManager {
     };
 
     if (eventType === 'tool_start' || eventType === 'message_start' || eventType === 'text_delta') {
+      if (eventType !== 'tool_start') this.localPendingTurns.delete(sessionId);
       if (session) {
         let resolvedToolData: ReturnType<typeof resolveToolData> | null = null;
         const toolPayload =
@@ -1417,7 +1468,18 @@ class SSESubscriptionManager {
       return;
     }
 
-    if (eventType === 'session_stop') {
+    if (eventType === 'follow_up_received' && session && session.agentId === eventAgentId) {
+      this.localPendingTurns.delete(sessionId);
+      this.localStoppedSessions.delete(sessionId);
+      this.recentlyEndedSessions.delete(sessionId);
+      session.status = 'active';
+      session.executionStatus = undefined;
+      session.prewarm = false;
+      session.awaitingUserMessage = false;
+      session.lastActivity = Date.now();
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
+      this.notifyListeners(true);
+    } else if (eventType === 'session_stop') {
       // Session stopped - keep it around so follow-up tools can still update the UI
       if (session) {
         const stoppedAt = Date.now();
@@ -1441,6 +1503,7 @@ class SSESubscriptionManager {
       // Notify with immediate=true to bypass debounce for stop events
       this.notifyListeners(true);
     } else if (eventType === 'session_finalized') {
+      this.localPendingTurns.delete(sessionId);
       // Session finalized but kept alive for follow-ups (prewarm/continuous sessions)
       if (session) {
         session.lastActivity = Date.now();
@@ -1479,7 +1542,7 @@ class SSESubscriptionManager {
 
   /**
    * Update sessions from backend SSE event.
-   * This is the ONLY way sessions data is updated.
+   * Reconcile authoritative provider snapshots with explicit local send/stop transitions.
    */
   private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
     // Debug logging - only log counts to avoid performance overhead with large sets
@@ -1491,6 +1554,12 @@ class SSESubscriptionManager {
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();
     let hasStopOrEndTransition = false;
+
+    // Only an explicit local send may bridge a stale/absent provider snapshot. The bound
+    // recovers missed confirmations; ordinary tool activity never creates this override.
+    for (const [sessionId, pending] of this.localPendingTurns) {
+      if (Date.now() - pending.startedAt >= 180_000) this.localPendingTurns.delete(sessionId);
+    }
 
     // The backend emits the complete set of active provider invocations in every `sessions`
     // event. Treat that snapshot as authoritative so a missed terminal event cannot leave a
@@ -1512,6 +1581,21 @@ class SSESubscriptionManager {
           : snapshot.status === 'starting'
             ? 'active'
             : snapshot.status;
+
+      const pendingTurn = this.localPendingTurns.get(sessionId);
+      if (pendingTurn) {
+        const previous = previousSessions.get(sessionId);
+        const confirmsNewTurn =
+          normalizedStatus === 'active' &&
+          snapshot.agentId === previous?.agentId &&
+          (snapshot.streamId !== previous?.streamId ||
+            (snapshot.lastActivity ?? 0) >= pendingTurn.startedAt);
+        if (!confirmsNewTurn) {
+          currentSessionIds.add(sessionId);
+          continue;
+        }
+        this.localPendingTurns.delete(sessionId);
+      }
 
       // Check for local stop override - ignore stale active snapshots for user-stopped sessions
       if (this.localStoppedSessions.has(sessionId)) {
@@ -1706,6 +1790,7 @@ class SSESubscriptionManager {
     }
 
     for (const sessionId of previousSessions.keys()) {
+      if (this.localPendingTurns.has(sessionId)) continue;
       if (!currentSessionIds.has(sessionId)) {
         debugLog(`🛑 [SSEManager] Removing session absent from active snapshot: ${sessionId}`);
         sessionEventsManager.unsubscribeFromSession(sessionId);
@@ -1771,6 +1856,8 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'follow_up_received') {
+      this.localPendingTurns.delete(sessionId);
+      this.recentlyEndedSessions.delete(sessionId);
       this.localStoppedSessions.delete(sessionId);
       session.awaitingUserMessage = false;
       if (session.pausedAction?.type === 'manual') {
@@ -1778,8 +1865,12 @@ class SSESubscriptionManager {
         session.hasPendingApproval = false;
       }
       session.status = 'active';
+      session.executionStatus = undefined;
+      session.prewarm = false;
+      session.lastActivity = Date.now();
       this.notifyListeners();
     } else if (lastEvent.type === 'session_finalized') {
+      this.localPendingTurns.delete(sessionId);
       const stoppedAt = Date.now();
       this.localStoppedSessions.set(sessionId, {
         agentId: session.agentId,
@@ -1907,6 +1998,7 @@ class SSESubscriptionManager {
   }
 
   forceReconnectForScopeChange(): void {
+    this.localPendingTurns.clear();
     this.sessions.clear();
     this.recentlyEndedSessions.clear();
     this.localStoppedSessions.clear();
