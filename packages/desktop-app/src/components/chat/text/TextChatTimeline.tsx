@@ -39,6 +39,7 @@ import {
   resolveDisplayUserRequestText,
 } from '../../../utils/conversationDisplayTitle';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
+import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
@@ -74,7 +75,7 @@ import {
   resolveCompletedTodoProofItemFromTodo,
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
-import { getMessageAuthor } from './messageAuthor';
+import { getMessageAuthor, resolveFallbackRequestMetadata } from './messageAuthor';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
@@ -386,6 +387,7 @@ export function buildTimelineItems(
       content,
       timestamp: hiddenUser?.timestamp ?? session.startTime ?? new Date(0),
       hidden: false,
+      metadata: resolveFallbackRequestMetadata(hiddenUser, Boolean(resolveSessionTaskId(session))),
     };
   };
   if (!displayMessages.some(message => message.role === 'user')) {

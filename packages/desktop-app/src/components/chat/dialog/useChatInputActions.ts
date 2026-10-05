@@ -155,7 +155,7 @@ export const useChatInputActions = ({
         options?.onDeliveryFailure?.();
       };
 
-      setMessage('');
+      setMessage(current => clearChatDraftAfterProgrammaticSend(current, trimmed));
       try {
         await handleStream({
           message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),

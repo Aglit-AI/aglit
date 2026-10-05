@@ -164,6 +164,7 @@ import {
   canQueueActiveFollowUp,
   canSendChatMessage,
   hasActiveToolExecution,
+  prepareChatSend,
   sendAutoLaunchMessage,
 } from './chatInputRuntimeState';
 import { useChatSettingsStore } from './chatSettingsStore';
@@ -6775,15 +6776,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       let attachmentPayloads: AttachmentPayload[] = [];
-
-      if (hasPendingAttachments) {
-        try {
-          attachmentPayloads = await buildAttachmentPayloads(pendingAttachments);
-        } catch (error) {
-          console.error('❌ [ChatDialog] Failed to read attachment:', error);
-          showError(t('chat.dialogErrors.failedPrepareAttachment'));
-          return;
-        }
+      setLocalSendPending(true);
+      try {
+        attachmentPayloads = await prepareChatSend(trimmedMessage, setMessage, () =>
+          hasPendingAttachments ? buildAttachmentPayloads(pendingAttachments) : Promise.resolve([])
+        );
+      } catch (error) {
+        setLocalSendPending(false);
+        console.error('❌ [ChatDialog] Failed to read attachment:', error);
+        showError(t('chat.dialogErrors.failedPrepareAttachment'));
+        return;
       }
 
       const attachmentTypes = Array.from(
@@ -6837,8 +6839,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       }
 
-      setMessage('');
-      setLocalSendPending(true);
       try {
         if (isVoiceMode && trimmedMessage && attachmentPayloads.length === 0) {
           setMessage('');
