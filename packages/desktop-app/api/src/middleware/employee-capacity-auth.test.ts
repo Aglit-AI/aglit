@@ -68,6 +68,31 @@ function load(filename: string, mocks: Record<string, unknown>) {
   return module.exports;
 }
 
+test('team coordination admits normal tasks and cross-team work without receipt authority', () => {
+  const binding = load(path.resolve(__dirname, '../services/devices/employee-task-binding.ts'), {
+    '@aglit-ai/types/employee-task-delegation': contract,
+    '../task/task-definition-contract': { getTaskDefinitionAgentId: (task: any) => task.sequence.tool.config.agentId },
+  });
+  const signedScope = { ...scope, originSessionId: 'sender-chat', employeeTaskId: '63b0c4bf-e6d7-409b-81f6-b7f52d7dd7e6' };
+  const task = { id: signedScope.employeeTaskId, workspaceId: scope.workspaceId,
+    sequence: { tool: { config: { agentId: scope.agentId } } } };
+  const delegatedTask = { ...task, sequence: { tool: { config: { agentId: scope.agentId,
+    metadata: { employeeTaskDelegation: { ...signedScope, sourceDeviceId: scope.sourceDeviceId, managerEmployeeId: 'other-team' } },
+  } } } };
+  for (const action of ['get', 'get_run', 'list_runs', 'continue']) {
+    assert.doesNotThrow(() => binding.assertEmployeeTaskBinding(task, signedScope, action));
+    assert.doesNotThrow(() => binding.assertEmployeeTaskBinding(delegatedTask, signedScope, action));
+    for (const invalid of [{ ...task, workspaceId: 'other' }, { ...task, id: 'other' },
+      { ...task, sequence: { tool: { config: { agentId: 'other-agent' } } } }]) {
+      assert.throws(() => binding.assertEmployeeTaskBinding(invalid, signedScope, action));
+    }
+  }
+  for (const action of ['run', 'update', 'cancel', 'resume', 'pause_until', 'approve_pending_tool']) {
+    assert.throws(() => binding.assertEmployeeTaskBinding(task, signedScope, action));
+    assert.throws(() => binding.assertEmployeeTaskBinding(delegatedTask, signedScope, action));
+  }
+});
+
 function sharedMocks(publicKey: string, signedDeviceId = 'source') {
   const registry = ['source', 'target'].map(deviceId => ({
     deviceId,
@@ -865,7 +890,7 @@ test('file transfer admits signed teammates at both boundaries and denies cross-
         await publicAuth(
           publicRequest({
             ...manifest,
-            delegation: { ...manifest.delegation, managerEmployeeId: 'outsider' },
+            delegation: { ...manifest.delegation, workspaceId: 'outside-team' },
           }),
           env
         )

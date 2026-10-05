@@ -180,6 +180,7 @@ export async function authenticateEmployeeTaskDelegation(
       isEmployeeTaskDelegationAuthorized(authScope, assignments, deviceCatalog) &&
       route[1] === (reverse ? relationship!.manager.agentId : relationship!.employee.agentId);
     const peerAuthorized =
+      !managerAuthorized &&
       !reverse &&
       Boolean(peer) &&
       isEmployeePeerCoordinationAuthorized(

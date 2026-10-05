@@ -310,9 +310,11 @@ export async function executeEmployeeTaskOperation(
       entry.employeeId !== manager.employeeId
   );
   const peerCoordination =
-    reports.length !== 1 &&
     peerReports.length === 1 &&
-    isEmployeePeerCoordinationAction(String(args.action));
+    isEmployeePeerCoordinationAction(String(args.action)) &&
+    (reports.length !== 1 ||
+      (args.action !== 'create' &&
+        typeof (args.task_id ?? args.taskId) === 'string'));
   const delegationManagerEmployeeId = peerCoordination
     ? manager.managerEmployeeId ?? manager.employeeId
     : manager.employeeId;
@@ -416,13 +418,11 @@ export async function executeEmployeeTaskOperation(
     const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
     if (typeof taskId !== 'string')
       throw new Error('An exact task identifier is required to continue a teammate task');
-    const canonicalTaskId = await resolveEmployeeTaskReceiptId(
-      storage,
-      context.agentId,
-      taskId,
-      employee.employeeId,
-      workspace.workspaceId
-    );
+    // Standups and employee-owned tasks have normal UUIDs, not manager outbound receipts.
+    // Only coordination reaches this branch; the signed recipient boundary proves ownership.
+    if (!safeId(taskId))
+      throw new Error('Use the exact task ID returned by the owning employee');
+    const canonicalTaskId = taskId;
     if (snakeCaseActions.has(String(args.action))) args.task_id = canonicalTaskId;
     else args.taskId = canonicalTaskId;
     reference = {

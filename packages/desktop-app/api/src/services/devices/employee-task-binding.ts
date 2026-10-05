@@ -49,15 +49,12 @@ export function assertEmployeeTaskBinding(
   const config = record(record(record(task.sequence).tool).config);
   const binding = record(record(config.metadata).employeeTaskDelegation);
   const taskAgentId = getTaskDefinitionAgentId(task) ?? config.agentId;
-  const peerFollowUp =
-    isEmployeePeerCoordinationAction(action) && scope.sourceDeviceId !== binding.sourceDeviceId;
+  const peerFollowUp = isEmployeePeerCoordinationAction(action);
   if (peerFollowUp) {
     if (
       task.id !== scope.employeeTaskId ||
       task.workspaceId !== scope.workspaceId ||
-      taskAgentId !== scope.agentId ||
-      (binding.managerEmployeeId && binding.managerEmployeeId !== scope.managerEmployeeId) ||
-      (binding.employeeId && binding.employeeId !== scope.employeeId)
+      taskAgentId !== scope.agentId
     ) {
       throw new Error('Employee task ownership does not match the authenticated teammate');
     }
