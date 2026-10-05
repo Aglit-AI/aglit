@@ -91,6 +91,28 @@ describe('new chat submission before session initialization', () => {
     expect(host.querySelector('[role="log"]')).toBeNull();
   });
 
+  it('opens an empty active window immediately for New Chat without inventing a user turn', async () => {
+    let controls!: ReturnType<typeof useNewChatSubmissionPreview>;
+    function Harness() {
+      controls = useNewChatSubmissionPreview();
+      return controls.pendingSubmission ? (
+        <NewChatSubmissionWindow submission={controls.pendingSubmission} />
+      ) : null;
+    }
+    await act(async () => root.render(<Harness />));
+    await act(async () => {
+      expect(controls.beginSubmission({ message: '', attachmentNames: [], windowed: true })).toBe(
+        true
+      );
+    });
+    const pending = document.querySelector('[aria-label="Starting chat"]');
+    expect(pending).not.toBeNull();
+    expect(pending?.querySelector('[role="status"]')).not.toBeNull();
+    expect(pending?.querySelector('[data-chat-card-kind="user"]')).toBeNull();
+    await act(async () => controls.endSubmission());
+    expect(document.querySelector('[aria-label="Starting chat"]')).toBeNull();
+  });
+
   it('removes the active preview after a failed initialization and permits retry', async () => {
     let fail!: (error: Error) => void;
     const initialize = jest.fn(

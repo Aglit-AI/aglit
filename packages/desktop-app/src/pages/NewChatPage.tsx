@@ -7184,6 +7184,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (newMiniChatPromiseRef.current) {
           return;
         }
+        if (
+          !beginSubmission({
+            message: '',
+            attachmentNames: [],
+            windowed: true,
+            agentName: resolveLaunchedAgentName(
+              workspaceLaunchAgentId || sessionLaunchAgentId || agentId
+            ),
+          })
+        ) {
+          return;
+        }
         const promise = createSession({ focus: false })
           .then(nextSessionId => {
             const nextAgentId =
@@ -7192,6 +7204,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               sessionLaunchAgentId ||
               agentId;
             openLaunchedTextChat(nextSessionId, nextAgentId);
+            hideSubmission();
           })
           .catch(error => {
             console.error('[NewChatPage] Failed to open empty mini chat:', error);
@@ -7199,6 +7212,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           })
           .finally(() => {
             newMiniChatPromiseRef.current = null;
+            endSubmission();
           });
         newMiniChatPromiseRef.current = promise;
         return;
@@ -7220,11 +7234,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentDisplayName,
       closeActiveChatPanel,
       createSession,
+      beginSubmission,
+      hideSubmission,
+      endSubmission,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
       openLaunchedTextChat,
       openMiniChat,
       pushRemoteRoute,
+      resolveLaunchedAgentName,
       routeChatAgentId,
       sessionLaunchAgentId,
       setCurrentView,

@@ -40,17 +40,19 @@ export function NewChatSubmissionPreview({ submission }: { submission: Submissio
       role="log"
       aria-label="Chat messages"
     >
-      <ChatCard
-        kind="user"
-        className={`${getChatCardBubbleClass('user')} ml-auto whitespace-pre-wrap`}
-      >
-        {submission.message}
-        {submission.attachmentNames.map((name, index) => (
-          <div key={`${index}-${name}`} className="mt-2 text-sm">
-            {name}
-          </div>
-        ))}
-      </ChatCard>
+      {submission.message || submission.attachmentNames.length > 0 ? (
+        <ChatCard
+          kind="user"
+          className={`${getChatCardBubbleClass('user')} ml-auto whitespace-pre-wrap`}
+        >
+          {submission.message}
+          {submission.attachmentNames.map((name, index) => (
+            <div key={`${index}-${name}`} className="mt-2 text-sm">
+              {name}
+            </div>
+          ))}
+        </ChatCard>
+      ) : null}
       <div
         className="mt-4 flex items-center px-4 text-neutral-500"
         role="status"
