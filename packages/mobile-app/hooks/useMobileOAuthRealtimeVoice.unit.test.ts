@@ -1,10 +1,11 @@
 /** @jest-environment jsdom */
 import { act, renderHook } from '@testing-library/react';
+import { Platform } from 'react-native';
 jest.mock('react-native', () => ({
   Platform: { OS: 'ios' },
   AppState: { addEventListener: () => ({ remove() {} }) },
 }));
-jest.mock('react-native-webrtc', () => ({}));
+jest.mock('react-native-webrtc', () => ({}), { virtual: true });
 jest.mock('expo-secure-store', () => ({
   getItemAsync: async () => null,
   setItemAsync: async () => {},
@@ -58,6 +59,7 @@ describe('native OAuth Voice shell boundary', () => {
     repairRemoteSessionAuth: async () => false,
   });
   beforeEach(() => {
+    (Platform as any).OS = 'ios';
     start = jest.fn(async () => {});
     stop = jest.fn(async () => {});
     permission = jest.fn(async () => true);
@@ -112,6 +114,26 @@ describe('native OAuth Voice shell boundary', () => {
     expect(stop.mock.calls.length).toBe(prior + 1);
     unmount();
   });
+  it('starts the native call on Android so a hidden WebView does not own audio', async () => {
+    (Platform as any).OS = 'android';
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    await act(async () =>
+      result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart',
+        id: 'android',
+        ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat' },
+      })
+    );
+    expect(permission).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith({
+      agentId: 'employee',
+      sessionId: 'chat',
+      deviceId: 'native-device',
+      workspaceId: 'native-workspace',
+    });
+    unmount();
+  });
   it('rejects a different device before microphone permission or native start', async () => {
     const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
     await act(async () => {
@@ -162,7 +184,9 @@ describe('native OAuth Voice shell boundary', () => {
     for (const sessionId of ['old-chat', 'new-chat']) {
       await act(async () => {
         await result.current.handleNativeRealtimeVoiceMessage({
-          type: 'nativeRealtimeVoiceStart', id: sessionId, ownerId: sessionId,
+          type: 'nativeRealtimeVoiceStart',
+          id: sessionId,
+          ownerId: sessionId,
           scope: { agentId: 'employee', sessionId },
         });
       });
@@ -170,17 +194,34 @@ describe('native OAuth Voice shell boundary', () => {
     const stops = stop.mock.calls.length;
     const displays = inject.mock.calls.length;
     const turn = (sessionId: string, accountId = 'native-account') => ({
-      accountId, clientMessageId: sessionId, text: 'Saved fictional request', createdAt: 1,
-      scope: { deviceId: 'native-device', workspaceId: 'native-workspace', agentId: 'employee', sessionId },
+      accountId,
+      clientMessageId: sessionId,
+      text: 'Saved fictional request',
+      createdAt: 1,
+      scope: {
+        deviceId: 'native-device',
+        workspaceId: 'native-workspace',
+        agentId: 'employee',
+        sessionId,
+      },
     });
     await act(async () => {
-      outboxDependencies.onError(Object.assign(new Error('old revoked'), { status: 403 }), turn('old-chat'));
-      outboxDependencies.onError(Object.assign(new Error('old account'), { status: 401 }), turn('new-chat', 'other-account'));
+      outboxDependencies.onError(
+        Object.assign(new Error('old revoked'), { status: 403 }),
+        turn('old-chat')
+      );
+      outboxDependencies.onError(
+        Object.assign(new Error('old account'), { status: 401 }),
+        turn('new-chat', 'other-account')
+      );
     });
     expect(stop).toHaveBeenCalledTimes(stops);
     expect(inject).toHaveBeenCalledTimes(displays);
     await act(async () => {
-      outboxDependencies.onError(Object.assign(new Error('current revoked'), { status: 403 }), turn('new-chat'));
+      outboxDependencies.onError(
+        Object.assign(new Error('current revoked'), { status: 403 }),
+        turn('new-chat')
+      );
     });
     expect(stop).toHaveBeenCalledTimes(stops + 1);
     expect(inject.mock.calls.at(-1)[0]).toContain('Voice request is saved');
@@ -191,29 +232,44 @@ describe('native OAuth Voice shell boundary', () => {
     const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
     await act(async () => {
       await result.current.handleNativeRealtimeVoiceMessage({
-        type: 'nativeRealtimeVoiceStart', ownerId: 'owner',
+        type: 'nativeRealtimeVoiceStart',
+        ownerId: 'owner',
         scope: { agentId: 'employee', sessionId: 'chat' },
       });
       controllerDependencies.onEvent({ type: 'ready' });
     });
     const stops = stop.mock.calls.length;
     const turn = {
-      accountId: 'native-account', clientMessageId: 'first-turn', text: 'First request', createdAt: 1,
-      scope: { deviceId: 'native-device', workspaceId: 'native-workspace', agentId: 'employee', sessionId: 'chat' },
+      accountId: 'native-account',
+      clientMessageId: 'first-turn',
+      text: 'First request',
+      createdAt: 1,
+      scope: {
+        deviceId: 'native-device',
+        workspaceId: 'native-workspace',
+        agentId: 'employee',
+        sessionId: 'chat',
+      },
     };
     await act(async () => {
       for (const error of [
         Object.assign(new Error('Receipt pending'), { status: 502 }),
         Object.assign(new Error('Unavailable'), { status: 503 }),
         new TypeError('Network request failed'),
-      ]) outboxDependencies.onError(error, turn);
+      ])
+        outboxDependencies.onError(error, turn);
       controllerDependencies.onEvent({ type: 'partial', text: 'Second request' });
     });
     expect(stop).toHaveBeenCalledTimes(stops);
-    expect(inject.mock.calls.map(call => call[0]).join('\n')).not.toContain('Voice request is saved');
+    expect(inject.mock.calls.map(call => call[0]).join('\n')).not.toContain(
+      'Voice request is saved'
+    );
     expect(inject.mock.calls.at(-1)[0]).toContain('Second request');
     await act(async () => {
-      await result.current.handleNativeRealtimeVoiceMessage({ type: 'nativeRealtimeVoiceStop', ownerId: 'owner' });
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStop',
+        ownerId: 'owner',
+      });
     });
     expect(stop).toHaveBeenCalledTimes(stops + 1);
     unmount();
@@ -224,7 +280,8 @@ describe('native OAuth Voice shell boundary', () => {
     const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(selected as any));
     await act(async () => {
       await result.current.handleNativeRealtimeVoiceMessage({
-        type: 'nativeRealtimeVoiceStart', ownerId: 'owner',
+        type: 'nativeRealtimeVoiceStart',
+        ownerId: 'owner',
         scope: { agentId: 'employee', sessionId: 'chat' },
       });
     });
@@ -234,15 +291,26 @@ describe('native OAuth Voice shell boundary', () => {
       controllerDependencies.onEvent({ type: 'speaking', active: true });
       controllerDependencies.onEvent({ type: 'speaking', active: false });
     });
-    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenNthCalledWith(1, { sessionId: 'chat', speaking: false });
-    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenNthCalledWith(2, { sessionId: 'chat', speaking: true });
-    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenNthCalledWith(3, { sessionId: 'chat', speaking: false });
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenNthCalledWith(1, {
+      sessionId: 'chat',
+      speaking: false,
+    });
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenNthCalledWith(2, {
+      sessionId: 'chat',
+      speaking: true,
+    });
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenNthCalledWith(3, {
+      sessionId: 'chat',
+      speaking: false,
+    });
     await act(async () => {
-      await result.current.handleNativeRealtimeVoiceMessage({ type: 'nativeRealtimeVoiceStop', ownerId: 'owner' });
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStop',
+        ownerId: 'owner',
+      });
       controllerDependencies.onEvent({ type: 'ready' });
     });
     expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenCalledTimes(3);
     unmount();
   });
-
 });

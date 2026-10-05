@@ -6694,8 +6694,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
 
   const handleStartVoice = React.useCallback(
-    async (transcript = '') => {
-      if (!transcript.trim() && canUseWindowedOverlay) return;
+    async (transcript: string) => {
+      if (!transcript.trim()) return;
       if (!canUseWindowedOverlay) {
         setLaunchingVoice(true);
         try {
@@ -7816,7 +7816,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       onStartVoice={transcript => {
                         void handleStartVoice(transcript);
                       }}
-                      onOpenVoice={canUseWindowedOverlay ? undefined : () => handleStartVoice()}
                       launchingText={launchingText}
                       launchingVoice={launchingVoice}
                       initializingSession={initializingSession}

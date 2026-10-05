@@ -53,8 +53,8 @@ import { useProviderSettingsStore } from '../../../stores/providerSettingsStore'
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import {
-  selectScopedConversation,
   scopedConversationKey,
+  selectScopedConversation,
   useSessionConversationStore,
 } from '../../../stores/sessionConversationStore';
 import {
@@ -253,8 +253,8 @@ const isElectronDesktopShell = (): boolean =>
 
 const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
 const INLINE_VOICE_MODE_ENABLED = true;
-// Browser and mobile voice use OAuth WebRTC; preserve the local desktop dictation entry.
-const CHAT_VOICE_MODE_ENABLED: boolean = !isElectronDesktopContext();
+// All chat surfaces retain continuous voice; each runtime owns its audio transport.
+const CHAT_VOICE_MODE_ENABLED: boolean = true;
 
 const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
   try {
@@ -3219,55 +3219,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleStreamRef.current = handleStream;
   }, [handleStream, handleStreamRef]);
   const [localSendPending, setLocalSendPending] = useState(false);
-  useEffect(() => {
-    if (!isOpen || !props.autoLaunch || autoLaunchTriggeredRef.current) {
-      return;
-    }
-    const initial = initialMessageRef.current.trim();
-    if (!initial) {
-      return;
-    }
-    const launchAgentId =
-      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
-    if (!launchAgentId) {
-      return;
-    }
-    autoLaunchTriggeredRef.current = true;
-    setLocalSendPending(true);
-    const launchPromise = sendAutoLaunchMessage(
-      {
-        message: initial,
-        clientMessageId: props.initialClientMessageId ?? undefined,
-        attachments:
-          Array.isArray(props.initialAttachments) && props.initialAttachments.length > 0
-            ? props.initialAttachments
-            : undefined,
-      },
-      setMessage,
-      handleStream
-    );
-    void launchPromise
-      .then(() => props.onAutoLaunchComplete?.())
-      .catch(error => {
-        console.error('[ChatDialogController] Failed to resume pending new-chat launch', {
-          sessionId: sessionIdRef.current ?? sessionId ?? null,
-          clientMessageId: props.initialClientMessageId ?? null,
-          error,
-        });
-      })
-      .finally(() => setLocalSendPending(false));
-  }, [
-    agentId,
-    handleStream,
-    initialMessageRef,
-    isOpen,
-    props.autoLaunch,
-    props.initialAttachments,
-    props.initialClientMessageId,
-    props.initialMessage,
-    props.onAutoLaunchComplete,
-    setMessage,
-  ]);
   const {
     handleSendMessage,
     sendTextMessage,
@@ -4050,13 +4001,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       };
 
       appendMessageToSessionEvents(targetSessionId, message);
-      useSessionConversationStore
-        .getState()
-        .appendMessage(targetSessionId, message, {
-          agentId,
-          deviceId: effectiveRemoteDeviceId,
-          workspaceId: sharedWorkspaceId,
-        });
+      useSessionConversationStore.getState().appendMessage(targetSessionId, message, {
+        agentId,
+        deviceId: effectiveRemoteDeviceId,
+        workspaceId: sharedWorkspaceId,
+      });
       setCurrentSession(prev => {
         if (!prev || prev.id !== targetSessionId) {
           return prev;
@@ -4130,7 +4079,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     volume: ttsVolume,
   } = useVoicePlayback({
     debug: true,
-    disabled: !windowed && !windowFocused,
+    disabled: !isVoiceMode && !windowed && !windowFocused,
     outputDeviceId: selectedAudioOutputDeviceId,
     onPlaybackStart: () => {
       if (sessionIdForStreams) {
@@ -5244,7 +5193,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
   ]);
   useOAuthVoiceTimeline({
-    enabled: isVoiceMode && (recordingState === 'connecting' || isWebSocketConnected),
+    enabled: isVoiceMode,
     ready: isWebSocketConnected,
     scope: `${agentId}:${sessionIdForStreams ?? ''}`,
     messages: sessionForTimeline.messages ?? [],
@@ -5261,6 +5210,61 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : null,
     speak: speakOAuthText,
   });
+  useEffect(() => {
+    if (!isOpen || !props.autoLaunch || autoLaunchTriggeredRef.current) {
+      return;
+    }
+    // Seed native reply history before dispatching the first recognized turn.
+    // If audio fails, retain the accepted request as a text conversation.
+    if (isVoiceMode && !isWebSocketConnected && recordingState !== 'error') return;
+    const initial = initialMessageRef.current.trim();
+    if (!initial) {
+      return;
+    }
+    const launchAgentId =
+      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+    if (!launchAgentId) {
+      return;
+    }
+    autoLaunchTriggeredRef.current = true;
+    setLocalSendPending(true);
+    const launchPromise = sendAutoLaunchMessage(
+      {
+        message: initial,
+        clientMessageId: props.initialClientMessageId ?? undefined,
+        attachments:
+          Array.isArray(props.initialAttachments) && props.initialAttachments.length > 0
+            ? props.initialAttachments
+            : undefined,
+      },
+      setMessage,
+      handleStream
+    );
+    void launchPromise
+      .then(() => props.onAutoLaunchComplete?.())
+      .catch(error => {
+        console.error('[ChatDialogController] Failed to resume pending new-chat launch', {
+          sessionId: sessionIdRef.current ?? sessionId ?? null,
+          clientMessageId: props.initialClientMessageId ?? null,
+          error,
+        });
+      })
+      .finally(() => setLocalSendPending(false));
+  }, [
+    agentId,
+    handleStream,
+    initialMessageRef,
+    isOpen,
+    isVoiceMode,
+    isWebSocketConnected,
+    recordingState,
+    props.autoLaunch,
+    props.initialAttachments,
+    props.initialClientMessageId,
+    props.initialMessage,
+    props.onAutoLaunchComplete,
+    setMessage,
+  ]);
   const hasAssistantMessageInTimeline = useMemo(
     () => hasAnyAssistantMessage(sessionForTimeline.messages),
     [sessionForTimeline.messages]
@@ -7433,7 +7437,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             prewarmSuggestions: [],
             learnedSuggestions: [],
             examplePhrases,
-            awaitingUserMessage: suppressInputSuggestions ? false : awaitingUserMessage,
+            awaitingUserMessage:
+              !suppressInputSuggestions &&
+              userMessageSentCounter === 0 &&
+              !sessionForTimeline.messages?.some(
+                message => message.role === 'user' && !message.hidden
+              ) &&
+              awaitingUserMessage,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
           quotaNotice={providerQuotaNotice ?? undefined}
