@@ -2,7 +2,6 @@ import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import React, { memo } from 'react';
-import { createPortal } from 'react-dom';
 
 import {
   ConversationSearchResult,
@@ -87,8 +86,6 @@ import {
 import { SecureImage } from './shared/SecureMedia';
 import { TaskSprintFilter } from './tasks/TaskSprintFilter';
 import { planningCycleDate } from './tasks/taskTimelineDate';
-
-export const RecentChatFilterButtonTargetContext = React.createContext<HTMLElement | null>(null);
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -919,7 +916,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   selectedEmployeeWorkspaceId,
   onEmployeeSelect,
 }: RecentConversationsPanelProps) {
-  const filterButtonTarget = React.useContext(RecentChatFilterButtonTargetContext);
   const { t } = useTypedTranslation();
   const pathname = useCurrentPathname();
   const resolvedTitle = title ?? t('chat.chats');
@@ -2627,11 +2623,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
   const filterControls = (
     <div className="flex-none px-3">
-      {filterButtonTarget
-        ? createPortal(filterButton, filterButtonTarget)
-        : hideHeader
-          ? filterButton
-          : null}
       {filtersOpen ? (
         <div
           role="group"
@@ -2757,7 +2748,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
           <div className="text-xs font-semibold text-slate-400 mr-auto">{resolvedTitle}</div>
-          {!filterButtonTarget ? filterButton : null}
           {/*
           <div className="flex items-center gap-1">
             <button
@@ -2877,10 +2867,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </section>
       ) : null}
 
-      {filterControls}
       {/* Search Bar */}
-      <div className="flex-shrink-0 px-3 pb-2 pt-3">
-        <div className="relative">
+      <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-3">
+        <div className="relative min-w-0 flex-1">
           <Search
             size={14}
             className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
@@ -2907,7 +2896,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             </div>
           )}
         </div>
+        {filterButton}
       </div>
+
+      {filterControls}
 
       {/* Search Results */}
       {showSearchResults && filteredSearchResults.length > 0 && (
