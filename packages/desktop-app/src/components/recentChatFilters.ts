@@ -35,6 +35,19 @@ const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 const string = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
+export function matchesRecentChatSearch(
+  summary: P1ChatConversationSummary,
+  query: string
+): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  return (
+    Boolean(needle) &&
+    [summary.title, summary.preview].some(value =>
+      string(value).toLocaleLowerCase().includes(needle)
+    )
+  );
+}
+
 /** Display filtering never grants access; callers supply already authorized summaries. */
 export function matchesRecentChatScope(
   summary: P1ChatConversationSummary,

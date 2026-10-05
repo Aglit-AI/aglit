@@ -77,6 +77,7 @@ import {
   type RecentChatTaskMetadata,
   matchesRecentChatFilters,
   matchesRecentChatScope,
+  matchesRecentChatSearch,
   persistRecentChatFilters,
   readRecentChatFilters,
   recentChatFilterScopeKey,
@@ -2145,7 +2146,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const searchSummaryFor = (result: ConversationSearchResult): P1ChatConversationSummary =>
     summaries.find(
       summary => summary.id === result.sessionId && matchesRecentChatScope(summary, employeeScope)
-    ) ?? {
+    ) ??
+    displaySummaries.find(
+      entry =>
+        entry.summary.id === result.sessionId &&
+        matchesRecentChatScope(entry.summary, employeeScope)
+    )?.summary ?? {
       id: result.sessionId,
       agentId: result.agentId,
       agentName: result.agentName || result.agentId,
@@ -2163,15 +2169,42 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     };
   const filteredSearchResults =
     searchResultScope === recentConversationsIdentityKey
-      ? searchResults.filter(result => {
+      ? [
+          ...new Map(
+            [
+              ...displaySummaries
+                .filter(
+                  entry =>
+                    matchesRecentChatScope(entry.summary, employeeScope) &&
+                    matchesRecentChatSearch(entry.summary, searchQuery)
+                )
+                .map(entry => ({
+                  sessionId: entry.summary.id,
+                  agentId: entry.summary.agentId,
+                  agentName: entry.summary.agentName,
+                  title: entry.summary.title,
+                  snippet: entry.summary.preview || '',
+                  lastActivity: new Date(
+                    getLastMessageActivityMs(
+                      entry.summary,
+                      entry.activeEntry,
+                      conversations[entry.summary.id]
+                    )
+                  ),
+                  score: 0,
+                })),
+              ...searchResults,
+            ].map(result => [result.sessionId, result])
+          ).values(),
+        ].filter(result => {
           const summary = searchSummaryFor(result);
           // Search returns no run status. A filtered status needs an authorized summary.
           if (
             filters.status !== 'all' &&
-            !summaries.some(
-              candidate =>
-                candidate.id === result.sessionId &&
-                matchesRecentChatScope(candidate, employeeScope)
+            !displaySummaries.some(
+              entry =>
+                entry.summary.id === result.sessionId &&
+                matchesRecentChatScope(entry.summary, employeeScope)
             )
           )
             return false;

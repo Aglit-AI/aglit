@@ -3,6 +3,7 @@ import {
   DEFAULT_RECENT_CHAT_FILTERS as defaults,
   matchesRecentChatFilters,
   matchesRecentChatScope,
+  matchesRecentChatSearch,
   persistRecentChatFilters,
   readRecentChatFilters,
   recentChatFilterScopeKey,
@@ -29,6 +30,14 @@ const metadata = {
 };
 
 describe('Recent Chats employee and applicable Tasks filters', () => {
+  it('searches loaded authorized chat titles and previews without requiring server indexing', () => {
+    expect(matchesRecentChatSearch(chat(), 'PLAN SPRINT')).toBe(true);
+    expect(matchesRecentChatSearch({ ...chat(), preview: 'Delivery confirmed' }, 'confirmed')).toBe(
+      true
+    );
+    expect(matchesRecentChatSearch(chat(), 'other')).toBe(false);
+    expect(matchesRecentChatSearch(chat(), ' ')).toBe(false);
+  });
   it('narrows Mike, rejects other devices/workspaces/agents and unknown ownership', () => {
     const scope = { deviceId: 'mike', workspaceId: 'squad', agentId: 'mike-agent' };
     expect(matchesRecentChatScope(chat(), scope)).toBe(true);
