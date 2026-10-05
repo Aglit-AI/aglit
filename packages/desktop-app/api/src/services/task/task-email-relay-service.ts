@@ -2971,7 +2971,39 @@ export class TaskEmailRelayService {
     const senderDisplayName =
       resolveEmailAgentDisplayName(options?.agentName) ??
       resolveEmailAgentLabelFromAddress(senderIdentityEmail);
-    const fromEmail = connectedMailboxEmail ?? senderIdentityEmail;
+    // Intro threads retain their configured employee identity through completion.
+    // The team mailbox is the transport account, not permission to impersonate an alias.
+    let fromEmail = connectedMailboxEmail ?? senderIdentityEmail;
+    if (
+      (options?.introduction || target.senderMailboxEmail) &&
+      replyToEmail &&
+      replyToEmail !== connectedMailboxEmail
+    ) {
+      try {
+        const aliases = await this.fetchGmailJson<{
+          sendAs?: Array<{ sendAsEmail?: string; verificationStatus?: string }>;
+        }>('/settings/sendAs', accessToken);
+        const verified = aliases.sendAs?.some(
+          alias =>
+            normalizeEmailAddress(alias.sendAsEmail) === replyToEmail &&
+            alias.verificationStatus === 'accepted'
+        );
+        if (!verified) {
+          return {
+            sent: false,
+            reason: 'auth_missing',
+            error: `Verify ${replyToEmail} as a Gmail send-as address on the configured mailbox before sending. No shared-address fallback was sent.`,
+          };
+        }
+        fromEmail = replyToEmail;
+      } catch {
+        return {
+          sent: false,
+          reason: 'auth_missing',
+          error: 'Could not verify the employee send-as address on the configured Gmail connection. No email was sent.',
+        };
+      }
+    }
     const fromHeader = fromEmail ? buildAddressHeader(senderDisplayName, fromEmail) : null;
     const replyToHeader = options?.introduction || target.senderMailboxEmail ? replyToEmail : null;
     const text = markdownToEmailText(

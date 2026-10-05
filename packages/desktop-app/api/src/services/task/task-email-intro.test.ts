@@ -76,6 +76,7 @@ describe('TaskEmailRelayService', () => {
     let service: TaskEmailRelayService;
     let fetchMock: jest.Mock;
     let createLoginLink: jest.Mock;
+    let readAliases: jest.SpyInstance;
     const agentId = 'aglit-milly-agent';
     const mailboxEmail = 'allen@aglit.ai';
     const recipient = 'allen@aglit.ai';
@@ -107,6 +108,8 @@ describe('TaskEmailRelayService', () => {
     beforeEach(() => {
       tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-intro-test-'));
       service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      readAliases = jest.spyOn(TaskEmailRelayService.prototype as any, 'fetchGmailJson')
+        .mockResolvedValue({ sendAs: [{ sendAsEmail: 'milly@aglit.ai', verificationStatus: 'accepted' }] });
       createRecipientChat('intro-allen', recipient);
       createLoginLink = jest.fn((_agent, sessionId, email) => ({
         token: `test-login-${sessionId}-${email}`,
@@ -166,14 +169,17 @@ describe('TaskEmailRelayService', () => {
         const body = JSON.parse(init.body);
         expect(body.threadId).toBeUndefined();
         const mime = decodeBase64Url(body.raw);
-        expect(mime).toContain('From: "Milly" <allen@aglit.ai>');
+        expect(mime).toContain('From: "Milly" <milly@aglit.ai>');
         expect(mime).toContain('Reply-To: milly@aglit.ai');
         expect(mime).toContain(`To: ${index === 0 ? recipient : jeremy}`);
         expect(mime).not.toMatch(/^Cc:|^Bcc:|^In-Reply-To:/m);
         expect(mime).toContain('loginToken=');
         expect(mime).toContain('Open Aglit');
         expect(mime).toContain('reply to this email');
+        expect(mime).toContain('Content-Type: text/html');
+        expect(mime).toContain(AGLIT_EMAIL_BLUE_LOGO_URL);
       });
+      expect(readAliases).toHaveBeenCalledWith('/settings/sendAs', 'demo-test-token');
       const freshService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
       expect(
         await freshService.resolveSessionForInbound({
@@ -246,7 +252,7 @@ describe('TaskEmailRelayService', () => {
       const body = JSON.parse(init.body);
       expect(body.threadId).toBe('thread-1');
       const mime = decodeBase64Url(body.raw);
-      expect(mime).toContain('From: "Milly" <allen@aglit.ai>');
+      expect(mime).toContain('From: "Milly" <milly@aglit.ai>');
       expect(mime).toContain('Reply-To: milly@aglit.ai');
       expect(mime).toContain(`To: ${recipient}`);
       expect(mime).toContain('In-Reply-To: <recipient-reply@example.com>');
@@ -348,6 +354,21 @@ describe('TaskEmailRelayService', () => {
         service.sendIntroEmail(intro()),
       ]);
       expect(results.filter(result => result.sent)).toHaveLength(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['pending', 'missing', 'unreadable', 'different'])('does not send or fall back for a %s alias', async state => {
+      if (state === 'unreadable') readAliases.mockRejectedValueOnce(new Error('scope denied'));
+      else readAliases.mockResolvedValueOnce({ sendAs: state === 'missing' ? [] :
+        [{ sendAsEmail: state === 'different' ? 'brian@aglit.ai' : 'milly@aglit.ai', verificationStatus: state === 'different' ? 'accepted' : 'pending' }] });
+      expect(await service.sendIntroEmail(intro())).toEqual(
+        expect.objectContaining({ sent: false, reason: 'auth_missing' })
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(tempRoot, 'agents', agentId, 'sessions', 'intro-allen', 'intro-email-receipt.json'))).toBe(false);
+      // A pre-send verification failure permits a later authorized configuration repair.
+      readAliases.mockResolvedValueOnce({ sendAs: [{ sendAsEmail: 'milly@aglit.ai', verificationStatus: 'accepted' }] });
+      expect((await service.sendIntroEmail(intro())).sent).toBe(true);
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
