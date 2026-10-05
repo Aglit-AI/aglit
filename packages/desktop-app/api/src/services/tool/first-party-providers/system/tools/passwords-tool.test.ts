@@ -13,18 +13,75 @@ jest.mock('../../../../workspace/workspace-service', () => ({
   getManagedWorkspaceDeviceAssignments: jest.fn(),
 }));
 jest.mock('./workspace-scope', () => ({
-  resolveWorkspaceScope: jest.fn(async () => ({ workspaceId: 'workspace', workspaceIdSource: 'session' })),
+  resolveWorkspaceScope: jest.fn(async () => ({
+    workspaceId: 'workspace',
+    workspaceIdSource: 'session',
+  })),
 }));
 jest.mock('../../../../../../../../public-api/src/worker/registered-device-catalog.json', () => ({
   devices: [
-    { descriptor: { deviceId: 'demo-device', displayName: 'Demo VM', kind: 'laptop', platform: 'mac', capabilities: ['screen_view'] }, workspaceIds: ['workspace'] },
-    { descriptor: { deviceId: 'aglit-device', displayName: 'Agle', kind: 'laptop', platform: 'mac', capabilities: ['screen_view'] }, workspaceIds: ['workspace'] },
-    { descriptor: { deviceId: 'phone-target', displayName: 'Target iPhone', kind: 'phone', platform: 'ios', capabilities: ['screen_view'] }, workspaceIds: ['workspace'] },
-    { descriptor: { deviceId: 'phone-other', displayName: 'Other iPhone', kind: 'phone', platform: 'ios', capabilities: ['screen_view'] }, workspaceIds: ['workspace'] },
+    {
+      descriptor: {
+        deviceId: 'demo-device',
+        displayName: 'Demo VM',
+        kind: 'laptop',
+        platform: 'mac',
+        capabilities: ['screen_view'],
+      },
+      workspaceIds: ['workspace'],
+    },
+    {
+      descriptor: {
+        deviceId: 'aglit-device',
+        displayName: 'Agle',
+        kind: 'laptop',
+        platform: 'mac',
+        capabilities: ['screen_view'],
+      },
+      workspaceIds: ['workspace'],
+    },
+    {
+      descriptor: {
+        deviceId: 'phone-target',
+        displayName: 'Target iPhone',
+        kind: 'phone',
+        platform: 'ios',
+        capabilities: ['screen_view'],
+      },
+      workspaceIds: ['workspace'],
+    },
+    {
+      descriptor: {
+        deviceId: 'phone-other',
+        displayName: 'Other iPhone',
+        kind: 'phone',
+        platform: 'ios',
+        capabilities: ['screen_view'],
+      },
+      workspaceIds: ['workspace'],
+    },
   ],
   runtimeRegistrations: [
-    { deviceId: 'phone-target', availability: 'online', connection: { transport: 'ios_bridge', hostDeviceId: 'aglit-device', udid: 'target-udid', bridgeUrl: 'http://private/' } },
-    { deviceId: 'phone-other', availability: 'online', connection: { transport: 'ios_bridge', hostDeviceId: 'aglit-device', udid: 'other-udid', bridgeUrl: 'http://private/' } },
+    {
+      deviceId: 'phone-target',
+      availability: 'online',
+      connection: {
+        transport: 'ios_bridge',
+        hostDeviceId: 'aglit-device',
+        udid: 'target-udid',
+        bridgeUrl: 'http://private/',
+      },
+    },
+    {
+      deviceId: 'phone-other',
+      availability: 'online',
+      connection: {
+        transport: 'ios_bridge',
+        hostDeviceId: 'aglit-device',
+        udid: 'other-udid',
+        bridgeUrl: 'http://private/',
+      },
+    },
   ],
 }));
 
@@ -32,8 +89,18 @@ const ORIGINAL_ENV = { ...process.env };
 const iosContext = { agentId: 'aglit-agent', sessionId: 'session' } as any;
 const assignedDevices = (additionalDeviceIds: string[]) => {
   (getManagedWorkspaceDeviceAssignments as jest.Mock).mockResolvedValue([
-    { employeeId: 'employee', agentId: 'aglit-agent', primaryLaptopDeviceId: 'aglit-device', additionalDeviceIds },
-    { employeeId: 'unrelated', agentId: 'iris-agent', primaryLaptopDeviceId: 'unregistered-device', additionalDeviceIds: [] },
+    {
+      employeeId: 'employee',
+      agentId: 'aglit-agent',
+      primaryLaptopDeviceId: 'aglit-device',
+      additionalDeviceIds,
+    },
+    {
+      employeeId: 'unrelated',
+      agentId: 'iris-agent',
+      primaryLaptopDeviceId: 'unregistered-device',
+      additionalDeviceIds: [],
+    },
   ]);
 };
 
@@ -42,44 +109,82 @@ describe('PasswordsTool', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-system-credential-'));
     const file = path.join(root, deviceId, 'accounts.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ deviceId: payloadDeviceId, accounts: [
-      { username: os.userInfo().username, providers: { system: { password: 'synthetic-system-value' } } },
-    ] }));
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        deviceId: payloadDeviceId,
+        accounts: [
+          {
+            username: os.userInfo().username,
+            providers: { system: { password: 'synthetic-system-value' } },
+          },
+        ],
+      })
+    );
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = deviceId;
     process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT = root;
-    (resolveWorkspaceScope as jest.Mock).mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'session' });
+    (resolveWorkspaceScope as jest.Mock).mockResolvedValue({
+      workspaceId: 'workspace',
+      workspaceIdSource: 'session',
+    });
     assignedDevices([]);
     return { root, file };
   };
 
-  it.each(['aglit-device', 'demo-device'])('returns only the configured local system credential on %s with audited metadata', async deviceId => {
-    const fixture = systemFixture(deviceId);
-    (getManagedWorkspaceDeviceAssignments as jest.Mock).mockResolvedValue([
-      { agentId: iosContext.agentId, primaryLaptopDeviceId: deviceId, additionalDeviceIds: [] },
-    ]);
-    try {
-      const result = await new PasswordsTool().execute({ action: 'get', website: 'system',
-        x_aglit_ai_tool_reason: 'Reading local credential', x_aglit_ai_risk_score: 60 }, iosContext);
-      expect((result._meta as any).result).toMatchObject({ success: true, username: os.userInfo().username,
-        password: 'synthetic-system-value', source: `managed-device-system:${deviceId}` });
-      expect((result._meta as any).sensitive).toBe(true);
-    } finally { fs.rmSync(fixture.root, { recursive: true, force: true }); }
-  });
+  it.each(['aglit-device', 'demo-device'])(
+    'returns only the configured local system credential on %s with audited metadata',
+    async deviceId => {
+      const fixture = systemFixture(deviceId);
+      (getManagedWorkspaceDeviceAssignments as jest.Mock).mockResolvedValue([
+        { agentId: iosContext.agentId, primaryLaptopDeviceId: deviceId, additionalDeviceIds: [] },
+      ]);
+      try {
+        const result = await new PasswordsTool().execute(
+          {
+            action: 'get',
+            website: 'system',
+            x_aglit_ai_tool_reason: 'Reading local credential',
+            x_aglit_ai_risk_score: 60,
+          },
+          iosContext
+        );
+        expect((result._meta as any).result).toMatchObject({
+          success: true,
+          username: os.userInfo().username,
+          password: 'synthetic-system-value',
+          source: `managed-device-system:${deviceId}`,
+        });
+        expect((result._meta as any).sensitive).toBe(true);
+      } finally {
+        fs.rmSync(fixture.root, { recursive: true, force: true });
+      }
+    }
+  );
 
-  it.each(['other-user', 'aglit-device'])('denies a caller-selected system account or device %s', async username => {
-    const fixture = systemFixture();
-    try {
-      const result = await new PasswordsTool().execute({ website: 'system', username }, iosContext);
-      expect((result._meta as any).result.success).toBe(false);
-    } finally { fs.rmSync(fixture.root, { recursive: true, force: true }); }
-  });
+  it.each(['other-user', 'aglit-device'])(
+    'denies a caller-selected system account or device %s',
+    async username => {
+      const fixture = systemFixture();
+      try {
+        const result = await new PasswordsTool().execute(
+          { website: 'system', username },
+          iosContext
+        );
+        expect((result._meta as any).result.success).toBe(false);
+      } finally {
+        fs.rmSync(fixture.root, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('denies a mirrored credential file from another device', async () => {
     const fixture = systemFixture('aglit-device', 'demo-device');
     try {
       const result = await new PasswordsTool().execute({ website: 'system' }, iosContext);
       expect((result._meta as any).result.success).toBe(false);
-    } finally { fs.rmSync(fixture.root, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(fixture.root, { recursive: true, force: true });
+    }
   });
 
   it('denies system lookup without persisted workspace or employee ownership', async () => {
@@ -89,16 +194,23 @@ describe('PasswordsTool', () => {
         const result = await new PasswordsTool().execute({ website: 'system' }, context as any);
         expect((result._meta as any).result.success).toBe(false);
       }
-      (resolveWorkspaceScope as jest.Mock).mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'default' });
+      (resolveWorkspaceScope as jest.Mock).mockResolvedValue({
+        workspaceId: 'workspace',
+        workspaceIdSource: 'default',
+      });
       const result = await new PasswordsTool().execute({ website: 'system' }, iosContext);
       expect((result._meta as any).result.success).toBe(false);
-    } finally { fs.rmSync(fixture.root, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(fixture.root, { recursive: true, force: true });
+    }
   });
 
   it('rejects unknown credential inputs before lookup', async () => {
     (getManagedWorkspaceDeviceAssignments as jest.Mock).mockClear();
-    const result = await new PasswordsTool().execute({ website: 'system', device_id: 'demo-device',
-      x_aglit_ai_risk_score: 60 }, iosContext);
+    const result = await new PasswordsTool().execute(
+      { website: 'system', device_id: 'demo-device', x_aglit_ai_risk_score: 60 },
+      iosContext
+    );
     expect(result.isError).toBe(true);
     expect(getManagedWorkspaceDeviceAssignments).not.toHaveBeenCalled();
   });
@@ -109,29 +221,39 @@ describe('PasswordsTool', () => {
     process.env.AGLIT_E2E_GOOGLE_EMAIL = 'developer@example.test';
     process.env.AGLIT_E2E_GOOGLE_PASSWORD = 'synthetic-password';
     const result = await new PasswordsTool().execute({
-      action: 'get', website: 'google', username: 'developer@example.test',
+      action: 'get',
+      website: 'google',
+      username: 'developer@example.test',
       x_aglit_ai_tool_reason: 'Check development credential',
       x_aglit_ai_risk_score: 80,
       x_aglit_ai_approval_request: 'Check the configured development account',
     });
     expect(result.isError).toBe(false);
     expect((result._meta as any).result).toMatchObject({
-      success: true, username: 'developer@example.test', source: 'environment',
+      success: true,
+      username: 'developer@example.test',
+      source: 'environment',
     });
   });
 
   it('rejects unknown inputs before reading account files', async () => {
     const read = jest.spyOn(fs, 'readFileSync');
     const result = await new PasswordsTool().execute({
-      action: 'get', website: 'google', username: 'developer@example.test',
-      target_device_id: 'other-device', x_aglit_ai_risk_score: 80,
+      action: 'get',
+      website: 'google',
+      username: 'developer@example.test',
+      target_device_id: 'other-device',
+      x_aglit_ai_risk_score: 80,
     });
     expect(result.isError).toBe(true);
     expect(read).not.toHaveBeenCalled();
   });
 
   afterEach(() => {
-    (resolveWorkspaceScope as jest.Mock).mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'session' });
+    (resolveWorkspaceScope as jest.Mock).mockResolvedValue({
+      workspaceId: 'workspace',
+      workspaceIdSource: 'session',
+    });
     process.env = { ...ORIGINAL_ENV };
     jest.restoreAllMocks();
   });

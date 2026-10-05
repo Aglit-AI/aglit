@@ -711,24 +711,35 @@ export class ChatTool extends ChatInvocationTool {
 
       const dispatcher = getFollowUpDispatcher();
       const messageId = clientMessageId ?? randomUUID();
-      const shouldWake = (explicitInactiveResume ?? true) &&
+      const shouldWake =
+        (explicitInactiveResume ?? true) &&
         (!passiveCoordination || shouldWakeForEmployeeReport(context)) &&
-        !acceptedEmployeeReport && this.sessionExists(sessionPath);
+        !acceptedEmployeeReport &&
+        this.sessionExists(sessionPath);
       if (!passiveCoordination) await this.persistTaskRuntimeIdentity(sessionPath, context);
-      if (shouldReleaseManualStopForFollowUp({
-        manuallyStopped: wasSessionUserCancelled(sessionId) ||
-          ['stopped', 'cancelled'].includes(readSessionConfig(sessionPath)?.terminalReason ?? ''),
-        userInitiated,
-        explicitInactiveResume,
-      })) {
+      if (
+        shouldReleaseManualStopForFollowUp({
+          manuallyStopped:
+            wasSessionUserCancelled(sessionId) ||
+            ['stopped', 'cancelled'].includes(readSessionConfig(sessionPath)?.terminalReason ?? ''),
+          userInitiated,
+          explicitInactiveResume,
+        })
+      ) {
         clearUserCancelledFlag(sessionId);
         await clearSessionTerminalState(sessionId, agentId, sessionPath);
       }
       // Prepare before publishing the mailbox entry. A crash between publication and
       // ready is recovered from this exact message ID, without scanning old conversations.
-      const dispatchRecord = shouldWake ? await dispatcher.prepare({
-        agentId, sessionId, sessionPath, messageId, userInitiated,
-      }) : null;
+      const dispatchRecord = shouldWake
+        ? await dispatcher.prepare({
+            agentId,
+            sessionId,
+            sessionPath,
+            messageId,
+            userInitiated,
+          })
+        : null;
       pendingMessageService.queue(sessionId, deliveryMessage, {
         displayMessage: message,
         hiddenFromConversation:
@@ -1756,26 +1767,22 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
-    await container.resolve(ChatHistoryService).logUserMessage(
-      sessionId,
-      agentId,
-      {
-        content: message,
-        timestamp: new Date(),
-        metadata: {
-          provider,
-          source: this.id,
-          excludeFromLLM: false,
-          ...authorMetadata,
-          ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-          ...(passiveCoordination ? {} : getTaskDispatchVisibilityMetadata(context)),
-          attachments: attachmentMetadata,
-          imageAttachment: imageAttachment
-            ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
-            : undefined,
-        },
-      }
-    );
+    await container.resolve(ChatHistoryService).logUserMessage(sessionId, agentId, {
+      content: message,
+      timestamp: new Date(),
+      metadata: {
+        provider,
+        source: this.id,
+        excludeFromLLM: false,
+        ...authorMetadata,
+        ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
+        ...(passiveCoordination ? {} : getTaskDispatchVisibilityMetadata(context)),
+        attachments: attachmentMetadata,
+        imageAttachment: imageAttachment
+          ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
+          : undefined,
+      },
+    });
     void this.publishChatStreamSnapshot({
       sessionPath,
       agentId,

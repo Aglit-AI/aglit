@@ -5,6 +5,7 @@ import { projectTaskAssignmentPresentation } from '../chat/task-assignment-prese
 import {
   getAuthenticatedEmployeeTaskDelegation,
   getAuthenticatedEmployeeCapacity,
+  getAuthenticatedEmployeeTaskDiscovery,
 } from '../../middleware/employee-task-principal';
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
@@ -4196,6 +4197,19 @@ export class AgentManagementService {
   }
 
   async executeAgentTool(req: Request, res: Response) {
+    if (req.body?.method === 'employee/tasks') {
+      const request = getAuthenticatedEmployeeTaskDiscovery(req);
+      if (!request)
+        return res.status(403).json({ error: 'Authenticated employee discovery scope required' });
+      try {
+        const { readEmployeeTaskDiscovery } = await import('../devices/employee-task-discovery');
+        return res
+          .setHeader('Cache-Control', 'no-store')
+          .json({ discovery: await readEmployeeTaskDiscovery(request) });
+      } catch {
+        return res.status(503).json({ error: 'Employee task discovery unavailable' });
+      }
+    }
     if (req.body?.method === 'employee/capacity') {
       const scope = getAuthenticatedEmployeeCapacity(req);
       if (!scope)
@@ -4592,13 +4606,11 @@ export class AgentManagementService {
         args,
       });
       if (historyScopeError) {
-        res
-          .status(403)
-          .json({
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            error: { code: -32003, message: historyScopeError },
-          });
+        res.status(403).json({
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          error: { code: -32003, message: historyScopeError },
+        });
         return;
       }
 
@@ -5041,7 +5053,14 @@ export class AgentManagementService {
       const executeToolsChildCall = _meta.executeToolsChildCall === true;
       const readActions: Record<string, readonly string[]> = {
         p1_file: ['view', 'search_paths', 'search_content'],
-        p1_task: ['get', 'list', 'get_run', 'list_runs', 'get_active_count', 'list_pending_approvals'],
+        p1_task: [
+          'get',
+          'list',
+          'get_run',
+          'list_runs',
+          'get_active_count',
+          'list_pending_approvals',
+        ],
         p1_employee: ['list_pending_approvals'],
         p1_terminal: ['view', 'list', 'snapshot'],
         p1_system: ['get_chat_config'],
@@ -10623,7 +10642,9 @@ export class AgentManagementService {
     decisionOptions?: {
       decisionActor: import('./paused-tool-service').ApprovalDecisionActor;
       validate: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
-      beforeDecision: (entry: import('./paused-tool-service').PendingApprovalEntry) => Promise<void>;
+      beforeDecision: (
+        entry: import('./paused-tool-service').PendingApprovalEntry
+      ) => Promise<void>;
     }
   ): Promise<CallToolResult> {
     const toolApprovalService = this.getToolApprovalService();
@@ -11338,7 +11359,9 @@ export class AgentManagementService {
       hideReasonFromConversation?: boolean;
       decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
       validate?: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
-      beforeDecision?: (entry: import('./paused-tool-service').PendingApprovalEntry) => Promise<void>;
+      beforeDecision?: (
+        entry: import('./paused-tool-service').PendingApprovalEntry
+      ) => Promise<void>;
       fallbackToolInfo?: {
         toolName: string;
         arguments: Record<string, any>;

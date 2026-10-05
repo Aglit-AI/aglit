@@ -5,8 +5,6 @@ import { memo, useEffect, useMemo, useState } from 'react';
 
 import {
   LiveStream,
-  P1BrowserInput,
-  P1McpInput,
   P1TodoInput,
   ToolExecutionRecord,
   ToolId,
@@ -896,8 +894,11 @@ function FormattedToolRequestAndResponseComponent({
     }
     return (
       <BrowserJavaScriptPreview
-        code={args.script || args.code || ''}
-        reason={args.x_aglit_ai_tool_reason}
+        code={
+          (typeof args.script === 'string' ? args.script : '') ||
+          (typeof args.code === 'string' ? args.code : '')
+        }
+        reason={toTrimmedString(args.x_aglit_ai_tool_reason) ?? undefined}
         appIcon={appIcon}
         screenshotUrl={frameSrc}
         title={displayName}
@@ -925,15 +926,17 @@ function FormattedToolRequestAndResponseComponent({
       null;
     return (
       <BrowserDownloadPreview
-        url={args.url || ''}
+        url={toTrimmedString(args.url) ?? ''}
         title={
           toTrimmedString(previewMeta?.actionLabel) ??
           toTrimmedString(execution.presentation?.actionLabel) ??
           undefined
         }
         icon={downloadIcon ? <ToolIcon src={downloadIcon} /> : null}
-        fileName={(meta?.fileName as string | undefined) || args.file_name}
-        reason={args.x_aglit_ai_tool_reason}
+        fileName={
+          (meta?.fileName as string | undefined) || toTrimmedString(args.file_name) || undefined
+        }
+        reason={toTrimmedString(args.x_aglit_ai_tool_reason) ?? undefined}
         screenshotUrl={
           previewFrame && typeof previewFrame.path === 'string'
             ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
@@ -962,7 +965,7 @@ function FormattedToolRequestAndResponseComponent({
         : undefined;
     return (
       <BrowserCheckDownloadProgressPreview
-        streamId={args.streamId || (meta?.streamId as string) || ''}
+        streamId={toTrimmedString(args.streamId) || (meta?.streamId as string) || ''}
         status={meta?.status as 'running' | 'completed' | 'error' | undefined}
         progress={meta?.progress as number | undefined}
         fileName={meta?.fileName as string | undefined}
@@ -1211,7 +1214,7 @@ function FormattedToolRequestAndResponseComponent({
 
     // Browser Tools - unified p1_browser with action discriminator
     case 'p1_browser': {
-      const browserAction = (args as P1BrowserInput).action;
+      const browserAction = typeof args.action === 'string' ? args.action : undefined;
       switch (browserAction) {
         case 'list':
           if (showResponse) {
@@ -2274,7 +2277,7 @@ function FormattedToolRequestAndResponseComponent({
 
     // MCP Tools (unified: search, integrate, list, get, create, delete, status, etc.)
     case 'p1_mcp': {
-      const mcpAction = (args as P1McpInput).action;
+      const mcpAction = typeof args.action === 'string' ? args.action : undefined;
       switch (mcpAction) {
         case 'search':
           if (showResponse) {

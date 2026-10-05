@@ -447,7 +447,9 @@ export class PendingUserMessageService {
   hasPending(sessionId: string, idempotencyKey?: string): boolean {
     if (this.durableStore.enabled) return this.durableStore.hasPending(sessionId, idempotencyKey);
     const queued = this.pendingMessages.get(sessionId);
-    return Boolean(queued?.some(entry => !idempotencyKey || entry.idempotencyKey === idempotencyKey));
+    return Boolean(
+      queued?.some(entry => !idempotencyKey || entry.idempotencyKey === idempotencyKey)
+    );
   }
 
   /**

@@ -1,4 +1,3 @@
-import { typedApi } from '@/api/desktop-api';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
 import { RemoteWorkspaceHeader } from '@/components/aglit/RemoteWorkspaceHeader';

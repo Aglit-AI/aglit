@@ -332,6 +332,10 @@ export class FileStorageManager implements StorageInterface {
     return this.getSqliteBackend().queryTaskList(tasks, query);
   }
 
+  async queryTaskDiscovery(query: import('./task-discovery-query').AuthorizedTaskDiscoveryQuery) {
+    return this.getSqliteBackend().queryTaskDiscovery(query);
+  }
+
   /** Subscribe to committed changes, including other processes sharing the WAL database.
    * This is internal invalidation only; callers must authorize every subsequent data read.
    */

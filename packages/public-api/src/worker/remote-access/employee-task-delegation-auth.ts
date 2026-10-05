@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import {
   parseEmployeeTaskRequest,
   parseEmployeeCapacityRequest,
+  parseEmployeeTaskDiscoveryRequest,
+  isEmployeeTaskDiscoveryAuthorized,
   parseEmployeeTaskContinuationRequest,
   employeeTaskCreationRequestId,
   decodeEmployeeFileTransferManifestHeader,
@@ -25,7 +27,7 @@ const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
 const FILE_ROUTE = /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/;
 export type AuthenticatedEmployeeRequest = {
   delegation: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope;
-  kind: 'task' | 'file' | 'capacity' | 'continuation';
+  kind: 'task' | 'file' | 'capacity' | 'continuation' | 'discovery';
   targetDeviceId: string;
   rawBody: string;
   byteCount?: number;
@@ -53,6 +55,7 @@ export async function authenticateEmployeeRequest(
       rawBody: string,
       byteCount: number | undefined;
     let capacity = false;
+    let discovery = false;
     let continuation = false;
     let taskAction: string | undefined;
     let actualSourceDeviceId: string, targetDeviceId: string, targetAgentId: string;
@@ -82,9 +85,13 @@ export async function authenticateEmployeeRequest(
         rawBody = await request.clone().text();
         const body = JSON.parse(rawBody);
         capacity = body?.method === 'employee/capacity';
+        discovery = body?.method === 'employee/tasks';
         continuation = body?.method === 'employee/continuation';
         if (continuation) {
           scope = parseEmployeeTaskContinuationRequest(body).continuation;
+          targetAgentId = scope.agentId;
+        } else if (discovery) {
+          scope = parseEmployeeTaskDiscoveryRequest(body).delegation;
           targetAgentId = scope.agentId;
         } else if (capacity) {
           scope = parseEmployeeCapacityRequest(body).delegation;
@@ -166,7 +173,9 @@ export async function authenticateEmployeeRequest(
       Boolean(peer) &&
       isEmployeePeerCoordinationAuthorized(scope, assignments, catalog, peerAction) &&
       targetAgentId === peer!.recipient.agentId;
-    if (!managerAuthorized && !peerAuthorized) {
+    const discoveryAuthorized =
+      discovery && isEmployeeTaskDiscoveryAuthorized(scope, assignments, catalog);
+    if (discovery ? !discoveryAuthorized : !managerAuthorized && !peerAuthorized) {
       return deny(403, 'Manager employee relationship denied');
     }
     if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
@@ -179,7 +188,15 @@ export async function authenticateEmployeeRequest(
     if (!claimed) return deny(409, 'Employee request nonce consumed');
     return {
       delegation: scope,
-      kind: file ? 'file' : continuation ? 'continuation' : capacity ? 'capacity' : 'task',
+      kind: file
+        ? 'file'
+        : continuation
+          ? 'continuation'
+          : discovery
+            ? 'discovery'
+            : capacity
+              ? 'capacity'
+              : 'task',
       targetDeviceId,
       rawBody,
       ...(file ? { byteCount } : {}),

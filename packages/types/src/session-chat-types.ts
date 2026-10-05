@@ -264,6 +264,8 @@ export interface SessionContext {
   /** Provenance for the displayed conversation title. Only `explicit` was persisted intentionally. */
   titleSource?: 'explicit' | 'first_message' | 'external_mcp' | 'tool' | 'session_id';
   workspaceId?: string; // Workspace reference this session was started under
+  /** Runtime routing identity projected by the authenticated reader; grants no access. */
+  deviceId?: string;
   /** Linked task identity projected by the session history reader. Not authorization. */
   taskId?: string;
   project?: string; // Working directory/project path

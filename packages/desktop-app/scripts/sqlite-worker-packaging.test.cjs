@@ -8,7 +8,7 @@ const { Worker } = require('node:worker_threads');
 const asar = require('@electron/asar');
 
 test(
-  'standalone Node storage worker boots and answers health from the unpacked archive',
+  'standalone Node storage worker answers health and scoped discovery from the unpacked archive',
   { timeout: 15000 },
   async t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-storage-package-'));
@@ -19,6 +19,7 @@ test(
     for (const file of [
       'sqlite-storage-worker.cjs',
       'sqlite-task-list-index.cjs',
+      'sqlite-task-discovery-index.cjs',
       'sqlite-storage-revisions.cjs',
       'sqlite-email-routing-index.cjs',
     ]) {
@@ -39,6 +40,7 @@ test(
       workerData: { databasePath: path.join(dir, 'storage.sqlite') },
     });
     t.after(() => worker.terminate());
+    let health;
     const response = await new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error('Packaged worker did not answer health')),
@@ -49,13 +51,28 @@ test(
       worker.on('message', message => {
         if (message.ready) worker.postMessage({ id: 'package-health', operation: 'health' });
         if (message.id === 'package-health') {
+          health = message;
+          worker.postMessage({
+            id: 'package-discovery',
+            operation: 'task-discovery',
+            namespace: 'tasks',
+            legacyPath: path.join(dir, 'tasks.json'),
+            workspaceId: 'squad',
+            agentId: 'agle',
+            authorizedAgentIds: ['agle'],
+            query: { limit: 1 },
+          });
+        }
+        if (message.id === 'package-discovery') {
           clearTimeout(timer);
           resolve(message);
         }
       });
     });
+    assert.equal(health.error, undefined);
+    assert.equal(health.result, true);
     assert.equal(response.error, undefined);
-    assert.equal(response.result, true);
+    assert.deepEqual(response.result.tasks, []);
     await worker.terminate();
   }
 );
