@@ -264,7 +264,9 @@ private final class NotificationActionCompletionGate {
     if finished {
       lock.unlock()
       if identifier != .invalid {
-        UIApplication.shared.endBackgroundTask(identifier)
+        performOnMain {
+          UIApplication.shared.endBackgroundTask(identifier)
+        }
       }
       return
     }
@@ -282,10 +284,22 @@ private final class NotificationActionCompletionGate {
     let taskIdentifier = backgroundTaskIdentifier
     lock.unlock()
 
-    if taskIdentifier != .invalid {
-      UIApplication.shared.endBackgroundTask(taskIdentifier)
+    // URLSession and the timeout both finish off-main. The notification completion enters
+    // UIKit's snapshot/state-restoration path, which requires the main thread.
+    performOnMain { [completion] in
+      if taskIdentifier != .invalid {
+        UIApplication.shared.endBackgroundTask(taskIdentifier)
+      }
+      completion()
     }
-    completion()
+  }
+
+  private func performOnMain(_ operation: @escaping () -> Void) {
+    if Thread.isMainThread {
+      operation()
+    } else {
+      DispatchQueue.main.async(execute: operation)
+    }
   }
 }
 
