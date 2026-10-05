@@ -50,7 +50,7 @@ test('Agle dry run writes only its company and device, preserving full record va
   assert.ok(!scoped.includes('demo-account:'));
 });
 
-test('scoped selection rejects unknown, disabled, and mixed-company targets', async () => {
+test('scoped selection rejects unknown, disabled, and incomplete targets', async () => {
   const { selectDeviceRecords } = await import(pathToFileURL(script).href);
   const device = registry.find(entry => entry.deviceId === deviceId);
   const records = new Map([
@@ -67,12 +67,14 @@ test('scoped selection rejects unknown, disabled, and mixed-company targets', as
   assert.throws(() =>
     selectDeviceRecords(records, [{ ...device, rolloutEnabled: false }], deviceId)
   );
-  assert.throws(() =>
-    selectDeviceRecords(
+  assert.deepEqual(
+    [...selectDeviceRecords(
       records,
-      [{ ...device, workspaces: [...device.workspaces, { companyId: 'unrelated' }] }],
+      [{ ...device, remoteAccess: { enabled: false, scopeType: 'user', companyId: 'routing-only' },
+        workspaces: [...device.workspaces, { companyId: 'unrelated' }] }],
       deviceId
-    )
+    ).keys()],
+    ['company:aglit.ai', 'company:unrelated', `device:${deviceId}`]
   );
   assert.throws(() => selectDeviceRecords(new Map(), registry, deviceId));
 });
@@ -158,4 +160,14 @@ test('registry selector dry run proposes only Agle metadata and no subdomain or 
   });
   assert.ok(full.includes('workspace-device:index:global:devices'));
   assert.ok(full.includes('SUBDOMAIN_REGISTRY'));
+});
+
+test('Miki model sync accepts workspace companies independent of tunnel routing', () => {
+  const scoped = execFileSync(process.execPath,
+    [script, '--dry-run', '--device-id', '9ebc83c5d85d7b0e'], { encoding: 'utf8' });
+  const puts = scoped.split('\n').filter(line => line.startsWith('[dry-run] put'));
+  assert.equal(puts.length, 2);
+  assert.ok(puts.some(line => line.includes('company:aglit.ai ')));
+  assert.ok(puts.some(line => line.includes('device:9ebc83c5d85d7b0e ')));
+  assert.ok(!scoped.includes('[dry-run] delete'));
 });
