@@ -164,6 +164,22 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
+  it('does not recreate five viewer sessions when publisher discovery is unavailable', async () => {
+    const api = createViewerSessionApi();
+    const viewer = new CloudflareRealtimeViewer({
+      api, correlationId: 'viewer:publisher-not-ready',
+      createPeer: () => makePeer() as unknown as RTCPeerConnection,
+      getSource: async () => { throw Object.assign(new Error('Publisher is still starting'), {
+        code: 'publisher_not_ready',
+      }); },
+    });
+    try {
+      await expect(viewer.connect()).rejects.toMatchObject({ code: 'publisher_not_ready' });
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(api.closeSession).toHaveBeenCalledTimes(1);
+    } finally { await viewer.close(); }
+  });
+
   it('recovers a retryable public API track-source miss without abandoning startup', async () => {
     jest.useFakeTimers();
     const api = createViewerSessionApi();

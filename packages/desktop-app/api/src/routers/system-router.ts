@@ -5379,6 +5379,7 @@ export function createSystemRouter(
   baseRouter.registerRoute({
     path: '/remote-desktop/realtime/publisher/presence',
     method: 'PUT',
+    vmProxy: false,
     handler: async (req: Request, res: Response) => {
       const { rememberPublisherPresence } =
         await import('../services/remote/publisher-presence-store');
@@ -5418,11 +5419,17 @@ export function createSystemRouter(
   baseRouter.registerRoute({
     path: '/remote-desktop/realtime/publisher/presence',
     method: 'GET',
+    vmProxy: false,
     handler: async (req: Request, res: Response) => {
       const { listLivePublisherPresence } =
         await import('../services/remote/publisher-presence-store');
       const streamId = typeof req.query.streamId === 'string' ? req.query.streamId : undefined;
       const localDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
+      if (req.accepts('text/event-stream') && req.headers.accept?.includes('text/event-stream')) {
+        const { streamPublisherPresence } = await import('../services/remote/publisher-presence-stream');
+        streamPublisherPresence(res, streamId, localDeviceId);
+        return;
+      }
       const publishers = listLivePublisherPresence(streamId).filter(
         record => !localDeviceId || record.deviceId === localDeviceId
       );
