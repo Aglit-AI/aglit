@@ -8,7 +8,7 @@ import {
 } from './employee-task-delegation';
 
 const delegation = {
-  version: 1,
+  version: 1 as const,
   managerEmployeeId: 'manager',
   employeeId: 'employee',
   sourceDeviceId: 'manager-device',
