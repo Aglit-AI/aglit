@@ -25,6 +25,29 @@ if (!(globalThis as any).MessagePort || !(globalThis as any).MessageChannel) {
 const { SystemToolsProvider } = require('./system-tools') as {
   SystemToolsProvider: typeof SystemToolsProviderType;
 };
+
+describe('task checklist lifecycle wiring', () => {
+  it.each([false, true])('reconciles after mark_done only when its audited result succeeds (error=%s)', async isError => {
+    const provider = Object.create(SystemToolsProvider.prototype) as any;
+    const result = { isError, content: [{ type: 'text', text: isError ? 'Proof rejected' : 'Todo completed' }] };
+    provider.todoTool = { execute: jest.fn().mockResolvedValue(result) };
+    provider.emitTodosUpdated = jest.fn().mockResolvedValue(undefined);
+    provider.taskService = { reconcileChatSessionTaskTodos: jest.fn().mockResolvedValue(null) };
+    const returned = await provider.executeTool('p1_todo', { action: 'mark_done', todoId: 'todo' }, {
+      agentId: 'owning-agent', sessionId: 'owning-session',
+    });
+    expect(returned).toBe(result);
+    if (isError) {
+      expect(provider.taskService.reconcileChatSessionTaskTodos).not.toHaveBeenCalled();
+    } else {
+      expect(provider.taskService.reconcileChatSessionTaskTodos)
+        .toHaveBeenCalledWith('owning-session', 'owning-agent');
+      expect(provider.todoTool.execute.mock.invocationCallOrder[0])
+        .toBeLessThan(provider.taskService.reconcileChatSessionTaskTodos.mock.invocationCallOrder[0]);
+    }
+  });
+});
+
 const { BaseRouter } = require('../../../../utils/base-router') as {
   BaseRouter: {
     handleApiRequest: (...args: any[]) => Promise<any>;
