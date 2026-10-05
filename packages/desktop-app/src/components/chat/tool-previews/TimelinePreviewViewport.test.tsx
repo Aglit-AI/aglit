@@ -80,3 +80,71 @@ it('opens and closes a larger dialog even without a parent detail handler', asyn
     await act(async () => root.unmount());
   }
 });
+
+it('follows appended output through nested clipping and refollows after a resize', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextFrame = 0;
+  const raf = jest.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  });
+  const cancel = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => {
+    frames.delete(id);
+  });
+  const previousResizeObserver = global.ResizeObserver;
+  let resized: () => void = () => {};
+  const disconnect = jest.fn();
+  global.ResizeObserver = class {
+    constructor(callback: () => void) {
+      resized = callback;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect = disconnect;
+  } as unknown as typeof ResizeObserver;
+  const flushFrames = () => {
+    const pending = [...frames.values()];
+    frames.clear();
+    pending.forEach(callback => callback(0));
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <TimelinePreviewViewport execution={{ id: 'streaming-terminal' } as ToolExecutionRecord}>
+          <pre style={{ overflowY: 'auto' }}>initial output</pre>
+        </TimelinePreviewViewport>
+      )
+    );
+    const clip = host.querySelector<HTMLElement>('[inert]')!;
+    const output = host.querySelector('pre')!;
+    clip.style.overflowY = 'hidden';
+    for (const element of [clip, output]) {
+      Object.defineProperty(element, 'clientHeight', { value: 144 });
+      Object.defineProperty(element, 'scrollHeight', {
+        configurable: true,
+        get: () => (output.textContent === 'initial output' ? 144 : 900),
+      });
+    }
+    await act(async () => {
+      output.append('\nlatest streamed line');
+    });
+    flushFrames();
+    expect(output.scrollTop).toBe(900);
+    expect(clip.scrollTop).toBe(900);
+    Object.defineProperty(output, 'scrollHeight', { value: 1200 });
+    resized();
+    flushFrames();
+    expect(output.scrollTop).toBe(1200);
+    resized();
+    await act(async () => root.unmount());
+    expect(frames.size).toBe(0);
+    expect(disconnect).toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    raf.mockRestore();
+    cancel.mockRestore();
+    global.ResizeObserver = previousResizeObserver;
+  }
+});
