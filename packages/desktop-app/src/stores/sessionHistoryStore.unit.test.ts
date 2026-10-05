@@ -180,6 +180,62 @@ describe('sessionHistoryStore remote recents', () => {
     expect(requestRuntimeApiMock).not.toHaveBeenCalled();
   });
 
+  it('requests only the selected employee within the authenticated inventory', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [
+      {
+        deviceId: 'mike',
+        managedWorkspaces: [{ workspaceId: 'team' }, { workspaceId: 'private' }],
+      },
+      { deviceId: 'miki', managedWorkspaces: [{ workspaceId: 'team' }] },
+    ];
+    requestRuntimeApiMock.mockImplementation(async options => ({
+      ok: true,
+      json: async () => makeChatResponse(options.query.deviceId + '-chat'),
+    }));
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    await useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
+      employeeScope: { deviceId: 'mike', workspaceId: 'team' },
+    });
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(1);
+    expect(requestRuntimeApiMock.mock.calls[0][0].query).toMatchObject({
+      deviceId: 'mike',
+      workspaceId: 'team',
+    });
+    await useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
+      employeeScope: { deviceId: 'inaccessible', workspaceId: 'team' },
+    });
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(1);
+    expect(useSessionHistoryStore.getState().summaries).toEqual([]);
+  });
+
+  it('clears old employee rows and ignores a late previous-employee response', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [
+      { deviceId: 'mike', managedWorkspaces: [{ workspaceId: 'team' }] },
+      { deviceId: 'miki', managedWorkspaces: [{ workspaceId: 'team' }] },
+    ];
+    const old = createDeferred<any>();
+    requestRuntimeApiMock.mockImplementation(async options => {
+      if (options.query.deviceId === 'mike') return old.promise;
+      return { ok: true, json: async () => makeChatResponse('miki-chat') };
+    });
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const previous = useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
+      employeeScope: { deviceId: 'mike', workspaceId: 'team' },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    const current = useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
+      employeeScope: { deviceId: 'miki', workspaceId: 'team' },
+    });
+    expect(useSessionHistoryStore.getState().summaries).toEqual([]);
+    await current;
+    old.resolve({ ok: true, json: async () => makeChatResponse('mike-chat') });
+    await previous;
+    expect(useSessionHistoryStore.getState().summaries.map(row => row.id)).toEqual(['miki-chat']);
+  });
+
   it('loads recent chats on workspace-scoped remote chat routes', async () => {
     fetchJsonMock.mockResolvedValue(makeChatResponse('workspace-scoped-chat'));
 
