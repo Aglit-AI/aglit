@@ -1,5 +1,20 @@
 # Aglit guidance
 
+## Employee switch loading
+
+Employee selection keeps the account shell, selector and new-chat composer mounted
+while bootstrap is `booting` after a previously authorized session. The selected
+desktop area and selector show connection progress; runtime readiness and sending
+remain disabled until the new scope passes authentication. Initial bootstrap and
+login/2FA/error states still gate the shell. Route selection never grants runtime access.
+
+```mermaid
+flowchart LR
+  Ready[Authenticated shell] -->|Select employee| Pending[Retain shell; show selector and stream progress]
+  Pending -->|New scope authenticated| Ready
+  Pending -->|Login, 2FA or access failure| Gate[Replace shell with auth or error gate]
+```
+
 This guide now lives in the [aglit-remote-development skill](../../codex-skills/aglit-remote-development/SKILL.md). Its [maintained reference](../../codex-skills/aglit-remote-development/references/guidance.md) preserves the detailed guidance.
 
 ## Disabling automatic task triggers

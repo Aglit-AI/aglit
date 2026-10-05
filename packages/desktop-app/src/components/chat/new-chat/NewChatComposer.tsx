@@ -33,6 +33,7 @@ interface NewChatComposerProps {
   launchingText: boolean;
   launchingVoice: boolean;
   initializingSession: boolean;
+  connectionPending?: boolean;
   activeSessionLaunch?: boolean;
   canSend: boolean;
   autoFocus?: boolean;
@@ -50,6 +51,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   launchingText,
   launchingVoice,
   initializingSession,
+  connectionPending = false,
   activeSessionLaunch = false,
   canSend,
   autoFocus = false,
@@ -154,15 +156,17 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     hasTextDraft,
     hasPendingAttachments,
   });
-  const primaryDisabled = listening
-    ? false
-    : shouldShowSpeakAction
-      ? startupPending ||
-        launchingText ||
-        launchingVoice ||
-        initializingSession ||
-        activeSessionLaunch
-      : launchingText || !canSendNow;
+  const primaryDisabled =
+    connectionPending ||
+    (listening
+      ? false
+      : shouldShowSpeakAction
+        ? startupPending ||
+          launchingText ||
+          launchingVoice ||
+          initializingSession ||
+          activeSessionLaunch
+        : launchingText || !canSendNow);
 
   React.useLayoutEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
@@ -443,7 +447,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         liveDraftPreview: liveDraft.slice(0, 120),
       });
     }
-    if (!hasSubmitPayload || launchingText) {
+    if (connectionPending || !hasSubmitPayload || launchingText) {
       return;
     }
     if (liveDraft !== draft) {
@@ -460,6 +464,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   }, [
     canSendNow,
     canSend,
+    connectionPending,
     draft,
     handleDraftChange,
     resolveSubmitPayload,

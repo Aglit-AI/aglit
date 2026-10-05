@@ -74,11 +74,27 @@ const state: any = {
   clearLaunch: noop,
   peekLaunch: () => null,
 };
-const store = Object.assign((select: any) => select(state), {
-  getState: () => state,
-  subscribe: () => noop,
-  setState: noop,
-});
+const storeListeners = new Set<() => void>();
+const subscribeStore = (listener: () => void) => {
+  storeListeners.add(listener);
+  return () => storeListeners.delete(listener);
+};
+let storeVersion = 0;
+const notifyStore = () => {
+  storeVersion += 1;
+  storeListeners.forEach(listener => listener());
+};
+const store = Object.assign(
+  (select: any) => {
+    React.useSyncExternalStore(subscribeStore, () => storeVersion);
+    return select(state);
+  },
+  {
+    getState: () => state,
+    subscribe: () => noop,
+    setState: noop,
+  }
+);
 for (const [path, name] of [
   ['agentStore', 'useAgentStore'],
   ['agentConfigStore', 'useAgentConfigStore'],
@@ -116,7 +132,7 @@ jest.doMock('../hooks/useRemoteWorkspaceSelection', () => ({
     refreshing: false,
     refreshWorkspaces: noop,
     setSelectedWorkspaceId: noop,
-    isRemoteScopedPage: false,
+    isRemoteScopedPage: Boolean(state.deviceId),
   }),
 }));
 jest.doMock('../hooks/useWorkspace', () => ({
@@ -195,7 +211,7 @@ jest.doMock('../utils/mobileEmbed', () => ({
   detectMobileEmbed: () => false,
   hasMobileRemoteAuthMaterial: () => false,
   persistMobileComposerDraftToNative: noop,
-  requestMobileComposerDraftFromNative: noop,
+  requestMobileComposerDraftFromNative: jest.fn(async () => null),
 }));
 jest.doMock('../utils/remoteScopedNavigation', () => ({
   isRemoteScopedLocation: () => false,
@@ -258,6 +274,9 @@ describe('new-chat initialization rendering', () => {
     jest.useFakeTimers();
     jest.setSystemTime(0);
     agent.examplePhrases = [];
+    state.deviceId = null;
+    state.workspaceId = null;
+    state.remoteRuntimeAuthReady = true;
     window.matchMedia = jest.fn().mockReturnValue({
       matches: false,
       addEventListener: noop,
@@ -273,6 +292,39 @@ describe('new-chat initialization rendering', () => {
   });
   afterEach(() => {
     jest.useRealTimers();
+  });
+  it('keeps the editor mounted while the next employee workspace and runtime load', async () => {
+    state.deviceId = 'mike';
+    state.workspaceId = 'squad';
+    const { container } = render(<NewChatPage />);
+    const input = container.querySelector('[contenteditable]') as HTMLElement;
+    expect(input).not.toBeNull();
+    await act(async () => {
+      input.textContent = 'Unsent employee message';
+      fireEvent.input(input);
+    });
+    await act(async () => {
+      state.deviceId = 'agle';
+      state.workspaceId = null;
+      state.remoteRuntimeAuthReady = false;
+      notifyStore();
+    });
+    expect(container.querySelector('[contenteditable]')).toBe(input);
+    expect(input.textContent).toBe('Unsent employee message');
+    expect(container.querySelector('button[aria-label="Send message"]')).toBeDisabled();
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', shiftKey: false });
+    expect(input.textContent).toBe('Unsent employee message');
+    expect(container.querySelector('.aglit-new-chat-stream-stage [role="status"]')).not.toBeNull();
+    expect(initSession).not.toHaveBeenCalled();
+    await act(async () => {
+      state.workspaceId = 'squad';
+      state.remoteRuntimeAuthReady = true;
+      notifyStore();
+    });
+    expect(container.querySelector('[contenteditable]')).toBe(input);
+    expect(input.textContent).toBe('Unsent employee message');
+    expect(container.querySelector('button[aria-label="Send message"]')).not.toBeDisabled();
+    expect(container.querySelector('.aglit-new-chat-stream-stage [role="status"]')).toBeNull();
   });
   it.each(['resolve', 'reject'] as const)(
     'mounts before initialization and shows the submitted message through a 5000ms %s',
