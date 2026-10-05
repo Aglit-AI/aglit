@@ -263,7 +263,7 @@ export function VoiceWaveButton({
             return (
               <div
                 key={index}
-                className={`rounded-full ${isActive || hasLabel ? 'bg-white' : 'bg-slate-400'}`}
+                className="rounded-full bg-white"
                 style={{
                   width: barWidth,
                   height: isIdle ? idleHeight : activeHeight,

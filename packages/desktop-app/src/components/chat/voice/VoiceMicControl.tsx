@@ -177,7 +177,7 @@ export function VoiceMicControl({
               ? 'bg-yellow-500/20 text-yellow-400 animate-pulse'
               : isActiveListening
                 ? 'text-green-400 hover:bg-green-500/30'
-                : 'bg-slate-700/50 text-slate-300 hover:bg-sky-500/20 hover:text-sky-200'
+                : 'bg-blue-600 text-white hover:bg-blue-500'
         }`}
         style={{
           backgroundColor: isMicMuted
@@ -214,7 +214,7 @@ export function VoiceMicControl({
         {enableDeviceMenu ? (
           <ChevronDown
             size={12}
-            className="text-slate-500 hover:text-slate-300"
+            className="text-white/80 hover:text-white"
             onClick={e => {
               e.stopPropagation();
               void loadAudioDevices();

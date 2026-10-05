@@ -787,6 +787,7 @@ export function buildTimelineItems(
 
   // Track assistant message content for deduplication
   const seenUserMessageIds = new Set<string>();
+  const seenAssistantOutputs = new Set<string>();
   const completedTodoProofItemsById = new Map(
     (session.toolExecutions ?? []).flatMap(tool => {
       const item = resolveCompletedTodoProofItem(tool);
@@ -958,6 +959,23 @@ export function buildTimelineItems(
       }
 
       const rawTimestamp = new Date(message.timestamp);
+      // Persisted speech/final projections can contain the same output twice. Scope
+      // identity to its original timestamp and reset at each user turn, so repeated
+      // answers to later requests remain visible.
+      if (displayMessage.role === 'user') seenAssistantOutputs.clear();
+      if (
+        isAssistantFinalMessage(displayMessage) &&
+        messageText &&
+        Number.isFinite(rawTimestamp.getTime())
+      ) {
+        const outputKey = JSON.stringify([
+          rawTimestamp.getTime(),
+          getMessageAuthor(displayMessage)?.id,
+          messageText,
+        ]);
+        if (seenAssistantOutputs.has(outputKey) && !displayMessage.attachments?.length) return;
+        seenAssistantOutputs.add(outputKey);
+      }
       const previousTimestamp = items[items.length - 1]?.timestamp;
       const rawTimestampMs = rawTimestamp.getTime();
       const previousTimestampMs = previousTimestamp?.getTime() ?? Number.NEGATIVE_INFINITY;
