@@ -61,7 +61,17 @@ test('loaded-document reapplication preserves a pending native Voice acknowledge
   bridge.stop('owner');
   assert.equal(h.posted.filter(x => x.type === 'nativeRealtimeVoiceStop').length, 1);
 });
-test('Android retains its existing Voice transport instead of claiming native iOS support', () => {
+test('Android preserves a pending native Voice acknowledgement across bridge reapplication', async () => {
   const h = harness('android'); h.boot();
-  assert.equal(h.window.__AGLIT_NATIVE_REALTIME_VOICE__, undefined);
+  const bridge = h.window.__AGLIT_NATIVE_REALTIME_VOICE__;
+  assert.equal(typeof bridge?.start, 'function');
+  const pending = bridge.start('android-owner', { agentId: 'agent', sessionId: 'chat' });
+  h.loaded(); h.boot();
+  assert.equal(h.window.__AGLIT_NATIVE_REALTIME_VOICE__, bridge);
+  const starts = h.posted.filter(x => x.type === 'nativeRealtimeVoiceStart');
+  assert.equal(starts.length, 1);
+  h.window.__AGLIT_HANDLE_NATIVE_REALTIME_VOICE_RESPONSE__({ id: starts[0].id });
+  await pending;
+  bridge.stop('android-owner');
+  assert.equal(h.posted.filter(x => x.type === 'nativeRealtimeVoiceStop').length, 1);
 });
