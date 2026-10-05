@@ -4617,8 +4617,37 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   }
 }
 
-/* WKWebView keeps 100dvh behind the keyboard; voice chat follows the visible viewport. */
-html.aglit-mobile-webview-embed[data-aglit-mobile-voice-viewport='true'] #root {
-  height: var(--aglit-mobile-voice-viewport-height, 100dvh) !important;
-  min-height: var(--aglit-mobile-voice-viewport-height, 100dvh) !important;
+/* WKWebView keeps 100dvh behind the keyboard. Shrink chat, keeping the header anchored. */
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  ),
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
+  body {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--aglit-mobile-chat-viewport-height, 100dvh) !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
+  #root,
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
+  .remote-chat-page,
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
+  .safe-area-container {
+  height: var(--aglit-mobile-chat-viewport-height, 100dvh) !important;
+  max-height: var(--aglit-mobile-chat-viewport-height, 100dvh) !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
 }

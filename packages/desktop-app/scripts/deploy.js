@@ -422,10 +422,13 @@ const MANAGED_MAC_CODEX_NATIVE_BINARY_CANDIDATE_FILES = [
 const MANAGED_MAC_UNPACKED_ROOT_ENTRY_PACKAGES = [
   '@openai/codex',
   MANAGED_MAC_CODEX_NATIVE_PACKAGE,
+  'undici',
 ];
 const MANAGED_MAC_REQUIRED_UNPACKED_ROOT_FILES = [
   path.join('@openai', 'codex', 'package.json'),
   path.join('@openai', `codex-darwin-${MANAGED_MAC_CODEX_NATIVE_ARCH}`, 'package.json'),
+  path.join('undici', 'package.json'),
+  path.join('undici', 'index.js'),
 ];
 const MANAGED_LINUX_TARGET_ARCH = (process.env.AGLIT_MANAGED_LINUX_ARCH || 'arm64').trim();
 const MANAGED_LINUX_CODEX_NATIVE_PACKAGE = `@openai/codex-linux-${MANAGED_LINUX_TARGET_ARCH}`;
@@ -5883,15 +5886,42 @@ function rewriteExternalResourceSymlinks(appPath) {
 function overlayManagedMacRuntimeResources(deltaApp, sealedApp) {
   const sourceResources = path.join(deltaApp, 'Contents', 'Resources');
   const targetResources = path.join(sealedApp, 'Contents', 'Resources');
-  // Replace each supplied subtree, preserving only resources absent from the delta.
-  // Workspace permissions/prompts and extension versions must travel with the new runtime.
-  for (const entry of fs.readdirSync(sourceResources)) {
-    const target = path.join(targetResources, entry);
+  const replace = (source, target) => {
     fs.rmSync(target, { recursive: true, force: true });
-    fs.cpSync(path.join(sourceResources, entry), target, {
-      recursive: true,
-      verbatimSymlinks: true,
-    });
+    fs.cpSync(source, target, { recursive: true, verbatimSymlinks: true });
+  };
+  // A runtime delta supplies selected dependencies, not the complete ASAR-unpacked closure.
+  // Replace supplied packages atomically while retaining the baseline's other dependencies.
+  const overlayNodeModules = (source, target) => {
+    fs.mkdirSync(target, { recursive: true });
+    for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+      const sourceEntry = path.join(source, entry.name);
+      const targetEntry = path.join(target, entry.name);
+      if (entry.name.startsWith('@') && entry.isDirectory()) {
+        overlayNodeModules(sourceEntry, targetEntry);
+      } else {
+        replace(sourceEntry, targetEntry);
+      }
+    }
+  };
+  // Workspace permissions/prompts and extension versions still replace their complete subtree.
+  for (const entry of fs.readdirSync(sourceResources)) {
+    const source = path.join(sourceResources, entry);
+    const target = path.join(targetResources, entry);
+    if (entry === 'app.asar.unpacked') {
+      fs.mkdirSync(target, { recursive: true });
+      for (const runtimeEntry of fs.readdirSync(source)) {
+        const sourceRuntime = path.join(source, runtimeEntry);
+        const targetRuntime = path.join(target, runtimeEntry);
+        if (runtimeEntry === 'node_modules') {
+          overlayNodeModules(sourceRuntime, targetRuntime);
+        } else {
+          replace(sourceRuntime, targetRuntime);
+        }
+      }
+    } else {
+      replace(source, target);
+    }
   }
 }
 
