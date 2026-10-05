@@ -4081,7 +4081,7 @@ export class ChromeExtensionService {
     agentName?: string;
     agentDisplayName?: string;
     controllerName?: string;
-  }): Promise<{ success: boolean; error?: string; tabId?: number }> {
+  }): Promise<{ success: boolean; error?: string; tabId?: number; createdTabs?: Array<{ id: number; windowId: number; openerTabId: number }> }> {
     try {
       if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
         return { success: false, error: 'dispatchMouseClick requires tabId' };
@@ -4116,6 +4116,7 @@ export class ChromeExtensionService {
         return {
           success: true,
           tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
+          createdTabs: Array.isArray(response.createdTabs) ? response.createdTabs : [],
         };
       }
       return { success: false, error: response.error || 'Mouse click dispatch failed' };

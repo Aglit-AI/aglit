@@ -3353,6 +3353,23 @@ async function handleDetach(message) {
   return { ok: true, tabId };
 }
 
+async function captureCreatedClickPopups(parentTabId, click) {
+  const createdTabs = [];
+  const onCreated = tab => {
+    if (tab.openerTabId === parentTabId &&
+        Number.isSafeInteger(tab.id) && Number.isSafeInteger(tab.windowId)) {
+      createdTabs.push({ id: tab.id, windowId: tab.windowId, openerTabId: parentTabId });
+    }
+  };
+  chrome.tabs.onCreated.addListener(onCreated);
+  try {
+    const inputTiming = await click();
+    return { inputTiming, createdTabs };
+  } finally {
+    chrome.tabs.onCreated.removeListener(onCreated);
+  }
+}
+
 async function handleExecuteScript(message) {
   const deadlineAt = Date.now() + resolveNativeMessageTimeoutMs(message);
   const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
@@ -5183,8 +5200,10 @@ async function handleNativeMessageCore(message) {
           return { ok: false, error: 'Target tab not found.' };
         }
         try {
-          const inputTiming = await dispatchMouseClick(tab.id, message);
-          return { ok: true, tabId: tab.id, inputTiming };
+          const { inputTiming, createdTabs } = await captureCreatedClickPopups(
+            tab.id, () => dispatchMouseClick(tab.id, message)
+          );
+          return { ok: true, tabId: tab.id, inputTiming, createdTabs };
         } catch (error) {
           return { ok: false, error: error?.message || 'Failed to dispatch mouse click' };
         }
