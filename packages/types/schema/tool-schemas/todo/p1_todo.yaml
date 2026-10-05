@@ -80,7 +80,7 @@ $defs:
     additionalProperties: false
   TodoMarkDoneInput:
     type: object
-    description: 'Mark a todo as completed or cancelled. Completion requires a clear completionSummary; scoped evidence is optional. Intermediate steps remain visible for hourly review. Cancellation requires cancelledType + cancelledReason.'
+    description: 'Mark a todo as completed or cancelled. Completion requires a clear completionSummary and evidence that resolves to a notification image. Cancellation requires cancelledType + cancelledReason.'
     properties:
       action:
         type: string
@@ -91,7 +91,7 @@ $defs:
         description: ID of the todo to mark.
       proof:
         type: object
-        description: Optional supporting evidence for hourly review. Match the evidence to the claimed result. Never reference the todo completion execution or a task-status receipt. Image, video, audio, and other scoped session assets are accepted; a notification image is derived automatically when needed.
+        description: Required completion evidence. Match the evidence to the claimed result. Never reference the todo completion execution or a task-status receipt. Image, video, audio, and other scoped session assets are accepted; a notification image is derived automatically when needed.
         anyOf:
           - required:
               - filePath
@@ -117,7 +117,7 @@ $defs:
           toolExecutionId:
             type: string
             minLength: 1
-            description: ID of a successful completed tool execution in this session. Its image or video output is used as proof when available; nonvisual results retain the original audited execution without an image capture. Supply this instead of filePath or assetUri.
+            description: ID of a successful completed tool execution in this session. Its image or video output is used as proof when available; otherwise its actual result preview is rendered to a notification image. Supply this instead of filePath or assetUri.
           mimeType:
             type: string
             minLength: 1
@@ -182,6 +182,7 @@ $defs:
     oneOf:
       - required:
           - completionSummary
+          - proof
       - required:
           - cancelledType
           - cancelledReason

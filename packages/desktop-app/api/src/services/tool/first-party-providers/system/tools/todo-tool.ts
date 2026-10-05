@@ -21,6 +21,7 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import { normalizeProofBoundingBox } from '../../../proof-image-quality';
 import { resolveProofMedia } from '../../../proof-media-service';
+import { captureToolPreviewImage } from '../../../../agent/approval-notification-preview';
 import { resolveAuditedToolPreviewResult } from '../../../../chat/tool-execution-projection';
 
 // All valid actions for p1_todo
@@ -223,7 +224,9 @@ export class TodoTool extends BaseTool {
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to add todos: ${errorMessage}`, { windowId: 'system' });
+      return this.createErrorResult(`Failed to add todos: ${errorMessage}`, {
+        windowId: 'system',
+      });
     }
   }
 
@@ -243,7 +246,9 @@ export class TodoTool extends BaseTool {
     } = args;
 
     if (typeof todoId !== 'string' || !todoId.trim()) {
-      return this.createErrorResult('todoId is required', { windowId: 'system' });
+      return this.createErrorResult('todoId is required', {
+        windowId: 'system',
+      });
     }
 
     const explicitProof = asRecord(explicitProofInput);
@@ -358,7 +363,9 @@ export class TodoTool extends BaseTool {
     try {
       const existingTodo = await this.todoService.getItem(agentId, sessionId, todoId);
       if (!existingTodo) {
-        return this.createErrorResult(`Todo with id '${todoId}' not found`, { windowId: 'system' });
+        return this.createErrorResult(`Todo with id '${todoId}' not found`, {
+          windowId: 'system',
+        });
       }
 
       if (existingTodo.status === 'completed' || existingTodo.status === 'cancelled') {
@@ -472,6 +479,13 @@ export class TodoTool extends BaseTool {
         proof.proof?.thumbnailAssetUri ||
         proof.proof?.framePath ||
         (proof.proof?.mimeType?.startsWith('image/') ? proof.proof?.assetUri : undefined);
+
+      if (!proofImagePath) {
+        return this.createErrorResult(
+          'Completion requires a notification image. Attach an inspected image/file or reference a successful source proof.toolExecutionId so its actual result preview can be rendered.',
+          { windowId: 'system' }
+        );
+      }
       // Validate ownership, freshness and proof provenance above, then persist.
       // Manager review observes completed todos; it must not gate each mark_done
       // behind a separate hidden model invocation.
@@ -1056,7 +1070,7 @@ export class TodoTool extends BaseTool {
   private async resolveExecutionProof(
     agentId: string,
     sessionId: string,
-    _todoId: string,
+    todoId: string,
     executionId: string,
     todoContent: string,
     todoCreatedAt: number,
@@ -1110,7 +1124,10 @@ export class TodoTool extends BaseTool {
         (action === 'complete' ||
           (action === 'update' && asRecord(execution.arguments)?.status === 'completed')))
     ) {
-      return { proof: null, error: 'Completion receipts and task status are not source evidence.' };
+      return {
+        proof: null,
+        error: 'Completion receipts and task status are not source evidence.',
+      };
     }
 
     const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
@@ -1164,17 +1181,34 @@ export class TodoTool extends BaseTool {
         error: 'The referenced execution has no result to preview as evidence.',
       };
     }
-    // Keep the original audited execution as evidence. Rendering its text into an
-    // image creates browser/capture work without adding any information.
-    return {
-      proof: {
-        id: execution.id,
-        toolName: execution.toolName,
-        timestamp: new Date(execution.timestamp).getTime(),
-        description: caption || todoContent,
-        success: true,
-      },
-    };
+    // Mobile attachments need concrete image bytes, even for text tool results.
+    // Render the audited result rather than manufacturing a completion receipt.
+    const name = `todo-${todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}-${executionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
+    const relative = path.join('proofs', 'tool-executions', name);
+    const imagePath = path.join(sessionPath, relative);
+    if (
+      !(await captureToolPreviewImage(
+        { execution: { ...execution, result }, phase: 'response' },
+        imagePath
+      ))
+    ) {
+      return {
+        proof: null,
+        error: 'Could not render the source tool result as a notification image.',
+      };
+    }
+    return this.resolveProof(
+      agentId,
+      sessionId,
+      scope + relative.split(path.sep).map(encodeURIComponent).join('/'),
+      todoContent,
+      todoCreatedAt,
+      boundingBox,
+      caption,
+      undefined,
+      undefined,
+      execution
+    );
   }
 
   private valueContainsAssetUri(value: unknown, assetUri: string, depth = 0): boolean {
