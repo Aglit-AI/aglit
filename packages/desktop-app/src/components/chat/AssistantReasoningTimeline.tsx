@@ -233,7 +233,6 @@ export const AssistantReasoningTimeline = memo(
   }: AssistantReasoningTimelineProps) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const shouldFollowTailRef = useRef(true);
-    const userScrollIntentRef = useRef(false);
     const didInitialScrollRef = useRef(false);
     const storeSessionStreams = useLiveStreamStore(state =>
       sessionId ? (state.streams[sessionId] ?? null) : null
@@ -287,22 +286,16 @@ export const AssistantReasoningTimeline = memo(
         return;
       }
 
-      let intentTimeoutId: number | null = null;
       const markUserScrollIntent = () => {
-        userScrollIntentRef.current = true;
-        if (intentTimeoutId != null) {
-          window.clearTimeout(intentTimeoutId);
-        }
-        intentTimeoutId = window.setTimeout(() => {
-          userScrollIntentRef.current = false;
-        }, 180);
+        // Stop following before a lazy preview resize can queue another tail jump.
+        shouldFollowTailRef.current = false;
       };
       const handleScroll = () => {
-        const threshold = 120;
         const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-        if (distanceFromBottom <= threshold) {
+        // A small upward scroll must not immediately re-enable following.
+        if (distanceFromBottom <= 2) {
           shouldFollowTailRef.current = true;
-        } else if (userScrollIntentRef.current) {
+        } else {
           shouldFollowTailRef.current = false;
         }
       };
@@ -325,15 +318,13 @@ export const AssistantReasoningTimeline = memo(
         node.removeEventListener('touchstart', markUserScrollIntent);
         node.removeEventListener('pointerdown', markUserScrollIntent);
         node.removeEventListener('keydown', markUserScrollIntent);
-        if (intentTimeoutId != null) {
-          window.clearTimeout(intentTimeoutId);
-        }
       };
     }, []);
 
     const scrollToBottom = useCallback((behavior: 'auto' | 'smooth' = 'auto') => {
       const node = containerRef.current;
-      if (!node) {
+      // Recheck inside the animation frame: user input may arrive after scheduling.
+      if (!node || !shouldFollowTailRef.current) {
         return;
       }
       const targetTop = node.scrollHeight - node.clientHeight;

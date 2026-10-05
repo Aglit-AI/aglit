@@ -106,11 +106,6 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   pendingToolApproval,
   isApproving,
 }) => {
-  const summaryRef = useRef<HTMLDivElement | null>(null);
-  const reasoningRef = useRef<HTMLParagraphElement | null>(null);
-  const pillRef = useRef<HTMLDivElement | null>(null);
-  const timestampRef = useRef<HTMLSpanElement | null>(null);
-  const [stackSummary, setStackSummary] = useState(false);
   const toolPillEntries = useMemo(
     () =>
       buildToolPillExecutions([row.tool], row.timestamp, {
@@ -132,50 +127,6 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     [row.frameSrc, row.frameTimestamp, row.stream?.sessionId, row.streamId, sessionId]
   );
   const cleanedTimestampLabel = timestampLabel.replace(/,/g, '');
-
-  useEffect(() => {
-    const measure = () => {
-      const containerWidth = summaryRef.current?.clientWidth ?? 0;
-      const pillWidth = pillRef.current?.offsetWidth ?? 0;
-      const timestampWidth = timestampRef.current?.offsetWidth ?? 0;
-      if (!containerWidth) {
-        return;
-      }
-
-      const hasPill = toolPillEntries.length > 0;
-      const horizontalGapCount = (hasPill ? 1 : 0) + 1;
-      const gapWidth = horizontalGapCount * 8;
-      const minInlineReasoningWidth = 200;
-      const availableReasoningWidth = containerWidth - pillWidth - timestampWidth - gapWidth;
-      const shouldStack = availableReasoningWidth < minInlineReasoningWidth;
-      setStackSummary(current => (current === shouldStack ? current : shouldStack));
-    };
-
-    measure();
-
-    if (typeof ResizeObserver === 'undefined') {
-      return;
-    }
-
-    const observer = new ResizeObserver(() => {
-      measure();
-    });
-
-    if (summaryRef.current) {
-      observer.observe(summaryRef.current);
-    }
-    if (reasoningRef.current) {
-      observer.observe(reasoningRef.current);
-    }
-    if (pillRef.current) {
-      observer.observe(pillRef.current);
-    }
-    if (timestampRef.current) {
-      observer.observe(timestampRef.current);
-    }
-
-    return () => observer.disconnect();
-  }, [cleanedTimestampLabel, row.text, toolPillEntries.length]);
 
   const previewNode = hasFormatted ? (
     <LazyPreview minHeight={previewMinHeight}>
@@ -238,33 +189,12 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
         <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
       </span>
       <div className="border border-neutral-200 bg-white px-3 py-2.5 text-[11px] text-neutral-800 shadow-sm sm:text-xs">
-        <div
-          ref={summaryRef}
-          className={
-            stackSummary
-              ? 'flex flex-col items-start gap-1.5'
-              : 'flex items-center gap-2 overflow-hidden'
-          }
-        >
-          <p
-            ref={reasoningRef}
-            className={
-              stackSummary
-                ? 'w-full text-[11px] italic leading-relaxed text-neutral-600 sm:text-xs'
-                : 'min-w-0 flex-1 text-[11px] italic leading-relaxed text-neutral-600 sm:text-xs'
-            }
-          >
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-[min(200px,100%)] flex-1 text-[11px] italic leading-relaxed text-neutral-600 sm:text-xs">
             {row.text}
           </p>
           {toolPillEntries.length > 0 && (
-            <div
-              ref={pillRef}
-              className={
-                stackSummary
-                  ? 'w-full flex flex-wrap items-start gap-1.5'
-                  : 'flex shrink-0 items-center gap-1.5 self-center'
-              }
-            >
+            <div className="flex max-w-full flex-wrap items-center gap-1.5">
               {toolPillEntries.map((entry, index) => {
                 const metadata =
                   entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
@@ -305,14 +235,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
               })}
             </div>
           )}
-          <span
-            ref={timestampRef}
-            className={
-              stackSummary
-                ? 'w-full text-[8px] leading-tight text-neutral-400'
-                : 'shrink-0 self-center whitespace-nowrap text-right text-[8px] leading-tight text-neutral-400'
-            }
-          >
+          <span className="shrink-0 whitespace-nowrap text-right text-[8px] leading-tight text-neutral-400">
             {cleanedTimestampLabel}
           </span>
         </div>

@@ -249,6 +249,98 @@ describe('AssistantReasoningTimeline', () => {
     await cleanup();
   });
 
+  it.each(['wheel', 'touchstart', 'pointerdown', 'keydown'])(
+    'cancels a queued preview-resize tail jump on %s before the scroll event',
+    async eventType => {
+      const originalObserver = global.ResizeObserver;
+      let resize: (() => void) | undefined;
+      global.ResizeObserver = class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+      const scrollRef = jest.fn<(node: HTMLDivElement | null) => void>();
+      const { cleanup } = await renderTimeline(
+        <AssistantReasoningTimeline
+          messages={[
+            { id: 'm1', role: 'assistant', content: 'Step', timestamp: new Date() } as any,
+          ]}
+          formatTimestamp={date => date.toISOString()}
+          scrollRef={scrollRef}
+        />
+      );
+      try {
+        const container = scrollRef.mock.calls[0]?.[0] as HTMLDivElement;
+        setScrollMetrics(container, 1000, 400);
+        await flushReactUpdate(() => {
+          jest.runOnlyPendingTimers();
+        });
+        expect(container.scrollTop).toBe(600);
+        setScrollMetrics(container, 1100, 400);
+        resize?.();
+        container.dispatchEvent(new Event(eventType));
+        await flushReactUpdate(() => {
+          jest.runOnlyPendingTimers();
+        });
+        expect(container.scrollTop).toBe(600);
+      } finally {
+        await cleanup();
+        global.ResizeObserver = originalObserver;
+      }
+    }
+  );
+
+  it('preserves small upward scrolls through preview resize and resumes at the bottom', async () => {
+    const originalObserver = global.ResizeObserver;
+    let resize: (() => void) | undefined;
+    global.ResizeObserver = class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    const scrollRef = jest.fn<(node: HTMLDivElement | null) => void>();
+    const { cleanup } = await renderTimeline(
+      <AssistantReasoningTimeline
+        messages={[{ id: 'm1', role: 'assistant', content: 'Step', timestamp: new Date() } as any]}
+        formatTimestamp={date => date.toISOString()}
+        scrollRef={scrollRef}
+      />
+    );
+    try {
+      const container = scrollRef.mock.calls[0]?.[0] as HTMLDivElement;
+      setScrollMetrics(container, 1000, 400);
+      await flushReactUpdate(() => {
+        jest.runOnlyPendingTimers();
+      });
+      container.dispatchEvent(new Event('wheel'));
+      container.scrollTop = 560;
+      container.dispatchEvent(new Event('scroll'));
+      setScrollMetrics(container, 1100, 400);
+      resize?.();
+      await flushReactUpdate(() => {
+        jest.runOnlyPendingTimers();
+      });
+      expect(container.scrollTop).toBe(560);
+      container.scrollTop = 700;
+      container.dispatchEvent(new Event('scroll'));
+      setScrollMetrics(container, 1200, 400);
+      resize?.();
+      await flushReactUpdate(() => {
+        jest.runOnlyPendingTimers();
+      });
+      expect(container.scrollTop).toBe(800);
+    } finally {
+      await cleanup();
+      global.ResizeObserver = originalObserver;
+    }
+  });
+
   it('merges fallback tool executions with partial historical message tools', async () => {
     const { host, cleanup } = await renderTimeline(
       <AssistantReasoningTimeline
