@@ -19,3 +19,4 @@ export declare const ROOT_DEVICE_MANAGEMENT_SKILL: RootSkill;
 export declare const ROOT_GENERAL_SKILLS: RootSkill[];
 export declare const ROOT_WORKSPACE_BASE: { roles: { ic: RootRole; manager: RootRole }; resources: { skills: RootSkill[] } };
 export declare const ROOT_AGENT_CONFIGURATION_SKILL: RootSkill;
+export declare const ROOT_EMPLOYEE_EMAIL_SKILL: RootSkill;
