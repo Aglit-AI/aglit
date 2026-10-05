@@ -4720,6 +4720,25 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     }
   }, 20_000);
 
+  it('denies a managed employee chat link without workspace scope before exposing metadata', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    try {
+      const response = await createApp().request(
+        'https://console.aglit.ai/employees/17c125cde5b5f413/chats/session-1',
+        { method: 'GET' },
+        createProdEnv() as any
+      );
+      expect(response.status).toBe(401);
+      const body = await response.text();
+      expect(body).not.toContain('5c380cb04542b8c3a1d56ae108cd7c7d');
+      expect(body).not.toContain('aglit-mike-agent');
+      expect(body).not.toContain('17c125cde5b5f413');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('resolves the registered workspace and desktop owner for an employee-only auth request', async () => {
     authState.session = {
       sessionId: 'employee-only-auth',

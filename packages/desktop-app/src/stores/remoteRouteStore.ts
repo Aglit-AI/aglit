@@ -11,7 +11,6 @@ import { create } from 'zustand';
 import {
   buildCanonicalRemoteDevicePath,
   buildCanonicalRemoteDeviceViewPath,
-  buildRemoteAccessViewPath,
 } from '../config/api';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { matchRemoteRoute } from '../config/remote-route-paths';
@@ -286,14 +285,24 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   const queryView =
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
     normalizeRemoteRouteView(url.searchParams.get('view'));
+  const deviceId = routeState.deviceId ?? queryDeviceId;
+  const sessionId =
+    routeState.sessionId ??
+    trimString(url.searchParams.get('sessionId')) ??
+    trimString(url.searchParams.get('session'));
+  // History retains an explicit cross-team target for reload/back without putting
+  // internal scope in shareable URLs. It is routing context, never authorization.
+  const historyScope = window.history.state?.aglitRemoteRouteScope;
+  const historyWorkspaceId =
+    deviceId && historyScope?.deviceId === deviceId && historyScope?.sessionId === sessionId
+      ? normalizeWorkspaceId(historyScope.workspaceId)
+      : null;
   const parsed = normalizeRemoteRouteState({
-    deviceId: routeState.deviceId ?? queryDeviceId,
-    workspaceId: normalizeWorkspaceId(routeState.workspaceId) ?? queryWorkspaceId,
+    deviceId,
+    workspaceId:
+      normalizeWorkspaceId(routeState.workspaceId) ?? queryWorkspaceId ?? historyWorkspaceId,
     view: routeState.matched ? routeState.page : (queryView ?? routeState.page),
-    sessionId:
-      routeState.sessionId ??
-      trimString(url.searchParams.get('sessionId')) ??
-      trimString(url.searchParams.get('session')),
+    sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
     agentId:
       trimString(url.searchParams.get('agentId')) ?? trimString(url.searchParams.get('agent')),
@@ -312,14 +321,8 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   const sourceUrl = new URL(window.location.href);
   const url = new URL(sourceUrl.origin);
   url.hash = sourceUrl.hash;
-  const workspaceId = normalizeWorkspaceId(nextState.workspaceId);
   const deviceId = nextState.deviceId;
-  if (workspaceId && deviceId) {
-    url.pathname = buildRemoteAccessViewPath(deviceId, workspaceId, {
-      page: nextState.view,
-      sessionId: nextState.sessionId,
-    });
-  } else if (deviceId && nextState.view === 'chat' && nextState.sessionId) {
+  if (deviceId && nextState.view === 'chat' && nextState.sessionId) {
     url.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
       employeeId: deviceId,
       sessionId: nextState.sessionId,
@@ -338,9 +341,6 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   } else if (nextState.view === 'tasks') {
     url.pathname = '/tasks';
   }
-  // Canonical employee paths omit the team; keep the explicit request target across
-  // refresh/back/new-tab navigation without exposing agent identity or granting access.
-  if (deviceId && workspaceId) url.searchParams.set('workspaceId', workspaceId);
   const currentViewParam = sourceUrl.searchParams.get('view');
   if (nextState.view === 'tasks' && currentViewParam === 'board') {
     url.searchParams.set('view', 'board');
@@ -374,13 +374,22 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   }
 
   // Agent identity belongs to typed route state, not the scoped browser URL. The concrete
-  // device/workspace/session path is sufficient routing context, while the in-memory state keeps
+  // device/session path is sufficient routing context, while the in-memory state keeps
   // the resolved agent available to the mounted chat. Parsing legacy query parameters above stays
   // supported so old links can recover without continuing to emit metadata-bearing URLs.
 
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  const currentHistoryState = {
+    ...window.history.state,
+    aglitRemoteRouteScope: {
+      deviceId,
+      sessionId: nextState.sessionId,
+      workspaceId: normalizeWorkspaceId(nextState.workspaceId),
+    },
+  };
   if (nextUrl === currentPath) {
+    window.history.replaceState(currentHistoryState, '', nextUrl);
     writeRemoteRouteDebug('writeHistorySkipped', { replace, nextUrl, nextState });
     return;
   }
@@ -389,7 +398,6 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     nextUrl,
     nextState,
   });
-  const currentHistoryState = window.history.state;
   if (replace) {
     window.history.replaceState(currentHistoryState, '', nextUrl);
   } else {
