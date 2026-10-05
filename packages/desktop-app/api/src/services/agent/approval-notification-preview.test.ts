@@ -468,7 +468,27 @@ describe('production tool preview capture', () => {
     let magenta = 0;
     for (let i = 0; i < data.length; i += info.channels)
       if (data[i] > 220 && data[i + 1] < 60 && data[i + 2] > 180) magenta++;
-    expect(magenta / (info.width * info.height)).toBeGreaterThan(0.5);
+    expect(magenta).toBeGreaterThan(1000);
+    // Preserve the complete canonical component, including its text and frame,
+    // rather than replacing it with an attention-cropped source image.
+    const original = await sharp(path.join(directory, 'todo-notifications/todo-todo-1.png'))
+      .flatten({ background: '#fbfbfc' })
+      .resize(740, 740, { fit: 'inside', withoutEnlargement: true })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const centered = await sharp(
+      path.join(directory, 'todo-notifications/todo-todo-1-notification.png')
+    )
+      .removeAlpha()
+      .extract({
+        left: Math.floor((780 - original.info.width) / 2),
+        top: Math.floor((780 - original.info.height) / 2),
+        width: original.info.width,
+        height: original.info.height,
+      })
+      .raw()
+      .toBuffer();
+    expect(centered.equals(original.data)).toBe(true);
   }, 20000);
 
   it('makes text-only todo previews visible as square notification thumbnails', async () => {
