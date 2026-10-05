@@ -95,7 +95,6 @@ import {
   type RemoteCameraRequest,
 } from '../RemoteCameraCapture';
 import { TaskAdmissionBanner } from '../TaskAdmissionBanner';
-import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
@@ -7145,18 +7144,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         hasOlderHistory={hasOlderHistory}
         loadingOlderHistory={loadingOlderHistory}
         onLoadOlderHistory={loadOlderHistory}
+        taskActionCard={
+          windowed ? (
+            <TaskAdmissionBanner
+              taskId={linkedTaskId}
+              sessionId={sessionIdForStreams ?? sessionForTimeline.id}
+              agentId={agentId}
+              executionStatus={chatActiveSessionEntry?.executionStatus ?? null}
+              awaitingClarification={awaitingUserMessage}
+              deviceId={effectiveRemoteDeviceId}
+              workspaceId={workspaceId ?? remoteRouteWorkspaceId}
+            />
+          ) : null
+        }
       />
-      {windowed ? (
-        <TaskAdmissionBanner
-          taskId={linkedTaskId}
-          sessionId={sessionIdForStreams ?? sessionForTimeline.id}
-          agentId={agentId}
-          executionStatus={chatActiveSessionEntry?.executionStatus ?? null}
-          awaitingClarification={awaitingUserMessage}
-          deviceId={effectiveRemoteDeviceId}
-          workspaceId={workspaceId ?? remoteRouteWorkspaceId}
-        />
-      ) : null}
     </div>
   );
 
@@ -7429,17 +7430,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             : 'px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pt-4'
         } ${windowed && !isMiniChatDialog ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
       >
-        {linkedTaskId && sessionIdForStreams ? (
-          <div className="mb-2 min-w-0">
-            <TaskTriggerSettingsCard
-              taskId={linkedTaskId}
-              sessionId={sessionIdForStreams}
-              agentId={agentId}
-              deviceId={effectiveRemoteDeviceId}
-              workspaceId={workspaceId ?? remoteRouteWorkspaceId}
-            />
-          </div>
-        ) : null}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
           showUnsafeWarning={false}
