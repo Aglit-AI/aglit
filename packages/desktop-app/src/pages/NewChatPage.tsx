@@ -6681,8 +6681,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
 
   const handleStartVoice = React.useCallback(
-    async (transcript: string) => {
-      if (!transcript.trim()) return;
+    async (transcript = '') => {
+      if (!transcript.trim() && canUseWindowedOverlay) return;
       if (!canUseWindowedOverlay) {
         setLaunchingVoice(true);
         try {
@@ -6690,8 +6690,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           if (!voiceSessionId) return;
           const voiceAgentId =
             getCreatedSessionAgentId(voiceSessionId, sessionLaunchAgentId || agentId) || agentId;
-          markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
-          openChatViewForSession(voiceSessionId, { mode: 'voice', agentId: voiceAgentId });
           const voiceModeResult = await runtimeAPI.updateVoiceMode(
             voiceAgentId,
             voiceSessionId,
@@ -6699,14 +6697,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
           );
           if (!voiceModeResult.success)
             throw new Error(voiceModeResult.error || 'Failed to enable voice mode');
-          await queuePendingRemoteNewChatLaunch({
-            message: transcript.trim(),
-            agentId: voiceAgentId,
-            sessionId: voiceSessionId,
-            workspaceId:
-              effectiveRemoteWorkspaceTaskScopeId ||
-              (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
-          });
+          markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
+          openChatViewForSession(voiceSessionId, { mode: 'voice', agentId: voiceAgentId });
+          if (transcript.trim()) {
+            await queuePendingRemoteNewChatLaunch({
+              message: transcript.trim(),
+              agentId: voiceAgentId,
+              sessionId: voiceSessionId,
+              workspaceId:
+                effectiveRemoteWorkspaceTaskScopeId ||
+                (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
+            });
+          }
         } catch (error) {
           console.error('[NewChatPage] Failed to launch scoped remote voice session:', error);
           showError('Failed to start a new voice session.');
@@ -7793,6 +7795,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       onStartVoice={transcript => {
                         void handleStartVoice(transcript);
                       }}
+                      onOpenVoice={canUseWindowedOverlay ? undefined : () => handleStartVoice()}
                       launchingText={launchingText}
                       launchingVoice={launchingVoice}
                       initializingSession={initializingSession}

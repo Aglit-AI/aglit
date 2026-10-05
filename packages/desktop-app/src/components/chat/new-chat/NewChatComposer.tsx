@@ -9,6 +9,7 @@ import { Send } from 'lucide-react';
 
 import { PastedContentInput } from '../PastedContentInput';
 import { ChatAttachmentControls } from '../shared/ChatAttachmentControls';
+import { useMobileChatViewport } from '../shared/useMobileChatViewport';
 import {
   buildAttachmentFromFile,
   dataTransferHasFiles,
@@ -29,6 +30,7 @@ interface NewChatComposerProps {
   onDraftChange: (value: string) => void;
   onSubmit: (draftOverride?: string) => void;
   onStartVoice: (transcript: string) => void;
+  onOpenVoice?: () => Promise<void>;
   launchingText: boolean;
   launchingVoice: boolean;
   initializingSession: boolean;
@@ -46,6 +48,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   onDraftChange,
   onSubmit,
   onStartVoice,
+  onOpenVoice,
   launchingText,
   launchingVoice,
   initializingSession,
@@ -53,6 +56,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   canSend,
   autoFocus = false,
 }: NewChatComposerProps) {
+  useMobileChatViewport();
   const inputRef = React.useRef<HTMLDivElement | null>(null);
   const isSubmitAwaitingDraftClearRef = React.useRef(false);
   const { error: showError } = useToast();
@@ -89,6 +93,19 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     setListening(false);
   }, [recorder.cancelRecording, recorder.disconnectWebSocket]);
   const toggleListening = async () => {
+    if (onOpenVoice) {
+      if (startupPendingRef.current) return;
+      startupPendingRef.current = true;
+      setStartupPending(true);
+      try {
+        // Open the scoped continuous call before capturing its first turn.
+        await onOpenVoice();
+      } finally {
+        startupPendingRef.current = false;
+        setStartupPending(false);
+      }
+      return;
+    }
     if (acceptingTranscriptRef.current) {
       cancelListening();
       return;
@@ -344,7 +361,12 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       } else {
         root.style.removeProperty('--aglit-new-chat-stream-keyboard-height');
       }
-      if (root.dataset.aglitNativePlatform === 'ios' && keyboardVisible && dock) {
+      if (
+        root.dataset.aglitNativePlatform === 'ios' &&
+        root.dataset.aglitMobileChatViewport !== 'true' &&
+        keyboardVisible &&
+        dock
+      ) {
         const previousOffset =
           Number.parseFloat(root.style.getPropertyValue('--aglit-new-chat-composer-offset')) || 0;
         const unshiftedBottom = dock.getBoundingClientRect().bottom - previousOffset;
