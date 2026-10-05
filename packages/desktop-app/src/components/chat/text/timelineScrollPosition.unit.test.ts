@@ -25,6 +25,7 @@ describe('persistent timeline following', () => {
   });
   it('resumes when the reader returns to the bottom', () => {
     expect(resolveTimelineFollowing(false, 500, 400, 1000, 1000, 500, false)).toBe(true);
+    expect(resolveTimelineFollowing(false, 900, 400, 1400, 1000, 500, false)).toBe(true);
   });
   it('does not interpret a shrinking tool card during animation as scrolling up', () => {
     expect(resolveTimelineFollowing(true, 300, 500, 800, 1000, 500, true)).toBe(true);

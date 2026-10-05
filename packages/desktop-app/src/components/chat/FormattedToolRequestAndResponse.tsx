@@ -228,6 +228,7 @@ import {
   WaitRequest,
   WaitResponse,
 } from './tools';
+import { ToolPreviewBodyProvider, ToolPreviewHeader } from './tools/components/ToolPreviewHeader';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
@@ -254,6 +255,8 @@ interface FormattedToolRequestAndResponseProps {
   hideStreamPreview?: boolean;
   /** Show safe generic request fields when an approval has no specialized renderer. */
   showApprovalFallback?: boolean;
+  /** Chat timeline already presents tool identity and reason outside the artifact. */
+  showHeader?: boolean;
 }
 
 const EMPTY_STREAMS: LiveStream[] = [];
@@ -492,7 +495,6 @@ function FormattedToolRequestAndResponseComponent({
   showApprovalFallback = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
-  const isTimelinePreview = useIsTimelineToolPreview();
   const timelinePreview = useTimelineToolPreview();
   const resolvedToolId = resolveExecutionToolId(execution);
   const toolId = (
@@ -502,13 +504,13 @@ function FormattedToolRequestAndResponseComponent({
   ) as ToolId;
   const rawArgs = execution.arguments || {};
   const args = useMemo(() => {
-    if (!isTimelinePreview || !rawArgs || typeof rawArgs !== 'object') {
+    if (!rawArgs || typeof rawArgs !== 'object') {
       return rawArgs;
     }
     const timelineArgs = { ...(rawArgs as Record<string, unknown>) };
     delete timelineArgs.x_aglit_ai_tool_reason;
     return timelineArgs;
-  }, [isTimelinePreview, rawArgs]);
+  }, [rawArgs]);
   const result = execution.result;
   const argsRecord = useMemo(() => {
     if (args && typeof args === 'object') {
@@ -2672,7 +2674,7 @@ export const FormattedToolRequestAndResponse = memo(
       props.sessionId ?? toTrimmedString(executionMetadata?.sessionId) ?? undefined;
     const previewContent =
       // A timeline card advances from request to response; it never stacks both.
-      isTimelinePreview && showRequest && showResponse ? (
+      showRequest && showResponse ? (
         <TimelinePreview
           request={<FormattedToolRequestAndResponseContent {...props} showResponse={false} />}
           response={
@@ -2681,17 +2683,6 @@ export const FormattedToolRequestAndResponse = memo(
             ) : null
           }
         />
-      ) : showRequest && showResponse ? (
-        <div className="space-y-2">
-          <div data-tool-preview-request>
-            <FormattedToolRequestAndResponseContent {...props} showResponse={false} />
-          </div>
-          {hasResponseData ? (
-            <div data-tool-preview-response>
-              <FormattedToolRequestAndResponseContent {...props} showResponse={true} />
-            </div>
-          ) : null}
-        </div>
       ) : (
         <FormattedToolRequestAndResponseContent {...props} />
       );
@@ -2703,8 +2694,24 @@ export const FormattedToolRequestAndResponse = memo(
         sessionId={executionSessionId ?? undefined}
       >
         <ToolPreviewPresentationProvider presentation={presentation}>
-          <div ref={previewRef} className="min-h-0 w-full">
-            {previewContent}
+          <div
+            ref={previewRef}
+            className={isTimelinePreview ? 'flex h-full min-h-0 w-full flex-col' : 'min-h-0 w-full'}
+            data-tool-execution-preview
+          >
+            {props.showHeader !== false && (
+              <div className="shrink-0 pb-1">
+                <ToolPreviewHeader title={presentation.displayName} />
+              </div>
+            )}
+            <ToolPreviewBodyProvider value={true}>
+              <div
+                className={isTimelinePreview ? 'min-h-0 flex-1 overflow-hidden' : 'min-h-0'}
+                data-tool-preview-body
+              >
+                {previewContent}
+              </div>
+            </ToolPreviewBodyProvider>
           </div>
         </ToolPreviewPresentationProvider>
       </ToolPreviewFocusProvider>

@@ -5,11 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import { ApprovalRequestFallback } from './components/chat/ApprovalRequestFallback';
-import {
-  FormattedToolRequestAndResponse,
-  hasMeaningfulFormattedRequest,
-} from './components/chat/FormattedToolRequestAndResponse';
+import { FormattedToolRequestAndResponse } from './components/chat/FormattedToolRequestAndResponse';
 import { TimelineToolPreviewProvider } from './components/chat/tool-previews/TimelineToolPreviewContext';
 import { readableToolSummary } from './components/chat/tool-previews/readable-tool-summary';
 import { stripEchoedTerminalCommand } from './components/chat/tool-previews/terminal-action-preview';
@@ -49,10 +45,8 @@ const queryClient = new QueryClient({
     : input.execution;
   const isTerminal = input.execution.toolName === 'p1_terminal';
   const terminalOutput = isTerminal
-    ? extractTypedOutput<{ output?: string }>(
-        input.execution.result,
-        input.execution.metadata
-      )?.output
+    ? extractTypedOutput<{ output?: string }>(input.execution.result, input.execution.metadata)
+        ?.output
     : null;
   const args = input.execution.arguments as Record<string, unknown> | undefined;
   const command =
@@ -90,26 +84,12 @@ const queryClient = new QueryClient({
             data-audited-response={typeof auditedBody === 'string' ? auditedBody : ''}
           >
             <TimelineToolPreviewProvider>
-              {input.phase === 'request' && !hasMeaningfulFormattedRequest(input.execution) ? (
-                <ApprovalRequestFallback
-                  args={
-                    input.execution.arguments && typeof input.execution.arguments === 'object'
-                      ? (input.execution.arguments as Record<string, unknown>)
-                      : {}
-                  }
-                  reason={
-                    typeof input.execution.metadata?.toolReason === 'string'
-                      ? input.execution.metadata.toolReason
-                      : undefined
-                  }
-                />
-              ) : (
-                <FormattedToolRequestAndResponse
-                  execution={execution}
-                  showResponse={input.phase === 'response'}
-                  showApprovalFallback={input.phase === 'request'}
-                />
-              )}
+              <FormattedToolRequestAndResponse
+                execution={execution}
+                showResponse={input.phase === 'response'}
+                showApprovalFallback={input.phase === 'request'}
+                showHeader
+              />
             </TimelineToolPreviewProvider>
           </main>
         </QueryClientProvider>
