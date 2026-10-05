@@ -1627,6 +1627,28 @@ function signManagedMacBundleForTcc(appPath) {
     ].join(' '),
     { cwd: DESKTOP_APP_DIR, stdio: 'inherit' }
   );
+  // Deep signing can change native helper bytes. Bind their final hashes before
+  // sealing the outer resource closure again, without re-signing nested helpers.
+  if (refreshManagedMacNativeArtifactManifest(appPath)) {
+    run(
+      [
+        'codesign',
+        '--force',
+        '--options',
+        'runtime',
+        '--timestamp=none',
+        '--entitlements',
+        quote(entitlementsPath),
+        ...(codesignKeychain && fs.existsSync(codesignKeychain)
+          ? ['--keychain', quote(codesignKeychain)]
+          : []),
+        '--sign',
+        quote(identity),
+        quote(appPath),
+      ].join(' '),
+      { cwd: DESKTOP_APP_DIR, stdio: 'inherit' }
+    );
+  }
   run(`codesign --verify --deep --strict --verbose=2 ${quote(appPath)}`, {
     cwd: DESKTOP_APP_DIR,
     stdio: 'inherit',
@@ -1636,6 +1658,50 @@ function signManagedMacBundleForTcc(appPath) {
   if (/Signature=adhoc/i.test(signature) || !/TeamIdentifier=8DVJD3J343/.test(signature)) {
     throw new Error(`Managed macOS bundle did not retain Developer ID signing:\n${signature}`);
   }
+  return true;
+}
+
+function refreshManagedMacNativeArtifactManifest(appPath) {
+  const nativeRoot = path.join(
+    appPath,
+    'Contents',
+    'Resources',
+    'app.asar.unpacked',
+    'dist-electron',
+    'desktop-app'
+  );
+  const buildInfoPath = path.join(nativeRoot, 'build-info.json');
+  if (!fs.existsSync(buildInfoPath)) return false;
+  const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+  const requiredPaths = [
+    'bin/screen-capture-helper',
+    'bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper',
+  ];
+  const files = Array.isArray(buildInfo.files) ? buildInfo.files : [];
+  const nativeFiles = requiredPaths.map(relativePath => {
+    const artifact = path.join(nativeRoot, relativePath);
+    return {
+      path: relativePath,
+      sha256: computeFileSha256(artifact),
+      bytes: fs.statSync(artifact).size,
+    };
+  });
+  if (
+    nativeFiles.every(actual => {
+      const matching = files.filter(entry => entry.path === actual.path);
+      return (
+        matching.length === 1 &&
+        matching[0].sha256 === actual.sha256 &&
+        matching[0].bytes === actual.bytes
+      );
+    })
+  )
+    return false;
+  buildInfo.files = [
+    ...files.filter(entry => !requiredPaths.includes(entry.path)),
+    ...nativeFiles,
+  ].sort((left, right) => left.path.localeCompare(right.path));
+  fs.writeFileSync(buildInfoPath, `${JSON.stringify(buildInfo, null, 2)}\n`, 'utf8');
   return true;
 }
 
@@ -5968,10 +6034,7 @@ async function prepareManagedMacFastPayload({
     // A runtime candidate must be self-describing at the native boundary. Carry unchanged signed
     // helpers from the packaged baseline instead of relying on guest-side inference/merging, then
     // bind build-info.json to the exact bytes in this payload.
-    if (
-      !forceRebuild &&
-      !shouldRunManagedDesktopTarget('build-screen-capture-helper', changedFiles)
-    ) {
+    if (!shouldRunManagedDesktopTarget('build-screen-capture-helper', changedFiles)) {
       const payloadBinDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'bin');
       const reusableBundle = tryReuseManagedMacBundle({ allowDirtyWorkingTree: true });
       const findSignedNativeHelperRuntimeRoot = appPath =>
@@ -10955,6 +11018,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       AGLIT_MANAGED_EXTENSION_REVISION_COUNT: extensionRevisionCount(REPO_ROOT, sourceCommit),
       AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
       AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
+      AGLIT_DEPLOY_SOURCE_GIT_ROOT: REPO_ROOT,
       AGLIT_MANAGED_FAST_REUSE_BUILD: '0',
       ...(Array.isArray(changedFiles)
         ? { AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles) }
