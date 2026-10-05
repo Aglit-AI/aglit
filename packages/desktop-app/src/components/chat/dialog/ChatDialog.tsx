@@ -7184,9 +7184,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       if (clickAction === 'open-desktop-fullscreen' || clickAction === 'focus-target') {
-        // Thumbnail clicks navigate the canonical stage. Audit frames remain available
-        // from Settings > Audit without mounting a competing WebRTC viewer.
-        const openFocusedStream = () => {
+        // Open saved frames and prepare the canonical stage without serializing
+        // its connection behind the remote target activation request.
+        const openCanonicalStage = () => {
           setActivityDialogStream(null);
           setHasExplicitPublicStreamExpansion(true);
           const expansionTarget = resolveCollapsedPreviewExpansionTarget({
@@ -7212,7 +7212,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
         };
         if (clickAction === 'open-desktop-fullscreen') {
-          openFocusedStream();
+          openCanonicalStage();
           return;
         }
         void openStreamAuditTarget({
@@ -7221,7 +7221,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           sessionId: stream.sessionId || previewSessionId,
           workspaceId: sharedWorkspaceId,
           deviceId: effectiveRemoteDeviceId,
-          onFocused: openFocusedStream,
+          onOpenFrames: () => {
+            openCanonicalStage();
+            setActivityDialogStream(stream);
+          },
+          onFocused: () =>
+            setActivityDialogStream(current =>
+              current?.streamId === stream.streamId ? null : current
+            ),
           onOpenHistory: () => setActivityDialogStream(stream),
           onError: showInfo,
         });

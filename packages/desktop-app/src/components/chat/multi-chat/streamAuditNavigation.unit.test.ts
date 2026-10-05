@@ -16,6 +16,7 @@ describe('stream audit thumbnail navigation', () => {
     deviceId: 'mike-device',
     workspaceId: 'workspace',
     onFocused: jest.fn(),
+    onOpenFrames: jest.fn(),
     onOpenHistory: jest.fn(),
     onError: jest.fn(),
   });
@@ -42,6 +43,7 @@ describe('stream audit thumbnail navigation', () => {
         workspaceId: props.workspaceId,
       });
       expect(props.onFocused).toHaveBeenCalledTimes(1);
+      expect(props.onOpenFrames).toHaveBeenCalledTimes(1);
       expect(props.onOpenHistory).not.toHaveBeenCalled();
     }
   );
@@ -57,15 +59,16 @@ describe('stream audit thumbnail navigation', () => {
     const props = context();
     focus.mockResolvedValue(false);
     await openStreamAuditTarget({ ...props, stream: { type: 'browser' } as LiveStream });
-    expect(props.onOpenHistory).toHaveBeenCalledTimes(1);
+    expect(props.onOpenFrames).toHaveBeenCalledTimes(1);
     expect(props.onFocused).not.toHaveBeenCalled();
   });
 
   it('shows a focus rejection without closing the dialog or reporting success', async () => {
     const props = context();
-    focus.mockRejectedValue(new Error('Tab no longer exists'));
+    focus.mockRejectedValue(new Error('Connection failed'));
     await openStreamAuditTarget({ ...props, stream: { type: 'browser' } as LiveStream });
-    expect(props.onError).toHaveBeenCalledWith('Tab no longer exists');
+    expect(props.onError).toHaveBeenCalledWith('Connection failed');
+    expect(props.onOpenFrames).toHaveBeenCalledTimes(1);
     expect(props.onFocused).not.toHaveBeenCalled();
     expect(props.onOpenHistory).not.toHaveBeenCalled();
   });
@@ -73,18 +76,35 @@ describe('stream audit thumbnail navigation', () => {
   it.each([
     'No persisted ownership for the requested browser tab in this session; refusing target adoption',
     'Persisted browser target is no longer present; refusing replacement tab',
+    'Tab no longer exists',
   ])(
-    'explains unavailable historical targets without adopting or retrying them: %s',
+    'keeps saved frames for unavailable targets without adopting or retrying them: %s',
     async message => {
       const props = context();
       focus.mockRejectedValue(new Error(message));
       await openStreamAuditTarget({ ...props, stream: { type: 'browser' } as LiveStream });
-      expect(props.onError).toHaveBeenCalledWith(
-        'That tab is no longer available to this chat. Select View all actions to see its saved activity.'
-      );
+      expect(props.onOpenFrames).toHaveBeenCalledTimes(1);
+      expect(props.onError).not.toHaveBeenCalled();
       expect(focus).toHaveBeenCalledTimes(1);
       expect(props.onFocused).not.toHaveBeenCalled();
       expect(props.onOpenHistory).not.toHaveBeenCalled();
     }
   );
+
+  it('opens saved frames before a slow activation finishes', async () => {
+    const props = context();
+    let resolveFocus!: (focused: boolean) => void;
+    focus.mockReturnValue(
+      new Promise(resolve => {
+        resolveFocus = resolve;
+      })
+    );
+    const pending = openStreamAuditTarget({ ...props, stream: { type: 'browser' } as LiveStream });
+    expect(props.onOpenFrames).toHaveBeenCalledTimes(1);
+    expect(props.onFocused).not.toHaveBeenCalled();
+    resolveFocus(true);
+    await pending;
+    expect(props.onFocused).toHaveBeenCalledTimes(1);
+    expect(props.onOpenHistory).not.toHaveBeenCalled();
+  });
 });
