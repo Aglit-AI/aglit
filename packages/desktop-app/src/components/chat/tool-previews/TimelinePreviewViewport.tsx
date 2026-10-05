@@ -1,7 +1,6 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
 import type { ToolExecutionRecord } from '@aglit-ai/types';
-import { Maximize2 } from 'lucide-react';
 
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX } from './TimelineToolPreviewContext';
@@ -88,11 +87,7 @@ export function TimelinePreviewViewport({
             if (onOpen) onOpen(execution);
             else setIsOpen(true);
           }}
-        >
-          <span className="absolute right-1.5 top-1.5 rounded bg-white/30 p-1 text-neutral-600/50 transition-colors group-hover:bg-white/70 group-hover:text-neutral-900 group-focus-within:bg-white/70 group-focus-within:text-neutral-900">
-            <Maximize2 size={12} aria-hidden="true" />
-          </span>
-        </button>
+        />
       </div>
       {isOpen && (
         <ToolDetailDialog
