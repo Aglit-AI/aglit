@@ -426,7 +426,7 @@ describe('PushNotificationService tool approval notifications', () => {
 
     expect(payload).toMatchObject({
       type: 'tool_approval_required',
-      title: 'Agle needs approval (AGLE-900)',
+      title: '⚠️ Agle needs approval (AGLE-900)',
       body: 'Needs your approval',
       actionable: true,
       category: 'tool_approval',
@@ -439,7 +439,7 @@ describe('PushNotificationService tool approval notifications', () => {
     });
     expect(sensitivePayload).toMatchObject({
       type: 'tool_approval_required',
-      title: 'Agle needs approval (AGLE-900)',
+      title: '⚠️ Agle needs approval (AGLE-900)',
       body: 'Can I create the PRD draft in Google Docs? Action: type — Command: pnpm deploy:testflight',
       agentId: 'aglit-agle-agent',
       sessionId: 'session-1',

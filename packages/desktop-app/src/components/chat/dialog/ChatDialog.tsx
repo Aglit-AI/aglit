@@ -3341,9 +3341,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, []);
   const voiceModeTransitioningRef = useRef(false);
   const [isMicMuted, setIsMicMuted] = useState(false);
-  const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
+  const autoApproveOverrideRef = useRef<{
+    value: boolean;
+    timestamp: number;
+  } | null>(null);
   const lastAutoApproveAuthAtRef = useRef(0);
-  const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
+  const voiceModeOverrideRef = useRef<{
+    value: boolean;
+    timestamp: number;
+  } | null>(null);
   useEffect(() => {
     if (!voiceModePropChanged) return;
     appliedVoiceModePropRef.current = mode;
@@ -4096,7 +4102,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const partialCommitTimerRef = useRef<number | null>(null);
   const lastPartialRef = useRef<string>('');
   const earlyCommitRef = useRef<{ text: string; timestamp: number } | null>(null);
-  const lastTranscriptionRef = useRef<{ text: string; timestamp: number } | null>(null);
+  const lastTranscriptionRef = useRef<{
+    text: string;
+    timestamp: number;
+  } | null>(null);
   const intentResolvedTranscriptionRef = useRef<string | null>(null);
 
   const playTTSAudioFromUrl = useCallback(
@@ -4903,10 +4912,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const chooseBetterSession = (
       candidate: SessionConversation | null | undefined,
       best: SessionConversation | null,
-      bestScore: { latestMessageMs: number; messageCount: number; toolCount: number }
+      bestScore: {
+        latestMessageMs: number;
+        messageCount: number;
+        toolCount: number;
+      }
     ): {
       session: SessionConversation | null;
-      score: { latestMessageMs: number; messageCount: number; toolCount: number };
+      score: {
+        latestMessageMs: number;
+        messageCount: number;
+        toolCount: number;
+      };
     } => {
       if (!candidate) {
         return { session: best, score: bestScore };
@@ -5545,7 +5562,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [currentSession?.id, isVoiceMode]);
 
-  const lastPersistedVoiceModeRef = useRef<{ sessionId: string; voiceMode: boolean } | null>(null);
+  const lastPersistedVoiceModeRef = useRef<{
+    sessionId: string;
+    voiceMode: boolean;
+  } | null>(null);
   useEffect(() => {
     const targetSessionId =
       normalizeChatSessionId(currentSession?.id) ?? normalizeChatSessionId(sessionId) ?? null;
@@ -5706,7 +5726,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     const api = (
       window as {
-        avatarOverlayAPI?: { onFocusChange?: (cb: (focused: boolean) => void) => () => void };
+        avatarOverlayAPI?: {
+          onFocusChange?: (cb: (focused: boolean) => void) => () => void;
+        };
       }
     ).avatarOverlayAPI;
 
@@ -6690,7 +6712,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isPublicLayout,
       });
 
-      if (!canSend && !canSubmitPendingApprovalMessage && !canQueueFollowUp) {
+      const canSubmitAttachments = hasPendingAttachments && !localSendPending;
+      if (
+        !canSend &&
+        !canSubmitPendingApprovalMessage &&
+        !canQueueFollowUp &&
+        !canSubmitAttachments
+      ) {
         return;
       }
 
@@ -6715,11 +6743,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
-      if (canSubmitPendingApprovalMessage && pendingApproval) {
-        if (hasPendingAttachments) {
-          showError('Attachments are not supported while a tool approval is pending.');
-          return;
-        }
+      if (canSubmitPendingApprovalMessage && pendingApproval && !hasPendingAttachments) {
         if (shouldShowTransientVoiceUserMessage) {
           stopTTSPlayback();
           showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
@@ -6898,6 +6922,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [
       canSend,
+      localSendPending,
       message,
       handleSendMessage,
       sendVoiceMessage,
