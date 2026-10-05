@@ -181,6 +181,40 @@ describe('shouldUseDedicatedWebRtcVisualStream', () => {
 });
 
 describe('resolveBrowserStreamTarget', () => {
+  it('uses the persisted browser tab stream id when Chrome window metadata differs', () => {
+    expect(
+      resolveBrowserStreamTarget({
+        streamType: 'browser',
+        appId: 'com.google.Chrome',
+        streamId: '694860197',
+        windowId: '694860085',
+      }).browserTabId
+    ).toBe(694860197);
+  });
+
+  it('does not turn a native browser window into a tab id', () => {
+    expect(
+      resolveBrowserStreamTarget({
+        streamType: 'browser',
+        appId: 'com.google.Chrome',
+        streamId: 'ext-session',
+        windowId: 'window:456',
+      }).browserTabId
+    ).toBeNull();
+  });
+
+  it('keeps an explicit tab authoritative over the stream and window ids', () => {
+    expect(
+      resolveBrowserStreamTarget({
+        streamType: 'browser',
+        appId: 'com.google.Chrome',
+        tabId: '789',
+        streamId: '123',
+        windowId: '456',
+      }).browserTabId
+    ).toBe(789);
+  });
+
   it('does not derive a browser tab id from desktop stream ids', () => {
     expect(
       resolveBrowserStreamTarget({
