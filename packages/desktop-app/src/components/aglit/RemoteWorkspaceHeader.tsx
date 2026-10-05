@@ -4,11 +4,12 @@ import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 
 import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
 import { AnchoredMenu } from '../AnchoredMenu';
+import { RecentChatFilterButtonTargetContext } from '../RecentConversationsPanel';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
@@ -64,6 +65,9 @@ export function RemoteWorkspaceHeader({
   const previewAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
   const previewWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
+  const [chatFilterButtonTarget, setChatFilterButtonTarget] = useState<HTMLSpanElement | null>(
+    null
+  );
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
       onToggleChats?.();
@@ -174,7 +178,12 @@ export function RemoteWorkspaceHeader({
                 widthClassName="w-[min(440px,calc(100vw-1.5rem))]"
                 bodyClassName="aglit-header-chat-panel flex h-[min(680px,calc(100dvh-7rem))] min-h-[420px] flex-col p-0"
                 hideHeader={false}
-                title="Recent chats"
+                title={
+                  <span className="flex items-center gap-2">
+                    <span>Recent chats</span>
+                    <span ref={setChatFilterButtonTarget} />
+                  </span>
+                }
                 description="Search and continue your conversations"
                 zIndex={100140}
               >
@@ -184,7 +193,9 @@ export function RemoteWorkspaceHeader({
                     role="dialog"
                     aria-label="Recent chats"
                   >
-                    {chatsPanel}
+                    <RecentChatFilterButtonTargetContext.Provider value={chatFilterButtonTarget}>
+                      {chatsPanel}
+                    </RecentChatFilterButtonTargetContext.Provider>
                   </div>
                 ) : null}
               </AnchoredMenu>

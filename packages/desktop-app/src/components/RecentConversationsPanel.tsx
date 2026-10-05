@@ -2,6 +2,7 @@ import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import React, { memo } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   ConversationSearchResult,
@@ -86,6 +87,8 @@ import {
 import { SecureImage } from './shared/SecureMedia';
 import { TaskSprintFilter } from './tasks/TaskSprintFilter';
 import { planningCycleDate } from './tasks/taskTimelineDate';
+
+export const RecentChatFilterButtonTargetContext = React.createContext<HTMLElement | null>(null);
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -916,6 +919,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   selectedEmployeeWorkspaceId,
   onEmployeeSelect,
 }: RecentConversationsPanelProps) {
+  const filterButtonTarget = React.useContext(RecentChatFilterButtonTargetContext);
   const { t } = useTypedTranslation();
   const pathname = useCurrentPathname();
   const resolvedTitle = title ?? t('chat.chats');
@@ -2609,17 +2613,25 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     ),
   ];
   const hasFilters = JSON.stringify(filters) !== JSON.stringify(DEFAULT_RECENT_CHAT_FILTERS);
+  const filterButton = (
+    <button
+      type="button"
+      aria-label="Filter chats"
+      aria-expanded={filtersOpen}
+      aria-pressed={hasFilters}
+      onClick={() => setFiltersOpen(open => !open)}
+      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${hasFilters ? 'bg-neutral-950 text-white' : 'text-neutral-700 hover:bg-neutral-100'}`}
+    >
+      <Filter size={16} aria-hidden="true" />
+    </button>
+  );
   const filterControls = (
-    <div className="flex-none px-3 pb-2 pt-2">
-      <button
-        type="button"
-        aria-label="Filter chats"
-        aria-expanded={filtersOpen}
-        onClick={() => setFiltersOpen(open => !open)}
-        className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-medium ${hasFilters ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 text-neutral-700'}`}
-      >
-        <Filter size={14} /> Filters{hasFilters ? ' applied' : ''}
-      </button>
+    <div className="flex-none px-3">
+      {filterButtonTarget
+        ? createPortal(filterButton, filterButtonTarget)
+        : hideHeader
+          ? filterButton
+          : null}
       {filtersOpen ? (
         <div
           role="group"
@@ -2745,6 +2757,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
           <div className="text-xs font-semibold text-slate-400 mr-auto">{resolvedTitle}</div>
+          {!filterButtonTarget ? filterButton : null}
           {/*
           <div className="flex items-center gap-1">
             <button
