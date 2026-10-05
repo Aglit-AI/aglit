@@ -30,6 +30,7 @@ import { sanitizeDirectorSpeakText } from '../../../../chat/director-speak-sanit
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { TaskService } from '../../../../task/task-service';
+import { deliverTaskStartNotification } from '../../../../task/task-start-notification';
 import {
   buildTaskProgressContentEventKey,
   resolveTaskProgressCheckpoint,
@@ -75,15 +76,47 @@ const emitTaskProgressNotification = async (
     if (!task) return false;
     const taskRecord = task as typeof task & { ticketId?: string };
     const ticketId = taskRecord.ticketId?.trim() || undefined;
-    const contentEventKey =
-      checkpoint.interval === 0
-        ? `task-start-speak:${checkpoint.taskId}:${checkpoint.runId}`
-        : buildTaskProgressContentEventKey({
+    if (checkpoint.interval === 0) {
+      try {
+        await deliverTaskStartNotification(
+          runtime,
+          checkpoint,
+          {
             taskId: checkpoint.taskId,
             runId: checkpoint.runId,
-            interval: checkpoint.interval,
+            interval: 0,
+            taskName: task.name,
+            ticketId,
             body,
-          });
+          },
+          () =>
+            container
+              .resolve(AgentManagementService)
+              .sendTaskUpdatedPushNotification(agentId, '', checkpoint.taskId, task.name, {
+                ticketId,
+                sessionId,
+                status: 'progress',
+                progressMessage: body,
+                imageUrl,
+                taskRunId: checkpoint.runId,
+                taskUpdateInterval: 0,
+                attentionKind: 'speak',
+              })
+        );
+      } catch (error) {
+        console.warn(
+          '[AvatarTool] Initial task speech delivery failed; no generic fallback',
+          error
+        );
+      }
+      return true;
+    }
+    const contentEventKey = buildTaskProgressContentEventKey({
+      taskId: checkpoint.taskId,
+      runId: checkpoint.runId,
+      interval: checkpoint.interval,
+      body,
+    });
     const claimed = await runtime.claimProgressUpdate({
       runId: checkpoint.runId,
       eventKey: contentEventKey,
@@ -1761,12 +1794,12 @@ export class AvatarTool extends BaseTool {
           setImmediate(() => {
             void (async () => {
               try {
-                const sentTaskProgress = await emitTaskProgressNotification(
+                const handledTaskProgress = await emitTaskProgressNotification(
                   context,
                   resultData.text,
                   resolvedSpeakProof?.imageAssetUri
                 );
-                if (!sentTaskProgress && context?.agentId && context.sessionId) {
+                if (!handledTaskProgress && context?.agentId && context.sessionId) {
                   const agentManagement = container.resolve(AgentManagementService);
                   const agent = await agentManagement.getAgent(context.agentId).catch(() => null);
                   await agentManagement.sendSessionCompletedPushNotification(
