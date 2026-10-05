@@ -2038,8 +2038,10 @@ export class ChatHistoryService {
   async getConversationById(
     sessionId: string,
     agentId?: string | null,
-    options: Partial<ConversationHydrationOptions> = {}
+    options: Partial<ConversationHydrationOptions> = {},
+    timingTraceId?: string
   ): Promise<SessionConversation | null> {
+    const startedAtMs = Date.now();
     // All clients requesting the same page share its file hydration. Authorization remains at
     // each caller's boundary; scope, projection and invalidation generation are part of identity.
     // Keep only unfinished work so an external runtime's updates are visible on the next read.
@@ -2056,6 +2058,7 @@ export class ChatHistoryService {
       options.toolExecutionOffset,
     ]);
     let request = this.conversationDetailInFlight.get(key);
+    const coalesced = Boolean(request);
     if (!request) {
       const pending = Promise.resolve()
         .then(() => this.loadConversationById(sessionId, agentId, options))
@@ -2068,7 +2071,16 @@ export class ChatHistoryService {
       request = pending;
     }
     // Routers enrich/filter their response. Never let one client mutate another client's page.
-    return structuredClone(await request);
+    const conversation = await request;
+    const hydratedAtMs = Date.now();
+    const result = structuredClone(conversation);
+    const cloneMs = Date.now() - hydratedAtMs;
+    if (timingTraceId && Date.now() - startedAtMs >= 250) {
+      console.log(
+        `[ChatDetailLatency] trace=${timingTraceId} event=hydrated loadMs=${hydratedAtMs - startedAtMs} cloneMs=${cloneMs} coalesced=${coalesced}`
+      );
+    }
+    return result;
   }
 
   private async loadConversationById(

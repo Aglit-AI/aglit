@@ -68,12 +68,19 @@ test('scoped selection rejects unknown, disabled, and incomplete targets', async
     selectDeviceRecords(records, [{ ...device, rolloutEnabled: false }], deviceId)
   );
   assert.deepEqual(
-    [...selectDeviceRecords(
-      records,
-      [{ ...device, remoteAccess: { enabled: false, scopeType: 'user', companyId: 'routing-only' },
-        workspaces: [...device.workspaces, { companyId: 'unrelated' }] }],
-      deviceId
-    ).keys()],
+    [
+      ...selectDeviceRecords(
+        records,
+        [
+          {
+            ...device,
+            remoteAccess: { enabled: false, scopeType: 'user', companyId: 'routing-only' },
+            workspaces: [...device.workspaces, { companyId: 'unrelated' }],
+          },
+        ],
+        deviceId
+      ).keys(),
+    ],
     ['company:aglit.ai', 'company:unrelated', `device:${deviceId}`]
   );
   assert.throws(() => selectDeviceRecords(new Map(), registry, deviceId));
@@ -162,9 +169,91 @@ test('registry selector dry run proposes only Agle metadata and no subdomain or 
   assert.ok(full.includes('SUBDOMAIN_REGISTRY'));
 });
 
+test('exact-device registry sync preserves unrelated devices and owner fields in USER_TUNNELS', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-owner-scope-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const preload = path.join(dir, 'mock-owner-kv.cjs');
+  const fixturePath = path.join(dir, 'fixture.json');
+  const resultPath = path.join(dir, 'owner-put.json');
+  const owner = registry.find(entry => entry.deviceId === deviceId).remoteAccess.ownerUserId;
+  const unrelated = [
+    {
+      deviceId: 'other-team-device',
+      deviceName: 'Other team',
+      companyId: 'other.example',
+      enabled: true,
+      managedWorkspaces: [{ companyId: 'other.example', workspaceId: 'other-workspace' }],
+    },
+    {
+      deviceId: 'other-owner-device',
+      deviceName: 'Other device',
+      enabled: false,
+      customMetadata: { retain: true },
+    },
+  ];
+  const fixture = {
+    userId: owner,
+    accountMetadata: { teamIds: ['aglit', 'other-team'] },
+    customOwnerField: 'retain',
+    devices: [{ deviceId, deviceName: 'Agle', customDeviceField: 'retain' }, ...unrelated],
+  };
+  fs.writeFileSync(fixturePath, JSON.stringify(fixture));
+  fs.writeFileSync(
+    preload,
+    String.raw`
+    const fs = require('node:fs');
+    require('node:child_process').execFileSync = (cmd, args) => {
+      const command = args.join(' ');
+      if (command.includes("'key' 'get'") && command.includes('USER_TUNNELS')) {
+        return fs.readFileSync(process.env.OWNER_FIXTURE, 'utf8');
+      }
+      if (command.includes("'key' 'put'") && command.includes('USER_TUNNELS')) {
+        const match = command.match(/'--path' '([^']+)'/);
+        if (!match) throw new Error('Expected file-backed owner put');
+        fs.writeFileSync(process.env.OWNER_RESULT, fs.readFileSync(match[1], 'utf8'));
+      }
+      return '';
+    };
+    require('node:module').syncBuiltinESMExports();
+    global.fetch = async () => ({ ok: true, json: async () => ({ status: 'ok' }) });
+  `
+  );
+  execFileSync(
+    process.execPath,
+    [
+      '--require',
+      preload,
+      path.join(root, 'packages/public-api/scripts/sync-managed-device-registry-to-kv.mjs'),
+      '--device-id',
+      deviceId,
+    ],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, OWNER_FIXTURE: fixturePath, OWNER_RESULT: resultPath },
+    }
+  );
+  const updated = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
+  assert.deepEqual(
+    updated.devices.filter(device => device.deviceId !== deviceId),
+    unrelated
+  );
+  assert.equal(updated.devices.length, fixture.devices.length);
+  assert.equal(updated.devices.filter(device => device.deviceId === deviceId).length, 1);
+  assert.equal(
+    updated.devices.find(device => device.deviceId === deviceId).customDeviceField,
+    'retain'
+  );
+  assert.deepEqual(updated.accountMetadata, fixture.accountMetadata);
+  assert.equal(updated.customOwnerField, fixture.customOwnerField);
+  assert.equal(updated.userId, fixture.userId);
+});
+
 test('Miki model sync accepts workspace companies independent of tunnel routing', () => {
-  const scoped = execFileSync(process.execPath,
-    [script, '--dry-run', '--device-id', '9ebc83c5d85d7b0e'], { encoding: 'utf8' });
+  const scoped = execFileSync(
+    process.execPath,
+    [script, '--dry-run', '--device-id', '9ebc83c5d85d7b0e'],
+    { encoding: 'utf8' }
+  );
   const puts = scoped.split('\n').filter(line => line.startsWith('[dry-run] put'));
   assert.equal(puts.length, 2);
   assert.ok(puts.some(line => line.includes('company:aglit.ai ')));
