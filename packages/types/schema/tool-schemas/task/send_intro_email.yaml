@@ -1,0 +1,51 @@
+$defs:
+  P1TaskSendIntroEmailInput:
+    type: object
+    additionalProperties: false
+    required: [action, taskId, recipientEmail]
+    properties:
+      action:
+        type: string
+        const: send_intro_email
+      taskId:
+        type: string
+        description: Existing active email-trigger task owned by the calling local agent.
+      session_id:
+        type: string
+        description: Optional existing recipient-bound chat. Otherwise initialize one empty recipient inbox once, without launching a provider or changing team access.
+      recipientEmail:
+        type: string
+        format: email
+        description: One recipient per call, authorized by the existing email trigger and access policy. Does not change team membership.
+  P1TaskSendIntroEmailOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, taskId, session_id, sent, sentMessageId, sentThreadId]
+    properties:
+      success:
+        type: boolean
+        const: true
+      action:
+        type: string
+        const: send_intro_email
+      taskId:
+        type: string
+      session_id:
+        type: string
+      sent:
+        type: boolean
+        const: true
+      alreadySent:
+        type: boolean
+      sentMessageId:
+        type: string
+      sentThreadId:
+        type: string
+      internetMessageId:
+        type: string
+      fromEmail:
+        type: string
+      toEmail:
+        type: string
+      replyToEmail:
+        type: string
