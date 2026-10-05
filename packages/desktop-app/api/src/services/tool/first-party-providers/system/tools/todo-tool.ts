@@ -40,6 +40,8 @@ type TodoCompletionDetails = {
   mimeType?: string;
   thumbnailAssetUri?: string;
   imageUrl?: string;
+  toolExecutionId?: string;
+  toolName?: string;
 };
 
 type TodoCompletedNotifier = (
@@ -544,6 +546,8 @@ export class TodoTool extends BaseTool {
           todoId: updatedItem.id,
           todoContent: updatedItem.content,
           completionSummary: trimmedCompletionSummary!,
+          toolExecutionId: proofToolExecutionId,
+          toolName: proofToolExecutionId ? proof.proof?.toolName : undefined,
           assetUri: proof.proof?.assetUri,
           mimeType: proof.proof?.mimeType,
           thumbnailAssetUri: proof.proof?.thumbnailAssetUri,

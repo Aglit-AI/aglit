@@ -47,7 +47,6 @@ import {
   updateSessionTitle,
 } from '../chat/chat-history-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
-import { renderTodoNotificationSummaryImage } from './todo-notification-summary-image';
 import {
   getSessionAgentFilePath,
   persistSessionAgentSnapshot,
@@ -4593,8 +4592,13 @@ export class AgentManagementService {
         args,
       });
       if (historyScopeError) {
-        res.status(403).json({ jsonrpc: '2.0', id: req.body.id || null,
-          error: { code: -32003, message: historyScopeError } });
+        res
+          .status(403)
+          .json({
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            error: { code: -32003, message: historyScopeError },
+          });
         return;
       }
 
@@ -10173,7 +10177,8 @@ export class AgentManagementService {
     todoId: string,
     todoContent: string,
     completionSummary: string,
-    imageUrl?: string
+    imageUrl?: string,
+    evidence?: { toolExecutionId?: string; toolName?: string }
   ): Promise<void> {
     console.log(
       `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
@@ -10234,19 +10239,9 @@ export class AgentManagementService {
           todoId,
           todoContent,
           completionSummary,
-          imageUrl:
-            imageUrl?.trim() ||
-            (await renderTodoNotificationSummaryImage({
-              sessionPath: resolveSessionPath(this.storageManager, { agentId, sessionId }),
-              agentId,
-              sessionId,
-              todoId,
-              todoContent,
-              completionSummary,
-            }).catch(error => {
-              console.warn('[AgentManagementService] Todo summary image failed:', error);
-              return undefined;
-            })),
+          imageUrl: imageUrl?.trim() || undefined,
+          toolExecutionId: evidence?.toolExecutionId,
+          toolName: evidence?.toolName,
           taskTicketId: taskContext.taskTicketId,
           taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,

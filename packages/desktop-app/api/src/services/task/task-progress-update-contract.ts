@@ -34,7 +34,8 @@ export const getTaskProgressIntervalMs = (): number => {
 export const resolveTaskProgressCheckpoint = async (
   runtime: DurableTaskRuntimeStore,
   context: ToolExecutionContext | undefined,
-  now = Date.now()
+  now = Date.now(),
+  includeInitialSpeak = false
 ): Promise<TaskProgressCheckpoint | null> => {
   const contextTaskId = readContextId(context, 'taskId');
   const contextRunId = readContextId(context, 'taskRunId');
@@ -63,8 +64,10 @@ export const resolveTaskProgressCheckpoint = async (
   const runId = run.id;
 
   const intervalMs = getTaskProgressIntervalMs();
-  const interval = Math.floor((now - startedAt) / intervalMs);
-  if (interval < 1) return null;
+  const initialEventKey = `task-progress:${taskId}:${runId}:0`;
+  const initialSpeak = includeInitialSpeak && !(await runtime.getEvent(initialEventKey));
+  const interval = initialSpeak ? 0 : Math.floor((now - startedAt) / intervalMs);
+  if (interval < 1 && !initialSpeak) return null;
 
   const eventKey = `task-progress:${taskId}:${runId}:${interval}`;
   if (await runtime.getEvent(eventKey)) return null;

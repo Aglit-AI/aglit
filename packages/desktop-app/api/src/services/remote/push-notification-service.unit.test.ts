@@ -1737,6 +1737,8 @@ describe('PushNotificationService todo completed notifications', () => {
     await service.sendTodoCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {
       agentName: 'Agle',
       todoId: 'todo-1',
+      toolExecutionId: 'iphone-execution-1',
+      toolName: 'p1_iphone',
       todoContent: 'Capture physical iPhone proof',
       completionSummary: 'Captured proof from the physical iPhone.',
       taskTicketId: 'AGLE-904',
@@ -1764,11 +1766,15 @@ describe('PushNotificationService todo completed notifications', () => {
         deviceId: 'remote-device-1',
         workspaceId: 'workspace-1',
         deepLink: expectedDeepLink,
+        toolExecutionId: 'iphone-execution-1',
+        toolName: 'p1_iphone',
         proofImageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
       },
     });
     expect(sensitivePayload).toMatchObject({
       type: 'todo_completed',
+      toolExecutionId: 'iphone-execution-1',
+      toolName: 'p1_iphone',
       deviceId: 'remote-device-1',
       workspaceId: 'workspace-1',
       deepLink: expectedDeepLink,
@@ -1954,6 +1960,38 @@ describe('PushNotificationService todo completed notifications', () => {
       });
     } finally {
       helperLogSpy.mockRestore();
+    }
+  });
+});
+
+describe('task start speech notifications', () => {
+  it.each(['AGLI-1234', undefined])('uses a start title and task identifier %s', async ticketId => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-start-'));
+    const service = new PushNotificationService(createMockStorageManager(root) as any);
+    const send = jest.fn<SendToUserMock>(async () => []);
+    (service as any).sendToUser = send;
+    try {
+      await service.sendTaskUpdatedNotification(null, 'aglit-agle-agent', 'task-1', {
+        agentName: 'Agle',
+        taskName: 'Validate standup',
+        ticketId,
+        sessionId: 'session-1',
+        status: 'progress',
+        attentionKind: 'speak',
+        taskRunId: 'run-1',
+        taskUpdateInterval: 0,
+        progressMessage: 'I am starting the standup validation.',
+      });
+      const [, payload, sensitive] = send.mock.calls[0];
+      expect(payload.title).toBe(`Agle has started task (${ticketId || 'task-1'})`);
+      expect(sensitive.title).toBe(payload.title);
+      expect(payload.data).toMatchObject({
+        taskId: 'task-1',
+        sessionId: 'session-1',
+        taskRunId: 'run-1',
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });

@@ -2179,7 +2179,9 @@ export class PushNotificationService {
     const title = isCompleted
       ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
       : options.attentionKind === 'speak'
-        ? `${agentLabel} says${taskPublicId ? ` (${taskPublicId})` : ''}`
+        ? options.taskUpdateInterval === 0
+          ? `${agentLabel} has started task (${taskPublicId || taskId})`
+          : `${agentLabel} says${taskPublicId ? ` (${taskPublicId})` : ''}`
         : progressMessage
           ? `${agentLabel} task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
           : taskLabel;
@@ -2419,6 +2421,8 @@ export class PushNotificationService {
       deviceId?: string;
       workspaceId?: string;
       imageUrl?: string;
+      toolExecutionId?: string;
+      toolName?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
@@ -2469,6 +2473,8 @@ export class PushNotificationService {
     const sensitivePayload = {
       type: 'todo_completed',
       todoId: options.todoId,
+      toolExecutionId: options.toolExecutionId,
+      toolName: options.toolName,
       ...notificationActionCredentialPayload(actionCredential),
       title,
       body,
@@ -2496,6 +2502,8 @@ export class PushNotificationService {
         workspaceId: options.workspaceId,
         deepLink,
         preferenceCategory: 'todoCompleted',
+        toolExecutionId: options.toolExecutionId,
+        toolName: options.toolName,
         ...(options.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
       ...notificationProofImagePayload(options.imageUrl),
