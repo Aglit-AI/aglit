@@ -31,6 +31,7 @@ Object.assign(globalThis, {
 import { PathManager } from '../../../../../utils/path-manager';
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
 import { TodoTool } from './todo-tool';
+import { TODO_COMPLETION_GUIDANCE } from '../../../../chat/todo-completion-guidance';
 
 const completedProofHistory = (assetUri: string, toolName = 'p1_browser') =>
   ({
@@ -53,6 +54,63 @@ describe('TodoTool', () => {
   afterAll(async () => {
     await closeApprovalNotificationCaptureBrowser();
   });
+
+  it.each([
+    ['self reference', 'mark-done', new Date(Date.now() - 1000), 'completed'],
+    ['later source', 'source', new Date(Date.now() + 60_000), 'completed'],
+    ['invalid timestamp', 'source', 'invalid', 'completed'],
+    ['pending source', 'source', new Date(Date.now() - 1000), 'running'],
+  ])(
+    'rejects %s before proof rendering or completion side effects',
+    async (_name, id, timestamp, status) => {
+      jest.mocked(deliverAssistantTimelineMessage).mockClear();
+      const item = {
+        id: 'todo',
+        content: 'Verify result',
+        status: 'pending',
+        createdAt: new Date(Date.now() - 10_000),
+      };
+      const todoService = { getItem: jest.fn().mockResolvedValue(item), markTodoDone: jest.fn() };
+      const history = {
+        getConversationById: jest
+          .fn()
+          .mockResolvedValue({
+            toolExecutions: [
+              {
+                id,
+                toolName: 'p1_browser',
+                timestamp,
+                isError: false,
+                result: { success: true },
+                toolExecutionContext: { status },
+              },
+            ],
+          }),
+      };
+      const notify = jest.fn();
+      const capture = jest.spyOn(approvalPreview, 'captureToolPreviewImage');
+      try {
+        const tool = new TodoTool(todoService as any, history as any, undefined, notify);
+        const result = await tool.execute(
+          {
+            action: 'mark_done',
+            todoId: 'todo',
+            completionSummary: 'Verified result.',
+            proof: { toolExecutionId: id },
+          } as any,
+          { id: 'mark-done', agentId: 'agent-test', sessionId: 'session-test' }
+        );
+        expect(result.isError).toBe(true);
+        expect(todoService.markTodoDone).not.toHaveBeenCalled();
+        expect(capture).not.toHaveBeenCalled();
+        expect(notify).not.toHaveBeenCalled();
+        expect(deliverAssistantTimelineMessage).not.toHaveBeenCalled();
+        if (id === 'mark-done') expect(history.getConversationById).not.toHaveBeenCalled();
+      } finally {
+        capture.mockRestore();
+      }
+    }
+  );
 
   it('sends the original image while preserving its cropped completion-card thumbnail', async () => {
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-execution-'));
@@ -339,7 +397,8 @@ describe('TodoTool', () => {
     async scenario => {
       const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-preview-proof-'));
       const opaqueAssetUri = '/session-assets/agent-test/session-test/result.bin';
-      if (scenario === 'opaque-file') fs.writeFileSync(path.join(sessionPath, 'result.bin'), Buffer.from([1, 2, 3]));
+      if (scenario === 'opaque-file')
+        fs.writeFileSync(path.join(sessionPath, 'result.bin'), Buffer.from([1, 2, 3]));
       const capture = jest
         .spyOn(approvalPreview, 'captureToolPreviewImage')
         .mockImplementation(async (_input, outputPath) => {
@@ -385,7 +444,10 @@ describe('TodoTool', () => {
               timestamp: new Date(),
               isError: false,
               arguments: { action: 'type', text: 'pnpm test' },
-              result: scenario === 'opaque-file' ? { output: 'PASS focused checks', assetUri: opaqueAssetUri } : null,
+              result:
+                scenario === 'opaque-file'
+                  ? { output: 'PASS focused checks', assetUri: opaqueAssetUri }
+                  : null,
               fullToolData: {
                 response: {
                   _meta: { result: { output: 'PASS focused checks' } },
@@ -550,8 +612,8 @@ describe('TodoTool', () => {
       expect.objectContaining({
         addedCount: 2,
         addedItems: [
-          { id: 'todo-1', content: 'Find source' },
-          { id: 'todo-2', content: 'Patch handler' },
+          { id: 'todo-1', content: 'Find source', completionGuidance: TODO_COMPLETION_GUIDANCE },
+          { id: 'todo-2', content: 'Patch handler', completionGuidance: TODO_COMPLETION_GUIDANCE },
         ],
         summary: expect.objectContaining({ total: 2, pending: 2 }),
       })

@@ -16,6 +16,7 @@ import path from 'node:path';
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
+import { TODO_COMPLETION_GUIDANCE } from '../../../../chat/todo-completion-guidance';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -160,7 +161,13 @@ export class TodoTool extends BaseTool {
       case 'add':
         return this.addTodos(agentId, sessionId, (args as TodoAddInput).items);
       case 'mark_done':
-        return this.markDone(agentId, sessionId, args as TodoMarkDoneInput);
+        return this.markDone(
+          agentId,
+          sessionId,
+          args as TodoMarkDoneInput,
+          context?.id,
+          Date.now()
+        );
       case 'view': {
         const viewArgs = args as TodoViewInput;
         return this.viewTodos(agentId, sessionId, viewArgs.statusFilter);
@@ -200,7 +207,10 @@ export class TodoTool extends BaseTool {
       );
 
       const addedList = addedItems
-        .map((item, idx) => `${idx + 1}. ${item.content} (id: ${item.id})`)
+        .map(
+          (item, idx) =>
+            `${idx + 1}. ${item.content} (id: ${item.id})\n   ${TODO_COMPLETION_GUIDANCE}`
+        )
         .join('\n');
 
       const summary = {
@@ -216,7 +226,11 @@ export class TodoTool extends BaseTool {
       return this.createSuccessResult(
         {
           addedCount: addedItems.length,
-          addedItems: addedItems.map(i => ({ id: i.id, content: i.content })),
+          addedItems: addedItems.map(i => ({
+            id: i.id,
+            content: i.content,
+            completionGuidance: TODO_COMPLETION_GUIDANCE,
+          })),
           summary,
         },
         'system',
@@ -233,7 +247,9 @@ export class TodoTool extends BaseTool {
   private async markDone(
     agentId: string,
     sessionId: string,
-    args: TodoMarkDoneInput
+    args: TodoMarkDoneInput,
+    completionExecutionId: string | undefined,
+    completionStartedAt: number
   ): Promise<CallToolResult> {
     const {
       todoId,
@@ -267,6 +283,16 @@ export class TodoTool extends BaseTool {
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
     const trimmedCancellationReason = cancelledReason?.trim();
     const trimmedCompletionSummary = completionSummary?.trim();
+
+    if (proofToolExecutionId && proofToolExecutionId === completionExecutionId) {
+      return this.createErrorResult(
+        'Cannot use this todo completion execution as proof. Use an earlier successful source tool execution ID or an inspected image.',
+        { windowId: 'system' }
+      );
+    }
+    if (explicitProof?.assetUri && explicitProof?.imageAssetUri) {
+      return this.createErrorResult('Supply only one proof asset URI.', { windowId: 'system' });
+    }
 
     if (explicitProof && explicitProof.boundingBox !== undefined && !proofBoundingBox) {
       return this.createErrorResult(
@@ -329,6 +355,15 @@ export class TodoTool extends BaseTool {
       return this.createErrorResult(
         'completionSummary is required for todo completion and must explain what changed and how the todo was completed.',
         { windowId: 'system' }
+      );
+    }
+
+    if (!hasCancellation && !hasMediaProof) {
+      return this.createErrorResult(
+        `Completion requires a notification image. ${TODO_COMPLETION_GUIDANCE}`,
+        {
+          windowId: 'system',
+        }
       );
     }
 
@@ -452,7 +487,8 @@ export class TodoTool extends BaseTool {
             existingTodo.content,
             new Date(existingTodo.createdAt).getTime(),
             proofBoundingBox,
-            proofCaption
+            proofCaption,
+            completionStartedAt
           )
         : hasMediaProof
           ? await this.resolveProof(
@@ -807,6 +843,9 @@ export class TodoTool extends BaseTool {
                 const typeLabel = item.type === 'message' ? '[msg]' : '[todo]';
                 let line = `${idx + 1}. ${symbol} ${typeLabel} [${item.status}] ${item.content}`;
                 line += ` (id: ${item.id})`;
+                if (item.status !== 'completed' && item.status !== 'cancelled') {
+                  line += `\n   ${TODO_COMPLETION_GUIDANCE}`;
+                }
 
                 if (item.proof) {
                   const isManualUserCompletion =
@@ -1075,7 +1114,8 @@ export class TodoTool extends BaseTool {
     todoContent: string,
     todoCreatedAt: number,
     boundingBox?: { x: number; y: number; width: number; height: number },
-    caption?: string
+    caption?: string,
+    completionStartedAt = Date.now()
   ): Promise<ProofResolutionResult> {
     let offset = 0;
     let execution: ToolExecutionRecord | undefined;
@@ -1106,7 +1146,14 @@ export class TodoTool extends BaseTool {
         error: 'proof.toolExecutionId must name a successful completed tool in this session.',
       };
     }
-    if (new Date(execution.timestamp).getTime() <= todoCreatedAt) {
+    const executionTimestamp = new Date(execution.timestamp).getTime();
+    if (!Number.isFinite(executionTimestamp) || executionTimestamp > completionStartedAt) {
+      return {
+        proof: null,
+        error: 'Source tool execution must be earlier than this todo completion call.',
+      };
+    }
+    if (executionTimestamp <= todoCreatedAt) {
       return { proof: null, error: 'Tool execution predates this todo.' };
     }
     if (asRecord(execution.arguments)?.sensitive_text === true) {
@@ -1177,7 +1224,8 @@ export class TodoTool extends BaseTool {
         (resolved.proof.mimeType?.startsWith('image/') ||
           resolved.proof.thumbnailAssetUri ||
           resolved.proof.framePath)
-      ) return resolved;
+      )
+        return resolved;
     }
     const result = resolveAuditedToolPreviewResult(execution);
     if (result === undefined) {
@@ -1281,6 +1329,7 @@ export class TodoTool extends BaseTool {
     const formatted: Record<string, unknown> = {
       id: item.id,
       content: item.content,
+      completionGuidance: TODO_COMPLETION_GUIDANCE,
       status: item.status,
       type: item.type || 'message',
       order: item.order,

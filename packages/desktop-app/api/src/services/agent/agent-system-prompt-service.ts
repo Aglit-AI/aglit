@@ -9,6 +9,7 @@ import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, TOOL_SCHEMAS } from '@
 import * as fs from 'fs';
 import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
+import { TODO_COMPLETION_GUIDANCE } from '../chat/todo-completion-guidance';
 import {
   areAutomaticSpokenRepliesEnabled,
   buildAutomaticSpokenReplyInstruction,
@@ -80,7 +81,7 @@ const DEBUGGING_REPRO_GUIDANCE =
   'For a bug, inspect the available evidence and use the smallest reliable reproduction or focused check. Record observed behavior and limitations; choose tool order to make progress.';
 
 const TODO_PLANNING_GUIDANCE =
-  'Keep a short checklist of meaningful intermediate steps for auditing. Mark finished steps with a concrete completionSummary; attach relevant tool or artifact evidence when available. Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.';
+  `Keep a short checklist of meaningful intermediate steps for auditing. Every todo: ${TODO_COMPLETION_GUIDANCE} Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.`;
 
 const BACKGROUND_UI_SAFETY_GUIDANCE =
   "UI BACKGROUND SAFETY: Unless the user explicitly asks to focus, foreground, or take over an app, keep browser, custom-web, and desktop work background-scoped. Never use terminal or shell commands, osascript, JXA, Swift/CGEvent helpers, xdotool, deep links, or OS open commands to click, type, activate an app, focus a window, or switch tabs; those paths bypass the product background-targeting contract and can steal the user's focus. Use the canonical browser or desktop tool with an explicit tab/window target. Read-only view and capture actions must remain non-activating. If a required interaction cannot be delivered to the background target, report that blocker instead of silently bringing another app or tab forward.";
@@ -278,6 +279,9 @@ function formatTodosForSystemPrompt(todos?: SessionTodoItem[] | null): string | 
             : 'â—‹';
     const statusLabel = `[${todo.status}]`;
     lines.push(`  ${statusIcon} ${statusLabel} ${todo.content} (id: ${todo.id})`);
+    if (todo.status !== 'completed' && todo.status !== 'cancelled') {
+      lines.push(`    ${TODO_COMPLETION_GUIDANCE}`);
+    }
   }
 
   return lines.join('\n');
