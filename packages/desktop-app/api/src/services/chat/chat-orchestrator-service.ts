@@ -4076,7 +4076,10 @@ export function getActiveProviderInvocations(
       agentName: entry.agentName,
       title: entry.title,
       provider: entry.provider,
-      providerProcessAlive: isProcessAlive(entry.pid),
+      // A finalized invocation no longer owns an active turn while its OS process drains.
+      // Keep physical process accounting in getResidentProviderInvocations.
+      providerProcessAlive:
+        !terminalReason && entry.status !== 'released' && isProcessAlive(entry.pid),
       prewarm: entry.prewarm,
       awaitingUserMessage: entry.awaitingUserMessage ?? false,
       hasPendingApproval: entry.hasPendingApproval ?? false,
@@ -4132,7 +4135,7 @@ export function getActiveProviderInvocations(
       status: terminalReason ? 'ended' : 'active',
       lastActivity: record.lastActivity,
       provider: record.provider,
-      providerProcessAlive: true,
+      providerProcessAlive: !terminalReason,
       prewarm: record.prewarm,
       awaitingUserMessage: record.awaitingUserMessage ?? false,
       hasPendingApproval: record.hasPendingApproval ?? false,

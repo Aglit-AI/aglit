@@ -188,6 +188,7 @@ type ConditionOutcome = 'true' | 'false' | 'default';
 
 type PersistedChatDispatchEvidence = {
   sessionPresent: boolean;
+  hasConversationHistory: boolean;
   hasUserTurn: boolean;
   hasAgentTurn: boolean;
   taskId?: string;
@@ -198,7 +199,12 @@ function readPersistedChatDispatchEvidence(
   sessionId: string | null | undefined
 ): PersistedChatDispatchEvidence {
   if (!agentId || !sessionId) {
-    return { sessionPresent: false, hasUserTurn: false, hasAgentTurn: false };
+    return {
+      sessionPresent: false,
+      hasConversationHistory: false,
+      hasUserTurn: false,
+      hasAgentTurn: false,
+    };
   }
   const userDataPath = PathManager.getUserDataPath();
   const sessionPaths = [
@@ -207,6 +213,7 @@ function readPersistedChatDispatchEvidence(
   ];
   let taskId: string | undefined;
   let sessionPresent = false;
+  let hasConversationHistory = false;
   let hasUserTurn = false;
   let hasAgentTurn = false;
   for (const sessionPath of sessionPaths) {
@@ -227,6 +234,7 @@ function readPersistedChatDispatchEvidence(
       }
     }
     const hasTimeline = hasSessionTimelineEntries(sessionPath);
+    hasConversationHistory ||= hasTimeline;
     // A bare directory is not a chat session. Task/task-preview bookkeeping can leave an empty
     // agent-scoped shell behind before any provider session is created. Treating that shell as a
     // resumable chat causes manual runs to reuse a dead session id and remain "running" forever
@@ -250,6 +258,7 @@ function readPersistedChatDispatchEvidence(
   }
   return {
     sessionPresent,
+    hasConversationHistory,
     hasUserTurn,
     hasAgentTurn,
     taskId,
@@ -8589,13 +8598,15 @@ export class TaskSchedulerService {
     const configuredExistingSessionId =
       coerceOptionalString(resolvedTaskArgs.sessionId) ??
       coerceOptionalString(resolvedTaskArgs.session_id);
+    // A task-bound config shell preserves its preallocated ID, but only timeline history can
+    // turn a generated create request into an existing-session resume (the same ChatTool rule).
     const configuredCreateSessionExists = Boolean(
       isChatSendMessage &&
       configuredCreateSessionId &&
       configuredCreateSessionId === context.sessionId &&
       configuredTaskAgentId &&
       readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
-        .sessionPresent
+        .hasConversationHistory
     );
     if (configuredCreateSessionExists && configuredCreateSessionId) {
       delete toolArgs.createSessionId;

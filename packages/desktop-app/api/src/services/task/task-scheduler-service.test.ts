@@ -5053,12 +5053,22 @@ describe('TaskSchedulerService chat task session routing', () => {
     });
   });
 
-  it('converts create_session_id to an explicit resume when that session already exists', async () => {
+  it.each(['config-only', 'timeline'])('routes create_session_id using conversation evidence (%s)', async evidence => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-existing-create-session-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const existingSessionId = 'existing-create-session';
-    writeTimelineFixture(
-      path.join(tempUserData, 'agents', 'lucas', 'sessions', existingSessionId),
+    const sessionPath = path.join(tempUserData, 'agents', 'lucas', 'sessions', existingSessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        agentId: 'lucas',
+        sessionId: existingSessionId,
+        taskId: 'task-existing-create-session',
+      })
+    );
+    if (evidence === 'timeline') writeTimelineFixture(
+      sessionPath,
       [
         {
           sequence: 1,
@@ -5109,6 +5119,14 @@ describe('TaskSchedulerService chat task session routing', () => {
     const result = await (service as any).executeToolNode(task, node, context);
 
     expect(result.status).toBe('succeeded');
+    if (evidence === 'config-only') {
+      const dispatched = service.toolsProviderService.executeTool.mock.calls[0]?.[1];
+      expect(dispatched).toMatchObject({ create_session_id: existingSessionId });
+      expect(dispatched).not.toHaveProperty('session_id');
+      expect(dispatched).not.toHaveProperty('resume_inactive_session');
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+      return;
+    }
     expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
       'p1_chat',
       expect.objectContaining({
@@ -5120,6 +5138,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
       'create_session_id'
     );
+    fs.rmSync(tempUserData, { recursive: true, force: true });
   });
 
   it('resumes the inherited existing session instead of creating a synthetic task chat', async () => {
