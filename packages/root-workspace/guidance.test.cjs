@@ -36,7 +36,7 @@ const json = value => JSON.parse(JSON.stringify(value));
 
 test('Aglit and Demo compose root roles and shared skills while preserving team settings', () => {
   const file = 'packages/aglit-workspace/src/manifest.ts';
-  const previous = loader(baseline)(file).AGLIT_AGLIT_PACKAGE;
+  const previous = loader('a53147af1e10152e13374383d284c6074db8a71b')(file).AGLIT_AGLIT_PACKAGE;
   const composed = loader()(file).AGLIT_AGLIT_PACKAGE;
   assert.equal(composed.workspaceId, previous.workspaceId);
   assert.deepEqual(json(composed.resources.deviceAssignments), json(previous.resources.deviceAssignments));

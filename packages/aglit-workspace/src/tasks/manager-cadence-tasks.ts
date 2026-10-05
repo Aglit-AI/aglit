@@ -29,7 +29,7 @@ const MANAGERS: readonly ManagerCadence[] = [
   },
 ];
 
-const HOURLY_STANDUP = `Run this authorized team's standup using aglit-team-standup in this same chat. Verify finished work, mark accepted canonical tasks complete, then assign and advance the next useful authorized outcome through existing employees. Reuse matching tasks; create a small task only when needed. Start from the existing checkpoint and update it with verified results. Reply with 3–5 short bullets, at most 80 words: completed outcomes, next actions/owners, and changed blockers. Lead with a delivered outcome or concrete task action. No table, heading, date preamble or scheduling/checkpoint housekeeping. Preserve criteria, permissions, pauses, approvals, release/email/phone holds, chat title and 30-minute cadence; do not duplicate workers or rotate chats.`;
+const HOURLY_STANDUP = `Continue this team’s standup in the same chat. Finish ready work, address changed blockers, and advance the next useful tasks. Managers delegate and may do work when employees are overloaded. Keep detailed state and evidence in the tasks; reply with brief results and next actions. Follow general Aglit conventions and Amazon leadership principles, regularly improve skills from verified lessons, and preserve user pauses, approvals and release holds.`;
 
 function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
   // Preserve the existing standup identity and run history as its cadence changes.
@@ -69,8 +69,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
           id: `task-node-${id}`,
           type: 'call-tool',
           label: 'Run standup',
-          description:
-            'Run the team standup and delivery retrospective with the configured manager.',
+          description: 'Follow up in the existing team standup chat.',
           config: {
             toolId: 'p1_chat',
             agentId: manager.agentId,
