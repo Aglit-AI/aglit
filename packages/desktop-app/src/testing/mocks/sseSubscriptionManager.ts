@@ -33,6 +33,10 @@ class MockSseSubscriptionManager {
     return this.sessions.get(sessionId);
   }
 
+  beginLocalTurn(_sessionId: string, _agentId: string): () => void {
+    return () => {};
+  }
+
   markSessionStoppedLocally(sessionId: string, _options?: { suppressEnded?: boolean }): void {
     const session = this.sessions.get(sessionId);
     this.localStoppedSessions.add(sessionId);
