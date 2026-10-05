@@ -638,6 +638,11 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
+  /** Indexed email/session routing, sharing the approval namespace's committed SQL records. */
+  async emailRouting<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return this.getSqliteBackend().emailRouting<T>(action, payload);
+  }
+
   /** Run an atomic durable-task transaction in the shared SQLite worker. */
   async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
     // Claims, leases, heartbeats, and notification idempotency must remain responsive even while

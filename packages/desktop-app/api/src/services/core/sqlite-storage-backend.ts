@@ -13,7 +13,8 @@ type StorageOperation =
   | 'health'
   | 'watch'
   | 'task-runtime'
-  | 'task-list';
+  | 'task-list'
+  | 'email-routing';
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -270,6 +271,10 @@ export class SqliteStorageBackend {
   /** Execute a purpose-built durable task-runtime transaction in the shared WAL worker. */
   async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
     return (await this.request('task-runtime', '', { action, payload })) as T;
+  }
+
+  async emailRouting<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return (await this.request('email-routing', 'tool-approvals', { action, payload })) as T;
   }
 
   async close(): Promise<void> {
