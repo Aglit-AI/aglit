@@ -613,10 +613,11 @@ export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolRespons
 BrowserListBrowsersResponse.displayName = 'BrowserListBrowsersResponse';
 
 // p1_browser (action=view_logs)
-export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+export const BrowserViewLogsResponse = memo((props: ToolResponseProps) => {
+  const { result: rawResult, isError, _meta } = props;
   const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ logs?: Array<{ level?: string; text?: string }> }>(
-    _meta?.result,
+    rawResult,
     _meta
   );
   const output = extractTypedOutput<{
@@ -641,7 +642,7 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
     filePath?: string;
     status?: string;
     progress?: number;
-  }>(_meta?.result, _meta);
+  }>(rawResult, _meta);
   const {
     success,
     operation,

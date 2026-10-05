@@ -6,12 +6,13 @@ import { useTypedTranslation } from '@/i18n';
 
 import { type ReactNode, memo } from 'react';
 
-import { FileText, ShieldAlert } from 'lucide-react';
+import { FileText, Search, ShieldAlert } from 'lucide-react';
 
 import { sanitizeDiffDisplayText } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolRequestProps } from '../../shared';
 
@@ -243,14 +244,26 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
         ? 'Finding files'
         : 'Searching files';
   return (
-    <div className="flex min-w-0 flex-col gap-1 py-1 text-neutral-900">
-      <div className="text-xs font-medium">{label}</div>
-      {displayQuery ? (
-        <div className="truncate font-mono text-[11px] text-neutral-700">“{displayQuery}”</div>
-      ) : null}
-      {displayPath ? (
-        <div className="truncate text-[10px] text-neutral-500">in {displayPath}</div>
-      ) : null}
+    <div className="min-w-0 space-y-1 py-1 text-neutral-900" data-file-search-request>
+      <ToolPreviewHeader icon={<Search size={12} />} title={label} hideReason />
+      <div className="min-w-0 space-y-1 rounded-md border border-border/60 bg-muted/20 px-2 py-1.5 text-[10px] leading-[14px]">
+        <div className="break-words font-medium">
+          {typeof args.x_aglit_ai_tool_reason === 'string'
+            ? redactSessionPathsInText(args.x_aglit_ai_tool_reason)
+            : label}
+        </div>
+        {displayQuery ? (
+          <div className="break-words font-mono text-neutral-700">
+            Searching for “{displayQuery}”
+          </div>
+        ) : null}
+        <div className="break-words text-neutral-500">in {displayPath || 'the current folder'}</div>
+        {action === 'search_content' && typeof args.glob === 'string' ? (
+          <div className="break-words text-neutral-500">
+            Files: {redactSessionPathsInText(args.glob)}
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 });

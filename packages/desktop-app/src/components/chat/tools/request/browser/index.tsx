@@ -5,6 +5,7 @@ import { memo } from 'react';
 
 import { FileUp } from 'lucide-react';
 
+import { BrowserActionPreview } from '../../../tool-previews/BrowserActionPreview';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { RequestHeader } from '../../components/BaseToolPreview';
@@ -390,7 +391,6 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
     url,
     tabIndex,
     code,
-    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -405,10 +405,9 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <RequestHeader title={t('toolRequest.viewConsoleLogs')} reason={effectiveReason} />
+      <BrowserActionPreview args={args} />
       {Array.isArray(levels) && levels.length > 0 && (
         <div className="text-[10px] text-slate-500">Levels: {(levels as string[]).join(', ')}</div>
       )}

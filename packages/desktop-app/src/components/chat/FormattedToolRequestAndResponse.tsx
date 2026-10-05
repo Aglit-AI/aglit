@@ -38,6 +38,7 @@ import {
   TerminalSessionListPreview,
   getLanguageFromPath,
 } from './tool-previews';
+import { BrowserActionPreview } from './tool-previews/BrowserActionPreview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import {
@@ -1362,31 +1363,16 @@ function FormattedToolRequestAndResponseComponent({
             previewFrame && typeof previewFrame.path === 'string'
               ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
               : extractScreenshotUrl(result, previewMeta);
-          if (frameSrc) {
-            return (
-              <AppViewPreview
-                appName={
-                  previewWebsiteName ??
-                  (previewMeta?.appName as string | undefined) ??
-                  previewStream?.appName ??
-                  'Browser'
-                }
-                reason={args.x_aglit_ai_tool_reason as string | undefined}
-                screenshotUrl={frameSrc}
-              />
-            );
-          }
-          if (showResponse) {
-            return (
-              <BrowserViewLogsResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserViewLogsRequest args={args} />;
+          return (
+            <BrowserActionPreview
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={componentPreviewMeta}
+              showResponse={showResponse}
+              screenshotUrl={frameSrc ?? undefined}
+            />
+          );
         }
       }
     }
