@@ -347,7 +347,7 @@ const readManagedSystemCredential = async (
   const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
   if (!catalog.devices.some(device => device.descriptor.deviceId === deviceId &&
     device.workspaceIds.includes(scope.workspaceId!) &&
-    ['mac', 'win', 'linux'].includes(device.descriptor.platform))) return null;
+    ['mac', 'win', 'linux'].includes(device.descriptor.platform ?? ''))) return null;
   const username = os.userInfo().username;
   if (requestedUsername && requestedUsername !== username) return null;
   const accountsPath = resolveAccountsPath(deviceId);

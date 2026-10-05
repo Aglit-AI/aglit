@@ -149,7 +149,7 @@ const normalizeSummary = (
   activeEntry?: {
     status: 'active' | 'paused' | 'stopped' | 'ended';
     hasPendingApproval: boolean;
-    executionStatus: Exclude<ConversationExecutionStatus, 'completed'>;
+    executionStatus: ConversationExecutionStatus;
   }
 ) => {
   const pausedAction = normalizePausedAction(conversation.pausedAction ?? undefined);
