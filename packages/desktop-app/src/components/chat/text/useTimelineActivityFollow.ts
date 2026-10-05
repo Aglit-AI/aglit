@@ -25,7 +25,7 @@ export function useTimelineActivityFollow({
       keys: new Set(activity.map(entry => entry.key)),
       latest: activity.reduce((value, entry) => Math.max(value, entry.timestamp), 0),
     };
-    const followsEnd = () => atBottomRef.current || scrollFrameRef.current !== null;
+    const followsEnd = () => atBottomRef.current;
     if (
       !previous ||
       previous.sessionId !== sessionId ||
