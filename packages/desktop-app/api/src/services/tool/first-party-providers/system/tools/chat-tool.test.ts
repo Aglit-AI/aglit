@@ -145,6 +145,20 @@ jest.mock('tsyringe', () => ({
 }));
 
 // Mock chat-history-service to break Electron chain
+jest.mock('../../../../task/task-email-relay-service', () => ({
+  TaskEmailRelayService: class TaskEmailRelayService {},
+}));
+jest.mock('../../../../task/task-scheduler-service', () => ({
+  TaskSchedulerService: class TaskSchedulerService {},
+}));
+jest.mock('../../../../voice/voice-stt-service', () => ({
+  writeWavFile: jest.fn(),
+}));
+jest.mock('../../../../voice/cartesia-speech-service', () => ({
+  resolveVoiceAndLanguage: jest.fn(),
+  synthesizeCartesiaToFile: jest.fn(),
+}));
+
 jest.mock('../../../../chat/chat-history-service', () => ({
   ChatHistoryService: MockChatHistoryService,
   updateSessionAgentMode: jest.fn().mockResolvedValue(undefined),
@@ -741,9 +755,6 @@ describe('ChatTool', () => {
         const { invokeSession, clearFinalizedFlag, clearClarificationFlag } =
           await import('../../../../chat/chat-orchestrator-service');
         const persistIdentity = jest.spyOn(chatTool, 'persistTaskRuntimeIdentity');
-        const appendEntry = jest
-          .spyOn(chatTool, 'appendConversationEntry')
-          .mockImplementation(() => undefined);
         jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue({
           agentId: 'test-agent',
           sessionPath: TEST_SESSION_PATH,
@@ -766,6 +777,7 @@ describe('ChatTool', () => {
               taskId: 'sender-task',
               taskRunId: 'sender-run',
               taskRunOwnerId: 'sender-owner',
+              hiddenFromConversation: true,
             },
           }
         );
@@ -779,23 +791,14 @@ describe('ChatTool', () => {
             author: { kind: 'agent', id: 'test-agent', displayName: 'Agle' },
           }),
         });
-        if (action === 'queue_message') {
-          expect(mockLogUserMessage).toHaveBeenCalledWith(
-            'test-session-123',
-            'test-agent',
-            attributedMessage
-          );
-        } else {
-          expect(appendEntry).toHaveBeenCalledWith(
-            TEST_SESSION_PATH,
-            attributedMessage,
-            expect.any(Object)
-          );
-        }
+        expect(mockLogUserMessage).toHaveBeenCalledWith(
+          'test-session-123', 'test-agent', attributedMessage
+        );
+        expect(mockLogUserMessage.mock.calls.at(-1)?.[2].metadata.hiddenFromConversation).toBeUndefined();
         expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
           'test-session-123',
           expect.stringContaining('The shared verification slot is ready.'),
-          expect.objectContaining({ source: 'agent_coordination' })
+          expect.objectContaining({ source: 'agent_coordination', hiddenFromConversation: true })
         );
       }
     );
@@ -4190,10 +4193,10 @@ describe('ChatTool', () => {
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'recovered-task-session',
         'Continue.',
-        {
+        expect.objectContaining({
           hiddenFromConversation: true,
           source: 'task_provider_recovery',
-        }
+        })
       );
       expect(mockLogUserMessage).toHaveBeenCalledWith(
         'recovered-task-session',
