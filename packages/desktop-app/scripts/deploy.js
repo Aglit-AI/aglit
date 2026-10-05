@@ -6007,6 +6007,7 @@ async function prepareManagedMacFastPayload({
       'sqlite-storage-worker.cjs',
       'sqlite-task-list-index.cjs',
       'sqlite-storage-revisions.cjs',
+      'sqlite-email-routing-index.cjs',
     ];
     const hasSqliteRuntime = () =>
       sqliteRuntimeFiles.every(filename =>
