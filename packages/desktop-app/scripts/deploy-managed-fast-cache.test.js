@@ -14,7 +14,27 @@ const {
   getTrackedWorkingTreeChanges,
   getManagedRolloutChangedFiles,
   shouldIncludeManagedRendererDelta,
+  findLatestCompletedCommittedSourceCommit,
 } = require('./deploy');
+
+test('public-only and legacy cache completion cannot become a runtime build baseline', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-baseline-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cache = path.join(root, 'cache-current');
+  fs.mkdirSync(cache);
+  const manifest = path.join(cache, 'committed-source-manifest.json');
+  const put = value => fs.writeFileSync(manifest, JSON.stringify({
+    status: 'completed', sourceCommit: 'current-source', ...value,
+  }));
+  put({ runtimeBuildCompleted: false });
+  assert.equal(findLatestCompletedCommittedSourceCommit(root, 'current-source'), null);
+  put({});
+  assert.equal(findLatestCompletedCommittedSourceCommit(root, 'current-source'), null);
+  put({ runtimeBuildCompleted: true });
+  assert.equal(findLatestCompletedCommittedSourceCommit(root, 'current-source'), 'current-source');
+  put({ runtimeBuildCompleted: true, status: 'failed' });
+  assert.equal(findLatestCompletedCommittedSourceCommit(root, 'current-source'), null);
+});
 
 test('managed UI and public proxy changes deploy only the main public worker', () => {
   assert.equal(

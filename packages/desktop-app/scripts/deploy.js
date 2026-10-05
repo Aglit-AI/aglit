@@ -10338,6 +10338,7 @@ function findLatestCompletedCommittedSourceCommit(committedSourceRoot, sourceCom
     .filter(
       manifest =>
         manifest?.status === 'completed' &&
+        manifest.runtimeBuildCompleted === true &&
         typeof manifest.sourceCommit === 'string' &&
         manifest.sourceCommit.trim().length > 0
     )
@@ -11070,6 +11071,22 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     });
     manifest.completedAt = new Date().toISOString();
     manifest.status = child.status === 0 ? 'completed' : 'failed';
+    // Publishing web assets proves no API/Electron build provenance. Retain a prior runtime
+    // proof for this exact cache, but never promote a public-only or dry-run cache into one.
+    manifest.runtimeBuildCompleted =
+      child.status === 0 &&
+      (manifest.runtimeBuildCompleted === true ||
+        !args.some(arg =>
+          [
+            '--managed-public-api-only',
+            '--dry-run',
+            '-n',
+            '--scan-only',
+            '--runtime-assets-only',
+            '--models-only',
+            '--runtime-tools-only',
+          ].includes(arg)
+        ));
     manifest.exitCode = child.status;
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
     if (child.error) {
@@ -11967,6 +11984,7 @@ function releaseLocalHeavyDeployLease(env = process.env) {
 }
 
 module.exports = {
+  findLatestCompletedCommittedSourceCommit,
   managedDeviceKvSyncArgs,
   releaseLocalHeavyDeployLease,
   stageManagedWindowsCodexRuntime,
