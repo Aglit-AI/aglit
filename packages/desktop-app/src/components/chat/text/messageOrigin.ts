@@ -24,5 +24,7 @@ export function getMessageOriginLink(message: { metadata?: Record<string, unknow
       employeeId: origin.deviceId,
       sessionId: origin.sessionId,
     }) + `?workspaceId=${encodeURIComponent(origin.workspaceId)}`;
-  return { label: `Sent from ${kind} ${origin.title}`, href };
+  const source = origin.kind === 'task' ? origin.ticketId?.trim() || origin.taskId : origin.title;
+  if (!source) return null;
+  return { label: `Sent from ${kind} ${source}`, href };
 }
