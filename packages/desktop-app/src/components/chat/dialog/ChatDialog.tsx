@@ -7114,7 +7114,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         hidePrewarmGreeting={hidePrewarmGreeting}
         filteredExamplePhrases={isMiniChatDialog ? examplePhrases : undefined}
         onExamplePhraseSelect={isMiniChatDialog ? handleExamplePhraseClick : undefined}
-        showExampleChipsInEmptyState={isMiniChatDialog}
+        showExampleChipsInEmptyState={false}
         compactSizing={useUniversalWindowedSizing}
         hasOlderHistory={hasOlderHistory}
         loadingOlderHistory={loadingOlderHistory}
@@ -7436,7 +7436,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               : sessionForTimeline?.followUpSuggestions,
             prewarmSuggestions: [],
             learnedSuggestions: [],
-            examplePhrases,
             awaitingUserMessage:
               !suppressInputSuggestions &&
               userMessageSentCounter === 0 &&
