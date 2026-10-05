@@ -4389,7 +4389,8 @@ app.post('/create-with-oauth', async c => {
     let usedNativeGoogleLoginIdentityToken = false;
 
     if (requestBody.provider === 'apple') {
-      // ==================== Apple Sign In Flow =============      provider = 'apple';
+      // ==================== Apple Sign In Flow =============
+      provider = 'apple';
       infoLog('🍎 [Hono] Processing Apple Sign In request');
 
       const {
@@ -4483,7 +4484,8 @@ app.post('/create-with-oauth', async c => {
         hasRefreshToken: !!refreshToken,
       });
     } else if (requestBody.provider === 'google') {
-      // ==================== Google Sign In Flow =============      provider = 'google';
+      // ==================== Google Sign In Flow =============
+      provider = 'google';
       const {
         authorizationCode,
         accessToken: googleApiAccessToken,
@@ -4647,7 +4649,8 @@ app.post('/create-with-oauth', async c => {
         googleUserId: userId,
       });
     } else if (requestBody.provider === 'facebook') {
-      // ==================== Facebook Login Flow =============      provider = 'facebook';
+      // ==================== Facebook Login Flow =============
+      provider = 'facebook';
       const { authorizationCode, redirectUri } = requestBody;
       const normalizedRedirectUri = redirectUri?.trim() || null;
 
@@ -5002,7 +5005,8 @@ app.post('/create-with-oauth', async c => {
       );
     }
 
-    // ==================== Common User Creation/Update Logic =============    const normalizedUserEmail = normalizeEmailAddress(userEmail);
+    // ==================== Common User Creation/Update Logic =============
+    const normalizedUserEmail = normalizeEmailAddress(userEmail);
     if (!normalizedUserEmail) {
       return c.json(
         {
