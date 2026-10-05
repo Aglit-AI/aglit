@@ -35,9 +35,9 @@ export function summarizeTaskForNavigation(task: Task): Record<string, unknown> 
     'requestedByEmail', 'parentTaskId', 'priority', 'resolution', 'chatSessionId',
     'latestRunId', 'latestRunExecution', 'latestRunChatSessionId', 'latestRunStatus', 'latestRunStartedAt',
     'latestRunFinishedAt', 'createdAt', 'updatedAt', 'nextRunAt',
-    'projectReference', 'chatTarget']) {
+    'projectReference', 'chatTarget', 'percentageComplete', 'progress']) {
     const value = (task as unknown as Record<string, unknown>)[key];
-    if (value !== undefined && (value !== null || key === 'nextRunAt')) summary[key] = value;
+    if (value !== undefined && (value !== null || key === 'nextRunAt' || key === 'percentageComplete')) summary[key] = value;
   }
   if (task.description) {
     summary.description = task.description.slice(0, 1200);

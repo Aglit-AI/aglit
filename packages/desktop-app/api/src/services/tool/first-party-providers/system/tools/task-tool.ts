@@ -73,6 +73,7 @@ import { handleTaskApprovalAction } from '../../../../task/task-approval-runtime
 import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
+import { recordProjectProgress } from '../../../../task/canonical-work-progress';
 import {
   getManagedWorkspaceAgent,
   getManagedWorkspaceDeviceAssignments,
@@ -759,6 +760,39 @@ export class TaskTool extends BaseTool {
     }
 
     try {
+      if (action === 'record_project_progress') {
+        const fields = ['action', 'task_id', 'operation', 'evidence_id', 'deliverable_ids', 'deliverable_id', 'decision', 'deployment_state'];
+        const metadata = ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
+        if (Object.keys(args).some(key => !fields.includes(key) && !metadata.includes(key)))
+          return this.createErrorResult('Unknown project progress input');
+        if (!context?.agentId || !context.sessionId || context.employeeTaskDelegation)
+          return this.createErrorResult('Authenticated canonical manager session is required');
+        const storage = container.resolve(FileStorageManager);
+        const workspace = await resolveWorkspaceScope(storage, {}, context);
+        if (workspace.workspaceIdSource !== 'session' || !workspace.workspaceId)
+          return this.createErrorResult('Authenticated workspace membership is required');
+        const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+        const manager = assignments.find(entry => entry.agentId === context.agentId &&
+          entry.primaryLaptopDeviceId === getLocalSessionDeviceId());
+        if (!manager || manager.managerEmployeeId)
+          return this.createErrorResult('Only the configured project manager may record delivery evidence');
+        if (typeof args.task_id !== 'string' || typeof args.evidence_id !== 'string')
+          return this.createErrorResult('Project and evidence references are required');
+        const project = await this.taskService.getTaskForLifecycle(args.task_id, workspace.workspaceId);
+        if (!project || project.workspaceId !== workspace.workspaceId)
+          return this.createErrorResult('Project not found in the authenticated workspace');
+        await recordProjectProgress(storage, project, context.agentId, {
+          operation: args.operation as 'declare_scope' | 'review' | 'deployment',
+          evidenceId: args.evidence_id,
+          deliverableIds: args.deliverable_ids as string[] | undefined,
+          deliverableId: args.deliverable_id as string | undefined,
+          decision: args.decision as 'pending' | 'accepted' | 'rejected' | undefined,
+          deploymentState: args.deployment_state as 'deployed' | 'not_deployed' | undefined,
+        }, async (id, workspaceId) => this.taskService.getTaskForLifecycle(id, workspaceId));
+        return this.createSuccessResult({ success: true, action,
+          task: materializeTaskForOutput((await this.taskService.attachCanonicalProgress([project]))[0]),
+        }, 'Recorded canonical project progress evidence');
+      }
       const requestedTaskId = taskActionIdentifier(action, args);
       if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_task', args).ok)
         return this.createErrorResult('Invalid scoped approval input.');
@@ -790,7 +824,9 @@ export class TaskTool extends BaseTool {
           action === 'add_participant' ||
           action === 'send_intro_email')
       ) {
-        requestedTask = await this.taskService.getTaskForExecution(requestedTaskId);
+        requestedTask = action === 'get'
+          ? await this.taskService.getTaskForLifecycle(requestedTaskId)
+          : await this.taskService.getTaskForExecution(requestedTaskId);
       }
 
       const authorization = authorizeTaskAction({
@@ -810,7 +846,10 @@ export class TaskTool extends BaseTool {
       });
       if (!authorization.allowed) return this.createErrorResult(authorization.reason);
 
-      if (!context?.employeeTaskDelegation && MANAGER_ROUTED_TASK_ACTIONS.has(action)) {
+      // get reads the same local canonical manager record returned by list. Execution/run
+      // operations still route to its employee; a missing employee mirror cannot hide
+      // the manager's accepted Completed record or substitute employee status for it.
+      if (!context?.employeeTaskDelegation && action !== 'get' && MANAGER_ROUTED_TASK_ACTIONS.has(action)) {
         const task = requestedTask;
         if (task?.delegatedExecution?.role === 'manager') {
           if (action === 'update' && args.status === 'completed') {
@@ -1036,6 +1075,8 @@ export class TaskTool extends BaseTool {
           return this.createSuccessResult(
             await handleTaskApprovalAction(inputArgs, context, this.taskService)
           );
+        case 'record_project_progress':
+          return this.createErrorResult('Project progress must pass the authenticated manager boundary');
         case 'create':
           return await this.createTask(scopedArgs);
         case 'create_ephemeral_browser_link_task':
@@ -2899,8 +2940,8 @@ export class TaskTool extends BaseTool {
         cursor: args.cursor,
       });
 
-    const enriched = await this.taskService.projectTaskPageExecution(
-      page.map(projectResolver.project)
+    const enriched = await this.taskService.attachCanonicalProgress(
+      await this.taskService.projectTaskPageExecution(page.map(projectResolver.project))
     );
 
     return this.createSuccessResult(
@@ -2930,7 +2971,9 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('taskId is required for get action');
     }
 
-    const task = await this.resolveAccessibleTask(taskId, args, { requireExecutable: true });
+    // Reads must preserve historical and manager records even when their execution payload
+    // no longer passes the current tool schema. Workspace authorization still applies.
+    const task = await this.resolveAccessibleTask(taskId, args);
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
@@ -2968,7 +3011,9 @@ export class TaskTool extends BaseTool {
       {
         success: true,
         action: 'get',
-        task: materializeTaskForOutput(projectResolver.project(task)),
+        task: materializeTaskForOutput(
+          (await this.taskService.attachCanonicalProgress([projectResolver.project(task)]))[0]
+        ),
         ...(latestRun
           ? {
               runId: latestRun.id,

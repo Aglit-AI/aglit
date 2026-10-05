@@ -40,6 +40,14 @@ describe('compactTaskForList', () => {
 
 
 describe('agent task navigation summary', () => {
+  it.each([null, 0, 50])('preserves canonical progress and its nullable percentage %s', percentageComplete => {
+    const progress = { percentageComplete, completed: percentageComplete === null ? null : percentageComplete / 25,
+      total: percentageComplete === null ? null : 4, basis: 'original_acceptance_todos',
+      reason: percentageComplete === null ? 'original_acceptance_scope_unavailable' : null };
+    const task = { id: 'task', status: 'completed', percentageComplete, progress } as any;
+    expect(summarizeTaskForNavigation(task)).toEqual(expect.objectContaining({ percentageComplete, progress }));
+  });
+
   it('bounds long handoffs while preserving paused ownership, project and original run identity', () => {
     const task = { id: 'task', name: 'Deliver outcome', status: 'paused', requestedByEmail: 'owner@example.com',
       parentTaskId: 'project', chatSessionId: 'original-chat', latestRunStatus: 'running',

@@ -43,6 +43,7 @@ import {
   recordDelegatedRepairProviderQuota,
 } from './delegated-repair-monitor';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
+import { attachCanonicalProgress, captureOriginalAcceptanceScope } from './canonical-work-progress';
 import {
   getTaskDefinitionAgentId,
   migrateAndValidatePersistedTaskDefinition,
@@ -2072,7 +2073,6 @@ export class TaskService {
         });
       }
       case 'session_resumed':
-      case 'todo_added':
       case 'approval_requested':
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
@@ -2081,6 +2081,19 @@ export class TaskService {
           resolution: null,
           resolutionNote: null,
         });
+      case 'todo_added': {
+        const task = await this.syncChatSessionTaskMetadata(sessionId, {
+          latestUpdate, status: 'active', waitingReason: null, resolution: null, resolutionNote: null,
+        });
+        if (task) {
+          const agentId = getTaskDefinitionAgentId(task);
+          if (agentId) {
+            await captureOriginalAcceptanceScope(this.storageManager, task, sessionId, agentId,
+              resolveSessionPath(this.storageManager, { sessionId, agentId }));
+          }
+        }
+        return task;
+      }
       case 'request_clarification':
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
@@ -3276,6 +3289,15 @@ export class TaskService {
       unknown
     >;
     return withoutTodoSummary as Task;
+  }
+
+  async attachCanonicalProgress(tasks: Task[]): Promise<Task[]> {
+    return attachCanonicalProgress(this.storageManager, tasks,
+      (sessionId, agentId) => resolveSessionPath(this.storageManager, { sessionId, agentId }),
+      async (taskId, workspaceId) => {
+        const task = await this.getTaskForLifecycle(taskId, workspaceId);
+        return task?.workspaceId === workspaceId ? task : null;
+      });
   }
 
   /**

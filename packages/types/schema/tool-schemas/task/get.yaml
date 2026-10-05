@@ -16,7 +16,7 @@ $defs:
             resolvedToolId: p1_task
       taskId:
         type: string
-        description: Task ID to retrieve.
+        description: ID of the local canonical task returned by list. Manager acceptance records are read locally; employee run evidence uses get_run. Historical task definitions remain readable without executable admission.
   P1TaskGetOutput:
     type: object
     required:
