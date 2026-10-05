@@ -215,16 +215,20 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                     guard let self else {
                         return
                     }
-                    if let error {
-                        self.emitError("Failed to send voice config: \(error.localizedDescription)")
-                        DispatchQueue.main.async {
+                    DispatchQueue.main.async {
+                        // Completion from a stopped/replaced socket must never acquire
+                        // the microphone or tear down the replacement transport.
+                        guard self.webSocketTask === task, !self.transportStoppedExplicitly else {
+                            resolver(["active": false, "platform": "ios", "cancelled": true])
+                            return
+                        }
+                        if let error {
+                            self.emitError("Failed to send voice config: \(error.localizedDescription)")
                             self.stopTransportInternal()
                             rejecter("VOICE_TRANSPORT_CONFIG_ERROR", "Failed to send native voice config", error)
+                            return
                         }
-                        return
-                    }
-                    self.receiveWebSocketMessages()
-                    DispatchQueue.main.async {
+                        self.receiveWebSocketMessages(from: task)
                         do {
                             try self.startAudioCapture()
                             self.logNative("voice capture started sessionId=\(sessionId ?? "unknown")")
@@ -273,7 +277,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
         }
         task.send(.string(messageJson as String)) { error in
             if let error {
-                self.handleTransportFailure("message send", error: error)
+                self.handleTransportFailure("message send", error: error, task: task)
                 resolver(false)
             } else {
                 resolver(true)
@@ -395,7 +399,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                     self?.pendingAudioFrameCount = max(0, (self?.pendingAudioFrameCount ?? 1) - 1)
                 }
                 if let error {
-                    self?.handleTransportFailure("audio send", error: error)
+                    self?.handleTransportFailure("audio send", error: error, task: task)
                 } else {
                     self?.noteAudioFrameSent(byteCount: payload.count, energy: energy)
                 }
@@ -429,47 +433,51 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
         }
     }
 
-    private func receiveWebSocketMessages() {
-        webSocketTask?.receive { [weak self] result in
+    private func receiveWebSocketMessages(from task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
             guard let self else {
                 return
             }
-            switch result {
-            case .success(let message):
-                switch message {
-                case .string(let text):
-                    self.emitJson(text)
-                case .data(let data):
-                    let audioData = self.decryptIfNeeded(data) ?? data
-                    self.logNative("tts audio received bytes=\(audioData.count) appState=\(UIApplication.shared.applicationState.rawValue)")
-                    DispatchQueue.main.async {
+            DispatchQueue.main.async {
+                guard self.webSocketTask === task, !self.transportStoppedExplicitly else {
+                    return
+                }
+                switch result {
+                case .success(let message):
+                    switch message {
+                    case .string(let text):
+                        self.emitJson(text)
+                    case .data(let data):
+                        let audioData = self.decryptIfNeeded(data) ?? data
+                        self.logNative("tts audio received bytes=\(audioData.count) appState=\(UIApplication.shared.applicationState.rawValue)")
                         self.updateVoiceLiveActivity(
                             status: "Speaking",
                             detail: "Aglit is responding",
                             isMicrophoneActive: true,
                             isSpeaking: true
                         )
-                    }
-                    self.playAudio(audioData)
-                    DispatchQueue.main.async {
+                        self.playAudio(audioData, task: task)
                         self.emitTransportEvent([
                             "type": "tts_audio",
                             "byteLength": audioData.count
                         ])
+                    @unknown default:
+                        break
                     }
-                @unknown default:
-                    break
+                    self.receiveWebSocketMessages(from: task)
+                case .failure(let error):
+                    self.logNative("websocket receive failed error=\(error.localizedDescription)")
+                    self.handleTransportFailure("receive", error: error, task: task)
                 }
-                self.receiveWebSocketMessages()
-            case .failure(let error):
-                self.logNative("websocket receive failed error=\(error.localizedDescription)")
-                self.handleTransportFailure("receive", error: error)
             }
         }
     }
 
-    private func playAudio(_ data: Data) {
+    private func playAudio(_ data: Data, task: URLSessionWebSocketTask) {
         DispatchQueue.main.async {
+            guard self.webSocketTask === task, !self.transportStoppedExplicitly else {
+                return
+            }
             do {
                 let player = try AVAudioPlayer(data: data)
                 player.delegate = self
@@ -494,8 +502,11 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
         }
     }
 
-    private func handleTransportFailure(_ stage: String, error: Error) {
+    private func handleTransportFailure(_ stage: String, error: Error, task: URLSessionWebSocketTask? = nil) {
         DispatchQueue.main.async {
+            if let task, self.webSocketTask !== task {
+                return
+            }
             guard !self.transportStoppedExplicitly else {
                 return
             }
@@ -522,6 +533,9 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             )
             self.logNative("voice transport reconnect scheduled stage=\(stage) attempt=\(attempt) delay=\(String(format: "%.2f", delay))")
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                if let task, self.webSocketTask !== task {
+                    return
+                }
                 self.reconnectScheduled = false
                 self.restartVoiceTransportFromStoredOptions()
             }
@@ -584,13 +598,16 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                 guard let self else {
                     return
                 }
-                if let error {
-                    self.handleTransportFailure("config reconnect", error: error)
-                    return
-                }
-                self.reconnectAttemptCount = 0
-                self.receiveWebSocketMessages()
                 DispatchQueue.main.async {
+                    guard self.webSocketTask === task, !self.transportStoppedExplicitly else {
+                        return
+                    }
+                    if let error {
+                        self.handleTransportFailure("config reconnect", error: error, task: task)
+                        return
+                    }
+                    self.reconnectAttemptCount = 0
+                    self.receiveWebSocketMessages(from: task)
                     do {
                         try self.startAudioCapture()
                         self.logNative("voice capture restarted sessionId=\(sessionId ?? "unknown")")
@@ -601,7 +618,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                             isSpeaking: false
                         )
                     } catch {
-                        self.handleTransportFailure("capture reconnect", error: error)
+                        self.handleTransportFailure("capture reconnect", error: error, task: task)
                     }
                 }
             }
