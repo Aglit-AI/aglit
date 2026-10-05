@@ -101,6 +101,8 @@ describe('PasswordsTool', () => {
       x_aglit_ai_risk_score: 60 }, iosContext);
     expect(result.isError).toBe(true);
     expect(getManagedWorkspaceDeviceAssignments).not.toHaveBeenCalled();
+  });
+
   it('accepts audit metadata on a configured credential lookup', async () => {
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'missing-device';
     process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT = path.join(os.tmpdir(), 'missing-root');
