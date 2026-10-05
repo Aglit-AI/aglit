@@ -29,7 +29,10 @@ import {
 
 import { getApiUrl } from '../../../config/api';
 import { executeTool } from '../../../hooks/useToolsAPI';
+import { useRemoteWorkspaceSelection } from '../../../hooks/useRemoteWorkspaceSelection';
+import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { Dialog } from '../../Dialog';
+import { TeamAccessSettings } from '../../settings/TeamAccessSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { SessionSecurityTab } from './SessionSecurityTab';
 import { useSessionProfiles } from './useSessionProfiles';
@@ -140,6 +143,7 @@ export type AgentMemoryTab =
   | 'approvals'
   | 'proposals'
   | 'facts'
+  | 'access'
   | 'security'
   | 'mishearings';
 
@@ -286,6 +290,11 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   equipmentDevices = [],
 }: AgentMemoryDialogProps) {
   const { t } = useTypedTranslation();
+  const { selectedWorkspace, deviceId } = useRemoteWorkspaceSelection();
+  const deviceTeamId = useRemoteBootstrapStore(state =>
+    state.remoteHeaderDevices.find(device => device.deviceId === deviceId)?.employeeTeam?.id
+  );
+  const teamId = selectedWorkspace.teamId?.trim() || deviceTeamId;
   const [activeTab, setActiveTab] = useState<AgentMemoryTab>('overview');
   const [agentConfig, setAgentConfig] = useState<AgentConfigData | null>(initialAgentConfig);
   const [memories, setMemories] = useState<AgentMemoriesData | null>(null);
@@ -1093,7 +1102,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
   const tabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
     { id: 'overview', label: 'System Prompt', icon: <Bot className="h-3.5 w-3.5" /> },
-    { id: 'security', label: 'Access', icon: <Shield className="h-3.5 w-3.5" /> },
+    { id: 'security', label: 'Permissions', icon: <Shield className="h-3.5 w-3.5" /> },
+    { id: 'access', label: 'Access', icon: <UserPlus className="h-3.5 w-3.5" /> },
     { id: 'passwords', label: 'Passwords', icon: <KeyRound className="h-3.5 w-3.5" /> },
     { id: 'approvals', label: 'Approval Settings', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
@@ -2537,6 +2547,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
             {activeTab === 'approvals' && renderApprovalSettingsTab()}
             {activeTab === 'facts' && renderFactsTab()}
             {activeTab === 'security' && renderSecurityTabV2()}
+            {activeTab === 'access' && <TeamAccessSettings teamId={teamId} />}
           </div>
         </div>
       </div>

@@ -86,11 +86,11 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
     );
   if (loading) return <p className="text-[12px] text-slate-400">Loading team access…</p>;
   return (
-    <div className="space-y-5 text-[12px] text-slate-200">
+    <div className="space-y-5 rounded-2xl bg-slate-950 p-4 text-[12px] text-slate-200">
       <div>
-        <h2 className="text-[15px] font-semibold text-slate-50">People</h2>
+        <h2 className="text-[15px] font-semibold text-slate-50">Access</h2>
         <p className="mt-1 text-slate-400">
-          Invite someone to your team. Member requests need a reason and manager approval.
+          Manage the emails allowed to use this team and invite someone new. Member requests need a reason and manager approval.
         </p>
       </div>
       {error && (
@@ -189,7 +189,8 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
           </ul>
           {policy.canManage && (
             <>
-              <ul className="space-y-2">
+              <h3 className="font-semibold">Allowed emails and invitations</h3>
+              <ul aria-label="Allowed emails and invitations" className="space-y-2">
                 {policy.members.map(member => (
                   <li key={member.email} className="rounded-xl border border-slate-700/60 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -233,7 +234,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                 ))}
               </ul>
               <div>
-                <h3 className="font-semibold">Email patterns</h3>
+                <h3 className="font-semibold">Email whitelist</h3>
                 <p className="mt-1 text-slate-400">
                   New patterns allow matching users to accept an invitation. Existing patterns
                   retain their original device access.

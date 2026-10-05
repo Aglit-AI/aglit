@@ -2372,11 +2372,10 @@ managed_macos_retention_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_RETEN
 managed_macos_replayd_watchdog_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64']
 managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
-guest_full_bundle_min_free_kib = 12 * 1024 * 1024
-# Runtime-only candidates clone the serving bundle with APFS copy-on-write and
-# replace a small runtime payload. Keep a separate safety reserve so the full
-# physical bundle size does not block an otherwise isolated delta promotion.
-guest_runtime_delta_min_free_kib = 4 * 1024 * 1024
+guest_full_bundle_min_free_kib = 25 * 1024 * 1024
+# Keep the installation reserve on the guest filesystem in both modes.
+# Host transport separately budgets measured staging/backing-image writes.
+guest_runtime_delta_min_free_kib = 25 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -3281,25 +3280,9 @@ vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
-host_has_headroom() {{
-  local free_kib
-  free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 25 * 1024 * 1024 ))
-}}
-
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
-    continue
-  fi
-
-  if ! host_has_headroom; then
-    printf 'Host disk below 25 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-    sleep 30
     continue
   fi
 
@@ -8337,25 +8320,9 @@ vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
-host_has_headroom() {{
-  local free_kib
-  free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 25 * 1024 * 1024 ))
-}}
-
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
-    continue
-  fi
-
-  if ! host_has_headroom; then
-    printf 'Host disk below 25 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-    sleep 30
     continue
   fi
 

@@ -9,7 +9,10 @@ import { resolveSessionPath } from './session-path-resolver';
 import { buildMessageOrigin } from './message-origin';
 
 /** Resolve only the exact caller-owned session; absence never invents an origin. */
-export async function resolveMessageOrigin(context?: ToolExecutionContext) {
+export async function resolveMessageOrigin(
+  context?: ToolExecutionContext,
+  signingDeviceId?: string
+) {
   if (!context?.agentId || !context.sessionId) return undefined;
   try {
     const storage = container.resolve(FileStorageManager);
@@ -28,7 +31,13 @@ export async function resolveMessageOrigin(context?: ToolExecutionContext) {
             .catch(() => null)
         : null;
     return buildMessageOrigin(
-      { agentId: context.agentId, sessionId: context.sessionId, deviceId: getDeviceId() },
+      {
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        // Signed employee requests must use their verified managed identity, which can differ
+        // from the hardware hash of the VM. This value comes from the internal signer only.
+        deviceId: signingDeviceId ?? getDeviceId(),
+      },
       config,
       task
     );

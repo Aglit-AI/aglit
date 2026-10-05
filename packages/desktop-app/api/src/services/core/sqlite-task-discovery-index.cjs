@@ -1,0 +1,344 @@
+'use strict';
+
+const { createHash } = require('node:crypto');
+
+// A relational read projection of canonical storage_entries, not another JSON store.
+// Persistent triggers also cover writes by an overlapping older runtime generation.
+module.exports = function createTaskDiscoveryIndex(database) {
+  const columns =
+    'id, workspace_id, agent_id, ticket, name, title, status, parent_id, kind, updated_at, chat_session_id';
+  const source = ref => `
+    json_extract(${ref}.value, '$.id'),
+    COALESCE(json_extract(${ref}.value, '$.workspaceId'), ''),
+    COALESCE(json_extract(${ref}.value, '$.sequence.tool.config.agentId'), ''),
+    lower(COALESCE(json_extract(${ref}.value, '$.ticketId'), '')),
+    COALESCE(json_extract(${ref}.value, '$.name'), ''),
+    lower(COALESCE(json_extract(${ref}.value, '$.name'), '')),
+    COALESCE(json_extract(${ref}.value, '$.status'), ''),
+    COALESCE(json_extract(${ref}.value, '$.parentTaskId'), ''),
+    COALESCE(json_extract(${ref}.value, '$.kind'), 'task'),
+    ${ref}.updated_at,
+    COALESCE(json_extract(${ref}.value, '$.chatSessionId'), '')`;
+  const valid = ref => `${ref}.namespace = 'tasks' AND ${ref}.key LIKE 'task:%'
+    AND ${ref}.deleted = 0 AND json_valid(${ref}.value)
+    AND COALESCE(json_extract(${ref}.value, '$.delegatedExecution.role'), '') <> 'manager'
+    AND json_extract(${ref}.value, '$.id') = substr(${ref}.key, 6)`;
+  database.exec('SAVEPOINT task_discovery_install');
+  try {
+    database.exec(
+      'CREATE TABLE IF NOT EXISTS task_discovery_schema (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL)'
+    );
+    const installed = database
+      .prepare('SELECT version FROM task_discovery_schema WHERE id = 1')
+      .get();
+    if (installed && installed.version !== 1)
+      throw new Error('Unsupported task discovery projection version');
+    // Bump the version and migrate here when projection fields or triggers change.
+    // Unversioned experimental projections are rebuilt atomically from canonical rows.
+    if (!installed)
+      database.exec(`
+      DROP TRIGGER IF EXISTS task_discovery_insert;
+      DROP TRIGGER IF EXISTS task_discovery_update;
+      DROP TRIGGER IF EXISTS task_discovery_delete;
+      DROP TABLE IF EXISTS task_discovery_index;
+    `);
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS task_discovery_index (
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+        ticket TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
+        parent_id TEXT NOT NULL, kind TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        chat_session_id TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS task_discovery_owner_cursor
+        ON task_discovery_index(workspace_id, agent_id, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS task_discovery_owner_status_cursor
+        ON task_discovery_index(workspace_id, agent_id, status, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS task_discovery_owner_ticket
+        ON task_discovery_index(workspace_id, agent_id, ticket, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS task_discovery_owner_title
+        ON task_discovery_index(workspace_id, agent_id, title, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS task_discovery_parent
+        ON task_discovery_index(workspace_id, parent_id);
+      CREATE TRIGGER IF NOT EXISTS task_discovery_insert AFTER INSERT ON storage_entries
+        WHEN NEW.namespace = 'tasks' AND NEW.key LIKE 'task:%'
+      BEGIN
+        DELETE FROM task_discovery_index WHERE id = substr(NEW.key, 6);
+        INSERT INTO task_discovery_index (${columns})
+          SELECT ${source('NEW')} WHERE ${valid('NEW')};
+      END;
+      CREATE TRIGGER IF NOT EXISTS task_discovery_update AFTER UPDATE ON storage_entries
+        WHEN OLD.namespace = 'tasks' OR NEW.namespace = 'tasks'
+      BEGIN
+        DELETE FROM task_discovery_index WHERE id = substr(OLD.key, 6) AND OLD.key LIKE 'task:%';
+        DELETE FROM task_discovery_index WHERE id = substr(NEW.key, 6) AND NEW.key LIKE 'task:%';
+        INSERT INTO task_discovery_index (${columns})
+          SELECT ${source('NEW')} WHERE ${valid('NEW')};
+      END;
+      CREATE TRIGGER IF NOT EXISTS task_discovery_delete AFTER DELETE ON storage_entries
+        WHEN OLD.namespace = 'tasks' AND OLD.key LIKE 'task:%'
+      BEGIN DELETE FROM task_discovery_index WHERE id = substr(OLD.key, 6); END;
+    `);
+    // One-time SQL backfill. Future reads and writes never rehydrate the catalogue.
+    if (!installed)
+      database.exec(`
+      INSERT INTO task_discovery_index (${columns})
+      SELECT ${source('entry')} FROM storage_entries entry WHERE ${valid('entry')};
+      INSERT INTO task_discovery_schema VALUES(1, 1);
+    `);
+    database.exec('RELEASE task_discovery_install');
+  } catch (error) {
+    database.exec('ROLLBACK TO task_discovery_install');
+    database.exec('RELEASE task_discovery_install');
+    throw error;
+  }
+
+  const hasRuntimeRuns = Boolean(
+    database
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_runtime_runs'")
+      .get()
+  );
+  if (hasRuntimeRuns)
+    database.exec(
+      'CREATE INDEX IF NOT EXISTS task_runtime_discovery_latest ON task_runtime_runs(task_id, enqueued_at DESC, id DESC)'
+    );
+  const runColumns = hasRuntimeRuns
+    ? new Set(
+        database
+          .prepare('PRAGMA table_info(task_runtime_runs)')
+          .all()
+          .map(row => row.name)
+      )
+    : new Set();
+  const optionalRunColumns = ['owner_id', 'lease_expires_at', 'wait_reason']
+    .map(name => (runColumns.has(name) ? name : `NULL AS ${name}`))
+    .join(', ');
+  const latestRun = hasRuntimeRuns
+    ? database.prepare(
+        `SELECT id, session_id, state, ${optionalRunColumns} FROM task_runtime_runs WHERE task_id = ? ORDER BY enqueued_at DESC, id DESC LIMIT 1`
+      )
+    : null;
+
+  function buildQuery({ workspaceId, agentId, authorizedAgentIds = [agentId], query = {} }) {
+    if (typeof workspaceId !== 'string' || !workspaceId || typeof agentId !== 'string' || !agentId)
+      throw new Error('Authorized workspace and owner are required');
+    if (
+      !Array.isArray(authorizedAgentIds) ||
+      !authorizedAgentIds.length ||
+      authorizedAgentIds.length > 100 ||
+      !authorizedAgentIds.includes(agentId) ||
+      authorizedAgentIds.some(id => typeof id !== 'string' || !id)
+    )
+      throw new Error('Authorized ancestry owners are required');
+    const ancestryOwners = [...new Set(authorizedAgentIds)].sort();
+    const allowed = new Set([
+      'search',
+      'status',
+      'project_id',
+      'limit',
+      'cursor',
+      'current_only',
+      'details',
+    ]);
+    for (const field of ['current_only', 'details'])
+      if (query[field] !== undefined && typeof query[field] !== 'boolean')
+        throw new Error('Invalid task discovery view');
+    if (query.details && (!query.search || query.current_only || query.cursor))
+      throw new Error('Exact task details required');
+    if (
+      !query ||
+      typeof query !== 'object' ||
+      Array.isArray(query) ||
+      Object.keys(query).some(key => !allowed.has(key))
+    )
+      throw new Error('Unknown task discovery input');
+    if (
+      query.status !== undefined &&
+      !['draft', 'active', 'paused', 'completed'].includes(query.status)
+    )
+      throw new Error('Invalid task status');
+    for (const [field, max] of [
+      ['search', 200],
+      ['project_id', 256],
+      ['cursor', 2048],
+    ]) {
+      if (
+        query[field] !== undefined &&
+        (typeof query[field] !== 'string' || !query[field].trim() || query[field].length > max)
+      )
+        throw new Error('Invalid task discovery ' + field);
+    }
+    const requestedLimit = query.limit === undefined ? 50 : query.limit;
+    if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100)
+      throw new Error('Invalid task limit');
+    const limit = query.details ? 1 : requestedLimit;
+    const search = query.search?.trim().toLowerCase();
+    const signature = createHash('sha256')
+      .update(
+        JSON.stringify([
+          workspaceId,
+          agentId,
+          ancestryOwners,
+          search,
+          query.status,
+          query.project_id,
+          query.current_only,
+          query.details,
+        ])
+      )
+      .digest('hex');
+    const params = [workspaceId, agentId];
+    const where = ['task.workspace_id = ?', 'task.agent_id = ?'];
+    if (query.current_only) where.push("task.status IN ('active', 'paused')");
+    if (query.status) {
+      where.push('task.status = ?');
+      params.push(query.status);
+    }
+    if (search) {
+      // Ticket-shaped searches never fall through to a description/title mention.
+      if (/^[a-z][a-z0-9]*-[1-9][0-9]*$/.test(search)) {
+        where.push('task.ticket = ?');
+        params.push(search);
+      } else {
+        const exact = database
+          .prepare(
+            `
+          SELECT id FROM task_discovery_index
+          WHERE workspace_id = ? AND agent_id = ? AND id = ?`
+          )
+          .get(workspaceId, agentId, query.search.trim());
+        if (query.details && !exact)
+          throw new Error('Task details require an exact ticket or canonical task ID');
+        where.push(exact ? 'task.id = ?' : 'task.title = ?');
+        params.push(exact ? exact.id : search);
+      }
+    }
+    if (query.project_id) {
+      // Ancestry is resolved in SQL inside the same workspace. UNION
+      // terminate malformed cycles; inaccessible ancestors cannot supply a project.
+      where.push(`task.id IN (
+        WITH RECURSIVE descendants(id) AS (
+          SELECT id FROM task_discovery_index
+          WHERE workspace_id = ? AND id = ? AND kind = 'project' AND agent_id IN (${ancestryOwners.map(() => '?').join(',')})
+          UNION
+          SELECT child.id FROM task_discovery_index child JOIN descendants parent ON child.parent_id = parent.id
+          WHERE child.workspace_id = ? AND child.agent_id IN (${ancestryOwners.map(() => '?').join(',')})
+        ) SELECT id FROM descendants
+      )`);
+      params.push(workspaceId, query.project_id, ...ancestryOwners, workspaceId, ...ancestryOwners);
+    }
+    if (query.cursor) {
+      let cursor;
+      try {
+        cursor = JSON.parse(Buffer.from(query.cursor, 'base64url').toString());
+      } catch {}
+      if (
+        !cursor ||
+        cursor.signature !== signature ||
+        !Number.isSafeInteger(cursor.updated_at) ||
+        typeof cursor.id !== 'string' ||
+        !cursor.id ||
+        Object.keys(cursor).sort().join() !== 'id,signature,updated_at'
+      )
+        throw new Error('Invalid task cursor; restart with the current scope and filters');
+      where.push('(task.updated_at < ? OR (task.updated_at = ? AND task.id < ?))');
+      params.push(cursor.updated_at, cursor.updated_at, cursor.id);
+    }
+    let currentOrder = '';
+    if (
+      query.current_only &&
+      hasRuntimeRuns &&
+      runColumns.has('owner_id') &&
+      runColumns.has('lease_expires_at')
+    ) {
+      currentOrder = `CASE WHEN EXISTS (SELECT 1 FROM task_runtime_runs live WHERE live.task_id=task.id AND live.state IN ('running','starting') AND live.owner_id IS NOT NULL AND live.owner_id<>'' AND live.lease_expires_at>? AND live.id=(SELECT newest.id FROM task_runtime_runs newest WHERE newest.task_id=task.id ORDER BY newest.enqueued_at DESC,newest.id DESC LIMIT 1)) THEN 0 ELSE 1 END, `;
+      params.push(Date.now());
+    }
+    return {
+      sql: `SELECT task.id AS task_id, upper(task.ticket) AS ticket_id, task.name, task.status,
+        task.workspace_id, task.agent_id, task.parent_id, task.kind, task.updated_at, task.chat_session_id
+        FROM task_discovery_index task WHERE ${where.join(' AND ')}
+        ORDER BY ${currentOrder}task.updated_at DESC, task.id DESC LIMIT ?`,
+      params: [...params, limit + 1],
+      limit,
+      signature,
+    };
+  }
+
+  const query = request => {
+    const built = buildQuery(request);
+    const rows = database.prepare(built.sql).all(...built.params);
+    if (request.query?.details && rows.length > 1)
+      throw new Error('Ambiguous canonical ticket; use an exact task ID');
+    const page = rows.slice(0, built.limit);
+    const last = page.at(-1);
+    return {
+      tasks: page.map(row => {
+        const run = latestRun?.get(row.task_id);
+        const liveState = run && ['running', 'starting'].includes(run.state);
+        const active = Boolean(
+          liveState && run.owner_id && Number(run.lease_expires_at) > Date.now()
+        );
+        const unavailable = !run || (liveState && !active);
+        let details;
+        if (request.query?.details) {
+          const source = database
+            .prepare(
+              "SELECT value FROM storage_entries WHERE namespace='tasks' AND key=? AND deleted=0"
+            )
+            .get('task:' + row.task_id);
+          const task = source ? JSON.parse(source.value) : null;
+          if (
+            task &&
+            task.workspaceId === request.workspaceId &&
+            task.sequence?.tool?.config?.agentId === request.agentId
+          )
+            details = Object.fromEntries(
+              [
+                'id',
+                'ticketId',
+                'name',
+                'description',
+                'status',
+                'kind',
+                'parentTaskId',
+                'workspaceId',
+              ]
+                .filter(key => typeof task[key] === 'string')
+                .map(key => [key, task[key].slice(0, 20000)])
+            );
+        }
+        return {
+          ...row,
+          run_id: run?.id ?? null,
+          run_state: unavailable ? (run ? 'unavailable' : null) : run.state,
+          run_is_active: active,
+          run_availability: unavailable ? 'unavailable' : 'available',
+          run_reason: unavailable
+            ? run
+              ? 'The last active state has no current owner lease.'
+              : 'No durable run is available.'
+            : (run.wait_reason ?? null),
+          ...(details ? { task_details: details } : {}),
+          chat_session_id: run?.session_id || row.chat_session_id,
+        };
+      }),
+      has_more: rows.length > built.limit,
+      ...(rows.length > built.limit
+        ? {
+            next_cursor: Buffer.from(
+              JSON.stringify({
+                signature: built.signature,
+                updated_at: last.updated_at,
+                id: last.task_id,
+              })
+            ).toString('base64url'),
+          }
+        : {}),
+    };
+  };
+  query.explain = request => {
+    const built = buildQuery(request);
+    return database.prepare('EXPLAIN QUERY PLAN ' + built.sql).all(...built.params);
+  };
+  return query;
+};

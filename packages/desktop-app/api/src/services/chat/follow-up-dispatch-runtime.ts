@@ -33,7 +33,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         config?.terminalReason === 'cancelled'
       );
     },
-    launch: async (intent) => {
+    launch: async intent => {
       if (!(await isCurrentManagedGenerationProcess())) return false;
       const { TaskSchedulerService } = await import('../task/task-scheduler-service');
       const taskRunIdentity = await container
@@ -60,7 +60,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         isSubInvocation: false,
         taskRunIdentity: taskRunIdentity ?? undefined,
         codexResumeSessionId: extractLatestCodexSessionIdFromLog(
-          path.join(intent.sessionPath, 'codex-cli.log'),
+          path.join(intent.sessionPath, 'codex-cli.log')
         ),
         grokResumeSessionId: extractLatestGrokSessionId(intent.sessionPath),
         returnAfterStart: true,

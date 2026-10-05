@@ -48,7 +48,11 @@ export async function queueProviderFollowUp(options: {
       // Queue before the timeline acknowledgement. The mailbox deduplicates the same ID
       // if logging fails; never acknowledge text while silently dropping its attachments.
       const intent = await options.dispatcher.prepare({
-        agentId, sessionId, sessionPath, messageId, userInitiated: true,
+        agentId,
+        sessionId,
+        sessionPath,
+        messageId,
+        userInitiated: true,
       });
       options.deliver(deliveryMessage);
       await options.logMessage({

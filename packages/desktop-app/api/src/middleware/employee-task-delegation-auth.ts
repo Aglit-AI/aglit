@@ -6,6 +6,8 @@ import { container } from 'tsyringe';
 import {
   parseEmployeeTaskRequest,
   parseEmployeeCapacityRequest,
+  parseEmployeeTaskDiscoveryRequest,
+  isEmployeeTaskDiscoveryAuthorized,
   parseEmployeeTaskContinuationRequest,
   parseEmployeeTaskDelegation,
   employeeTaskCreationRequestId,
@@ -94,9 +96,15 @@ export async function authenticateEmployeeTaskDelegation(
       !file && req.body?.method === 'employee/capacity'
         ? parseEmployeeCapacityRequest(req.body)
         : null;
-    const parsed = file || capacity || continuation ? null : parseEmployeeTaskRequest(req.body);
+    const discovery =
+      !file && req.body?.method === 'employee/tasks'
+        ? parseEmployeeTaskDiscoveryRequest(req.body)
+        : null;
+    const parsed =
+      file || capacity || continuation || discovery ? null : parseEmployeeTaskRequest(req.body);
     const authScope =
       continuation?.continuation ??
+      discovery?.delegation ??
       capacity?.delegation ??
       decoded?.manifest.delegation ??
       parsed!.delegation;
@@ -189,7 +197,12 @@ export async function authenticateEmployeeTaskDelegation(
                 : undefined
       ) &&
       route[1] === peer!.recipient.agentId;
-    if (!managerAuthorized && !peerAuthorized) return deny(403, 'Employee relationship denied');
+    const discoveryAuthorized =
+      Boolean(discovery) &&
+      isEmployeeTaskDiscoveryAuthorized(authScope, assignments, deviceCatalog) &&
+      route[1] === authScope.agentId;
+    if (discovery ? !discoveryAuthorized : !managerAuthorized && !peerAuthorized)
+      return deny(403, 'Employee relationship denied');
     if (continuation) {
       const continuationScope = continuation.continuation;
       const tasks = container.resolve(TaskService);
@@ -220,14 +233,15 @@ export async function authenticateEmployeeTaskDelegation(
       res.json({ result: { delegation: persisted } });
       return true;
     }
-    if (capacity) {
+    if (capacity || discovery) {
       // Relationship/owner/signature/destination proof above is the full read-only boundary.
       // Claim the request before exposing metadata; never create a synthetic control session.
       const claimsRoot = path.join(storage.userDataPath, 'employee-delegation', 'requests');
       await fs.mkdir(claimsRoot, { recursive: true });
       const claimPath = path.join(
         claimsRoot,
-        hash(JSON.stringify([signed.deviceId, 'capacity', authScope])) + '.json'
+        hash(JSON.stringify([signed.deviceId, discovery ? 'discovery' : 'capacity', authScope])) +
+          '.json'
       );
       try {
         await fs.writeFile(claimPath, JSON.stringify({ receivedAt: new Date().toISOString() }), {
@@ -239,7 +253,8 @@ export async function authenticateEmployeeTaskDelegation(
           return deny(409, 'Employee request already consumed');
         throw error;
       }
-      (req as EmployeeAuthenticatedRequest).employeeCapacity = capacity.delegation;
+      if (discovery) (req as EmployeeAuthenticatedRequest).employeeTaskDiscovery = discovery;
+      else (req as EmployeeAuthenticatedRequest).employeeCapacity = capacity!.delegation;
       authenticated.add(req);
       return true;
     }

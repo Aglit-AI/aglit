@@ -83,7 +83,7 @@ export class FollowUpDispatcher {
   async reconcile(sessionId?: string): Promise<void> {
     const records = await this.deps.storage.taskRuntime<FollowUpDispatchRecord[]>(
       'follow-up.list',
-      { sessionId },
+      { sessionId }
     );
     for (const record of records) {
       try {

@@ -70,7 +70,7 @@ describe('follow-up runtime dispatch boundaries', () => {
         sessionId: 'session',
         codexResumeSessionId: 'original-thread',
         recordUserMessage: false,
-      }),
+      })
     );
     expect(jest.mocked(invokeSession).mock.calls[0][0]).not.toHaveProperty('provider');
     expect(jest.mocked(invokeSession).mock.calls[0][0]).not.toHaveProperty('model');

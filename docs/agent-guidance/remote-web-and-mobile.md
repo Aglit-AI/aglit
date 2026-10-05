@@ -1,5 +1,24 @@
 # Aglit guidance
 
+## Agent settings: permissions and team access
+
+The Agent Settings dialog has separate Permissions and Access tabs. Permissions
+shows the agent's tools and website, folder, and app capabilities. Access opens
+the existing authenticated team access policy: allowed emails, invitations,
+approval requests, delivery status, and email whitelist patterns. The selected
+workspace's team identity takes precedence over the device's employee team.
+The backend policy remains authoritative for access and management rights;
+showing a tab or selecting a team never grants permission.
+
+```mermaid
+flowchart LR
+  Settings[Agent Settings] --> Permissions[Permissions: tools and profiles]
+  Settings --> Access[Access: selected workspace team]
+  Access --> Policy[Authenticated team access API]
+  Policy --> Emails[Allowed emails and invitations]
+  Policy --> Whitelist[Email whitelist]
+```
+
 ## Employee switch loading
 
 Employee selection keeps the account shell, selector and new-chat composer mounted

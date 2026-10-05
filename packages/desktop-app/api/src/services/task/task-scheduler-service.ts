@@ -1994,7 +1994,10 @@ export class TaskSchedulerService {
       if (run.sessionId && !providerAlive) {
         // A surviving MCP helper is transport, not model-turn ownership. Only the persisted
         // invocation can supply a replacement provider PID; native resume retains its writer lock.
-        const replacementPid = await this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
+        const replacementPid = await this.readPersistedProviderInvocationPid(
+          run.sessionId,
+          run.taskId
+        );
         const priorProviderIsDead =
           !providerPid || !(await this.isManagedProviderProcessAlive(providerPid));
         if (replacementPid && replacementPid !== providerPid && priorProviderIsDead) {
@@ -2581,7 +2584,9 @@ export class TaskSchedulerService {
     if (
       !persistedRun ||
       !(
-        (run.state === 'running' && persistedRun.status === 'pending' && !persistedRun.finishedAt) ||
+        (run.state === 'running' &&
+          persistedRun.status === 'pending' &&
+          !persistedRun.finishedAt) ||
         (persistedRun.status === 'failed' && this.isRuntimeInterruptionFailure(persistedRun))
       )
     ) {
@@ -2591,9 +2596,10 @@ export class TaskSchedulerService {
     await this.taskService.recordTaskRun(run.taskId, {
       ...resumedRun,
       status: 'running',
-      summary: persistedRun.status === 'pending'
-        ? `Task "${task.name || run.taskId}" is running with a verified provider.`
-        : `Task "${task.name || run.taskId}" resumed after a provider interruption.`,
+      summary:
+        persistedRun.status === 'pending'
+          ? `Task "${task.name || run.taskId}" is running with a verified provider.`
+          : `Task "${task.name || run.taskId}" resumed after a provider interruption.`,
     });
     await this.taskService.updateTask(run.taskId, {
       status: 'active',

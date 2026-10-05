@@ -156,7 +156,7 @@ const detailsItems: SettingsSectionShellItem[] = [
 ];
 
 const securityItems: SettingsSectionShellItem[] = [
-  { id: 'people', label: 'People', description: 'Manage team access and invitations.', Icon: Users },
+  { id: 'people', label: 'Access', description: 'Allowed emails and team invitations.', Icon: Users },
   {
     id: 'websites',
     label: 'Websites',
@@ -613,8 +613,11 @@ export function HomeAgentSettingsDialogs({
 }: HomeAgentSettingsDialogsProps) {
   const { t } = useTypedTranslation();
   const toast = useToast();
-  const { deviceId: selectedRemoteDeviceId } = useRemoteWorkspaceSelection();
-  const teamId = useRemoteBootstrapStore(state => state.remoteHeaderDevices.find(device => device.deviceId === selectedRemoteDeviceId)?.employeeTeam?.id);
+  const { deviceId: selectedRemoteDeviceId, selectedWorkspace } = useRemoteWorkspaceSelection();
+  const deviceTeamId = useRemoteBootstrapStore(state =>
+    state.remoteHeaderDevices.find(device => device.deviceId === selectedRemoteDeviceId)?.employeeTeam?.id
+  );
+  const teamId = resolveManagedAgentSource(agent)?.teamId || selectedWorkspace.teamId?.trim() || deviceTeamId;
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const updateAgent = useUpdateAgent();

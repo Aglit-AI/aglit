@@ -386,8 +386,8 @@ const MiniChat = memo(function MiniChat({
           ...hydrated,
           sessionContext: {
             ...hydrated.sessionContext,
-            deviceId: chat.deviceId,
-            workspaceId: chat.workspaceId,
+            deviceId: chat.deviceId ?? undefined,
+            workspaceId: chat.workspaceId ?? undefined,
           },
         });
         store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
