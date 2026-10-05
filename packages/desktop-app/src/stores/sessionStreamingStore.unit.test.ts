@@ -86,6 +86,40 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().endedSessions['task-2']).toBe(true);
   });
 
+  it('keeps activity during employee bootstrap and clears it at an authenticated boundary', async () => {
+    const { useRemoteScopeStore } = await import('./remoteScopeStore');
+    const initial = {
+      enabled: true,
+      authReady: true,
+      cacheEpoch: 1,
+      workspaceId: 'workspace',
+      deviceId: 'miki',
+      activeContext: {
+        authenticatedEmail: 'user@example.com',
+        workspaceId: 'workspace',
+      },
+    };
+    (useRemoteScopeStore.getState as jest.Mock).mockReturnValueOnce(initial);
+    const { acquireActiveSessionsStoreSubscription } = await import('./sessionStreamingStore');
+    const release = acquireActiveSessionsStoreSubscription();
+    const scopeChanged = (useRemoteScopeStore.subscribe as jest.Mock).mock.calls.at(-1)?.[0];
+    useSessionStreamingStore.getState().markSessionActive('miki-chat', { isStreaming: true });
+    scopeChanged({
+      ...initial,
+      deviceId: 'agle',
+      workspaceId: null,
+      activeContext: null,
+    });
+    scopeChanged({ ...initial, deviceId: 'agle', authReady: false });
+    scopeChanged({ ...initial, deviceId: 'agle' });
+    expect(useSessionStreamingStore.getState().isActive('miki-chat')).toBe(true);
+    expect(sseSubscriptionManagerMock.forceReconnectForScopeChange).toHaveBeenLastCalledWith(true);
+    scopeChanged({ ...initial, cacheEpoch: 2, activeContext: null });
+    expect(useSessionStreamingStore.getState().activeSessions).toEqual({});
+    expect(sseSubscriptionManagerMock.forceReconnectForScopeChange).toHaveBeenLastCalledWith(false);
+    release();
+  });
+
   it('does not let older completed history terminate a newer turn', () => {
     useSessionStreamingStore.getState().markSessionActive('new-turn', {
       lastActivity: 2000,

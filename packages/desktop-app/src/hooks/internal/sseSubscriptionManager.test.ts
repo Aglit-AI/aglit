@@ -30,6 +30,7 @@ jest.mock('../../api/runtime-api', () => ({
       setAgentId: jest.fn(),
     },
     getActiveSessionsStreamUrl: jest.fn(() => '/chats/active'),
+    getContext: jest.fn(() => 'desktop'),
     getRequestHeaders: jest.fn(() => Promise.resolve({})),
     securityUrlNeedsSigning: jest.fn(() => false),
     signSecurityUrl: jest.fn((url: string) => Promise.resolve(url)),
@@ -43,6 +44,16 @@ jest.mock('../../api/runtime-api', () => ({
 jest.mock('../../config/api', () => ({
   clearRemoteSessionToken: jest.fn(),
   setRemoteSessionId: jest.fn(),
+}));
+
+jest.mock('../../stores/remoteScopeStore', () => ({
+  useRemoteScopeStore: {
+    getState: jest.fn(() => ({
+      enabled: false,
+      workspaceId: null,
+      deviceId: null,
+    })),
+  },
 }));
 
 jest.mock('../../config/remote-route-paths', () => ({
@@ -122,6 +133,57 @@ const resetManager = () => {
 };
 
 describe('sseSubscriptionManager session lifecycle state', () => {
+  it('ignores a late authentication failure from an aborted employee connection', async () => {
+    const previousFetch = globalThis.fetch;
+    let respond!: (response: unknown) => void;
+    globalThis.fetch = jest.fn(
+      () =>
+        new Promise(resolve => {
+          respond = resolve;
+        })
+    ) as never;
+    const authFailure = jest.spyOn(manager, 'handleAuthFailure');
+    const reconnect = jest.spyOn(manager, 'scheduleReconnect');
+    try {
+      manager.connectHTTP();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      manager.abortController.abort();
+      respond({ ok: false, status: 401, text: async () => '{"error":"unauthorized"}' });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(authFailure).not.toHaveBeenCalled();
+      expect(reconnect).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = previousFetch;
+      authFailure.mockRestore();
+      reconnect.mockRestore();
+    }
+  });
+  it('reconciles absence only for the employee that owns the snapshot', () => {
+    manager.updateSessions([makeSnapshot('miki-chat')], 'workspace:miki');
+    manager.updateSessions([makeSnapshot('agle-chat')], 'workspace:agle');
+    expect(manager.getSession('miki-chat')?.status).toBe('active');
+    manager.updateSessions([], 'workspace:agle');
+    expect(manager.getSession('agle-chat')).toBeUndefined();
+    expect(manager.getSession('miki-chat')?.status).toBe('active');
+    manager.updateSessions([], 'workspace:miki');
+    expect(manager.getSession('miki-chat')).toBeUndefined();
+  });
+
+  it('preserves pending sends and stopped state across employee navigation', () => {
+    manager.updateSessions([makeSnapshot('switch-follow-up', { status: 'stopped' })]);
+    manager.beginLocalTurn('switch-follow-up', 'agent-1');
+    const reconnect = jest.spyOn(manager, 'forceReconnect').mockImplementation(() => {});
+    manager.forceReconnectForScopeChange(true);
+    expect(manager.localPendingTurns.has('switch-follow-up')).toBe(true);
+    expect(manager.getSession('switch-follow-up')?.status).toBe('active');
+    manager.forceReconnectForScopeChange();
+    expect(manager.getSession('switch-follow-up')).toBeUndefined();
+    expect(manager.localPendingTurns.size).toBe(0);
+    reconnect.mockRestore();
+  });
   it('keeps a sent follow-up active across old terminal and absent snapshots', () => {
     const sessionId = 'optimistic-follow-up';
     manager.updateSessions([
