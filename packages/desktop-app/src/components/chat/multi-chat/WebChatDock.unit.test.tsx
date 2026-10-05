@@ -13,6 +13,31 @@ import {
 describe('WebChatDock presentation handoff', () => {
   beforeEach(resetWebChatDockTestState);
 
+  it('keeps saved chats from different employees visible in a short desktop window', () => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 464 });
+    try {
+      const otherEmployeeChat = {
+        ...chat,
+        sessionId: 'other-session',
+        agentId: 'other-agent',
+        deviceId: 'other-device',
+      };
+      const view = render(
+        <WebChatDock chats={[chat, otherEmployeeChat]} onClose={jest.fn()} onExpand={jest.fn()} />
+      );
+      expect(view.getByLabelText('Open chats')).toBeTruthy();
+      expect(view.container.querySelector('[data-chat-session-id="session-1"]')).toBeTruthy();
+      expect(view.container.querySelector('[data-chat-session-id="other-session"]')).toBeTruthy();
+      view.unmount();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+    }
+  });
+
   it('selects the employee desktop without expanding the mini chat', () => {
     mockDock.mockConversation = { messages: [{}] };
     mockDock.mockChatParticipants = [
