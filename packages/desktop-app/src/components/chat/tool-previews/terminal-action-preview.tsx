@@ -36,7 +36,7 @@ const formatTerminalAction = (action: string): string => {
   }
 };
 
-const stripEchoedTerminalCommand = (output: string, command?: string | null): string => {
+export const stripEchoedTerminalCommand = (output: string, command?: string | null): string => {
   const trimmedOutput = output.trim();
   if (!command) return trimmedOutput;
 
