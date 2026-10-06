@@ -35,3 +35,16 @@ test('does not double-prefix namespaced modules or alter runtime API paths', () 
 
   assert.equal(namespaceDesktopViteResponse(source), source);
 });
+
+test('namespaces isolated desktop dependency imports without changing app caches', () => {
+  const source = 'import React from "/.cache/vite/desktop/deps/react.js?v=9231546a";';
+  const expected = 'import React from "/remote-access/.cache/vite/desktop/deps/react.js?v=9231546a";';
+  assert.equal(namespaceDesktopViteResponse(source), expected);
+  assert.equal(namespaceDesktopViteResponse(expected), expected);
+  for (const source of [
+    'import React from "/.cache/vite/app/deps/react.js?v=1";',
+    'fetch("/.cache/private.json")',
+  ]) {
+    assert.equal(namespaceDesktopViteResponse(source), source);
+  }
+});

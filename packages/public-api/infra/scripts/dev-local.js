@@ -34,6 +34,7 @@ const console = new Console({
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const { reconcileLegacyLocalRouting } = require('./local-routing-env');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
+const { isWebAppViteDepPath, isDesktopViteDepPath } = require('./local-vite-dependency-routing');
 const { proxyNamespacedViteHmr } = require('./local-vite-hmr-proxy');
 const { bindHttpProxyLifecycle, bindUpgradeProxyLifecycle } = require('./local-proxy-lifecycle');
 const { probeListener, noteWorkerProbe } = require('../../../../scripts/dev/listener-health');
@@ -651,6 +652,7 @@ function getRemotePrefixedViteAssetPath(pathname) {
     }
     if (
       pathMatchesPrefix(nestedPath, LOCAL_APP_VITE_PREFIXES) ||
+      isDesktopViteDepPath(nestedPath) ||
       isRemoteSurfaceRootAssetPath(nestedPath)
     ) {
       return nestedPath;
@@ -797,14 +799,6 @@ function forgetLocalDesktopViteImporter(urlLike) {
 
 function isKnownLocalDesktopViteImporter(urlLike) {
   return localDesktopViteImporters.has(urlLike);
-}
-
-function isWebAppViteDepPath(pathname) {
-  return normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-web-app/');
-}
-
-function isDesktopViteDepPath(pathname) {
-  return normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-desktop/');
 }
 
 function isRemoteSurfaceReferrer(referrer) {
