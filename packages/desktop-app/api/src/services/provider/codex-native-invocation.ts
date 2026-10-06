@@ -45,6 +45,8 @@ export class CodexNativeConversation {
   private usage: Record<string, number> | undefined;
   private stopped = false;
   private pendingMcpCalls = new Set<string>();
+  private completedTurns = new Set<string>();
+  private completingTurn = false;
   private poll: NodeJS.Timeout | null = null;
 
   constructor(
@@ -57,6 +59,7 @@ export class CodexNativeConversation {
       write: (message: RpcMessage) => void;
       emit: (event: Record<string, unknown>) => void;
       finish: (failed: boolean) => void;
+      onTurnCompleted?: () => Promise<void>;
     }
   ) {}
 
@@ -208,7 +211,7 @@ export class CodexNativeConversation {
   }
 
   async deliverFollowUps(): Promise<void> {
-    if (this.stopped || !this.threadId || this.sending) return;
+    if (this.stopped || !this.threadId || this.sending || this.completingTurn) return;
     this.sending = true;
     try {
       for (const entry of this.options.mailbox.peekNativeUserEntries(this.options.sessionId)) {
@@ -355,13 +358,40 @@ export class CodexNativeConversation {
             cached_input_tokens: last.cachedInputTokens,
           };
       } else if (message.method === 'turn/completed') {
+        const completedTurnId = params.turn.id;
+        if (typeof completedTurnId !== 'string' || this.completedTurns.has(completedTurnId)) return;
+        this.completedTurns.add(completedTurnId);
+        if (this.completedTurns.size > 512) this.completedTurns.delete(this.completedTurns.values().next().value!);
         this.turnId = null;
         if (params.turn.status === 'failed' || params.turn.status === 'interrupted') {
           this.fail(new Error(params.turn.error?.message ?? 'Codex native turn interrupted'));
           return;
         }
+        void this.completeTurn();
+      } else if (message.method === 'error' && !params.willRetry) {
+        this.fail(new Error(params.error?.message ?? 'Codex native error'));
+      }
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  private async completeTurn(): Promise<void> {
+    try {
+        if (this.sending) return;
         if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
-          void this.deliverFollowUps();
+          await this.deliverFollowUps();
+          return;
+        }
+        this.completingTurn = true;
+        try {
+          await this.options.onTurnCompleted?.();
+        } finally {
+          this.completingTurn = false;
+        }
+        if (this.stopped) return;
+        if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
+          await this.deliverFollowUps();
           return;
         }
         if (this.finalMessage) {
@@ -386,9 +416,6 @@ export class CodexNativeConversation {
         this.options.emit({ type: 'turn.completed', usage: this.usage });
         this.stop();
         this.options.finish(false);
-      } else if (message.method === 'error' && !params.willRetry) {
-        this.fail(new Error(params.error?.message ?? 'Codex native error'));
-      }
     } catch (error) {
       this.fail(error);
     }
@@ -430,6 +457,7 @@ export const spawnCodexNativeInvocation = (options: {
   displayCommand: string;
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
+  onTurnCompleted?: () => Promise<void>;
 }): ProviderInvocationHandle => {
   const stdout = new EventEmitter();
   const stderr = new EventEmitter();
@@ -502,6 +530,7 @@ export const spawnCodexNativeInvocation = (options: {
     guard: options.guard,
     input: options.input,
     mailbox: options.mailbox,
+    onTurnCompleted: options.onTurnCompleted,
     write: message => {
       if (nativeStdin.destroyed) throw new Error('Codex native stdin is closed');
       nativeStdin.write(JSON.stringify(message) + '\n');

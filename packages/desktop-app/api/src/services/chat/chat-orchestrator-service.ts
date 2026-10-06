@@ -162,6 +162,7 @@ import {
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
+import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp } from './pending-todo-follow-up';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
   sessionIds?: readonly string[];
@@ -7039,6 +7040,34 @@ export class ChatOrchestratorService {
               sessionId,
               input: commandSpec.codexNativeInput,
               mailbox: container.resolve(PendingUserMessageService),
+              onTurnCompleted: async () => {
+                const config = readSessionConfig(sessionPath);
+                const runId = typeof config?.taskRunId === 'string' ? config.taskRunId : null;
+                const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
+                const entry = Array.from(activeProviderInvocations.values()).find(value =>
+                  value.agentId === agentId && value.sessionId === sessionId && value.pid === handle.pid);
+                // Inspect approvals directly: inspection failures must fail closed. The recovery
+                // sweep's best-effort helper is deliberately not sufficient for a new input turn.
+                const { PausedToolService } = await import('../agent/paused-tool-service');
+                const pendingApproval = container.resolve(PausedToolService)
+                  .listPendingApprovalSessionIds().includes(sessionId);
+                if (!canQueuePendingTodoFollowUp({
+                  userStopped: wasSessionUserCancelled(sessionId) ||
+                    isSessionPersistentlyTerminal(sessionId, agentId, sessionPath),
+                  released: isSessionProviderExplicitlyReleased(sessionId),
+                  paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
+                    (run !== null && (run.sessionId !== sessionId || run.state !== 'running')),
+                  awaitingInput: entry?.awaitingUserMessage === true ||
+                    wasSessionClarificationRequested(sessionId),
+                  pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
+                  pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
+                  subInvocation: request.isSubInvocation === true || request.prewarm === true,
+                })) return;
+                queuePendingTodoFollowUp({ agentId, sessionId, sessionPath,
+                  mailbox: container.resolve(PendingUserMessageService),
+                  emit: event => emitEventToSession(sessionId, event),
+                });
+              },
             },
           }
         : {}),
@@ -7234,7 +7263,7 @@ export class ChatOrchestratorService {
         hasSafeHandoff,
         userCancelled,
         hasUnresolvedTodos,
-      });
+      }) && !(code === 0 && hasUnresolvedTodos && commandSpec.codexNativeInput);
       const hasProviderQuotaFailure =
         request.provider === 'codex' &&
         hasRecentCodexQuotaFailure(sessionId, sessionPath || exitEntry?.[1]?.sessionPath);
