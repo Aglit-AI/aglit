@@ -18,9 +18,23 @@ testGlobals.structuredClone ??= (value: unknown) => deserialize(serialize(value)
 
 const createService = async (
   tmpRoot: string,
-  taskServiceOverrides: Record<string, unknown> = {}
+  taskServiceOverrides: Record<string, unknown> = {},
+  titleOnly = false
 ) => {
   jest.resetModules();
+  if (titleOnly) {
+    jest.doMock('./chat-orchestrator-service', () => ({
+      emitEventToSession: jest.fn(),
+      isSessionActive: () => false,
+      wasSessionFinalized: () => false,
+    }));
+    jest.doMock('../agent/paused-tool-service', () => ({ PausedToolService: class {} }));
+    jest.doMock('../task/task-service', () => ({ TaskService: class {} }));
+    jest.doMock('../core/file-storage-manager', () => ({ FileStorageManager: class {} }));
+    jest.doMock('../remote/remote-access-service', () => ({
+      getManagedRemoteAccessDeviceOverrides: () => ({}),
+    }));
+  }
   jest.doMock('../agent/default-agent-service', () => ({
     DefaultAgentService: {
       getAgentById: () => null,
@@ -39,8 +53,14 @@ const createService = async (
     get: async () => null,
     put: async () => undefined,
   } as any;
-  const liveStreamController = { getStreamState: () => ({}) } as any;
-  const pausedToolService = { getSessionPausedAction: () => null } as any;
+  const liveStreamController = {
+    getStreamState: () => ({}),
+    getStreamStateAsync: async () => ({}),
+  } as any;
+  const pausedToolService = {
+    getSessionPausedAction: () => null,
+    getSessionPendingApprovals: () => [],
+  } as any;
   const taskService = {
     syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
     applyChatSessionTaskLifecycleEvent: jest.fn().mockResolvedValue(null),
@@ -56,6 +76,64 @@ const createService = async (
 };
 
 describe('original user ask hydration', () => {
+  afterEach(() => {
+    jest.dontMock('./chat-orchestrator-service');
+    jest.dontMock('../agent/paused-tool-service');
+    jest.dontMock('../task/task-service');
+    jest.dontMock('../core/file-storage-manager');
+    jest.dontMock('../remote/remote-access-service');
+  });
+  it.each([
+    { content: 'Rejected by user', metadata: {} },
+    {
+      content: 'Task title: Cancel this deployment',
+      metadata: { source: 'tool_rejection_reason' },
+    },
+  ])(
+    'keeps approval rejection out of the conversation title: $content',
+    async rejection => {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rejection-title-'));
+      try {
+        const agentId = 'agent';
+        const sessionId = 'session-rejection-title';
+        const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+        fs.mkdirSync(sessionPath, { recursive: true });
+        fs.writeFileSync(
+          path.join(sessionPath, 'session-config.json'),
+          JSON.stringify({ agentId })
+        );
+        const { ensureSessionTimeline, appendSessionTimelineEntry } =
+          await import('./session-timeline-log');
+        ensureSessionTimeline(sessionPath);
+        for (const [index, message] of [
+          { content: 'Continue this existing conversation.', metadata: {} },
+          rejection,
+          { content: 'Fix stopped chat states', metadata: {} },
+        ].entries()) {
+          appendSessionTimelineEntry(sessionPath, {
+            role: 'user',
+            ...message,
+            timestamp: new Date(1_790_000_000_000 + index).toISOString(),
+          });
+        }
+        const service = await createService(tmpRoot, {}, true);
+        const conversation = await service.getConversationById(sessionId, agentId, {
+          includeMessages: true,
+          includeToolExecutions: false,
+        });
+        expect(conversation?.title).toBe('Fix stopped chat states');
+        const summary = await (service as any).scanConversationLogLight(sessionPath);
+        expect(summary.firstUserMessage).toBe('Fix stopped chat states');
+        expect(conversation?.messages?.some(message => message.content === rejection.content)).toBe(
+          true
+        );
+      } finally {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    },
+    30000
+  );
+
   it('preserves a hidden task launch author without exposing internal metadata', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-author-'));
     try {

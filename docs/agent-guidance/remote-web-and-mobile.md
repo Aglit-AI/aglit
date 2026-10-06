@@ -16,6 +16,11 @@ The reset reads current config inside the write queue and preserves `stopped`,
 `cancelled`, and Stop audit records. Otherwise a healthy resumed provider is
 projected as ended and refresh restores incorrect run controls.
 
+Approval rejection messages remain visible in history but do not supply automatic
+chat titles or the first-request title preview. Filter `tool_rejection_reason`
+metadata in both full and lightweight history; treat legacy `Rejected by user`
+text as a generic title so it cannot displace the conversation objective.
+
 Global activity snapshots carry their selected employee scope. An absent chat
 from a different device is retained, while account/workspace invalidation still
 clears all activity. Live provider ownership takes precedence over stale completed

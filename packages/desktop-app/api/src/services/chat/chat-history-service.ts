@@ -5338,7 +5338,7 @@ ${toolsList}
     providerSettings?: ProviderModelSettings
   ): { title: string; source: 'first_message' | 'external_mcp' | 'tool' | 'session_id' } {
     for (const message of messages) {
-      if (message.role !== 'user') {
+      if (message.role !== 'user' || message.metadata?.source === 'tool_rejection_reason') {
         continue;
       }
       const taskTitle = this.extractTaskTitleFromMessage(message.content);
@@ -5348,7 +5348,7 @@ ${toolsList}
     }
 
     for (const message of messages) {
-      if (message.role !== 'user') {
+      if (message.role !== 'user' || message.metadata?.source === 'tool_rejection_reason') {
         continue;
       }
       const inferredTitle = this.buildTitleFromUserMessage(message.content);
@@ -5397,6 +5397,7 @@ ${toolsList}
       lower === 'new chat' ||
       lower === 'chat session task' ||
       lower === 'active session' ||
+      lower === 'rejected by user' ||
       lower.startsWith('chat with ') ||
       /^(?:continue\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i.test(
         normalized
@@ -5689,11 +5690,12 @@ ${toolsList}
           }
           if (entry.role === 'user') {
             if (entryHidden && !canProjectHiddenTaskLaunch(entry)) continue;
-            if (!taskTitle) {
+            const canUseForTitle = entry.metadata?.source !== 'tool_rejection_reason';
+            if (!taskTitle && canUseForTitle) {
               taskTitle = this.extractTaskTitleFromMessage(entry.content);
             }
             if (entryHidden) {
-              if (!firstUserMessage) {
+              if (!firstUserMessage && canUseForTitle) {
                 const displayText = this.resolveDisplayHiddenUserRequestText(entry);
                 if (displayText && this.buildTitleFromUserMessage(displayText)) {
                   firstUserMessage = this.normalizePreviewSnippet(displayText);
@@ -5703,7 +5705,7 @@ ${toolsList}
             }
             messageCount += 1;
             hasUserMessage = true;
-            if (!firstUserMessage) {
+            if (!firstUserMessage && canUseForTitle) {
               const text = this.normalizePreviewSnippet(entry.content);
               if (text && this.buildTitleFromUserMessage(text)) {
                 firstUserMessage = text;
