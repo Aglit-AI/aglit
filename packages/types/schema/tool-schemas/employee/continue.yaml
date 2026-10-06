@@ -15,7 +15,7 @@ $defs:
       employee_id:
         type: string
         minLength: 1
-        description: Employee assigned to the authenticated workspace, including your manager. Non-manager follow-ups require an exact existing task; lifecycle controls remain with the assigned manager.
+        description: Employee in the authenticated team. Use the exact existing task ID for a follow-up; reporting lines do not restrict access.
       objective:
         type: string
         description: Current user objective or follow-up request.

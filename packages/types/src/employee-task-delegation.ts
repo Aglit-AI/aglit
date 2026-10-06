@@ -444,6 +444,9 @@ export function assertEmployeeTaskArguments(
     'action',
     ...(action === 'pause_until' ? [] : [workspaceField]),
     'x_aglit_ai_tool_reason',
+    'x_aglit_ai_risk_score',
+    'x_aglit_ai_approval_request',
+    'x_aglit_ai_tool_approval_image',
     ...fields[action],
   ];
   if (Object.keys(args).some(key => !allowed.includes(key)))
@@ -510,7 +513,8 @@ export function assertEmployeeTaskArguments(
   }
   if (
     action === 'update' &&
-    ((args.status !== undefined && args.status !== 'paused') ||
+    ((args.status !== undefined &&
+      !['draft', 'active', 'paused', 'completed'].includes(String(args.status))) ||
       (args.status === undefined &&
         args.priority === undefined &&
         args.complexity === undefined &&
@@ -518,9 +522,7 @@ export function assertEmployeeTaskArguments(
         args.description === undefined &&
         args.parentTaskId === undefined))
   )
-    throw new Error(
-      'Only task name, description, priority, complexity, project association, or pause may be updated by the manager'
-    );
+    throw new Error('Provide a valid task status or task update');
 }
 export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {
   const parsed = exact(value, ['method', 'params', 'delegation']);
@@ -545,18 +547,14 @@ export function resolveEmployeeDelegationAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope,
   assignments: readonly EmployeeDeviceAssignment[]
 ) {
-  const managers = assignments.filter(entry => entry.employeeId === scope.managerEmployeeId);
+  const managers = assignments.filter(
+    entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId
+  );
   const employees = assignments.filter(entry => entry.employeeId === scope.employeeId);
-  if (
-    managers.length !== 1 ||
-    employees.length !== 1 ||
-    scope.managerEmployeeId === scope.employeeId
-  )
-    return null;
+  if (managers.length !== 1 || employees.length !== 1) return null;
   const manager = managers[0],
     employee = employees[0];
-  return employee.managerEmployeeId === manager.employeeId &&
-    manager.primaryLaptopDeviceId === scope.sourceDeviceId &&
+  return manager.primaryLaptopDeviceId === scope.sourceDeviceId &&
     employee.primaryLaptopDeviceId === scope.targetDeviceId &&
     employee.agentId === scope.agentId &&
     scope.sourceDeviceId !== scope.targetDeviceId
@@ -573,7 +571,21 @@ export function isEmployeeTaskDelegationAuthorized(
   return true;
 }
 
-const PEER_COORDINATION_ACTIONS = new Set(['create', 'continue', 'get', 'get_run', 'list_runs']);
+const PEER_COORDINATION_ACTIONS = new Set([
+  'create',
+  'continue',
+  'get',
+  'get_run',
+  'list_runs',
+  'run',
+  'update',
+  'cancel',
+  'resume',
+  'pause_until',
+  'list_pending_approvals',
+  'approve_pending_tool',
+  'reject_pending_tool',
+]);
 
 export function isEmployeePeerCoordinationAction(action: string | undefined): boolean {
   return typeof action === 'string' && PEER_COORDINATION_ACTIONS.has(action);
@@ -581,7 +593,7 @@ export function isEmployeePeerCoordinationAction(action: string | undefined): bo
 
 /** Workspace colleagues; signer is sourceDeviceId, recipient is employeeId.
  * Installed workspace assignment are required on both sides. This relationship
- * authorizes only coordination actions, never manager lifecycle operations.
+ * authorizes team task operations without reporting-line checks.
  */
 export function resolveEmployeePeerAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope,

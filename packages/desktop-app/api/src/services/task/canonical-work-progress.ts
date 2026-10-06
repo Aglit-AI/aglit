@@ -144,7 +144,6 @@ export function projectAcceptedDeliverables(
   if (!validScope(project, scope) || scope.basis !== 'accepted_canonical_deliverables') {
     return unavailableProgress(project, asOf, 'original_delivery_scope_unavailable');
   }
-  const owner = (project.sequence?.tool?.config as { agentId?: string })?.agentId;
   const ids = new Set(scope.itemIds);
   const canonical = new Map<string, Task>();
   for (const child of children) {
@@ -164,8 +163,7 @@ export function projectAcceptedDeliverables(
     if (
       !ids.has(entry.taskId) ||
       entry.workspaceId !== project.workspaceId ||
-      !owner ||
-      entry.acceptedByAgentId !== owner ||
+      !entry.acceptedByAgentId ||
       !entry.evidenceId ||
       !validDate(entry.acceptedAt) ||
       !['pending', 'accepted', 'rejected'].includes(entry.decision)
@@ -299,8 +297,7 @@ export async function recordProjectProgress(
     !project.workspaceId ||
     project.kind !== 'project' ||
     project.delegatedExecution?.role === 'employee' ||
-    (project.sequence?.tool?.config as { agentId?: string })?.agentId !==
-      authenticatedManagerAgentId
+    !authenticatedManagerAgentId
   ) {
     throw new Error('Canonical project owner authorization is required');
   }
@@ -395,12 +392,7 @@ export async function recordProjectProgress(
       mutation.deliverableId,
     ]);
     const prior = await storage.get<DeliveryAcceptance>(DATABASE, recordKey);
-    if (
-      !prior ||
-      prior.workspaceId !== project.workspaceId ||
-      prior.taskId !== child.id ||
-      prior.acceptedByAgentId !== authenticatedManagerAgentId
-    )
+    if (!prior || prior.workspaceId !== project.workspaceId || prior.taskId !== child.id)
       throw new Error('Canonical review ledger is unavailable');
     if (mutation.operation === 'review') {
       if (

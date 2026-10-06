@@ -322,21 +322,14 @@ components:
           $ref: '#/components/schemas/EmployeeDelegationId'
           description: Stable create identity for a retry delivery. Legacy requests derive it from requestId.
       description: >-
-        Origin-approved manager task operation for a code-owned direct report, or a
-        workspace colleague coordination on an existing task. Coordination authenticates
-        the signed source device key and both devices' current team assignments;
-        managerEmployeeId is reporting metadata, not coordination authority. No outbound
-        receipt or shared reporting manager is required. The exact existing task ID may
-        be a normal UUID. targetDeviceId is the employee computer and agentId is the
-        destination agent. Manager lifecycle controls retain their assigned-manager role
-        checks. For create, employeeTaskId
-        is et- plus the first 40 hexadecimal SHA-256 characters of JSON.stringify(
-        [workspaceId,managerEmployeeId,employeeId,sourceDeviceId,targetDeviceId,agentId,
-        originSessionId,creationRequestId ?? requestId]). Later manager operations require the
-        task's persisted immutable relationship to match, excluding requestId and
-        creationRequestId. Teammate continue does not
-        rewrite that ownership; it follows up in the existing chat. Ordinary tools execute
-        locally; this principal never grants general remote tool access.
+        Team task operation authenticated by the source device signature and the
+        installed workspace team public keys. Reporting lines and managerEmployeeId
+        never grant or restrict access. No outbound receipt is required for an existing
+        task. employeeTaskId is an ordinary task identifier; new tasks use UUIDs.
+        targetDeviceId and agentId route to the recipient. Task, run and session IDs
+        must belong to the authenticated workspace and addressed recipient. Runtime
+        approvals and replay protection remain enforced. This principal grants only
+        the supported task operations, not general remote tool access.
     EmployeeTaskDiscoveryQuery:
       type: object
       additionalProperties: false

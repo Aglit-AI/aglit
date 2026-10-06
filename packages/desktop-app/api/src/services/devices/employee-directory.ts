@@ -38,13 +38,12 @@ export function resolveEmployeeActor(
 
   const agentAssignments = assignments.filter(entry => entry.agentId === agentId);
   if (agentAssignments.length !== 1) return undefined;
-  const actor = agentAssignments[0];
   const localEmployee = assignments.find(entry => entry.primaryLaptopDeviceId === sourceDeviceId);
   // A manager chat may be routed through a direct report's signed laptop. In that case the
   // device owner, not the remote agent persona, is the authorized sender. This preserves the
   // device-bound audit identity and lets same-team peers coordinate without impersonating the
   // manager's laptop.
-  return localEmployee?.managerEmployeeId === actor.employeeId ? localEmployee : undefined;
+  return localEmployee;
 }
 
 /** Discovery is code-owned; live capacity reads require explicit opt-in. */
@@ -67,10 +66,7 @@ export async function listManagedEmployees(
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const reports = assignments.filter(entry => entry.managerEmployeeId === self.employeeId);
   const teammates = assignments.filter(
-    entry =>
-      entry.employeeId !== self.employeeId &&
-      entry.employeeId !== self.managerEmployeeId &&
-      entry.managerEmployeeId !== self.employeeId
+    entry => entry.employeeId !== self.employeeId && entry.managerEmployeeId !== self.employeeId
   );
   const directoryAssignments = selectEmployeeDirectoryAssignments(
     assignments,
@@ -234,7 +230,8 @@ export async function getManagedEmployeeComputerLoad(
   const employee = assignments.find(
     entry => entry.employeeId === employeeId && entry.employeeId !== self.employeeId
   );
-  if (!employee) throw new Error('The requested employee is not another assigned workspace employee');
+  if (!employee)
+    throw new Error('The requested employee is not another assigned workspace employee');
   const profile = await getManagedWorkspaceAgent(storage, workspace.workspaceId, employee.agentId);
   if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
   const capacity = await fetchEmployeeCapacity(
