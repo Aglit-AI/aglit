@@ -80,6 +80,7 @@ import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-r
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { buildGeneratedToolInputError } from '../tool/tool-input-error';
 import {
   normalizeCustomBrowserToolInput,
   validateGeneratedToolInput,
@@ -4630,13 +4631,7 @@ export class AgentManagementService {
           jsonrpc: '2.0',
           id: req.body.id || null,
           error: {
-            code: -32602,
-            message: `Invalid arguments for ${stableId}`,
-            data: {
-              action: generatedInputValidation.action,
-              issues: generatedInputValidation.issues,
-              unknownFields: generatedInputValidation.unknownFields,
-            },
+            ...buildGeneratedToolInputError(generatedInputValidation),
           },
         };
         res.status(400).json(errorResponse);
