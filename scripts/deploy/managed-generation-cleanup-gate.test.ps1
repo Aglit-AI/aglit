@@ -9,7 +9,7 @@ if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 $source = Get-Content -LiteralPath $InstallerPath -Raw
 # The guest installer is embedded in a here-string, so extract its exact predicates
 # from source and let the native parser validate each before executing it.
-$gates = @([regex]::Matches($source, '(?s)if \((\$promotion\.success -ne \$true.*?|\$observed\.success -eq \$true -and \$acceptedActiveGeneration.*?)\) \{'))
+$gates = @([regex]::Matches($source, '(?s)if \((\$promotion\.success -ne \$true.*?|\$active\.deployCleanup\.status -eq ''complete'')\) \{'))
 if ($gates.Count -ne 3) { throw "Expected three production receipt gates, found $($gates.Count)" }
 $generationId = 'fixture-next'
 $recoveryId = $generationId

@@ -1184,7 +1184,7 @@ try {
         if ($observed.success -eq $true -and $acceptedActiveGeneration -and
             $observed.supervisor.process.buildInfo.supervisorFingerprint -ceq $Fingerprint -and
             [IO.Path]::GetFullPath([string]$observed.supervisor.process.appPath) -ieq [IO.Path]::GetFullPath($ControllerExe) -and
-            $active.status -eq 'ready' -and $active.deployCleanup.status -eq 'complete' -and
+            $active.status -eq 'ready' -and
             ([string]::IsNullOrWhiteSpace($PublisherFingerprint) -or ($observed.supervisor.persistentPublisher.fingerprint -ceq $PublisherFingerprint -and $observed.supervisor.persistentPublisher.alive -eq $true))) {
           $canary = Invoke-RestMethod -Uri ("http://127.0.0.1:49118/__aglit/deploy/canary/" + $observedActiveGenerationId + '/health') -Headers $currentHeaders -TimeoutSec 15
           # Status may retain the first failed startup probe. Test live health rather
@@ -1192,7 +1192,17 @@ try {
           # the Darwin-only desktopCaptureReady promotion flag; real desktop capture
           # remains a separate post-deploy QA check.
           if ($canary.success -eq $true -and $canary.generationId -ceq $observedActiveGenerationId -and
-              $canary.generationHealth.ok -eq $true) { return $observed }
+              $canary.generationHealth.ok -eq $true) {
+            # Cold recovery creates a pending receipt. Finish that exact active
+            # generation before accepting controller continuity; health alone is
+            # only the prerequisite for this cleanup retry.
+            if ($active.deployCleanup.status -eq 'pending' -and
+                $observed.supervisor.capabilities.verifiedGenerationRetirementVersion -ge 1) {
+              Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $currentHeaders -ContentType 'application/json' -Body (@{generationId=$observedActiveGenerationId} | ConvertTo-Json -Compress) -TimeoutSec 180 | Out-Null
+              continue
+            }
+            if ($active.deployCleanup.status -eq 'complete') { return $observed }
+          }
         }
       } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in @(401,403)) { throw }
