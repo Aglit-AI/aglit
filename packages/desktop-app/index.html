@@ -317,6 +317,27 @@
     <script>
       (function() {
         var startupTimeoutMs = 15000;
+        // Capture module-graph failures before main.tsx can install its local diagnostics.
+        if (window.location.hostname === 'console.aglit.app') {
+          window.__AGLIT_ERROR_LOG__ = [];
+          window.__AGLIT_ERROR_LOG_LISTENERS_INSTALLED__ = true;
+          window.addEventListener('error', function(event) {
+            if (window.__AGLIT_ERROR_LOG__.length < 20) {
+              window.__AGLIT_ERROR_LOG__.push({
+                type: 'error', message: event.message, filename: event.filename,
+                lineno: event.lineno, colno: event.colno
+              });
+            }
+          });
+          window.addEventListener('unhandledrejection', function(event) {
+            if (window.__AGLIT_ERROR_LOG__.length < 20) {
+              window.__AGLIT_ERROR_LOG__.push({
+                type: 'unhandledrejection',
+                reason: String(event.reason && event.reason.message || event.reason)
+              });
+            }
+          });
+        }
 
         function showStartupFailure() {
           var root = document.getElementById('root');
