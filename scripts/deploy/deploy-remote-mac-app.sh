@@ -5000,7 +5000,7 @@ if not success and last_err:
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, wait_seconds=180):
+def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, expected_active_id, wait_seconds=180):
     deadline = time.time() + max(1, wait_seconds)
     target_norm = os.path.normpath(target_app)
     while time.time() < deadline:
@@ -5015,7 +5015,9 @@ def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, st
             active_main_port = int(active.get('mainPort') or 0)
             active_remote_port = int(active.get('remotePort') or 0)
             if (
-                active_id
+                active_id == expected_active_id
+                and bool(expected_active_id)
+                and (active.get('deployCleanup') or {}).get('status') == 'complete'
                 and active_path == target_norm
                 and health.get('ok') is True
                 and health.get('mainOk') is True
@@ -7216,6 +7218,11 @@ done''',
                         (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
                         or {}
                     )
+                    if (recovered_generation.get('deployCleanup') or {}).get('status') != 'complete':
+                        raise RuntimeError(
+                            f'generation_cleanup_incomplete: {requested_generation_id}; '
+                            'preserving the serving generation and in-flight retirement'
+                        )
                     generation_app_path = recovered_generation.get('appPath')
                     if not generation_app_path:
                         raise RuntimeError(
@@ -7262,6 +7269,7 @@ done''',
                     supervisor_port,
                     target_app,
                     stage_app,
+                    requested_generation_id,
                 ):
                     complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
@@ -10065,7 +10073,7 @@ if not success and last_err:
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, wait_seconds=180):
+def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, expected_active_id, wait_seconds=180):
     deadline = time.time() + max(1, wait_seconds)
     target_norm = os.path.normpath(target_app)
     while time.time() < deadline:
@@ -10080,7 +10088,9 @@ def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, st
             active_main_port = int(active.get('mainPort') or 0)
             active_remote_port = int(active.get('remotePort') or 0)
             if (
-                active_id
+                active_id == expected_active_id
+                and bool(expected_active_id)
+                and (active.get('deployCleanup') or {}).get('status') == 'complete'
                 and active_path == target_norm
                 and health.get('ok') is True
                 and health.get('mainOk') is True
@@ -12306,6 +12316,11 @@ done''',
                         (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
                         or {}
                     )
+                    if (recovered_generation.get('deployCleanup') or {}).get('status') != 'complete':
+                        raise RuntimeError(
+                            f'generation_cleanup_incomplete: {requested_generation_id}; '
+                            'preserving the serving generation and in-flight retirement'
+                        )
                     generation_app_path = recovered_generation.get('appPath')
                     if not generation_app_path:
                         raise RuntimeError(
@@ -12352,6 +12367,7 @@ done''',
                     supervisor_port,
                     target_app,
                     stage_app,
+                    requested_generation_id,
                 ):
                     complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
