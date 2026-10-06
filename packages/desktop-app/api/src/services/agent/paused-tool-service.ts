@@ -1470,7 +1470,7 @@ export class PausedToolService {
     if (!userDataPath) {
       return [];
     }
-    const toolUseDirs = [path.join(userDataPath, 'sessions', sessionId, 'tool-use')];
+    const toolUseDirs = [path.join(resolveSessionPath(this.storageManager, { sessionId }), 'tool-use')];
     const restored: PendingApprovalEntry[] = [];
     try {
       for (const toolUseDir of toolUseDirs) {
@@ -1852,7 +1852,7 @@ export class PausedToolService {
     try {
       const matches: string[] = [];
       const toolUseDirs = sessionId
-        ? [path.join(userDataPath, 'sessions', sessionId, 'tool-use')]
+        ? [path.join(resolveSessionPath(this.storageManager, { sessionId }), 'tool-use')]
         : [];
       for (const toolUseDir of toolUseDirs) {
         if (!fs.existsSync(toolUseDir)) {
