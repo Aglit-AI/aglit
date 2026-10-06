@@ -13,6 +13,7 @@ const os = require('os');
 const path = require('path');
 const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
+const explicitCodeSignKeychain = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
 
 const EXPO_PUBLIC_ENV_MAPPINGS = Object.freeze({
   GOOGLE_LOGIN_WEB_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID',
@@ -62,6 +63,10 @@ const rootEnvFile = envPreset === 'development' ? '.env.development' : '.env.pro
 loadEnvFile(path.join(repoRoot, rootEnvFile));
 loadEnvFile(path.join(repoRoot, '.env.local'), { override: true });
 loadEnvFile(path.join(__dirname, '..', '.env.local'), { override: true });
+// A release-specific signing selection must survive local env loading and the lease child.
+if (explicitCodeSignKeychain) {
+  process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN = explicitCodeSignKeychain;
+}
 
 // Configuration
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
