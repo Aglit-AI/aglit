@@ -5,9 +5,39 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
+test('runtime delta replaces the shared contract used by unpacked API modules and rejects stale reuse', t => {
+  const { stageManagedMacTypesRuntime, validatePreparedManagedMacTypesRuntime } = require('./deploy');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-types-delta-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, 'source');
+  const payload = path.join(root, 'payload');
+  fs.mkdirSync(path.join(source, 'dist'), { recursive: true });
+  fs.mkdirSync(path.join(source, 'schema'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({
+    name: '@aglit-ai/types', exports: { './employee-task-delegation': './dist/employee-task-delegation.js' },
+  }));
+  fs.writeFileSync(path.join(source, 'dist/index.js'), 'module.exports={}');
+  fs.writeFileSync(path.join(source, 'dist/employee-task-delegation.js'), 'exports.revision=2');
+  fs.writeFileSync(path.join(source, 'schema/runtime-api.openapi.yaml'), 'revision: 2');
+  assert.throws(() => validatePreparedManagedMacTypesRuntime(payload, source), /incomplete/);
+  stageManagedMacTypesRuntime(payload, source);
+  validatePreparedManagedMacTypesRuntime(payload, source);
+  const apiFile = path.join(payload, 'dist-electron/desktop-app/api/probe.cjs');
+  fs.mkdirSync(path.dirname(apiFile), { recursive: true });
+  fs.writeFileSync(apiFile, "console.log(require('@aglit-ai/types/employee-task-delegation').revision)");
+  assert.equal(execFileSync(process.execPath, [apiFile], { encoding: 'utf8' }).trim(), '2');
+  fs.writeFileSync(path.join(source, 'dist/employee-task-delegation.js'), 'exports.revision=3');
+  assert.throws(() => validatePreparedManagedMacTypesRuntime(payload, source), /stale types/);
+  stageManagedMacTypesRuntime(payload, source);
+  assert.equal(execFileSync(process.execPath, [apiFile], { encoding: 'utf8' }).trim(), '3');
+  fs.writeFileSync(path.join(payload, 'node_modules/@aglit-ai/types/schema/runtime-api.openapi.yaml'), 'revision: 1');
+  assert.throws(() => validatePreparedManagedMacTypesRuntime(payload, source), /stale types/);
+});
+
 const {
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,
+  readCommittedDeployTooling,
   copyManagedMacUnpackedRootNodeModules,
   validateManagedMacUnpackedRootNodeModules,
   computeManagedFastBuildSignature,
@@ -453,4 +483,52 @@ test('disk-pressure retention ignores metadata-only tombstones and keeps usable 
   assert.equal(fs.existsSync(path.join(tombstone, 'source')), false);
   pruneCommittedSourceCacheForDiskPressure(root, 1);
   assert.equal(fs.existsSync(path.join(reusable, 'source', 'node_modules')), true);
+});
+
+test('an older launcher uses the release caller and matching helper contracts', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-tooling-revision-'));
+  const sourceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-tooling-archive-'));
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(sourceRoot, { recursive: true, force: true }); });
+  runGit(root, ['init', '--quiet']);
+  runGit(root, ['config', 'user.email', 'managed-cache-test@aglit.invalid']);
+  runGit(root, ['config', 'user.name', 'Managed Cache Test']);
+  const supportPaths = [
+    'packages/desktop-app/scripts/utils/generated-output-git-guard.cjs',
+    'scripts/deploy/managed-macos-tcc.py',
+    'scripts/deploy/managed-chrome-extension-version.cjs',
+    'scripts/deploy/release-artifact-retention.cjs',
+    'scripts/deploy/managed-macos-deploy-retention.py',
+    'scripts/deploy/managed-production-access.cjs',
+    'scripts/deploy/cloudflare-deploy-auth.cjs',
+    'scripts/deploy/managed-demo-isolation.py',
+    'scripts/deploy/managed-demo-model-provider.py',
+  ];
+  const write = (name, value) => {
+    const target = path.join(root, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, value);
+  };
+  supportPaths.forEach(name => write(name, '# fixture\n'));
+  const caller = args => 'set -e\n. "$(dirname "$0")/managed-macos-tcc.py"\nbudget ' + args + '\n';
+  write('packages/desktop-app/scripts/deploy.js', 'old launcher\n');
+  write('packages/desktop-app/scripts/write-build-info.js', 'old build metadata\n');
+  write('scripts/deploy/deploy-remote-mac-app.sh', caller('1 2 3'));
+  runGit(root, ['add', '.']); runGit(root, ['commit', '--quiet', '-m', 'old launcher']);
+  const older = runGit(root, ['rev-parse', 'HEAD']);
+  write('packages/desktop-app/scripts/deploy.js', 'release launcher\n');
+  write('packages/desktop-app/scripts/write-build-info.js', 'release build metadata\n');
+  write('scripts/deploy/deploy-remote-mac-app.sh', caller('1 2 3 4'));
+  write('scripts/deploy/managed-macos-tcc.py', 'budget() { [ "$#" -eq 4 ] || return 19; printf "release:%s" "$4"; }\n');
+  runGit(root, ['add', '.']); runGit(root, ['commit', '--quiet', '-m', 'release tooling']);
+  const release = runGit(root, ['rev-parse', 'HEAD']);
+  runGit(root, ['checkout', '--quiet', older]);
+  write('scripts/deploy/deploy-remote-mac-app.sh', 'dirty broken adapter\n');
+  const tooling = readCommittedDeployTooling({ repoRoot: root, sourceCommit: release });
+  assert.equal(tooling.revision, release);
+  assert.equal(tooling.deployScript.toString(), 'release launcher\n');
+  assert.equal(tooling.buildInfoScript.toString(), 'release build metadata\n');
+  materializeCommittedDeploySupport({ repoRoot: root, revision: tooling.revision, sourceRoot });
+  const adapter = path.join(sourceRoot, 'scripts/deploy/deploy-remote-mac-app.sh');
+  fs.writeFileSync(adapter, tooling.remoteMacDeployScript);
+  assert.equal(execFileSync('/bin/bash', [adapter], { encoding: 'utf8' }), 'release:4');
 });

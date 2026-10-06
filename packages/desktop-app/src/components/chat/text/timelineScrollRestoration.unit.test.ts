@@ -24,6 +24,12 @@ describe('timeline viewport across remounts', () => {
     state.save('chat', 82, 471, 237);
     expect(state.read('chat', 260, 237)).toBe(23);
   });
+  it('retains following when a near-bottom pane is reopened after new tool results', () => {
+    const state = createTimelineScrollRestoration();
+    state.save('chat', 194, 471, 237);
+    expect(state.followsEnd('chat')).toBe(true);
+    expect(state.read('chat', 650, 237)).toBe(413);
+  });
   it('does not overwrite the position during hidden or invalid layout cleanup', () => {
     const state = createTimelineScrollRestoration();
     state.save('chat', 82, 471, 237);

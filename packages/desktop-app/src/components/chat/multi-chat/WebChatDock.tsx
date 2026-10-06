@@ -386,8 +386,8 @@ const MiniChat = memo(function MiniChat({
           ...hydrated,
           sessionContext: {
             ...hydrated.sessionContext,
-            deviceId: chat.deviceId,
-            workspaceId: chat.workspaceId,
+            deviceId: chat.deviceId ?? undefined,
+            workspaceId: chat.workspaceId ?? undefined,
           },
         });
         store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
@@ -812,6 +812,15 @@ export function WebChatDock({
       return;
     }
     if (!hasNewChat && !hasReorderedRightmostChat && !restoredChat) {
+      return;
+    }
+
+    // Passive updates must not move a chat while someone is typing in its composer.
+    // A deliberate reveal is handled above and still scrolls the requested chat into view.
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.closest('.pasted-content-input[contenteditable="true"]')
+    ) {
       return;
     }
 

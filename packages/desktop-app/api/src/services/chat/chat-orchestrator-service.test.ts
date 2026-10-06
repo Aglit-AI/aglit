@@ -148,6 +148,7 @@ describe('chat-orchestrator persisted invocation refresh', () => {
   });
 
   afterEach(() => {
+    cleanupTestStreams();
     jest.restoreAllMocks();
   });
 
@@ -266,7 +267,7 @@ describe('chat-orchestrator persisted invocation refresh', () => {
     );
   });
 
-  it('reports a durably completed session as ended while its provider exits', () => {
+  it.each(['local', 'previous-generation'])('reports a durably completed session as ended while its provider exits (%s)', ownership => {
     const streamId = `${TEST_STREAM_PREFIX}${Date.now()}-completed`;
     const sessionId = 'test-orchestrator-completed-session';
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-completed-session-'));
@@ -275,7 +276,30 @@ describe('chat-orchestrator persisted invocation refresh', () => {
       JSON.stringify({ terminalReason: 'completed', terminalAt: Date.now() })
     );
 
-    orchestrator.registerProviderInvocation(
+    const state = (globalThis as any).__aglit_chat_orchestrator_hmr_state__;
+    jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    if (ownership === 'previous-generation') {
+      state.persistedInvocationRecordsCache = new Map([
+        [
+          `${streamId}.json`,
+          {
+            streamId,
+            sessionId,
+            sessionPath,
+            agentId: 'root-agent',
+            startTime: Date.now(),
+            lastActivity: Date.now(),
+            pid: 424_299,
+            ownerProcessPid: 424_298,
+            status: 'active',
+            provider: 'codex',
+          },
+        ],
+      ]);
+      state.persistedInvocationRecordsCacheReady = true;
+      state.persistedInvocationRecordsFullRefreshNeeded = false;
+      state.persistedInvocationRecordsLastFullRefreshAt = Date.now();
+    } else orchestrator.registerProviderInvocation(
       streamId,
       {
         agentId: 'root-agent',
@@ -283,15 +307,19 @@ describe('chat-orchestrator persisted invocation refresh', () => {
         sessionPath,
         startTime: Date.now(),
         status: 'active',
+        pid: 424_299,
       },
       { persist: false }
     );
 
     expect(orchestrator.getActiveProviderInvocations(true)).toEqual(
-      expect.arrayContaining([expect.objectContaining({ streamId, sessionId, status: 'ended' })])
+      expect.arrayContaining([
+        expect.objectContaining({ streamId, sessionId, status: 'ended', providerProcessAlive: false }),
+      ])
     );
 
     orchestrator.unregisterProviderInvocation(streamId, { persist: false });
+    state.persistedInvocationRecordsCache.delete(`${streamId}.json`);
     fs.rmSync(sessionPath, { recursive: true, force: true });
   });
 });

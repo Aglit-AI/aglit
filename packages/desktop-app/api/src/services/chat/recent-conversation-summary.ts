@@ -13,14 +13,14 @@ type ActiveSessionState = {
   status?: 'starting' | 'active' | 'paused' | 'stopped' | 'ended';
   hasPendingApproval?: boolean;
   awaitingUserMessage?: boolean;
-  executionStatus?: Exclude<ConversationExecutionStatus, 'completed'>;
+  executionStatus?: ConversationExecutionStatus;
 };
 
 type SerializedActiveSessionState = {
   status: 'active' | 'paused' | 'stopped' | 'ended';
   hasPendingApproval: boolean;
   awaitingUserMessage: boolean;
-  executionStatus: Exclude<ConversationExecutionStatus, 'completed'>;
+  executionStatus: ConversationExecutionStatus;
 };
 
 export interface RecentConversationSummaryPayload {
@@ -73,7 +73,9 @@ export const buildActiveSessionStateMap = (
       executionStatus:
         session.hasPendingApproval === true || session.awaitingUserMessage === true
           ? 'blocked'
-          : 'running',
+          : session.status === 'stopped' || session.status === 'ended'
+            ? 'completed'
+            : 'running',
     });
   }
 
@@ -90,7 +92,12 @@ export const buildActiveSessionStateMap = (
 
   for (const [sessionId, run] of latestDurableRunBySession) {
     const liveEntry = activeSessionMap.get(sessionId);
-    if (liveEntry && (run.state === 'starting' || run.state === 'running')) continue;
+    if (
+      liveEntry &&
+      liveEntry.executionStatus !== 'completed' &&
+      (run.state === 'starting' || run.state === 'running')
+    )
+      continue;
     const executionStatus = durableExecutionStatus(run);
     activeSessionMap.set(sessionId, {
       status: executionStatus === 'blocked' ? 'paused' : 'active',
@@ -150,6 +157,9 @@ export const serializeRecentConversationSummary = (
     // render the approval card without making the chat look stopped.
     status = 'active';
   } else if (activeEntry?.status === 'paused') {
+    status = 'paused';
+  }
+  if (activeEntry?.status === 'stopped' && activeEntry.awaitingUserMessage === true) {
     status = 'paused';
   }
   const executionStatus = activeEntry?.executionStatus ?? 'completed';

@@ -4709,6 +4709,13 @@ components:
           type: string
         ttsVoice:
           type: string
+        voiceGender:
+          type: string
+          enum: [feminine, masculine]
+          description: Configured employee voice gender. Omit for a neutral default; never infer from the employee name.
+        realtimeVoice:
+          type: string
+          description: Explicit OpenAI OAuth realtime voice preference. Validated against the gateway's supported voice catalog before call creation.
         ttsSpeed:
           type: number
           description: TTS speech speed multiplier (0.5-2.0, default 1.0)
@@ -5988,11 +5995,132 @@ components:
           type: string
           format: date-time
 
+    CanonicalProgressScope:
+      type: object
+      additionalProperties: false
+      required: [taskId, workspaceId, revision, capturedAt, basis, itemIds]
+      properties:
+        taskId: {type: string, minLength: 1}
+        workspaceId: {type: string, minLength: 1}
+        revision: {type: string, minLength: 1}
+        capturedAt: {type: string, format: date-time}
+        basis:
+          type: string
+          enum: [original_acceptance_todos, accepted_canonical_deliverables]
+        itemIds:
+          type: array
+          maxItems: 1000
+          uniqueItems: true
+          items: {type: string, minLength: 1}
+        sessionId: {type: string}
+        agentId: {type: string}
+        scopeEvidenceId: {type: string}
+        capturedByAgentId: {type: string}
+    CanonicalDeliveryReview:
+      type: object
+      additionalProperties: false
+      required: [taskId, workspaceId, acceptedByAgentId, acceptedAt, evidenceId, decision]
+      properties:
+        taskId: {type: string, minLength: 1}
+        workspaceId: {type: string, minLength: 1}
+        acceptedByAgentId: {type: string, minLength: 1}
+        acceptedAt: {type: string, format: date-time}
+        evidenceId: {type: string, minLength: 1}
+        decision:
+          type: string
+          enum: [pending, accepted, rejected]
+        deployedAt: {type: string, format: date-time}
+        deploymentRecordedAt: {type: string, format: date-time}
+        deploymentEvidenceId: {type: string, minLength: 1}
+        deploymentState:
+          type: string
+          enum: [deployed, not_deployed]
+    ProgressMeasure:
+      type: object
+      additionalProperties: false
+      required: [percentageComplete, completed, total, basis, reason, asOf, sourceAsOf, scopeRevision]
+      properties:
+        percentageComplete:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 100
+          description: Canonical completed divided by the frozen original total. Null when evidence or a nonempty denominator is unavailable.
+        completed:
+          type: [integer, 'null']
+          minimum: 0
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        basis:
+          type: string
+          enum: [original_acceptance_todos, accepted_canonical_deliverables, implementation, review, deployment]
+        reason:
+          type: [string, 'null']
+          description: Machine-readable explanation when percentageComplete is unavailable.
+        asOf:
+          type: string
+          format: date-time
+          description: Time this authorized projection was observed.
+        sourceAsOf:
+          type: [string, 'null']
+          format: date-time
+          description: Latest timestamp of the canonical evidence used; null when unavailable.
+        scopeRevision:
+          type: [string, 'null']
+          description: Immutable original acceptance scope identity; scope additions never silently change its denominator.
+    WorkProgress:
+      type: object
+      additionalProperties: false
+      required: [percentageComplete, completed, total, basis, reason, asOf, sourceAsOf, scopeRevision, implementation, review, deployment]
+      properties:
+        percentageComplete:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 100
+          description: Canonical completed divided by the frozen original total. Null when evidence or a nonempty denominator is unavailable.
+        completed:
+          type: [integer, 'null']
+          minimum: 0
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        basis:
+          type: string
+          enum: [original_acceptance_todos, accepted_canonical_deliverables, implementation, review, deployment]
+        reason:
+          type: [string, 'null']
+          description: Machine-readable explanation when percentageComplete is unavailable.
+        asOf:
+          type: string
+          format: date-time
+          description: Time this authorized projection was observed.
+        sourceAsOf:
+          type: [string, 'null']
+          format: date-time
+          description: Latest timestamp of the canonical evidence used; null when unavailable.
+        scopeRevision:
+          type: [string, 'null']
+          description: Immutable original acceptance scope identity; scope additions never silently change its denominator.
+        implementation:
+          $ref: '#/components/schemas/ProgressMeasure'
+        review:
+          $ref: '#/components/schemas/ProgressMeasure'
+        deployment:
+          $ref: '#/components/schemas/ProgressMeasure'
     Task:
       type: object
       additionalProperties: true
       required: [id, name, status, trigger, sequence, createdAt, updatedAt]
       properties:
+        percentageComplete:
+          type: [number, 'null']
+          readOnly: true
+          minimum: 0
+          maximum: 100
+          description: Canonical progress percentage, identical to progress.percentageComplete. Never derived from run labels.
+        progress:
+          readOnly: true
+          $ref: '#/components/schemas/WorkProgress'
         kind:
           type: string
           enum: [task, project]
@@ -6140,6 +6268,10 @@ components:
                 enum: [physical_iphone]
               id:
                 type: string
+        attentionReason:
+          type: string
+          nullable: true
+          description: Persisted actionable acceptance or review gap. Shown in Needs attention without pausing execution; null clears the gap after verification.
         waitingReason:
           type: string
           nullable: true
@@ -6328,6 +6460,10 @@ components:
       type: object
       additionalProperties: true
       properties:
+        attentionReason:
+          type: string
+          nullable: true
+          description: Record an actionable acceptance or review gap without pausing the task; null clears it. Completion clears existing attention.
         kind:
           type: string
           enum: [task, project]

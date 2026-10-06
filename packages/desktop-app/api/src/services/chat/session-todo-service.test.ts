@@ -33,6 +33,27 @@ describe('SessionTodoService', () => {
     expect(fs.existsSync(sessionDir)).toBe(false);
   });
 
+  it('freezes the first todo batch and preserves it through subsequent writes', async () => {
+    const service = createService();
+    const initial = await service.addTodos('agent-1', 'session-1', ['Accept first outcome', 'Accept second outcome']);
+    await service.addTodos('agent-1', 'session-1', ['Later review step']);
+    const filename = path.join(tmpRoot, 'agents', 'agent-1', 'sessions', 'session-1', 'todo-list.json');
+    const persisted = JSON.parse(fs.readFileSync(filename, 'utf8'));
+    expect(persisted.originalAcceptance.itemIds).toEqual(initial.addedItems.map(item => item.id));
+    expect(persisted.items).toHaveLength(3);
+    expect(persisted.canCaptureOriginal).toBeUndefined();
+  });
+
+  it('does not manufacture an original acceptance snapshot from a legacy mutable checklist', async () => {
+    const service = createService();
+    const directory = path.join(tmpRoot, 'agents', 'agent-1', 'sessions', 'legacy');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'todo-list.json'), JSON.stringify({ nextOrder: 1,
+      items: [{ id: 'original-unknown', content: 'Historical work', type: 'todo', status: 'completed' }] }));
+    await service.addTodos('agent-1', 'legacy', ['New step']);
+    expect(JSON.parse(fs.readFileSync(path.join(directory, 'todo-list.json'), 'utf8')).originalAcceptance).toBeUndefined();
+  });
+
   it('blocks finalization when a todo is still processing', async () => {
     const service = createService();
     const agentId = 'agent-1';

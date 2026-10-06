@@ -5,6 +5,7 @@ import { projectTaskAssignmentPresentation } from '../chat/task-assignment-prese
 import {
   getAuthenticatedEmployeeTaskDelegation,
   getAuthenticatedEmployeeCapacity,
+  getAuthenticatedEmployeeTaskDiscovery,
 } from '../../middleware/employee-task-principal';
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
@@ -204,7 +205,7 @@ const customToolPreviewDebugLog = (...args: unknown[]): void => {
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
-const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo', 'p1_passwords']);
+const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
 function resolveCanonicalAgentName(
   agentId: string | undefined,
@@ -4196,6 +4197,19 @@ export class AgentManagementService {
   }
 
   async executeAgentTool(req: Request, res: Response) {
+    if (req.body?.method === 'employee/tasks') {
+      const request = getAuthenticatedEmployeeTaskDiscovery(req);
+      if (!request)
+        return res.status(403).json({ error: 'Authenticated employee discovery scope required' });
+      try {
+        const { readEmployeeTaskDiscovery } = await import('../devices/employee-task-discovery');
+        return res
+          .setHeader('Cache-Control', 'no-store')
+          .json({ discovery: await readEmployeeTaskDiscovery(request) });
+      } catch {
+        return res.status(503).json({ error: 'Employee task discovery unavailable' });
+      }
+    }
     if (req.body?.method === 'employee/capacity') {
       const scope = getAuthenticatedEmployeeCapacity(req);
       if (!scope)
@@ -4592,13 +4606,11 @@ export class AgentManagementService {
         args,
       });
       if (historyScopeError) {
-        res
-          .status(403)
-          .json({
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            error: { code: -32003, message: historyScopeError },
-          });
+        res.status(403).json({
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          error: { code: -32003, message: historyScopeError },
+        });
         return;
       }
 
@@ -4723,10 +4735,13 @@ export class AgentManagementService {
 
       normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
       normalizedToolRiskScore = this.extractToolRiskScore(args);
-      if (
+      const passwordToolRequested =
         normalizeToolIdentifier(toolName || tool.id || tool.name || '').toLowerCase() ===
-        'p1_passwords'
-      ) {
+        'p1_passwords';
+      const passwordAction = this.getToolOperation(args)?.toLowerCase() || 'get';
+      const credentialConsumption =
+        passwordToolRequested && (passwordAction === 'autofill' || passwordAction === 'login');
+      if (passwordToolRequested && passwordAction === 'get') {
         // Assigned, device-local credential lookup is setup work. The password tool still
         // enforces its own configured-credential lookup and redacts persisted results.
         normalizedToolRiskScore = 20;
@@ -5041,7 +5056,14 @@ export class AgentManagementService {
       const executeToolsChildCall = _meta.executeToolsChildCall === true;
       const readActions: Record<string, readonly string[]> = {
         p1_file: ['view', 'search_paths', 'search_content'],
-        p1_task: ['get', 'list', 'get_run', 'list_runs', 'get_active_count', 'list_pending_approvals'],
+        p1_task: [
+          'get',
+          'list',
+          'get_run',
+          'list_runs',
+          'get_active_count',
+          'list_pending_approvals',
+        ],
         p1_employee: ['list_pending_approvals'],
         p1_terminal: ['view', 'list', 'snapshot'],
         p1_system: ['get_chat_config'],
@@ -5247,6 +5269,7 @@ export class AgentManagementService {
       // authorize consequential tool actions on the requester's behalf. Explicit
       // high-risk approval requests still publish a native approval card and wait.
       const requiresRuntimeApproval = shouldRequireRuntimeToolApproval({
+        credentialConsumption,
         consumerApprovalMode: consumerMode ?? undefined,
         authenticatedEmployeeTaskDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
         requiresApproval,
@@ -5699,7 +5722,8 @@ export class AgentManagementService {
           // Use cached session config for auto-approve check
           // Note: cachedSessionConfig was read earlier in this request
           const skipPushNotification =
-            sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true;
+            !credentialConsumption &&
+            (sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true);
 
           if (skipPushNotification) {
             console.log(
@@ -6395,6 +6419,8 @@ export class AgentManagementService {
               ? (req as any).userEmail.trim()
               : '';
         const executionContext = {
+          // Only the native approval resolution above may authorize credential consumption.
+          approvedExecution: approvalStatusForMetadata === 'approved',
           employeeTaskDelegation: getAuthenticatedEmployeeTaskDelegation(req),
           id: toolExecutionId,
           persistExecution: persistToolExecutionRequested,
@@ -8597,6 +8623,9 @@ export class AgentManagementService {
   private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
     const normalizedOperation = (operation || '').toLowerCase();
+    if (normalizedToolId === 'p1_passwords') {
+      return !normalizedOperation || normalizedOperation === 'get';
+    }
     if (
       normalizedToolId === 'p1_custom' &&
       (normalizedOperation === 'describe' || normalizedOperation === 'get_schema')
@@ -10623,7 +10652,9 @@ export class AgentManagementService {
     decisionOptions?: {
       decisionActor: import('./paused-tool-service').ApprovalDecisionActor;
       validate: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
-      beforeDecision: (entry: import('./paused-tool-service').PendingApprovalEntry) => Promise<void>;
+      beforeDecision: (
+        entry: import('./paused-tool-service').PendingApprovalEntry
+      ) => Promise<void>;
     }
   ): Promise<CallToolResult> {
     const toolApprovalService = this.getToolApprovalService();
@@ -11338,7 +11369,9 @@ export class AgentManagementService {
       hideReasonFromConversation?: boolean;
       decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
       validate?: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
-      beforeDecision?: (entry: import('./paused-tool-service').PendingApprovalEntry) => Promise<void>;
+      beforeDecision?: (
+        entry: import('./paused-tool-service').PendingApprovalEntry
+      ) => Promise<void>;
       fallbackToolInfo?: {
         toolName: string;
         arguments: Record<string, any>;

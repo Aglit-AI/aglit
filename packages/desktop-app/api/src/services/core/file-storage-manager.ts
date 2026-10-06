@@ -332,6 +332,10 @@ export class FileStorageManager implements StorageInterface {
     return this.getSqliteBackend().queryTaskList(tasks, query);
   }
 
+  async queryTaskDiscovery(query: import('./task-discovery-query').AuthorizedTaskDiscoveryQuery) {
+    return this.getSqliteBackend().queryTaskDiscovery(query);
+  }
+
   /** Subscribe to committed changes, including other processes sharing the WAL database.
    * This is internal invalidation only; callers must authorize every subsequent data read.
    */
@@ -636,6 +640,11 @@ export class FileStorageManager implements StorageInterface {
       console.error('[FileStorageManager] Health check failed:', error);
       return false;
     }
+  }
+
+  /** Indexed email/session routing, sharing the approval namespace's committed SQL records. */
+  async emailRouting<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return this.getSqliteBackend().emailRouting<T>(action, payload);
   }
 
   /** Run an atomic durable-task transaction in the shared SQLite worker. */

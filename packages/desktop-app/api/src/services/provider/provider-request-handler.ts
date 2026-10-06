@@ -864,7 +864,11 @@ export const getTransientProviderRetryDirective = (options: {
   maxRetries?: number;
   assistantOutputObserved?: boolean;
   userCancelled?: boolean;
-}): { shouldRetry: boolean; statusCode: number | null; retryAfterMs: number | null } => {
+}): {
+  shouldRetry: boolean;
+  statusCode: number | null;
+  retryAfterMs: number | null;
+} => {
   const maxRetries = Math.max(0, options.maxRetries ?? MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES);
   if (
     classifyProviderPolicyRejection(options) ||
@@ -2120,7 +2124,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     visionModel: resolveProviderVisionModelSelection('aglit', null) ?? null,
     visionProvider: 'aglit',
   });
-  let cachedSystemDefaults: { value: SystemDefaults; expiresAt: number } | null = null;
+  let cachedSystemDefaults: {
+    value: SystemDefaults;
+    expiresAt: number;
+  } | null = null;
   let pendingSystemDefaults: Promise<SystemDefaults> | null = null;
 
   // Provider dispatch must not wait indefinitely for a tiny settings read. Keep one short-lived
@@ -2752,6 +2759,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         targetSessionId: string,
         userQuery: string
       ): Promise<boolean> => {
+        // The prewarm text waiter cannot accept file payloads. Let the normal
+        // provider follow-up path persist attachments before acknowledging the turn.
+        if (Array.isArray(requestAttachments) && requestAttachments.length > 0) return false;
         if (!pendingUserMessageService) {
           return false;
         }
@@ -2865,7 +2875,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         try {
           if (fs.existsSync(configPath)) {
             const rawConfig = fs.readFileSync(configPath, 'utf-8');
-            const parsedConfig = JSON.parse(rawConfig) as { awaitingUserMessage?: boolean };
+            const parsedConfig = JSON.parse(rawConfig) as {
+              awaitingUserMessage?: boolean;
+            };
             if (parsedConfig.awaitingUserMessage === true) {
               console.log(
                 `ðŸ§¹ [Prewarm] Clearing stale awaitingUserMessage for ${targetSessionId}`
@@ -2904,6 +2916,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ensureDirectory: true,
         });
         await queueProviderFollowUp({
+          dispatcher: (await import('../chat/follow-up-dispatch-runtime')).getFollowUpDispatcher(),
           agentId,
           sessionId: targetSessionId,
           sessionPath: followUpSessionPath,
@@ -3070,6 +3083,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Voice mode keeps its stricter fallback behavior in voice-websocket-service.
       const shouldAttemptTextApprovalResolution =
         !voiceMode &&
+        !(Array.isArray(requestAttachments) && requestAttachments.length > 0) &&
         !!sessionId &&
         !!query &&
         suppressUserMessageLog !== true &&
@@ -6338,7 +6352,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               }
 
               let assistantOutputBuffer = '';
-              let followUpLatencyMark: { deliveredAt: number; messageChars?: number } | null = null;
+              let followUpLatencyMark: {
+                deliveredAt: number;
+                messageChars?: number;
+              } | null = null;
               let followUpFirstTextLogged = false;
               const isTaskBackedSession = Boolean(sessionConfigTaskId || sessionConfigParentTaskId);
               // Codex can legitimately remain quiet while continuing a native turn after a tool

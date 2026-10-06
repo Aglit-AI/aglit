@@ -1,8 +1,11 @@
 import { timelineDayKey } from '../components/tasks/taskTimelineDate';
 
+export type TaskStatusScope = 'active' | 'completed' | 'all';
+
 export type TaskFilterPreference = {
   cycleStartDate: string;
   includeCycleless: boolean;
+  status?: TaskStatusScope;
 };
 
 export const DEFAULT_TASK_FILTER: TaskFilterPreference = {
@@ -11,6 +14,10 @@ export const DEFAULT_TASK_FILTER: TaskFilterPreference = {
 };
 
 const STORAGE_KEY = 'aglit:tasks:sprint-filter:v1';
+
+export function isTaskStatusScope(value: unknown): value is TaskStatusScope {
+  return value === 'active' || value === 'completed' || value === 'all';
+}
 
 export function taskFilterScopeKey(
   email: string | null | undefined,
@@ -47,6 +54,7 @@ export function readTaskFilterPreferences(): Record<string, TaskFilterPreference
                 {
                   cycleStartDate: preference.cycleStartDate,
                   includeCycleless: preference.includeCycleless,
+                  ...(isTaskStatusScope(preference.status) ? { status: preference.status } : {}),
                 },
               ],
             ]

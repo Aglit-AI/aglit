@@ -1,4 +1,3 @@
-import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 /* eslint-disable max-lines */
 import React from 'react';
 
@@ -39,13 +38,13 @@ import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
 import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
 import { TaskSprintFilter } from '../components/tasks/TaskSprintFilter';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
+import { projectMatchesUser } from '../components/tasks/projectUserFilter';
 import { matchesTaskCycle } from '../components/tasks/taskCycleFilter';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
 } from '../components/tasks/taskPresentation';
 import { groupTasksByProject } from '../components/tasks/taskProjectGrouping';
-import { projectMatchesUser } from '../components/tasks/projectUserFilter';
 import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
 import {
   type TaskStatusBucket,
@@ -65,12 +64,6 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useAuth } from '../hooks/useAuth';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useTaskEmployeeDirectory } from '../hooks/useTaskEmployeeDirectory';
-import {
-  consumeTaskEmployeeVisitReset,
-  resolveTaskEmployeeSelectionId,
-  resolveTaskHeaderSelectedDeviceId,
-  taskEmployeeVisitKey,
-} from './taskEmployeeSelection';
 import {
   type TaskSequenceGraph,
   type TaskTrigger,
@@ -104,7 +97,14 @@ import {
   formatTaskConversationTitle,
   isGenericConversationTitle,
 } from '../utils/conversationDisplayTitle';
+import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
+import {
+  consumeTaskEmployeeVisitReset,
+  resolveTaskEmployeeSelectionId,
+  resolveTaskHeaderSelectedDeviceId,
+  taskEmployeeVisitKey,
+} from './taskEmployeeSelection';
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -2255,9 +2255,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const employeeSelection = useTasksSurfaceStore(state => state.employeeSelection);
   const setEmployeeSelection = useTasksSurfaceStore(state => state.setEmployeeSelection);
   const userPickedEmployeeRef = React.useRef(false);
-  const employeeVisitKeyRef = React.useRef(
-    taskEmployeeVisitKey(currentView, routeTaskDeviceId)
-  );
+  const employeeVisitKeyRef = React.useRef(taskEmployeeVisitKey(currentView, routeTaskDeviceId));
   const employeeVisit = consumeTaskEmployeeVisitReset({
     visitKey: taskEmployeeVisitKey(currentView, routeTaskDeviceId),
     previousVisitKey: employeeVisitKeyRef.current,
@@ -2317,9 +2315,9 @@ export const TasksPage = React.memo(function TasksPage() {
   const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
   const remoteAccountEmail = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
-  const currentUserEmail = (
-    user?.email || (remoteAuthenticated ? remoteAccountEmail : '') || ''
-  ).trim().toLowerCase();
+  const currentUserEmail = (user?.email || (remoteAuthenticated ? remoteAccountEmail : '') || '')
+    .trim()
+    .toLowerCase();
   const filterScopeKey = taskFilterScopeKey(currentUserEmail, selectedWorkspaceTaskScopeId);
   const cycleFilter = useTasksSurfaceStore(
     state =>
@@ -2335,9 +2333,9 @@ export const TasksPage = React.memo(function TasksPage() {
     return () => window.clearInterval(timer);
   }, []);
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
-  const [taskStatusScope, setTaskStatusScope] = React.useState<'active' | 'completed' | 'all'>(
-    'active'
-  );
+  const taskStatusScope = cycleFilter.status ?? 'active';
+  const setTaskStatusScope = (status: 'active' | 'completed' | 'all') =>
+    setCycleFilter(filterScopeKey, { status });
   const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
@@ -2657,11 +2655,20 @@ export const TasksPage = React.memo(function TasksPage() {
     }
     return [...unique.values()].sort((first, second) => first.name.localeCompare(second.name));
   }, [projectsQuery.data]);
-  const projects = React.useMemo(() => allProjects.filter(project =>
-    projectUserScope === 'all' || projectMatchesUser(project, currentUserEmail)
-  ), [allProjects, projectUserScope, currentUserEmail]);
+  const projects = React.useMemo(
+    () =>
+      allProjects.filter(
+        project => projectUserScope === 'all' || projectMatchesUser(project, currentUserEmail)
+      ),
+    [allProjects, projectUserScope, currentUserEmail]
+  );
   React.useEffect(() => {
-    if (selectedProjectId !== 'all' && selectedProjectId !== 'unassigned' && !projects.some(project => project.id === selectedProjectId)) setSelectedProjectId('all');
+    if (
+      selectedProjectId !== 'all' &&
+      selectedProjectId !== 'unassigned' &&
+      !projects.some(project => project.id === selectedProjectId)
+    )
+      setSelectedProjectId('all');
   }, [projects, selectedProjectId]);
   const projectLabels = React.useMemo(
     () =>
@@ -2821,8 +2828,11 @@ export const TasksPage = React.memo(function TasksPage() {
     return mergedTaskDefinitionSummaries.sort(compareSummariesByActivityDesc);
   }, [sessionSummaryById, sessionSummaryByTaskId, taskDefinitionSummaries]);
   const canonicalTasksById = React.useMemo(
-    () => new Map((tasksQuery.data ?? []).map(task => [task.id, task])),
-    [tasksQuery.data]
+    () =>
+      new Map(
+        [...(projectsQuery.data ?? []), ...(tasksQuery.data ?? [])].map(task => [task.id, task])
+      ),
+    [projectsQuery.data, tasksQuery.data]
   );
   const parentTaskLabels = React.useMemo(() => {
     const labels = new Map<string, { name: string; color?: string }>(projectLabels);
@@ -3034,11 +3044,14 @@ export const TasksPage = React.memo(function TasksPage() {
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(
     (openEmptyChat = true) => {
-      pushRemoteRoute({ ...buildRemoteChatReturnRoute({
-        agentId: taskAgentId,
-        deviceId: taskDeviceId,
-        workspaceId: selectedWorkspaceTaskScopeId,
-      }), mode: 'text' });
+      pushRemoteRoute({
+        ...buildRemoteChatReturnRoute({
+          agentId: taskAgentId,
+          deviceId: taskDeviceId,
+          workspaceId: selectedWorkspaceTaskScopeId,
+        }),
+        mode: 'text',
+      });
       setCurrentView('new-chat');
       if (
         openEmptyChat &&
@@ -3156,7 +3169,9 @@ export const TasksPage = React.memo(function TasksPage() {
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
-        showSuccess(taskRecord.kind === 'project' ? 'Project settings saved.' : 'Task settings saved.');
+        showSuccess(
+          taskRecord.kind === 'project' ? 'Project settings saved.' : 'Task settings saved.'
+        );
       } catch (error) {
         showError(error instanceof Error ? error.message : 'Failed to save task settings.');
       } finally {
@@ -3402,10 +3417,14 @@ export const TasksPage = React.memo(function TasksPage() {
           });
     return source.filter(
       summary =>
-        (projectUserScope === 'all' || (() => {
-          const groupId = groupTasksByProject([summary], allProjects, true)[0]?.id;
-          return !allProjects.some(project => project.id === groupId) || projects.some(project => project.id === groupId);
-        })()) &&
+        (projectUserScope === 'all' ||
+          (() => {
+            const groupId = groupTasksByProject([summary], allProjects, true)[0]?.id;
+            return (
+              !allProjects.some(project => project.id === groupId) ||
+              projects.some(project => project.id === groupId)
+            );
+          })()) &&
         summaryMatchesSearch(summary, taskSearch) &&
         (selectedTaskTag === 'all' ||
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
@@ -3756,9 +3775,12 @@ export const TasksPage = React.memo(function TasksPage() {
                 </label>
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
                   Projects
-                  <select aria-label="Project ownership filter" value={projectUserScope}
+                  <select
+                    aria-label="Project ownership filter"
+                    value={projectUserScope}
                     onChange={event => setProjectUserScope(event.target.value as 'mine' | 'all')}
-                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900">
+                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
                     <option value="mine">My projects</option>
                     <option value="all">All projects</option>
                   </select>
@@ -3924,6 +3946,11 @@ export const TasksPage = React.memo(function TasksPage() {
                         name={group.name}
                         color={group.color}
                         count={group.summaries.length}
+                        onOpen={
+                          projects.some(project => project.id === group.id)
+                            ? () => handleOpenParentTask(group.id)
+                            : undefined
+                        }
                       />
                     ) : null}
                     <div className="min-w-0">

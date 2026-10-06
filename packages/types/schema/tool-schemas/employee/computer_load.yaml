@@ -10,12 +10,12 @@ $defs:
         type: string
         const: computer_load
         description:
-          Read one direct report's fresh CPU, memory, disk, provider-slot, and task-load snapshot before allocating
+          Read one authenticated workspace employee's fresh CPU, memory, disk, provider-slot, and task-load snapshot before allocating
           work. This is read-only and does not reserve capacity.
       employee_id:
         type: string
         minLength: 1
-        description: Direct-report employee ID.
+        description: Employee ID assigned to the authenticated workspace, including your manager.
   P1EmployeeComputerLoadOutput:
     type: object
     additionalProperties: false

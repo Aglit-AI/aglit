@@ -3,8 +3,10 @@ import 'reflect-metadata';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { spawnSync } from 'child_process';
+import { createCodexPendingMcpGuard } from './codex-pending-mcp-guard';
 import { DurablePendingUserMessageStore } from '../chat/pending-user-message-service';
-import { CodexAdapter, buildCodexDeveloperInstructions } from './adapters/codex-adapter';
+import { CodexAdapter } from './adapters/codex-adapter';
 import { CodexNativeConversation } from './codex-native-invocation';
 
 const original =
@@ -63,14 +65,14 @@ describe('native user-message delivery', () => {
     return { store, conversation, requests, events, finish, message };
   };
 
-  it.each([undefined, '', 'Role: Agle\nTask: preserve canonical task and history'])(
+  it.each([undefined, '', '  Role: Agle\nTask: preserve canonical task and history\n'])(
     'passes complete regenerated developer instructions to the existing thread (%s)',
     async role => {
       const env = {
         AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token',
         AGLIT_MODEL: 'glm-5.3-flash-cloudflare',
       };
-      const complete = buildCodexDeveloperInstructions(role, env);
+      const complete = role ?? '';
       const config = new CodexAdapter().buildConfig({
         agentId: 'agle',
         sessionId: 'canonical-task',
@@ -113,12 +115,17 @@ describe('native user-message delivery', () => {
     expect(requests.some(request => request.method === 'thread/resume')).toBe(false);
   });
 
-  it.each([false, true])(
-    'verifies the exact runtime guard before inference (modified=%s)',
+  it.each(['none', 'preToolUse', 'stop', 'missingStop'])(
+    'verifies both exact runtime guards before inference (modified=%s)',
     async modified => {
       const manifestPath = path.join(dir, 'hooks.json');
       fs.writeFileSync(manifestPath, '{}');
-      const guard = { manifestPath, command: 'runtime-owned-command', matcher: '^Bash$' };
+      const guard = {
+        manifestPath,
+        command: 'runtime-owned-command',
+        matcher: '^Bash$',
+        stopGuard: createCodexPendingMcpGuard(dir, process.execPath),
+      };
       const hook = {
         sourcePath: fs.realpathSync(manifestPath),
         key: 'guard-key',
@@ -133,6 +140,14 @@ describe('native user-message delivery', () => {
         trustStatus: 'untrusted',
       };
       const requests: any[] = [];
+      const stopHook = {
+        ...hook,
+        key: 'stop-key',
+        eventName: 'stop',
+        command: guard.stopGuard.command,
+        matcher: null,
+      };
+      const hooks = [hook, stopHook];
       const finish = jest.fn();
       const conversation = new CodexNativeConversation({
         sessionId: 'mike',
@@ -148,10 +163,25 @@ describe('native user-message delivery', () => {
           let result: any = {};
           if (request.method === 'hooks/list') {
             result = {
-              data: [{ hooks: [modified ? { ...hook, command: 'modified' } : hook], errors: [] }],
+              data: [
+                {
+                  hooks:
+                    modified === 'missingStop'
+                      ? [hook]
+                      : hooks.map(entry =>
+                          entry.eventName === modified ? { ...entry, command: 'modified' } : entry
+                        ),
+                  errors: [],
+                },
+              ],
             };
           } else if (request.method === 'config/value/write') {
-            hook.trustStatus = 'trusted';
+            const trusted = hooks.find(
+              entry =>
+                request.params.keyPath ===
+                'hooks.state.' + JSON.stringify(entry.key) + '.trusted_hash'
+            )!;
+            trusted.trustStatus = 'trusted';
             result = { status: 'ok' };
           } else if (request.method === 'thread/start') result = { thread: { id: 'thread-1' } };
           else if (request.method === 'turn/start') result = { turn: { id: 'turn-1' } };
@@ -160,7 +190,7 @@ describe('native user-message delivery', () => {
       });
       conversations.push(conversation);
       await conversation.start();
-      if (modified) {
+      if (modified !== 'none') {
         expect(finish).toHaveBeenCalledWith(true);
         expect(requests.some(request => request.method === 'thread/start')).toBe(false);
         expect(requests.some(request => request.method === 'config/value/write')).toBe(false);
@@ -172,9 +202,62 @@ describe('native user-message delivery', () => {
           filePath: path.join(dir, 'config.toml'),
         });
         expect(requests.some(request => request.method === 'turn/start')).toBe(true);
+        expect(requests.filter(request => request.method === 'config/value/write')).toHaveLength(2);
       }
     }
   );
+
+  it('blocks stop until every native MCP invocation completes and fails closed on unknown state', () => {
+    const stopGuard = createCodexPendingMcpGuard(dir, process.execPath);
+    const readDecision = () => {
+      const result = spawnSync(
+        process.execPath,
+        [path.join(dir, 'pending-native-mcp-stop.cjs'), stopGuard.statePath],
+        { encoding: 'utf8' }
+      );
+      expect(result.status).toBe(0);
+      return result.stdout ? JSON.parse(result.stdout).decision : 'allow';
+    };
+    expect(readDecision()).toBe('block');
+    const conversation = new CodexNativeConversation({
+      sessionId: 'fixture',
+      input: { prompt: 'fixture' },
+      guard: {
+        manifestPath: path.join(dir, 'hooks.json'),
+        command: 'fixture',
+        matcher: '.*',
+        stopGuard,
+      },
+      mailbox: { peekNativeUserEntries: () => [], acknowledgeNativeUserEntry: jest.fn() },
+      write: jest.fn(),
+      emit: jest.fn(),
+      finish: jest.fn(),
+    });
+    conversations.push(conversation);
+    for (const id of ['first', 'second'])
+      conversation.receive({
+        method: 'item/started',
+        params: { item: { type: 'mcpToolCall', id } },
+      });
+    expect(readDecision()).toBe('block');
+    conversation.receive({
+      method: 'item/completed',
+      params: { item: { type: 'mcpToolCall', id: 'first' } },
+    });
+    expect(readDecision()).toBe('block');
+    conversation.receive({
+      method: 'item/completed',
+      params: { item: { type: 'mcpToolCall', id: 'unrelated' } },
+    });
+    expect(readDecision()).toBe('block');
+    conversation.receive({
+      method: 'item/completed',
+      params: { item: { type: 'mcpToolCall', id: 'second' } },
+    });
+    expect(readDecision()).toBe('allow');
+    fs.writeFileSync(stopGuard.statePath, 'malformed');
+    expect(readDecision()).toBe('block');
+  });
 
   it('preserves the incident message outside tool output and acknowledges only the exact native item', async () => {
     const { store, conversation, requests } = setup();

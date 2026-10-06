@@ -3,6 +3,7 @@ import './credential-autofill.js';
 
 const state = {
   attachedTabIds: new Set(), // Per-tab debugger tracking (replaces single attachedTabId)
+  debuggerReadyTabIds: new Set(), // Attachment is not proof that domain initialization succeeded.
   lastAttachedTabId: null,
   indicatorTabIds: new Set(), // Tabs currently showing the browser-action indicator
   recordingIndicatorTabIds: new Set(), // Tabs with persistent recording indicators
@@ -2774,6 +2775,7 @@ function runDebuggerConnection(tabId, operation, timeoutMs) {
           // Chrome callbacks can arrive after our deadline. Reflect completed
           // native state, but never settle an obsolete request a second time.
           if (!err) {
+            state.debuggerReadyTabIds?.delete(tabId);
             if (operation === 'attach') {
               state.attachedTabIds.add(tabId);
               scheduleDebuggerDetach(tabId);
@@ -2794,6 +2796,7 @@ function runDebuggerConnection(tabId, operation, timeoutMs) {
             // without adopting or detaching a different debugger's connection.
             void sendDebuggerCommandOnce(tabId, 'Runtime.getIsolateId', {}, timeoutMs).then(
               () => {
+                state.debuggerReadyTabIds?.delete(tabId);
                 state.attachedTabIds.add(tabId);
                 finish();
               },
@@ -2804,6 +2807,7 @@ function runDebuggerConnection(tabId, operation, timeoutMs) {
           finish(attachmentError);
           return;
         }
+        state.debuggerReadyTabIds?.delete(tabId);
         if (operation === 'attach') state.attachedTabIds.add(tabId);
         else state.attachedTabIds.delete(tabId);
         finish();
@@ -2865,6 +2869,7 @@ async function sendDebuggerCommand(tabId, method, params, timeoutMs = DEBUGGER_C
     // Chrome rejects the command before dispatch when its attachment disappeared.
     // Recover that exact failure once; never replay ambiguous timeouts/navigation errors.
     if (!/Debugger is not attached to the tab/i.test(error?.message || '')) throw error;
+    state.debuggerReadyTabIds?.delete(tabId);
     state.attachedTabIds.delete(tabId);
     if (method === 'Runtime.enable' || method === 'Network.enable') throw error;
     await ensureDebugger(tabId, started + timeoutMs);
@@ -2969,6 +2974,7 @@ function scheduleDebuggerDetach(tabId, delayMs = DEBUGGER_IDLE_MS) {
       } catch {
         // Ignore detach errors if Chrome already removed the debugger.
       } finally {
+        state.debuggerReadyTabIds?.delete(tabId);
         state.attachedTabIds.delete(tabId);
         debuggerDetachTimers.delete(tabId);
       }
@@ -3269,6 +3275,14 @@ function executeScriptInTab(tabId, code, options = {}) {
 }
 
 async function ensureDebugger(tabId, deadlineAt) {
+  const readyTabIds = state.debuggerReadyTabIds ||= new Set();
+  const initializationFailed = error => {
+    readyTabIds.delete(tabId);
+    if (/Debugger is not attached to the tab/i.test(error?.message || '')) {
+      state.attachedTabIds.delete(tabId);
+    }
+    throw error;
+  };
   const budget = fallback => {
     if (!Number.isFinite(deadlineAt)) return fallback;
     const remaining = deadlineAt - Date.now();
@@ -3287,39 +3301,45 @@ async function ensureDebugger(tabId, deadlineAt) {
           'Debugger connection is still settling'
         );
       }
-      if (state.attachedTabIds.has(tabId)) {
+      if (state.attachedTabIds.has(tabId) && readyTabIds.has(tabId)) {
         return;
       }
       // Attach to this tab independently — Chrome allows multiple tabs to have debuggers
       // attached simultaneously, enabling concurrent automation across different tabs.
-      await attachDebugger(tabId, budget(DEBUGGER_CONNECTION_TIMEOUT_MS));
-      state.attachedTabIds.add(tabId);
-      state.lastAttachedTabId = tabId;
+      readyTabIds.delete(tabId);
+      if (!state.attachedTabIds.has(tabId)) {
+        await attachDebugger(tabId, budget(DEBUGGER_CONNECTION_TIMEOUT_MS));
+        state.attachedTabIds.add(tabId);
+        state.lastAttachedTabId = tabId;
+      }
       // Wake the background renderer before enabling event domains. Runtime.enable
       // can otherwise stall for seconds on a freshly attached hidden page.
-      await sendDebuggerCommand(tabId, 'Emulation.setFocusEmulationEnabled', {
+      // Initialization owns the tab lock. The recovery wrapper would call this
+      // function again on a lost attachment and wait on its own lock.
+      await sendDebuggerCommandOnce(tabId, 'Emulation.setFocusEmulationEnabled', {
         enabled: true,
-      }, budget(DEBUGGER_COMMAND_TIMEOUT_MS));
-      await sendDebuggerCommand(
+      }, budget(DEBUGGER_COMMAND_TIMEOUT_MS)).catch(initializationFailed);
+      await sendDebuggerCommandOnce(
         tabId,
         'Runtime.enable',
         undefined,
         budget(DEBUGGER_COMMAND_TIMEOUT_MS)
       ).catch(error => {
-        throw new Error(
+        initializationFailed(new Error(
           `Debugger initialization failed (${debuggerDetachReasons.get(tabId)?.reason || 'no detach event'}): ${error.message}`
-        );
+        ));
       });
-      await sendDebuggerCommand(
+      await sendDebuggerCommandOnce(
         tabId,
         'Network.enable',
         undefined,
         budget(DEBUGGER_COMMAND_TIMEOUT_MS)
       ).catch(error => {
-        throw new Error(
+        initializationFailed(new Error(
           `Debugger initialization failed (${debuggerDetachReasons.get(tabId)?.reason || 'no detach event'}): ${error.message}`
-        );
+        ));
       });
+      readyTabIds.add(tabId);
     },
     Number.isFinite(deadlineAt) ? budget(DEBUGGER_CONNECTION_TIMEOUT_MS) : undefined
   );
@@ -3344,6 +3364,7 @@ async function handleDetach(message) {
     return { ok: false, error: 'No debugger attached.' };
   }
   await detachDebugger(tabId);
+  state.debuggerReadyTabIds?.delete(tabId);
   state.attachedTabIds.delete(tabId);
   clearDebuggerDetachTimer(tabId);
   debuggerOperationLocks.delete(tabId);
@@ -3846,6 +3867,7 @@ async function handleResetDebugger(message) {
   debuggerActionLocks.delete(tabId);
   fileInputOperationLocks.delete(tabId);
   clearDebuggerDetachTimer(tabId);
+  state.debuggerReadyTabIds?.delete(tabId);
   state.attachedTabIds.delete(tabId);
   await detachDebugger(tabId).catch(() => undefined);
   return { ok: true, tabId };
@@ -3957,6 +3979,7 @@ async function handleCaptureScreenshot(message) {
           // A live-frame retry must not detach another action while it initializes.
           if ((debuggerActiveOperationCounts.get(tab.id) || 0) > 0) return;
           clearDebuggerDetachTimer(tab.id);
+          state.debuggerReadyTabIds?.delete(tab.id);
           state.attachedTabIds.delete(tab.id);
           await detachDebugger(tab.id).catch(() => undefined);
         },
@@ -4518,6 +4541,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 chrome.debugger.onDetach.addListener((source, reason) => {
   if (source?.tabId) {
+    state.debuggerReadyTabIds?.delete(source.tabId);
     state.attachedTabIds.delete(source.tabId);
     clearDebuggerDetachTimer(source.tabId);
     debuggerDetachReasons.set(source.tabId, { reason, at: Date.now() });

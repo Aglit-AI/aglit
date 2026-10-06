@@ -6,6 +6,7 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
+import { SqliteStorageBackend } from '../core/sqlite-storage-backend';
 
 (globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
   ReadableStream;
@@ -40,12 +41,12 @@ jest.mock('../../routers/user-oauth-router', () => {
 });
 
 jest.mock('../remote/remote-access-service', () => {
-  class RemoteAccessService {}
+  class RemoteAccessService {
+    getRegisteredDeviceId = jest.fn(async () => 'test-device-id');
+  }
   return {
     PUBLIC_CHAT_SESSION_TTL_MS: 30 * 60 * 1000,
     RemoteAccessService,
-    getDeviceId: jest.fn(() => 'test-device-id'),
-    getManagedRemoteAccessDeviceOverrides: jest.fn(() => ({})),
   };
 });
 
@@ -63,6 +64,18 @@ import * as WorkspaceService from '../workspace/workspace-service';
 import { PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } from '../remote/remote-access-service';
 import { TaskEmailRelayService, matchesInboundEmailTrigger } from './task-email-relay-service';
 
+const routingBackends: Array<{ backend: SqliteStorageBackend; root: string }> = [];
+function routingStorage(root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-sql-test-'))) {
+  fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
+  const backend = new SqliteStorageBackend(root);
+  routingBackends.push({ backend, root });
+  return {
+    userDataPath: root,
+    emailRouting: (action: string, input = {}) => backend.emailRouting(action, input),
+    putApproval: (key: string, value: unknown) => backend.put('tool-approvals', key, value),
+  };
+}
+
 function decodeBase64Url(value: string): string {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
   const padding = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
@@ -72,9 +85,13 @@ function decodeBase64Url(value: string): string {
 describe('TaskEmailRelayService', () => {
   const originalFetch = global.fetch;
 
-  afterEach(() => {
+  afterEach(async () => {
     global.fetch = originalFetch;
     jest.restoreAllMocks();
+    for (const { backend, root } of routingBackends.splice(0)) {
+      await backend.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('bounds an oversized email debug log without copying it into another large file', () => {
@@ -84,7 +101,7 @@ describe('TaskEmailRelayService', () => {
       fs.mkdirSync(path.dirname(logPath), { recursive: true });
       fs.writeFileSync(logPath, '');
       fs.truncateSync(logPath, 33 * 1024 * 1024);
-      const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
       (service as any).appendDebugLog('rotation-check', { recovered: true });
       expect(fs.statSync(logPath).size).toBeLessThan(1024);
       expect(fs.existsSync(`${logPath}.1`)).toBe(false);
@@ -1059,7 +1076,7 @@ describe('TaskEmailRelayService', () => {
   });
 
   it('does not route the original inbound email back into the session as a follow-up', async () => {
-    const service = new TaskEmailRelayService({} as any);
+    const service = new TaskEmailRelayService(routingStorage() as any);
     const inbound = {
       eventType: 'gmail.message_received',
       messageId: 'msg-origin-1',
@@ -1132,7 +1149,7 @@ describe('TaskEmailRelayService', () => {
       recursive: true,
     });
 
-    const firstService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const firstService = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     firstService.bindInboundToSession(
       {
         eventType: 'gmail.message_received',
@@ -1150,7 +1167,7 @@ describe('TaskEmailRelayService', () => {
       'session-2'
     );
 
-    const secondService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const secondService = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     expect(secondService.getSessionRelayTarget('session-2')).toEqual(
       expect.objectContaining({
         threadId: 'thread-2',
@@ -1198,7 +1215,7 @@ describe('TaskEmailRelayService', () => {
       'utf8'
     );
 
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     const postSpy = jest.spyOn(service, 'postMessage').mockResolvedValue({ sent: true });
 
     const result = await service.postToolApprovalRequest(
@@ -1242,7 +1259,7 @@ describe('TaskEmailRelayService', () => {
       recursive: true,
     });
 
-    const firstService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const firstService = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     firstService.bindInboundToSession(
       {
         eventType: 'gmail.message_received',
@@ -1260,7 +1277,7 @@ describe('TaskEmailRelayService', () => {
       'session-followup-1'
     );
 
-    const secondService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const secondService = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     const resolved = await secondService.resolveSessionForInbound({
       threadId: 'thread-followup-1',
     });
@@ -1293,16 +1310,11 @@ describe('TaskEmailRelayService', () => {
         subject: 'Other task',
       })
     );
-    // An old pending record must still be found; limiting to recent files would lose it.
-    fs.writeFileSync(
-      path.join(matchingDir, 'tool-use', '000-old-pending.json'),
-      JSON.stringify({ metadata: { approvalStatus: 'pending' } })
-    );
-    fs.writeFileSync(
-      path.join(matchingDir, 'tool-use', '999-recent-complete.json'),
-      JSON.stringify({ metadata: { approvalStatus: 'approved' } })
-    );
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const storage = routingStorage(tempRoot);
+    await storage.putApproval('approval-report', {
+      sessionId: 'matching-session', status: 'pending', requestedAt: new Date().toISOString(),
+    });
+    const service = new TaskEmailRelayService(storage as any);
     const syncRead = jest.spyOn(require('fs'), 'readFileSync');
     const asyncRead = jest.spyOn(fs.promises, 'readFile');
     try {
@@ -1317,13 +1329,92 @@ describe('TaskEmailRelayService', () => {
         asyncRead.mock.calls.some(([file]) => String(file).includes('/unrelated-session/tool-use/'))
       ).toBe(false);
       expect(
-        asyncRead.mock.calls.some(([file]) => String(file).endsWith('/000-old-pending.json'))
-      ).toBe(true);
+        asyncRead.mock.calls.some(([file]) => String(file).includes('/tool-use/'))
+      ).toBe(false);
     } finally {
       syncRead.mockRestore();
       asyncRead.mockRestore();
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  it('preserves intro sender restrictions and reads approval changes from SQL on every reply', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-guard-'));
+    const dir = path.join(root, 'agents', 'owner-agent', 'sessions', 'guarded');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'email-relay-target.json'), JSON.stringify({
+      threadId: 'old-thread', toEmail: 'owner@example.com', subject: 'Guarded report',
+      references: ['<guarded>'],
+    }));
+    fs.writeFileSync(path.join(dir, 'intro-email-receipt.json'), JSON.stringify({
+      recipientEmail: 'owner@example.com',
+    }));
+    const storage = routingStorage(root);
+    await storage.putApproval('guarded-approval', {
+      sessionId: 'guarded', status: 'pending', requestedAt: new Date().toISOString(),
+    });
+    const service = new TaskEmailRelayService(storage as any);
+    const reply = {
+      threadId: 'new-thread', subject: 'Re: Guarded report',
+      references: ['<guarded>'], fromEmail: 'other@example.com',
+    };
+    expect(await service.resolveSessionForInbound(reply)).toBeNull();
+    const enumerate = jest.spyOn(require('fs'), 'readdirSync');
+    enumerate.mockClear();
+    expect(await service.resolveSessionForInbound({ ...reply, fromEmail: 'owner@example.com' }))
+      .toBe('guarded');
+    expect(enumerate).not.toHaveBeenCalled();
+    await storage.putApproval('guarded-approval', {
+      sessionId: 'guarded', status: 'approved', requestedAt: new Date().toISOString(),
+    });
+    expect(await service.resolveSessionForInbound({ ...reply, fromEmail: 'owner@example.com' }))
+      .toBeNull();
+    enumerate.mockRestore();
+  });
+
+
+  it('routes eligible older senders beyond 32 rejected subject or thread candidates', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-eligibility-'));
+    const storage = routingStorage(root);
+    const entries = [];
+    const routeUpdatedAt = Date.now();
+    for (let i = 0; i < 33; i++) {
+      const sessionId = 'candidate-' + String(i).padStart(2, '0');
+      const dir = path.join(root, 'agents', 'owner-agent', 'sessions', sessionId);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'intro-email-receipt.json'), JSON.stringify({
+        recipientEmail: i === 32 ? 'owner@example.com' : 'other@example.com',
+      }));
+      entries.push({
+        sessionId, agentId: 'owner-agent', subject: 'shared report', updatedAt: routeUpdatedAt - i,
+        target: { threadId: 'shared-thread', toEmail: 'owner@example.com',
+          subject: 'Shared report', references: [], internetMessageId: '<candidate-' + i + '>' },
+      });
+      await storage.putApproval(sessionId, {
+        sessionId, status: 'pending', requestedAt: new Date().toISOString(),
+      });
+    }
+    await storage.emailRouting('import', { entries, cursor: 'complete', complete: true });
+    const service = new TaskEmailRelayService(storage as any);
+    const inbound = { threadId: 'unmatched', subject: 'Re: Shared report',
+      references: [], fromEmail: 'owner@example.com' };
+    expect(await service.resolveSessionForInbound(inbound)).toBe('candidate-32');
+    expect(await service.resolveSessionForInbound({ ...inbound, threadId: 'shared-thread' }))
+      .toBe('candidate-32');
+    await storage.emailRouting('upsert', { ...entries[32], subject: 'different report',
+      target: { ...entries[32].target, subject: 'Different report' } });
+    expect(await service.resolveSessionForInbound({
+      ...inbound, references: ['<candidate-32>'],
+    })).toBe('candidate-32');
+    for (const entry of entries) await storage.putApproval(entry.sessionId, {
+      sessionId: entry.sessionId, status: 'approved', requestedAt: new Date().toISOString(),
+    });
+    expect(await service.resolveSessionForInbound({
+      ...inbound, threadId: 'shared-thread', subject: 'Shared report',
+    })).toBe('candidate-32');
+    expect(await service.resolveSessionForInbound({
+      ...inbound, threadId: 'shared-thread', internetMessageId: '<candidate-32>',
+    })).toBeNull();
   });
 
   it('does not treat email-like timeline text as proof of an inbound email', async () => {
@@ -1340,7 +1431,7 @@ describe('TaskEmailRelayService', () => {
       'utf8'
     );
 
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     const result = await service.postSessionMessage('session-3', 'Hello from timeline');
     expect(result).toEqual({ sent: false, reason: 'no_target' });
   });
@@ -1359,7 +1450,7 @@ describe('TaskEmailRelayService', () => {
       'utf8'
     );
 
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     const tokenSpy = jest
       .spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes')
       .mockResolvedValue({
@@ -1402,7 +1493,7 @@ describe('TaskEmailRelayService', () => {
       'utf8'
     );
 
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     await expect(
       service.postSessionMessage('session-remote-off', 'Chat response')
     ).resolves.toEqual({ sent: false, reason: 'no_target' });
@@ -1429,7 +1520,7 @@ describe('TaskEmailRelayService', () => {
       'utf8'
     );
 
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     expect(service.getSessionRelayTarget(sessionId)).toBeNull();
   });
 
@@ -1454,7 +1545,7 @@ describe('TaskEmailRelayService', () => {
       'utf8'
     );
 
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
       ok: true,
       accessToken: 'ya29.test',
@@ -1541,7 +1632,7 @@ describe('TaskEmailRelayService', () => {
       conflicts: [],
     });
 
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
       ok: true,
       accessToken: 'ya29.test',
@@ -1574,7 +1665,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).not.toContain('shared demo account');
   });
 
-  it('uses the stored managed device id when building enterprise workspace links', async () => {
+  it('uses the shared registered device id when building enterprise workspace links', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
     fs.writeFileSync(
       path.join(tempRoot, 'system-settings.json'),
@@ -1610,7 +1701,10 @@ describe('TaskEmailRelayService', () => {
       conflicts: [],
     });
 
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
+    jest.spyOn(container, 'resolve').mockReturnValue({
+      getRegisteredDeviceId: async () => '9ebc83c5d85d7b0e',
+    } as never);
     const link = await service.createWorkspaceLink('miki-lucas-agent', { runtimePath: true });
 
     expect(link).toBe(
@@ -2865,11 +2959,11 @@ describe('TaskEmailRelayService', () => {
     } as any;
 
     try {
-      const firstService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      const firstService = new TaskEmailRelayService(routingStorage(tempRoot) as any);
       await firstService.listInboundMessages(trigger, []);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
-      const restartedService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      const restartedService = new TaskEmailRelayService(routingStorage(tempRoot) as any);
       now = Date.parse('2026-04-24T12:10:00.000Z');
       await restartedService.listInboundMessages(trigger, []);
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -2881,7 +2975,7 @@ describe('TaskEmailRelayService', () => {
       now = Date.parse('2026-04-24T13:01:01.000Z');
       await restartedService.listInboundMessages(trigger, []);
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      const anotherService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      const anotherService = new TaskEmailRelayService(routingStorage(tempRoot) as any);
       await anotherService.listInboundMessages(trigger, []);
       expect(fetchMock).toHaveBeenCalledTimes(3);
     } finally {
@@ -3366,7 +3460,7 @@ describe('TaskEmailRelayService', () => {
 
   it('creates one-time email login links for audit access', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'task-email-relay-audit-link-'));
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
 
     service.bindInboundToSession(
       {
@@ -3422,7 +3516,7 @@ describe('TaskEmailRelayService', () => {
 
   it('falls back to the app chat URL when no vanity public chat URL exists', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'task-email-relay-audit-fallback-'));
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
 
     service.bindInboundToSession(
       {
@@ -3470,7 +3564,7 @@ describe('TaskEmailRelayService', () => {
 
   it('prefers the workspace vanity URL for audit links when the agent belongs to a managed workspace', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'task-email-relay-audit-workspace-'));
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
 
     service.bindInboundToSession(
       {
@@ -3534,7 +3628,7 @@ describe('TaskEmailRelayService', () => {
 
   it('uses companyId to derive the workspace vanity host when the slug is not vanity-safe', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'task-email-relay-audit-aglit-'));
-    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
 
     service.bindInboundToSession(
       {

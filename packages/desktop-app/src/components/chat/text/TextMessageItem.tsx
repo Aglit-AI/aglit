@@ -40,7 +40,7 @@ import {
   isSystemExecuteToolsTool,
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
-import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS } from '../tool-previews/TimelineToolPreviewContext';
+import { TimelinePreviewViewport } from '../tool-previews/TimelinePreviewViewport';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
@@ -1198,24 +1198,28 @@ export const MessageItem = memo(function MessageItem({
         >
           {isTodoCompletedOnlyCard ? null : (
             <>
-              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+              <div className="mb-2 flex min-w-0 items-center gap-1.5 text-xs uppercase tracking-wide text-neutral-500">
                 <ChatParticipantAvatar name={labelText || 'Participant'} compact />
-                <span
-                  className={
-                    isAssistantMessage
-                      ? 'text-neutral-700 font-semibold'
-                      : message.role === 'user'
-                        ? 'chat-message-user-text font-semibold'
-                        : 'text-slate-300 font-semibold'
-                  }
-                >
-                  {labelText}
-                </span>
-                <span className="text-[11px] text-neutral-400">
-                  {formatTimestamp(displayTimestamp)}
-                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 leading-3">
+                    <span
+                      className={
+                        isAssistantMessage
+                          ? 'text-neutral-700 font-semibold'
+                          : message.role === 'user'
+                            ? 'chat-message-user-text font-semibold'
+                            : 'text-slate-300 font-semibold'
+                      }
+                    >
+                      {labelText}
+                    </span>
+                    <span className="text-[11px] text-neutral-400">
+                      {formatTimestamp(displayTimestamp)}
+                    </span>
+                  </div>
+                  {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}
+                </div>
               </div>
-              {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}
 
               <div className={truncateToOneLine ? 'relative min-w-0' : 'relative break-words'}>
                 {truncateToOneLine ? (
@@ -1452,16 +1456,17 @@ export const MessageItem = memo(function MessageItem({
                   </div>
                 ) : null}
                 {formattedPreviewTool && !isWaitPreviewExecution(formattedPreviewTool) ? (
-                  <div
-                    data-prevent-assistant-dialog
-                    data-timeline-tool-preview-card
-                    className={`relative mt-3 w-full max-w-[56rem] overflow-x-hidden overflow-y-auto text-neutral-900 ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
+                  <TimelinePreviewViewport
+                    execution={formattedPreviewTool}
+                    sessionId={session.id}
+                    onOpen={onToolBadgeClick}
+                    className="mt-3 max-w-[56rem]"
                   >
                     <TimelineToolTransition
                       execution={formattedPreviewTool}
                       sessionId={session.id}
                     />
-                  </div>
+                  </TimelinePreviewViewport>
                 ) : null}
               </>
             );

@@ -26,6 +26,7 @@ import { SessionAudioTab } from './SessionAudioTab';
 import type { SessionConfigSummary } from './SessionDetailsTab';
 import { SessionDetailsTab } from './SessionDetailsTab';
 import { SessionModelsTab } from './SessionModelsTab';
+import { SessionNameTab } from './SessionNameTab';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
 import { SessionSecurityTab } from './SessionSecurityTab';
 
@@ -33,6 +34,7 @@ import { SessionSecurityTab } from './SessionSecurityTab';
 export type { SessionConfigSummary, ProfileSecurityData, SessionProfilesSummary };
 
 export type ChatSessionSettingsTab =
+  | 'name'
   | 'tasks'
   | 'participants'
   | 'approval'
@@ -317,6 +319,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   );
 
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
+    { id: 'name', label: 'Name' },
     { id: 'participants', label: 'Participants' },
     { id: 'approval', label: 'Approval method' },
     { id: 'audit', label: 'Audit' },
@@ -556,15 +559,21 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             onClose={onClose}
           />
         ) : null}
+        {activeTab === 'name' ? (
+          <SessionNameTab
+            label={identity.label}
+            displaySessionId={displaySessionId}
+            chatTitle={chatTitle}
+            onSaveChatTitle={onSaveChatTitle}
+            renameSaving={renameSaving}
+          />
+        ) : null}
         {activeTab === 'details' || activeTab === 'session' ? (
           <SessionDetailsTab
             sessionConfigSummary={sessionConfigSummary}
             displaySessionId={displaySessionId}
             autoApproveTools={autoApproveTools}
             onAutoApproveChange={onAutoApproveChange}
-            chatTitle={chatTitle}
-            onSaveChatTitle={onSaveChatTitle}
-            renameSaving={renameSaving}
             onCloseResources={onCloseResources}
             closeResourcesLoading={closeResourcesLoading}
             hasExportData={hasExportData}

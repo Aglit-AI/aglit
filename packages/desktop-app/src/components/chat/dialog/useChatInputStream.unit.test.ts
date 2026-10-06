@@ -184,7 +184,7 @@ describe('shouldQueueDurableSessionFollowUp', () => {
     ).toBe(true);
   });
 
-  it('keeps active text sends on their existing provider path', () => {
+  it('delivers text when terminal activity is missing after employee switching', () => {
     expect(
       shouldQueueDurableSessionFollowUp({
         sessionEnded: false,
@@ -194,7 +194,7 @@ describe('shouldQueueDurableSessionFollowUp', () => {
         voiceMode: false,
         recordUserMessage: true,
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it.each([

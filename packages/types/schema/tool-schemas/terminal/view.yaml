@@ -26,6 +26,9 @@ $defs:
         type: string
       output:
         type: string
+      outputUnchanged:
+        type: boolean
+        description: True when output replays the previous read because no new terminal text arrived.
       exitCode:
         type: integer
     required:

@@ -32,12 +32,12 @@ export const compactTasksForList = (tasks: Task[]): Task[] => tasks.map(compactT
 export function summarizeTaskForNavigation(task: Task): Record<string, unknown> {
   const summary: Record<string, unknown> = {};
   for (const key of ['id', 'ticketId', 'name', 'kind', 'status', 'workspaceId',
-    'requestedByEmail', 'parentTaskId', 'priority', 'resolution', 'chatSessionId',
+    'requestedByEmail', 'parentTaskId', 'priority', 'resolution', 'attentionReason', 'chatSessionId',
     'latestRunId', 'latestRunExecution', 'latestRunChatSessionId', 'latestRunStatus', 'latestRunStartedAt',
     'latestRunFinishedAt', 'createdAt', 'updatedAt', 'nextRunAt',
-    'projectReference', 'chatTarget']) {
+    'projectReference', 'chatTarget', 'percentageComplete', 'progress']) {
     const value = (task as unknown as Record<string, unknown>)[key];
-    if (value !== undefined && (value !== null || key === 'nextRunAt')) summary[key] = value;
+    if (value !== undefined && (value !== null || key === 'attentionReason' || key === 'nextRunAt' || key === 'percentageComplete')) summary[key] = value;
   }
   if (task.description) {
     summary.description = task.description.slice(0, 1200);

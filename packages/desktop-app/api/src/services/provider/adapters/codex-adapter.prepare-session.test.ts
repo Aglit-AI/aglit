@@ -645,8 +645,6 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
-    expect(sanitized.cliArgs).toContain('agents.max_threads=1');
-    expect(sanitized.cliArgs).toContain('agents.max_depth=1');
     expect(sanitized.cliArgs).not.toContain('agents.interrupt_message=false');
     expect(sanitized.cliArgs).toContain('features.multi_agent=false');
     expect(sanitized.cliArgs.some(arg => arg.startsWith('developer_instructions='))).toBe(false);
@@ -657,7 +655,7 @@ describe('CodexAdapter prepareSession', () => {
       projectPath: '/tmp/project',
       env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token' },
     });
-    expect(config).toContain('Delegate independent work through Aglit employees');
+    expect(JSON.parse(config.match(/^developer_instructions = (.+)$/m)![1])).toBe('');
     expect(config).not.toContain('--compressed-tools');
   });
 
@@ -677,78 +675,24 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('enabled = false');
   });
 
-  it.each(['glm-5.3-flash-cloudflare', '@cf/zai-org/glm-5.3-flash'])(
-    'keeps grouped action schemas and typed tool instructions for %s',
+  it.each(['glm-5.3-flash-cloudflare', '@cf/zai-org/glm-5.3-flash', 'gpt-5.6-sol'])(
+    'passes configured instructions unchanged for %s',
     model => {
+      const instructions = '  Create an isolated git worktree.\nUse the configured tools.\n';
       const config = new CodexAdapter().buildConfig({
         agentId: 'agent-test',
         sessionId: 'session-test',
         commandPath: __filename,
         projectPath: '/tmp/project',
-        developerInstructions: 'Keep existing runtime instructions.',
+        developerInstructions: instructions,
         env: {
           AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token',
           AGLIT_MODEL: model,
-          AGLIT_CODEX_COMPRESSED_TOOLS: '1',
         },
       });
-      expect(config).not.toContain('--compressed-tools');
-      const instructions = JSON.parse(config.match(/^developer_instructions = (.+)$/m)![1]);
-      expect(instructions).toContain('Keep existing runtime instructions.');
-      expect(instructions).toContain('Tool calling instructions for GLM');
-      expect(instructions).toContain('Never repeat an identical rejected call.');
-      expect(instructions).toContain('proof.assetUri');
+      expect(JSON.parse(config.match(/^developer_instructions = (.+)$/m)![1])).toBe(instructions);
     }
   );
-
-  it('keeps GLM tool instructions out of Sol sessions', () => {
-    const config = new CodexAdapter().buildConfig({
-      agentId: 'agent-test',
-      sessionId: 'session-test',
-      commandPath: __filename,
-      projectPath: '/tmp/project',
-      env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token', AGLIT_MODEL: 'gpt-5.6-sol' },
-    });
-    expect(config).not.toContain('--compressed-tools');
-    expect(config).not.toContain('Tool calling instructions for GLM');
-  });
-
-  it('injects permission-scoped task worktree guidance alongside the agent prompt', () => {
-    const adapter = new CodexAdapter();
-    const sanitized = adapter.sanitizeArgs([], 'create an isolated checkout');
-    expect(sanitized.cliArgs.some(arg => arg.startsWith('developer_instructions='))).toBe(false);
-    const config = adapter.buildConfig({
-      agentId: 'agent-test',
-      sessionId: 'session-test',
-      commandPath: __filename,
-      projectPath: '/tmp/project',
-      developerInstructions: 'Create an isolated git worktree for this task.',
-      env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token' },
-    });
-    const developerInstructions = JSON.parse(
-      config.match(/^developer_instructions = (.+)$/m)![1]
-    ) as string;
-    expect(developerInstructions).toContain('Create an isolated git worktree for this task.');
-
-    expect(developerInstructions).toContain('owned isolated task worktree on the same device');
-    expect(developerInstructions).toContain('already-authorized filesystem and tool scope');
-    expect(developerInstructions).toContain('unauthorized paths remain disallowed');
-    expect(developerInstructions).toContain('never bypass sandbox, approval, or tool guards');
-    expect(developerInstructions).toContain('parent repository, explicit base, task owner');
-    expect(developerInstructions).toContain('preserve unrelated concurrent edits');
-    expect(developerInstructions).toContain('Check disk headroom and CPU');
-    expect(developerInstructions).toContain('Isolate writable generated/build outputs');
-    expect(developerInstructions).toContain('never repoint or share writable node_modules');
-    expect(developerInstructions).toContain('preserve unique commits, dirty work, and required proof');
-    expect(developerInstructions).toContain('never remove an active owner or release-source checkout');
-    expect(developerInstructions).toContain('Delegate independent work through Aglit employees');
-    expect(developerInstructions).not.toContain('Never create or reuse a git worktree');
-    expect(developerInstructions).toContain('Reuse a healthy compatible dev server');
-    expect(developerInstructions).toContain('use distinct ports and explicit process ownership');
-    expect(developerInstructions).toContain('Do not restart another task service');
-    expect(developerInstructions).toContain('Stop your owned temporary process tree when finished');
-    expect(developerInstructions).toContain('Never run a package install as an implicit repair');
-  });
 
   it('keeps Codex native computer use off unless explicitly enabled', () => {
     const adapter = new CodexAdapter();
@@ -789,51 +733,6 @@ describe('CodexAdapter prepareSession', () => {
       overridden.cliArgs.filter(arg => arg === 'features.image_generation=false')
     ).toHaveLength(1);
     expect(overridden.cliArgs).not.toContain('features.image_generation=true');
-  });
-
-  it('includes p1_file guardrails only when p1_file is available', () => {
-    const adapter = new CodexAdapter();
-
-    const withFileTool = adapter.getProviderToolGuardrail({
-      agentConfig: { toolIds: ['p1_file'] } as any,
-    });
-    expect(withFileTool).toContain('FILE READS:');
-    expect(withFileTool).toContain('`p1_file` action="view"');
-    expect(withFileTool).toContain('`p1_file` action="search_paths" with `file_pattern`');
-    expect(withFileTool).toContain('`p1_file` action="search_content" with `pattern`');
-    expect(withFileTool).toContain('`p1_file` action="image_to_text"');
-    expect(withFileTool).toContain('Provider-native patch tools');
-    expect(withFileTool).toContain('never pass a partial snippet to write as an edit');
-    expect(withFileTool).toContain('Codex may expose `imagegen` as a native skill');
-    expect(withFileTool).toContain('not a `p1_custom` target');
-    expect(withFileTool).not.toContain('image_analyze');
-    expect(withFileTool).not.toContain('action="list"');
-
-    const withoutFileTool = adapter.getProviderToolGuardrail({
-      agentConfig: { toolIds: ['p1_browser'] } as any,
-    });
-    expect(withoutFileTool).not.toContain('FILE READS:');
-    expect(withoutFileTool).not.toContain('`p1_file` action="view"');
-    expect(withoutFileTool).toContain('`view_image` tool');
-    expect(withoutFileTool).toContain('Codex may expose `imagegen` as a native skill');
-    expect(withoutFileTool).not.toContain('CODEX COMPUTER USE:');
-  });
-
-  it('includes Codex CUA fallback guidance only when p1_desktop is available', () => {
-    const adapter = new CodexAdapter();
-
-    const withDesktopTool = adapter.getProviderToolGuardrail({
-      agentConfig: { toolIds: ['p1_desktop'] } as any,
-    });
-    expect(withDesktopTool).toContain('CODEX COMPUTER USE:');
-    expect(withDesktopTool).toContain('native Computer Use (CUA)');
-    expect(withDesktopTool).toContain('If `p1_desktop` fails');
-
-    const disabled = adapter.getProviderToolGuardrail({
-      agentConfig: { toolIds: ['p1_desktop'] } as any,
-      disableTools: true,
-    });
-    expect(disabled).not.toContain('CODEX COMPUTER USE:');
   });
 
   it('omits desktop approvals from config when auto-approve env is enabled', () => {
@@ -1437,11 +1336,8 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(configToml).toBe(xdgConfigToml);
     expect(configToml).toContain('[mcp_servers."aglit-aglit-lucas-agent"]');
-    expect(configToml).toContain('[agents]');
-    expect(configToml).toContain('max_threads = 1');
-    expect(configToml).toContain('max_depth = 1');
     expect(configToml).not.toContain('interrupt_message = false');
-    expect(configToml).toContain('Delegate independent work through Aglit employees');
+    expect(JSON.parse(configToml.match(/^developer_instructions = (.+)$/m)![1])).toBe('');
     expect(configToml).not.toContain('fork_context');
     expect(configToml).not.toContain('[mcp_servers."default"]');
     expect(configToml).not.toContain('[mcp_servers."filesystem"]');
@@ -1592,7 +1488,11 @@ describe('CodexAdapter prepareSession', () => {
     expect(adapter.handleProcessExit(context)).toEqual({ assistantResponse: '2+2=4' });
     expect(logAssistantMessage).toHaveBeenCalledWith('2+2=4', {
       timestamp: expect.any(String),
-      metadata: { messageId: expect.any(String) },
+      metadata: {
+        messageId: expect.any(String),
+        messageType: 'message',
+        providerItemType: 'assistant_message',
+      },
     });
   });
 

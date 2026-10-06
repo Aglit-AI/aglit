@@ -1,6 +1,7 @@
 import ActivityKit
 import SwiftUI
 import WidgetKit
+import UIKit
 
 private let voiceAccentColor = Color(red: 0.07, green: 0.45, blue: 0.95)
 
@@ -33,16 +34,22 @@ struct VoiceLiveActivityWidget: Widget {
                         .multilineTextAlignment(.trailing)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VoiceActivityProgressBar(context: context)
+                    VStack(spacing: 6) {
+                        VoiceDesktopPreview(context: context)
+                        VoiceActivityProgressBar(context: context)
+                    }
                 }
             } compactLeading: {
                 VoiceStatusGlyph(context: context, compact: true)
             } compactTrailing: {
-                Image(systemName: context.state.isSpeaking ? "waveform" : "mic.fill")
-                    .foregroundStyle(context.state.isSpeaking ? voiceAccentColor : .secondary)
+                HStack(spacing: 3) {
+                    Text(context.attributes.title).lineLimit(1).frame(maxWidth: 62)
+                    Image(systemName: context.state.isSpeaking ? "waveform" : "mic.fill")
+                        .foregroundStyle(context.state.isMicrophoneActive ? voiceAccentColor : .secondary)
+                }.font(.caption2)
             } minimal: {
                 Image(systemName: context.state.isSpeaking ? "waveform" : "mic.fill")
-                    .foregroundStyle(voiceAccentColor)
+                    .foregroundStyle(context.state.isMicrophoneActive ? voiceAccentColor : .secondary)
             }
         }
     }
@@ -52,6 +59,7 @@ private struct VoiceLiveActivityLockScreenView: View {
     let context: ActivityViewContext<VoiceLiveActivityAttributes>
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 12) {
             VoiceStatusGlyph(context: context)
             VStack(alignment: .leading, spacing: 4) {
@@ -74,6 +82,8 @@ private struct VoiceLiveActivityLockScreenView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        VoiceDesktopPreview(context: context)
+        }
         .padding(.vertical, 6)
     }
 }
@@ -86,11 +96,30 @@ private struct VoiceStatusGlyph: View {
         ZStack {
             Circle()
                 .fill(voiceAccentColor.opacity(context.state.isSpeaking ? 0.18 : 0.12))
-            Image(systemName: context.state.isSpeaking ? "waveform" : "mic.fill")
+            Image(systemName: "desktopcomputer")
                 .font(compact ? .caption : .title3)
                 .foregroundStyle(voiceAccentColor)
         }
         .frame(width: compact ? 22 : 42, height: compact ? 22 : 42)
+    }
+}
+
+private struct VoiceDesktopPreview: View {
+    let context: ActivityViewContext<VoiceLiveActivityAttributes>
+    var body: some View {
+        if let name = context.state.previewFileName,
+           name.hasPrefix("voice-preview-"), !name.contains("/"),
+           let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile"),
+           let image = UIImage(contentsOfFile: directory.appendingPathComponent(name).path) {
+            VStack(alignment: .leading, spacing: 3) {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .frame(maxHeight: 100).clipShape(RoundedRectangle(cornerRadius: 8))
+                if let date = context.state.previewUpdatedAt {
+                    Text("Desktop preview · \(date, style: .time)")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }
 
@@ -99,13 +128,13 @@ private struct VoiceActivityProgressBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Capsule()
-                .fill(context.state.isMicrophoneActive ? voiceAccentColor : Color.secondary.opacity(0.35))
-                .frame(height: 4)
-            Capsule()
-                .fill(context.state.isSpeaking ? voiceAccentColor : Color.secondary.opacity(0.35))
-                .frame(height: 4)
+            Label(context.state.isMicrophoneActive ? "Microphone on" : "Connecting", systemImage: "mic.fill")
+                .foregroundStyle(context.state.isMicrophoneActive ? voiceAccentColor : .secondary)
+            Spacer()
+            Label(context.state.isSpeaking ? "Speaking" : (context.state.isMicrophoneActive ? "Listening" : "Connecting"), systemImage: context.state.isSpeaking ? "waveform" : "ear")
+                .foregroundStyle(voiceAccentColor)
         }
+        .font(.caption2)
     }
 }
 

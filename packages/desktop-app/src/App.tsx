@@ -24,6 +24,7 @@ import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
+import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
 import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
 import {
   ProviderSetupDialog,
@@ -89,6 +90,7 @@ import {
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
+import { TeamInvitationPage } from './components/settings/TeamInvitationPage';
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
@@ -293,6 +295,8 @@ export default function App(props: AppProps = {}) {
   ) {
     return <HostedLoginHandoff />;
   }
+  const inviteTeamId = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('team_invite') : null;
+  if (isHostedBrowser && inviteTeamId && /^[a-z0-9-]{1,80}$/.test(inviteTeamId)) return <TeamInvitationPage teamId={inviteTeamId} />;
   if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser) {
     return <RemoteScopedApp />;
   }
@@ -375,42 +379,44 @@ function RemoteScopedApp() {
     );
   }
 
-  if (remote.status !== 'authenticated') {
-    return (
-      <>
-        <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
-          {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
-            <RemoteMobileAppDownloadHint
-              bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
-              downloadAppLabel={t('home.anywhereAccess.downloadApp')}
-              downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
-              orLabel={t('home.anywhereAccess.or')}
-              onDownloadClick={remote.onDownloadClick}
-            />
-          ) : null}
-          {remote.showLoginDialog && !shouldRedirectBrowserHostedRemoteLogin ? (
-            <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
-              <CompanyEmailLoginDialog
-                isOpen={remote.showLoginDialog}
-                onSuccess={remote.onLoginSuccess}
-              />
-            </div>
-          ) : null}
-          {!remote.showLoginDialog && !remote.shouldShowMobileAppHint ? (
-            <div className="flex flex-1 items-center justify-center">
-              <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
-            </div>
-          ) : null}
-        </div>
-        {retainedChatDock}
-      </>
-    );
-  }
-
-  // Keep the authenticated shell at the same tree position when transport health
-  // changes. Auth/login/2FA gates above still unmount it when access is unavailable.
-  return (
+  const bootstrapFallback = (
     <>
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
+        {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
+          <RemoteMobileAppDownloadHint
+            bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
+            downloadAppLabel={t('home.anywhereAccess.downloadApp')}
+            downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
+            orLabel={t('home.anywhereAccess.or')}
+            onDownloadClick={remote.onDownloadClick}
+          />
+        ) : null}
+        {remote.showLoginDialog && !shouldRedirectBrowserHostedRemoteLogin ? (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
+            <CompanyEmailLoginDialog
+              isOpen={remote.showLoginDialog}
+              onSuccess={remote.onLoginSuccess}
+            />
+          </div>
+        ) : null}
+        {!remote.showLoginDialog && !remote.shouldShowMobileAppHint ? (
+          <div className="flex flex-1 items-center justify-center">
+            <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
+          </div>
+        ) : null}
+      </div>
+      {retainedChatDock}
+    </>
+  );
+
+  // Account UI stays mounted during employee bootstrap. Runtime readiness remains
+  // false until the new scope passes auth; login/2FA/error gates still replace it.
+  return (
+    <RemoteWorkspaceShellBoundary
+      status={remote.status}
+      remoteAuthenticated={remote.remoteAuthenticated}
+      fallback={bootstrapFallback}
+    >
       <AppShell remoteScoped={true} />
       {retainedChatDock}
       {shouldRenderShellForUnavailableDevice && remote.error ? (
@@ -427,7 +433,7 @@ function RemoteScopedApp() {
           </div>
         </div>
       ) : null}
-    </>
+    </RemoteWorkspaceShellBoundary>
   );
 }
 

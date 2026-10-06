@@ -3,6 +3,26 @@ import { describe, expect, it } from '@jest/globals';
 import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
 
 describe('resolveChatInputPrimaryActionMode', () => {
+  it('keeps the microphone control through running and completed voice replies', () => {
+    for (const hasAbortAction of [true, false]) {
+      expect(
+        resolveChatInputPrimaryActionMode({
+          hasAbortAction,
+          canEnqueueMessage: false,
+          showSpeakAction: true,
+          keepVoiceAction: true,
+        })
+      ).toBe('speak');
+    }
+    expect(
+      resolveChatInputPrimaryActionMode({
+        hasAbortAction: true,
+        canEnqueueMessage: false,
+        showSpeakAction: false,
+        keepVoiceAction: false,
+      })
+    ).toBe('stop');
+  });
   it('shows Send for queued text while an active request can be stopped', () => {
     expect(
       resolveChatInputPrimaryActionMode({

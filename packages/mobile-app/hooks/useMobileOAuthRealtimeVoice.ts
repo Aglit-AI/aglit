@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState, Platform, NativeEventEmitter, NativeModules } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as ExpoCrypto from 'expo-crypto';
 import * as WebRTC from 'react-native-webrtc';
@@ -41,6 +41,7 @@ type NativeMessage = {
   type?: string;
   id?: string;
   ownerId?: string;
+  jpeg?: string;
   scope?: { agentId?: string; sessionId?: string; deviceId?: string | null };
 };
 
@@ -51,6 +52,8 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
   const owner = useRef<string | null>(null);
   const activeScope = useRef<MobileVoiceScope | null>(null);
   const lastEvent = useRef<RealtimeVoiceEvent | null>(null);
+  const speaking = useRef(false);
+  const lastPreviewAt = useRef(0);
   const nativeAudio = useMobileNativeVoiceSession();
   const audio = useRef(nativeAudio);
   audio.current = nativeAudio;
@@ -59,6 +62,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
     outbox: MobileVoiceOutbox;
   } | null>(null);
   const emit = (event: RealtimeVoiceEvent) => {
+    if (event.type === 'speaking') speaking.current = event.active;
     lastEvent.current = event;
     const sessionId = activeScope.current?.sessionId;
     // ActivityKit must follow native transport state even while WebView is suspended.
@@ -145,9 +149,10 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
       readConversation: transport.readConversation,
       dispatchTurn: (scope, text, id) => outbox.accept(scope, text, id),
       createRequestId: () => ExpoCrypto.randomUUID(),
-      startAudioSession: scope =>
+      startAudioSession: (scope, conversation) =>
         audio.current.startNativeVoiceSession({
           ...scope,
+          title: conversation.agentName?.trim() || 'Aglit Voice',
           source: 'native-openai-realtime',
           requireActive: true,
         }),
@@ -166,6 +171,35 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
     service.current!.outbox.resume(true);
   }, [options.accountId, options.deviceId, options.workspaceId]);
   useEffect(() => {
+    const module = NativeModules?.MobileVoiceSessionModule;
+    if (!module) return;
+    const subscription = new NativeEventEmitter(module).addListener(
+      'MobileVoiceTransportEvent',
+      event => {
+        if (
+          event.type !== 'voice_session_stopped' ||
+          event.sessionId !== activeScope.current?.sessionId ||
+          !owner.current
+        )
+          return;
+        const endedOwner = owner.current;
+        owner.current = null;
+        activeScope.current = null;
+        lastEvent.current = null;
+        void service.current!.controller.stop();
+        if (current.current.webViewRef.current)
+          injectSafeMobileJavaScript(
+            current.current.webViewRef.current,
+            'native-voice-ended',
+            'window.dispatchEvent(new CustomEvent("aglitNativeRealtimeVoiceEnded",{detail:' +
+              JSON.stringify({ ownerId: endedOwner }) +
+              '})); true;'
+          );
+      }
+    );
+    return () => subscription.remove();
+  }, []);
+  useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
         service.current!.outbox.resume(true);
@@ -181,6 +215,27 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
   }, []);
   return {
     handleNativeRealtimeVoiceMessage: async (message: NativeMessage): Promise<void> => {
+      if (message.type === 'nativeRealtimeVoicePreview') {
+        const scope = activeScope.current;
+        if (
+          !scope ||
+          message.ownerId !== owner.current ||
+          message.scope?.sessionId !== scope.sessionId ||
+          message.scope?.agentId !== scope.agentId ||
+          !message.jpeg ||
+          message.jpeg.length > 150_000 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(message.jpeg) ||
+          Date.now() - lastPreviewAt.current < 9_000
+        )
+          return;
+        lastPreviewAt.current = Date.now();
+        await MobileVoiceSessionModule?.updateVoiceSessionState?.({
+          sessionId: scope.sessionId,
+          speaking: speaking.current,
+          previewJpeg: message.jpeg,
+        }).catch(() => {});
+        return;
+      }
       const id = typeof message.id === 'string' ? message.id : '';
       const respond = (error?: string) => {
         if (!id || !current.current.webViewRef.current) return;
@@ -226,6 +281,8 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
         const stopping = service.current!.controller.stop();
         owner.current = message.ownerId;
         activeScope.current = scope;
+        speaking.current = false;
+        lastPreviewAt.current = 0;
         lastEvent.current = null;
         await stopping;
         if (owner.current !== message.ownerId) throw new Error('Voice start was cancelled.');

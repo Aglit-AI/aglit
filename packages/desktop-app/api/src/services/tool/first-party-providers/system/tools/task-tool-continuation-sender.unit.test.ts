@@ -58,6 +58,67 @@ jest.mock('../../../../agent/agent-management-service', () => ({
 
 import { TaskTool } from './task-tool';
 
+describe('signed teammate ordinary task reads', () => {
+  beforeEach(() => jest.clearAllMocks());
+  it('reads an ordinary UUID without a delegation replica and cannot rebind its ticket', async () => {
+    const taskId = '04d5773e-972c-4d0c-af4a-b749a3669815';
+    const task = {
+      id: taskId,
+      name: 'Existing task',
+      status: 'active',
+      workspaceId: 'workspace',
+      sequence: { tool: { config: { agentId: 'agle' } } },
+    };
+    const getTaskForLifecycle = jest.fn(async () => task);
+    const getDelegatedTaskForExecution = jest.fn(async () => null);
+    const linkDelegatedTaskExecution = jest.fn();
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'workspace',
+      workspaceIdSource: 'session',
+    });
+    mockContainerResolve.mockReturnValue({});
+    const service = {
+      getTaskForLifecycle,
+      getDelegatedTaskForExecution,
+      linkDelegatedTaskExecution,
+      attachCanonicalProgress: jest.fn(async (tasks: unknown[]) => tasks),
+    };
+    const tool = new TaskTool(service as any, {} as any);
+    const context = {
+      agentId: 'agle',
+      sessionId: 'signed-control',
+      employeeTaskDelegation: {
+        version: 1,
+        managerEmployeeId: 'mike',
+        employeeId: 'agle',
+        sourceDeviceId: 'mike-device',
+        targetDeviceId: 'agle-device',
+        workspaceId: 'workspace',
+        agentId: 'agle',
+        originSessionId: 'source-chat',
+        employeeTaskId: taskId,
+        requestId: 'read',
+        canonicalTicketId: 'AGLI-99',
+        canonicalTicketNumber: 99,
+      },
+    } as any;
+    const result = await tool.execute({ action: 'get', taskId } as any, context);
+    if (result.isError) throw new Error(JSON.stringify(result));
+    expect(result).toMatchObject({ isError: false });
+    expect(getTaskForLifecycle).toHaveBeenCalledWith(taskId, 'workspace');
+    expect(getDelegatedTaskForExecution).not.toHaveBeenCalled();
+    expect(linkDelegatedTaskExecution).not.toHaveBeenCalled();
+    getTaskForLifecycle.mockResolvedValue({ ...task, workspaceId: 'foreign' });
+    expect((await tool.execute({ action: 'get', taskId } as any, context)).isError).toBe(true);
+    expect(linkDelegatedTaskExecution).not.toHaveBeenCalled();
+    getDelegatedTaskForExecution.mockImplementation(async () => task as any);
+    const collision = await tool.execute({ action: 'create', name: 'Collision' } as any, context);
+    expect(collision.isError).toBe(true);
+    expect(JSON.stringify(collision)).toContain('Task already exists');
+    expect(linkDelegatedTaskExecution).not.toHaveBeenCalled();
+  });
+});
+
 describe('local task continuation sender handoff', () => {
   it.each(['agent', 'human'])(
     'preserves %s provenance while retaining the original run',

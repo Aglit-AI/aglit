@@ -19,3 +19,5 @@ sequenceDiagram
   Scheduler->>TaskService: Succeed occurrence and advance timer
 ```
 The executable sequence message is authoritative for each occurrence. The display description is metadata and cannot substitute older instructions or checkpoints for the simplified standup entry prompt. Manager standups continue in the same chat every 30 minutes; their skill preserves that binding and maintains the short delivery checkpoint there.
+
+Both manager standups reconcile participants before reporting. They add missing relevant authenticated requesters to the existing standup task chat through `p1_task.add_participant`, preserving participants and notification opt-outs. The standup skill requires verified requester identity, authorization to receive the team's report, and participant readback. Participation and actual notification delivery are verified separately; changing the shared template does not backfill saved device records.

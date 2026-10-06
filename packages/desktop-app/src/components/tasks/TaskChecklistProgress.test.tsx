@@ -132,6 +132,7 @@ describe('TaskChecklistProgress', () => {
     );
     expect(screen.getByText('Progress unavailable')).toBeTruthy();
     expect(screen.queryByText('Loading progress')).toBeNull();
+    expect(screen.getByText('Original delivery scope unavailable')).toBeTruthy();
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(
       screen.getByText('Implementation: 75% · Review: unavailable · Deployment: unavailable').title

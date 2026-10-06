@@ -29,6 +29,28 @@ jest.mock('../../../hooks/useToolsAPI', () => ({
   })),
 }));
 
+jest.mock('../../../hooks/useRemoteWorkspaceSelection', () => ({
+  useRemoteWorkspaceSelection: () => ({
+    selectedWorkspace: { teamId: 'workspace-team' },
+    deviceId: 'device-1',
+  }),
+}));
+
+jest.mock('../../../stores/remoteBootstrapStore', () => ({
+  useRemoteBootstrapStore: (select: any) => select({
+    remoteHeaderDevices: [{ deviceId: 'device-1', employeeTeam: { id: 'device-team' } }],
+  }),
+}));
+
+jest.mock('../../settings/TeamAccessSettings', () => ({
+  TeamAccessSettings: ({ teamId }: { teamId?: string }) => (
+    <div aria-label="Team access" data-team-id={teamId}>
+      <label>Invite email<input type="email" /></label>
+      <button>Send invitation</button>
+    </div>
+  ),
+}));
+
 jest.mock('../../Dialog', () => ({
   Dialog: ({
     isOpen,
@@ -128,6 +150,10 @@ describe('AgentMemoryDialog', () => {
       ).toBeTruthy();
     });
     fireEvent.click(screen.getByRole('button', { name: 'Access' }));
+    expect(screen.getByLabelText('Team access').getAttribute('data-team-id')).toBe('workspace-team');
+    expect(screen.getByRole('button', { name: 'Send invitation' })).toBeTruthy();
+    expect(screen.queryByText('https://console.aglit.ai/')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Permissions' }));
     expect(screen.getByText('https://console.aglit.ai')).toBeTruthy();
     expect(screen.getByText('/Users/admin/Projects/aglit-ai')).toBeTruthy();
     expect(screen.getByText('com.apple.Safari')).toBeTruthy();
@@ -239,7 +265,7 @@ describe('AgentMemoryDialog', () => {
     expect(screen.getByText('MacBook Pro')).toBeTruthy();
     expect(screen.queryByText('Browser profile')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Permissions' }));
     expect(screen.getByText('Browser destinations')).toBeTruthy();
     expect(screen.getByText('Desktop applications')).toBeTruthy();
     expect(screen.getByText('Enabled capabilities')).toBeTruthy();

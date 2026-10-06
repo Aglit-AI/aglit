@@ -76,6 +76,11 @@ export function TaskChecklistProgress(props: Props) {
           )}
           <span>{label}</span>
         </span>
+        {typeof progress?.reason === 'string' ? (
+          <span className="block text-[10px] text-neutral-500">
+            {REASONS[progress.reason] ?? 'Canonical evidence unavailable'}
+          </span>
+        ) : null}
         {checklistMetadata}
         {stages}
       </span>

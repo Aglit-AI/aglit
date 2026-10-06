@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
+import { UserActionChatDialogCard } from './UserActionChatDialogCard';
 import {
   resolveTaskAdmissionBannerState,
   resolveTaskAdmissionRunActivity,
@@ -15,6 +16,7 @@ type Props = {
   sessionId: string | null;
   agentId: string;
   executionStatus?: string | null;
+  userStopped?: boolean;
   awaitingClarification?: boolean;
   deviceId?: string | null;
   workspaceId?: string | null;
@@ -54,6 +56,7 @@ export function TaskAdmissionBanner({
   sessionId,
   agentId,
   executionStatus,
+  userStopped = false,
   awaitingClarification = false,
   deviceId,
   workspaceId,
@@ -244,6 +247,7 @@ export function TaskAdmissionBanner({
 
   const bannerState = resolveTaskAdmissionBannerState({
     executionStatus,
+    userStopped,
     hasRun: query.data?.hasRun,
     taskStatus,
     taskPaused,
@@ -374,24 +378,12 @@ export function TaskAdmissionBanner({
       : null;
   return (
     <>
-      <div className="mx-3 mb-3 mt-2 flex w-auto justify-start" role="status" aria-live="polite">
-        <div className="chat-message-agent-bubble chat-message-font flex w-full max-w-[720px] items-center gap-3 rounded-3xl border px-4 py-3 !border-black !bg-black !text-white">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-white">{bannerState.title}</p>
-            {bannerState.description ? (
-              <p className="mt-0.5 text-xs text-neutral-300">{bannerState.description}</p>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black hover:!bg-neutral-200"
-            data-testid="task-admission-review-button"
-            onClick={() => setReviewOpen(true)}
-          >
-            Review
-          </button>
-        </div>
-      </div>
+      <UserActionChatDialogCard
+        title={bannerState.title}
+        description={bannerState.description}
+        reviewTestId="task-admission-review-button"
+        onReview={() => setReviewOpen(true)}
+      />
       {detailDialog}
     </>
   );

@@ -24,13 +24,8 @@ jest.mock('sharp', () => {
 });
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const {
-  TaskSchedulerService,
-  extractLiveProviderSessionIds,
-  readActiveHeavyDeployLease,
-  selectRecoveredProviderPid,
-  shouldDeferProviderRestartForSidecar,
-} = require('./task-scheduler-service') as typeof import('./task-scheduler-service');
+const { TaskSchedulerService, extractLiveProviderSessionIds, readActiveHeavyDeployLease } =
+  require('./task-scheduler-service') as typeof import('./task-scheduler-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const chatOrchestratorModule =
   require('../chat/chat-orchestrator-service') as typeof import('../chat/chat-orchestrator-service');
@@ -97,6 +92,20 @@ type PrivateTaskSchedulerService = {
 };
 
 describe('cross-generation task process discovery', () => {
+  it('closes a todo-completed task run after an ordinary audited reply', async () => {
+    const service = createService() as any;
+    const task = { id: 'todo-completed-task', name: 'Finish checklist', status: 'completed', resolution: 'completed', trigger: [] };
+    const run = { id: 'todo-completed-run', taskId: task.id, status: 'running', startedAt: '2026-10-05T00:00:00Z' };
+    const result = await service.recordUserHandoffRunningTaskRun(task, run, {
+      type: 'handoff', action: 'respond_to_user', responseIntent: 'reply',
+    }, new Date('2026-10-05T01:00:00Z'));
+    expect(result).toBe('completed');
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(task.id,
+      expect.objectContaining({ id: run.id, status: 'succeeded' }));
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id,
+      expect.objectContaining({ status: 'completed', nextRunAt: null }));
+  });
+
   it('projects a verified running provider over a pending persisted run', async () => {
     const service = createService() as any;
     const run = {
@@ -239,17 +248,6 @@ describe('cross-generation task process discovery', () => {
     expect(service.resumeTaskRun).toHaveBeenCalledTimes(1);
     expect(service.durableRuntime.claim).toHaveBeenCalledTimes(1);
     expect(service.taskService.updateTask).not.toHaveBeenCalled();
-  });
-
-  it('never adopts an MCP sidecar as the recovered provider PID', () => {
-    expect(selectRecoveredProviderPid(86642, 76341)).toBe(86642);
-    expect(selectRecoveredProviderPid(null, 76341)).toBeNull();
-  });
-
-  it('defers provider restart while only the session sidecar remains live', () => {
-    expect(shouldDeferProviderRestartForSidecar(null, true)).toBe(true);
-    expect(shouldDeferProviderRestartForSidecar(86642, true)).toBe(false);
-    expect(shouldDeferProviderRestartForSidecar(null, false)).toBe(false);
   });
 
   it('counts MCP sidecars because provider commands do not carry the Aglit session id', () => {
@@ -1060,12 +1058,16 @@ describe('cross-generation task process discovery', () => {
       task,
       expect.objectContaining({
         config: expect.objectContaining({
-          arguments: expect.objectContaining({ message: task.sequence.tool.config.arguments.message }),
+          arguments: expect.objectContaining({
+            message: task.sequence.tool.config.arguments.message,
+          }),
         }),
       }),
       context
     );
-    expect(task.sequence.tool.config.arguments.message).toBe('Run standup using aglit-team-standup.');
+    expect(task.sequence.tool.config.arguments.message).toBe(
+      'Run standup using aglit-team-standup.'
+    );
   });
 
   it.each(['claim', 'dispatch'])(
@@ -1542,7 +1544,7 @@ describe('durable provider lease renewal', () => {
     expect(service.durableRuntime.heartbeat).not.toHaveBeenCalled();
   });
 
-  it('does not heartbeat a dead provider merely because its task is paused', async () => {
+  it('does not heartbeat a dead provider when its paused task retains an MCP helper', async () => {
     const service = createService() as any;
     const run = {
       id: 'run-dead-paused-provider',
@@ -1552,14 +1554,15 @@ describe('durable provider lease renewal', () => {
     } as any;
 
     service.leaseOwnerId = 'test-owner';
-    service.liveTaskProcessSessionIds = new Set();
-    service.liveTaskProcessPidBySessionId = new Map();
+    service.liveTaskProcessSessionIds = new Set([run.sessionId]);
+    service.liveTaskProcessPidBySessionId = new Map([[run.sessionId, 434343]]);
     service.taskService.getTaskForExecution.mockResolvedValue({
       id: run.taskId,
       status: 'paused',
     });
     service.isPersistedProviderInvocationAlive = jest.fn(() => false);
     service.isManagedProviderProcessAlive = jest.fn(() => false);
+    service.readPersistedProviderInvocationPid = jest.fn(async () => null);
     service.reconcileDurableRunTerminalHandoff = jest.fn(async () => false);
     service.durableRuntime = {
       listOwnedProviderRuns: jest.fn(async () => [run]),
@@ -4265,10 +4268,12 @@ describe('TaskSchedulerService refreshed due-time admission', () => {
       task = { ...task, ...updates };
       return task;
     });
-    service.taskService.advanceTaskNextRunIfCurrent = jest.fn(async (expected: any, nextRunAt: string) => {
-      await service.taskService.updateTask(expected.id, { nextRunAt });
-      return true;
-    });
+    service.taskService.advanceTaskNextRunIfCurrent = jest.fn(
+      async (expected: any, nextRunAt: string) => {
+        await service.taskService.updateTask(expected.id, { nextRunAt });
+        return true;
+      }
+    );
     service.getActiveRunCount = jest.fn(async () => 0);
     service.hasActiveProviderForTask = jest.fn(async () => false);
     service.waitForProviderStartupOrTerminalRun = jest.fn(async () => {});
@@ -4326,8 +4331,17 @@ describe('TaskSchedulerService refreshed due-time admission', () => {
   const createPersistentConsumedOccurrence = async () => {
     // Keep the test clock deterministic while real SQLite workers and subscriptions use real timers.
     jest.useFakeTimers({
-      doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
-        'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance'],
+      doNotFake: [
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'setImmediate',
+        'clearImmediate',
+        'nextTick',
+        'queueMicrotask',
+        'performance',
+      ],
     });
     const { FileStorageManager } = require('../core/file-storage-manager');
     const { SqliteStorageBackend } = require('../core/sqlite-storage-backend');
@@ -4413,10 +4427,12 @@ describe('TaskSchedulerService refreshed due-time admission', () => {
     const put = storage.put.bind(storage);
     const transaction = storage.taskRuntime.bind(storage);
     // Inject the same writer at the old unconditional put or the corrected conditional request.
-    jest.spyOn(storage, 'put').mockImplementation(async (database: string, entry: string, value: any) => {
-      await change(updates);
-      return put(database, entry, value);
-    });
+    jest
+      .spyOn(storage, 'put')
+      .mockImplementation(async (database: string, entry: string, value: any) => {
+        await change(updates);
+        return put(database, entry, value);
+      });
     jest.spyOn(storage, 'taskRuntime').mockImplementation(async (action: string, payload: any) => {
       if (action === 'task.advance-next-run') await change(updates);
       return transaction(action, payload);
@@ -4425,9 +4441,7 @@ describe('TaskSchedulerService refreshed due-time admission', () => {
       await service.startTaskExecution(task, { triggerSource: 'time' });
 
       expect(await writer.get('tasks', key)).toMatchObject({ ...updates });
-      expect((await writer.get('tasks', key)).nextRunAt).toBe(
-        (updates as any).nextRunAt ?? future
-      );
+      expect((await writer.get('tasks', key)).nextRunAt).toBe((updates as any).nextRunAt ?? future);
       expect(service.durableRuntime.claim).not.toHaveBeenCalled();
       expect(service.executeTask).not.toHaveBeenCalled();
     } finally {
@@ -5053,74 +5067,94 @@ describe('TaskSchedulerService chat task session routing', () => {
     });
   });
 
-  it('converts create_session_id to an explicit resume when that session already exists', async () => {
-    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-existing-create-session-'));
-    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
-    const existingSessionId = 'existing-create-session';
-    writeTimelineFixture(
-      path.join(tempUserData, 'agents', 'lucas', 'sessions', existingSessionId),
-      [
-        {
-          sequence: 1,
-          role: 'user',
-          content: 'Continue existing work.',
-          timestamp: new Date().toISOString(),
+  it.each(['config-only', 'timeline'])(
+    'routes create_session_id using conversation evidence (%s)',
+    async evidence => {
+      const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-existing-create-session-'));
+      jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+      const existingSessionId = 'existing-create-session';
+      const sessionPath = path.join(tempUserData, 'agents', 'lucas', 'sessions', existingSessionId);
+      fs.mkdirSync(sessionPath, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify({
+          agentId: 'lucas',
+          sessionId: existingSessionId,
+          taskId: 'task-existing-create-session',
+        })
+      );
+      if (evidence === 'timeline')
+        writeTimelineFixture(sessionPath, [
+          {
+            sequence: 1,
+            role: 'user',
+            content: 'Continue existing work.',
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      const service = createService();
+      service.toolsProviderService.executeTool.mockResolvedValue({
+        isError: false,
+        _meta: { sessionId: existingSessionId, agentId: 'lucas' },
+      });
+      const task = {
+        id: 'task-existing-create-session',
+        name: 'Existing Create Session Task',
+        trigger: [],
+      } as any;
+      const node = {
+        id: 'node-existing-create-session',
+        type: 'call-tool',
+        config: {
+          toolId: 'p1_chat',
+          agentId: 'lucas',
+          arguments: {
+            action: 'send_message',
+            message: 'Continue existing work.',
+            create_session_id: '{{workflow.sessionId}}',
+            await_final_message: false,
+          },
         },
-      ]
-    );
-    const service = createService();
-    service.toolsProviderService.executeTool.mockResolvedValue({
-      isError: false,
-      _meta: { sessionId: existingSessionId, agentId: 'lucas' },
-    });
-    const task = {
-      id: 'task-existing-create-session',
-      name: 'Existing Create Session Task',
-      trigger: [],
-    } as any;
-    const node = {
-      id: 'node-existing-create-session',
-      type: 'call-tool',
-      config: {
-        toolId: 'p1_chat',
-        agentId: 'lucas',
-        arguments: {
-          action: 'send_message',
-          message: 'Continue existing work.',
-          create_session_id: '{{workflow.sessionId}}',
-          await_final_message: false,
-        },
-      },
-    } as any;
-    task.sequence = { tool: node };
-    const context = {
-      taskId: task.id,
-      taskName: task.name,
-      runId: 'run-existing-create-session',
-      sessionId: existingSessionId,
-      triggeredAt: new Date().toISOString(),
-      trigger: [],
-      triggerSource: 'manual',
-      results: {},
-      nodes: {},
-      logs: [],
-    } as any;
+      } as any;
+      task.sequence = { tool: node };
+      const context = {
+        taskId: task.id,
+        taskName: task.name,
+        runId: 'run-existing-create-session',
+        sessionId: existingSessionId,
+        triggeredAt: new Date().toISOString(),
+        trigger: [],
+        triggerSource: 'manual',
+        results: {},
+        nodes: {},
+        logs: [],
+      } as any;
 
-    const result = await (service as any).executeToolNode(task, node, context);
+      const result = await (service as any).executeToolNode(task, node, context);
 
-    expect(result.status).toBe('succeeded');
-    expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
-      'p1_chat',
-      expect.objectContaining({
-        session_id: existingSessionId,
-        resume_inactive_session: true,
-      }),
-      expect.any(Object)
-    );
-    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
-      'create_session_id'
-    );
-  });
+      expect(result.status).toBe('succeeded');
+      if (evidence === 'config-only') {
+        const dispatched = service.toolsProviderService.executeTool.mock.calls[0]?.[1];
+        expect(dispatched).toMatchObject({ create_session_id: existingSessionId });
+        expect(dispatched).not.toHaveProperty('session_id');
+        expect(dispatched).not.toHaveProperty('resume_inactive_session');
+        fs.rmSync(tempUserData, { recursive: true, force: true });
+        return;
+      }
+      expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+        'p1_chat',
+        expect.objectContaining({
+          session_id: existingSessionId,
+          resume_inactive_session: true,
+        }),
+        expect.any(Object)
+      );
+      expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
+        'create_session_id'
+      );
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
+  );
 
   it('resumes the inherited existing session instead of creating a synthetic task chat', async () => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-existing-session-'));
@@ -10243,7 +10277,9 @@ describe('TaskSchedulerService chat task session routing', () => {
       name: 'Team stand-up',
       chatSessionId: 'canonical-chat',
       reportHandoffPolicy: 'hourly_persistent_chat',
-      trigger: [{ type: 'time', frequency: 'hourly', timeOfDay: '09:00', timezone: 'America/Los_Angeles' }],
+      trigger: [
+        { type: 'time', frequency: 'hourly', timeOfDay: '09:00', timezone: 'America/Los_Angeles' },
+      ],
     } as any;
     const run = {
       id: 'run-other-chat',
@@ -10253,7 +10289,12 @@ describe('TaskSchedulerService chat task session routing', () => {
       startedAt: new Date().toISOString(),
     } as any;
     (service as any).durableRuntime = {
-      get: jest.fn(async () => ({ id: run.id, sessionId: run.chatSessionId, state: 'running', ownerId: 'another-owner' })),
+      get: jest.fn(async () => ({
+        id: run.id,
+        sessionId: run.chatSessionId,
+        state: 'running',
+        ownerId: 'another-owner',
+      })),
       setState: jest.fn(async () => true),
       appendEvent: jest.fn(),
     };
@@ -10276,7 +10317,9 @@ describe('TaskSchedulerService chat task session routing', () => {
     const task = {
       id: 'task-unrelated-hourly',
       name: 'Unrelated hourly task',
-      trigger: [{ type: 'time', frequency: 'hourly', timeOfDay: '09:00', timezone: 'America/Los_Angeles' }],
+      trigger: [
+        { type: 'time', frequency: 'hourly', timeOfDay: '09:00', timezone: 'America/Los_Angeles' },
+      ],
     } as any;
     const run = {
       id: 'run-unrelated-hourly',
@@ -10285,7 +10328,12 @@ describe('TaskSchedulerService chat task session routing', () => {
       startedAt: new Date().toISOString(),
     } as any;
     (service as any).durableRuntime = {
-      get: jest.fn(async () => ({ id: run.id, sessionId: run.chatSessionId, state: 'running', ownerId: 'another-owner' })),
+      get: jest.fn(async () => ({
+        id: run.id,
+        sessionId: run.chatSessionId,
+        state: 'running',
+        ownerId: 'another-owner',
+      })),
       setState: jest.fn(async () => true),
       appendEvent: jest.fn(),
     };
@@ -10305,39 +10353,51 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.taskService.updateTask).not.toHaveBeenCalled();
   });
 
-  it.each(['reply', 'final_message'])('pauses %s for manager follow-up without completing or recovering the task', async kind => {
-    const service = createService();
-    const task = {
-      id: 'task-one-time-handoff',
-      name: 'One-time task',
-      trigger: [{ type: 'time', frequency: 'once', timeOfDay: '09:00', timezone: 'America/Los_Angeles' }],
-    } as any;
-    const run = {
-      id: 'run-one-time-handoff',
-      taskId: task.id,
-      status: 'running',
-      startedAt: new Date().toISOString(),
-    } as any;
-    (service as any).durableRuntime = {
-      get: jest.fn(async () => ({ id: run.id, sessionId: run.chatSessionId, state: 'running', ownerId: 'another-owner' })),
-      setState: jest.fn(async () => true),
-      appendEvent: jest.fn(),
-    };
+  it.each(['reply', 'final_message'])(
+    'pauses %s for manager follow-up without completing or recovering the task',
+    async kind => {
+      const service = createService();
+      const task = {
+        id: 'task-one-time-handoff',
+        name: 'One-time task',
+        trigger: [
+          { type: 'time', frequency: 'once', timeOfDay: '09:00', timezone: 'America/Los_Angeles' },
+        ],
+      } as any;
+      const run = {
+        id: 'run-one-time-handoff',
+        taskId: task.id,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+      } as any;
+      (service as any).durableRuntime = {
+        get: jest.fn(async () => ({
+          id: run.id,
+          sessionId: run.chatSessionId,
+          state: 'running',
+          ownerId: 'another-owner',
+        })),
+        setState: jest.fn(async () => true),
+        appendEvent: jest.fn(),
+      };
 
-    await (service as any).recordUserHandoffRunningTaskRun(
-      task,
-      run,
-      kind === 'reply' ? { type: 'handoff', action: 'respond_to_user', responseIntent: 'reply' } : { type: 'final_message' },
-      new Date('2026-10-01T20:00:00.000Z')
-    );
+      await (service as any).recordUserHandoffRunningTaskRun(
+        task,
+        run,
+        kind === 'reply'
+          ? { type: 'handoff', action: 'respond_to_user', responseIntent: 'reply' }
+          : { type: 'final_message' },
+        new Date('2026-10-01T20:00:00.000Z')
+      );
 
-    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
-      task.id,
-      expect.objectContaining({ status: 'running' })
-    );
-    expect((service as any).durableRuntime.setState).toHaveBeenCalledWith(run.id, 'paused');
-    expect(service.taskService.updateTask).not.toHaveBeenCalled();
-  });
+      expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+        task.id,
+        expect.objectContaining({ status: 'running' })
+      );
+      expect((service as any).durableRuntime.setState).toHaveBeenCalledWith(run.id, 'paused');
+      expect(service.taskService.updateTask).not.toHaveBeenCalled();
+    }
+  );
 
   it('reconciles a timed-out chat node when its live provider later hands off canonically', async () => {
     const service = createService();

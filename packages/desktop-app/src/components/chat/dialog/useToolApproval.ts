@@ -131,14 +131,20 @@ export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApproval
 
   const approvalStatusRaw =
     toNonEmptyString(payloadRecord.approvalStatus) ??
-    toNonEmptyString(metadataRecord.approvalStatus) ??
-    toNonEmptyString(payloadRecord.status) ??
-    toNonEmptyString(metadataRecord.status);
-  const approvalStatus = approvalStatusRaw ? approvalStatusRaw.toLowerCase() : null;
+    toNonEmptyString(metadataRecord.approvalStatus);
+  const executionStatus =
+    (
+      toNonEmptyString(payloadRecord.status) ?? toNonEmptyString(metadataRecord.status)
+    )?.toLowerCase() ?? null;
+  // A pending execution can be a waiter; only approval-specific pending state is a decision.
+  const approvalStatus =
+    approvalStatusRaw?.toLowerCase() ?? (executionStatus === 'pending' ? null : executionStatus);
   const hasExplicitPendingStatus =
     approvalStatus === 'pending' ||
     approvalStatus === 'awaiting_approval' ||
-    approvalStatus === 'pending_approval';
+    approvalStatus === 'pending_approval' ||
+    executionStatus === 'awaiting_approval' ||
+    executionStatus === 'pending_approval';
   const hasResolvedApprovalStatus =
     approvalStatus === 'approved' ||
     approvalStatus === 'rejected' ||
@@ -194,7 +200,9 @@ export const buildPendingApprovalFromToolStart = ({
 }: BuildPendingApprovalFromToolStartParams): SessionPausedAction => {
   const approvalSignal = resolveToolApprovalSignal(toolData);
   const metadata = approvalSignal?.metadata ?? {};
-  const argumentsRecord = { ...((approvalSignal?.argumentsRecord ?? {}) as Record<string, any>) };
+  const argumentsRecord = {
+    ...((approvalSignal?.argumentsRecord ?? {}) as Record<string, any>),
+  };
   const resolvedToolId =
     typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
       ? metadata.resolvedToolId.trim()

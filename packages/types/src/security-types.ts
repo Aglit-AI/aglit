@@ -281,6 +281,10 @@ export interface PushNotificationPayload {
     actionLabel?: string;
     appIcon?: string;
     toolName?: string;
+    /** Original audited execution associated with a completion notification. */
+    toolExecutionId?: string;
+    /** Original proof image attached to a completion notification. */
+    proofImageUrl?: string;
     toolReason?: string;
     approvalImage?: string;
     /** Tool arguments for display (only sent when actionable is true) */

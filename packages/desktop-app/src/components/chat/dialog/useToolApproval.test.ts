@@ -49,6 +49,31 @@ describe('buildPendingApprovalFromToolStart', () => {
 });
 
 describe('resolveToolApprovalSignal', () => {
+  it.each(['status', 'metadata'])('does not treat a pending waiter as an approval (%s)', field => {
+    const signal = resolveToolApprovalSignal({
+      id: 'waiter',
+      toolName: 'p1_system',
+      arguments: {
+        action: 'wait',
+        tool_execution_id: 'actual-terminal-approval',
+      },
+      ...(field === 'status' ? { status: 'pending' } : { metadata: { status: 'pending' } }),
+      response: { message: 'PENDING_EXECUTION' },
+    });
+
+    expect(signal?.isPendingApproval).toBe(false);
+    expect(signal?.toolExecutionId).toBe('waiter');
+  });
+
+  it.each(['awaiting_approval', 'pending_approval'])(
+    'retains explicit execution approval status %s',
+    status => {
+      expect(
+        resolveToolApprovalSignal({ id: 'terminal-approval', status })?.isPendingApproval
+      ).toBe(true);
+    }
+  );
+
   it('does not infer pending from requiresApproval alone when no pending status/request is present', () => {
     const signal = resolveToolApprovalSignal({
       id: 'child-1',

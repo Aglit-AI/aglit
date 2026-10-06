@@ -11,6 +11,7 @@ interface TerminalActionTimelinePreviewProps {
   action: string;
   command?: string | null;
   output?: string | null;
+  outputUnchanged?: boolean;
   status?: string | null;
   isError?: boolean;
   isResponse: boolean;
@@ -55,6 +56,8 @@ export const TerminalActionTimelinePreview = memo(
     action,
     command,
     output,
+    outputUnchanged = false,
+    status,
     isError = false,
     isResponse,
     terminalLabel,
@@ -72,11 +75,6 @@ export const TerminalActionTimelinePreview = memo(
           : formatTerminalAction(action);
     const resultText = output ? stripEchoedTerminalCommand(output, normalizedCommand) : '';
     const terminalBorderClass = isError ? 'border-rose-500/45' : 'border-neutral-800';
-    const hasSessionList = isResponse && action === 'list';
-
-    if (!requestText && !resultText && !isError && !hasSessionList) {
-      return null;
-    }
 
     return (
       <div
@@ -106,6 +104,11 @@ export const TerminalActionTimelinePreview = memo(
           ) : null}
           {isResponse ? (
             <div className={requestText ? 'mt-0.5 pl-[16px]' : undefined}>
+              {action === 'view' && outputUnchanged && resultText ? (
+                <div className="mb-1 text-[10px] leading-[14px] text-neutral-400">
+                  No new output · Showing previous read
+                </div>
+              ) : null}
               {action === 'list' ? (
                 <div className="flex snap-x gap-1.5 overflow-x-auto pb-0.5">
                   {sessions.map(session => (
@@ -131,7 +134,20 @@ export const TerminalActionTimelinePreview = memo(
                 </pre>
               ) : isError ? (
                 <div className="text-[10px] text-rose-300">Terminal action failed</div>
-              ) : null}
+              ) : (
+                <div
+                  className="text-[10px] leading-[14px] text-neutral-400"
+                  data-terminal-empty-state
+                >
+                  {status === 'running'
+                    ? 'The terminal is running; no new output was captured.'
+                    : 'No terminal output was captured for this action.'}
+                </div>
+              )}
+            </div>
+          ) : !requestText ? (
+            <div className="text-[10px] leading-[14px] text-neutral-400">
+              {action === 'snapshot' ? 'Preparing terminal snapshot…' : 'Reading terminal output…'}
             </div>
           ) : null}
         </div>

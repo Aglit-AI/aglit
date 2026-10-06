@@ -79,6 +79,11 @@ export function TaskTimelinePanel(props: Props) {
             name={group.name}
             color={group.color}
             count={group.summaries.length}
+            onOpen={
+              projects.some(project => project.id === group.id)
+                ? () => props.onOpenParentTask(group.id)
+                : undefined
+            }
           />
         ) : null}
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -180,6 +185,11 @@ export function TaskTimelinePanel(props: Props) {
                       name={group.name}
                       color={group.color}
                       count={group.summaries.length}
+                      onOpen={
+                        projects.some(project => project.id === group.id)
+                          ? () => props.onOpenParentTask(group.id)
+                          : undefined
+                      }
                     />
                   </div>
                 ) : null}

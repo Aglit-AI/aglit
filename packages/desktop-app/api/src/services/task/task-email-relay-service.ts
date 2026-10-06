@@ -5,6 +5,7 @@ import {
   matchRemoteBrowserRoute,
 } from '@aglit-ai/types';
 import { renderAglitTaskEmail } from '@aglit-ai/types/task-email-template';
+import { EmailRoutingStore, type EmailRoute } from './email-routing-store';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -23,8 +24,6 @@ import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-stor
 import {
   PUBLIC_CHAT_SESSION_TTL_MS,
   RemoteAccessService,
-  getDeviceId,
-  getManagedRemoteAccessDeviceOverrides,
 } from '../remote/remote-access-service';
 import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 
@@ -47,7 +46,6 @@ const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 8 * 60 * 60_000;
 const GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS = 60_000;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
 const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
-const INBOUND_SESSION_RESOLUTION_CACHE_TTL_MS = 30_000;
 const DEFAULT_DEMO_GMAIL_EMAIL = 'allen@aglit.ai';
 const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -613,14 +611,6 @@ function shouldUseDemoAccountEmailNotice(target: EmailSessionRelayTarget): boole
     return false;
   }
   return true;
-}
-
-function normalizeRemoteAccessDeviceId(value: unknown): string | null {
-  const trimmed = toNonEmptyString(value);
-  if (!trimmed || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
-    return null;
-  }
-  return trimmed;
 }
 
 function normalizeEmailCtaPhrases(phrases: EmailPostOptions['examplePhrases']): string[] {
@@ -1587,16 +1577,10 @@ function parseGmailRetryAfterMs(message: string): number | null {
 
 @singleton()
 export class TaskEmailRelayService {
-  private readonly threadToSession = new Map<string, string>();
   private readonly sessionTargets = new Map<string, EmailSessionRelayTarget>();
   private readonly emailedToolApprovalRequestIds = new Set<string>();
   private readonly emailedSessionMessageKeys = new Set<string>();
-  private readonly loadedPersistedThreadIds = new Set<string>();
-  private readonly inboundSessionResolutionCache = new Map<
-    string,
-    { expiresAt: number; sessionId: string | null }
-  >();
-  private persistedThreadIndexLoaded = false;
+
   private cachedGooglePollTargets: {
     targets: GooglePollTarget[];
     expiresAt: number;
@@ -1621,7 +1605,11 @@ export class TaskEmailRelayService {
     { expiresAt: number; message: EmailInboundMessage }
   >();
 
-  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+  private readonly emailRouting: EmailRoutingStore<EmailSessionRelayTarget>;
+
+  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
+    this.emailRouting = new EmailRoutingStore(storageManager, normalizeSubjectForReplyMatch);
+  }
 
   private gmailMailboxRateLimitPath(mailbox: string): string | null {
     const userDataPath = this.storageManager?.userDataPath;
@@ -2135,112 +2123,45 @@ export class TaskEmailRelayService {
   public async resolveSessionForInbound(
     inbound: Pick<EmailInboundMessage, 'threadId'> & Partial<EmailInboundMessage>
   ): Promise<string | null> {
-    const cacheKey = this.buildInboundSessionResolutionCacheKey(inbound);
-    const cached = cacheKey ? this.inboundSessionResolutionCache.get(cacheKey) : null;
-    const now = Date.now();
-    if (cached && cached.expiresAt > now) {
-      return cached.sessionId;
-    }
-    if (cacheKey && cached) {
-      this.inboundSessionResolutionCache.delete(cacheKey);
-    }
-
-    const direct = this.threadToSession.get(inbound.threadId);
-    let directHasPendingApproval = false;
-    const directIsOriginMessage = direct
-      ? this.isInboundOriginalMessageForSession(direct, inbound)
-      : false;
-    if (direct && !directIsOriginMessage) {
-      const directSessionDir = this.findSessionDirectory(direct, false);
-      directHasPendingApproval = Boolean(
-        directSessionDir && (await this.sessionHasPendingToolApproval(directSessionDir))
-      );
-      if (directHasPendingApproval && this.isIntroReplySenderAllowed(direct, inbound)) {
-        this.appendDebugLog('resolveSessionForInbound', {
-          threadId: inbound.threadId,
-          subject: inbound.subject,
-          selectedSessionId: direct,
-          selectedBy: 'direct_pending',
-        });
-        this.cacheInboundSessionResolution(cacheKey, direct);
-        return direct;
+    const accept = (route: EmailRoute<EmailSessionRelayTarget>): boolean => {
+      this.sessionTargets.set(route.sessionId, route.target);
+      return !this.isInboundOriginalMessageForSession(route.sessionId, inbound) &&
+        this.isIntroReplySenderAllowed(route.sessionId, inbound, route.agentId);
+    };
+    // Eligibility is checked before accepting a terminal batch. Continue by indexed
+    // keyset cursor when sender/original-message guards reject an entire batch.
+    const findEligible = async (action: 'thread' | 'reply', input: Record<string, unknown>) => {
+      let cursor: Record<string, unknown> = {};
+      while (true) {
+        const routes = await this.emailRouting.find(action, { ...input, ...cursor });
+        const route = routes.find(accept);
+        if (route) return route.sessionId;
+        if (routes.length < 32) return null;
+        const last = routes[routes.length - 1];
+        cursor = { afterUpdatedAt: last.updatedAt, afterSessionId: last.sessionId };
       }
+    };
+    const pendingThread = await findEligible('thread', { threadId: inbound.threadId, pendingOnly: true });
+    if (pendingThread) return pendingThread;
+    if (this.shouldAttemptPersistedInboundFallback(inbound)) {
+      const reply = await findEligible('reply', {
+        subject: normalizeSubjectForReplyMatch(inbound.subject),
+        references: [toNonEmptyString(inbound.internetMessageId), ...coerceStringArray(inbound.references)]
+          .filter((value): value is string => Boolean(value)).slice(0, 100),
+      });
+      if (reply) return reply;
     }
-
-    await this.loadPersistedThreadMappings(inbound.threadId);
-    const mapped = this.threadToSession.get(inbound.threadId);
-    let mappedHasPendingApproval = false;
-    const mappedIsOriginMessage = mapped
-      ? this.isInboundOriginalMessageForSession(mapped, inbound)
-      : false;
-    if (mapped && !mappedIsOriginMessage) {
-      const mappedSessionDir = this.findSessionDirectory(mapped, false);
-      mappedHasPendingApproval = Boolean(
-        mappedSessionDir && (await this.sessionHasPendingToolApproval(mappedSessionDir))
-      );
-      if (mappedHasPendingApproval && this.isIntroReplySenderAllowed(mapped, inbound)) {
-        this.appendDebugLog('resolveSessionForInbound', {
-          threadId: inbound.threadId,
-          subject: inbound.subject,
-          selectedSessionId: mapped,
-          selectedBy: 'mapped_pending',
-          direct,
-        });
-        this.cacheInboundSessionResolution(cacheKey, mapped);
-        return mapped;
-      }
-    }
-
-    const fallback = this.shouldAttemptPersistedInboundFallback(inbound)
-      ? await this.resolvePersistedSessionForInboundFallback(inbound)
-      : null;
-    const candidate =
-      fallback ??
-      (mapped && !mappedIsOriginMessage ? mapped : null) ??
-      (direct && !directIsOriginMessage ? direct : null);
-    const selected =
-      candidate && this.isIntroReplySenderAllowed(candidate, inbound) ? candidate : null;
-    this.appendDebugLog('resolveSessionForInbound', {
-      threadId: inbound.threadId,
-      subject: inbound.subject,
-      selectedSessionId: selected,
-      selectedBy: fallback
-        ? 'fallback_pending'
-        : mapped && !mappedIsOriginMessage
-          ? 'mapped'
-          : direct && !directIsOriginMessage
-            ? 'direct'
-            : 'none',
-      direct,
-      mapped,
-      directHasPendingApproval,
-      mappedHasPendingApproval,
-      directIsOriginMessage,
-      mappedIsOriginMessage,
-      referencesCount: inbound.references?.length ?? 0,
-      hasInternetMessageId: Boolean(inbound.internetMessageId),
-    });
-    this.cacheInboundSessionResolution(cacheKey, selected);
-    return selected;
-  }
-
-  private buildInboundSessionResolutionCacheKey(
-    inbound: Pick<EmailInboundMessage, 'threadId'> & Partial<EmailInboundMessage>
-  ): string | null {
-    const threadId = toNonEmptyString(inbound.threadId);
-    if (!threadId) {
-      return null;
-    }
-    const internetMessageId = toNonEmptyString(inbound.internetMessageId) ?? '';
-    const references = coerceStringArray(inbound.references).join(',');
-    return `${threadId}\0${inbound.messageId ?? ''}\0${internetMessageId}\0${references}\0${normalizeEmailAddress(inbound.fromEmail) ?? ''}`;
+    return findEligible('thread', { threadId: inbound.threadId, pendingOnly: false });
   }
 
   private isIntroReplySenderAllowed(
     sessionId: string,
-    inbound: Partial<EmailInboundMessage>
+    inbound: Partial<EmailInboundMessage>,
+    agentId?: string
   ): boolean {
-    const sessionDir = this.findSessionDirectory(sessionId, false);
+    const sessionDir = agentId
+      ? path.join(this.storageManager.userDataPath, 'agents', agentId, 'sessions', sessionId)
+      : this.findSessionDirectory(sessionId, false);
     if (!sessionDir) return true;
     const receiptPath = path.join(sessionDir, 'intro-email-receipt.json');
     if (!fs.existsSync(receiptPath)) return true;
@@ -2251,25 +2172,6 @@ export class TaskEmailRelayService {
       );
     } catch {
       return false;
-    }
-  }
-
-  private cacheInboundSessionResolution(cacheKey: string | null, sessionId: string | null): void {
-    if (!cacheKey) {
-      return;
-    }
-    const now = Date.now();
-    this.inboundSessionResolutionCache.set(cacheKey, {
-      expiresAt: now + INBOUND_SESSION_RESOLUTION_CACHE_TTL_MS,
-      sessionId,
-    });
-    if (this.inboundSessionResolutionCache.size <= 500) {
-      return;
-    }
-    for (const [key, cached] of this.inboundSessionResolutionCache.entries()) {
-      if (cached.expiresAt <= now) {
-        this.inboundSessionResolutionCache.delete(key);
-      }
     }
   }
 
@@ -2364,7 +2266,6 @@ export class TaskEmailRelayService {
       normalizeEmailAddress(existing?.replyMailboxEmail) ??
       normalizeEmailAddress(inbound.toEmails[0]) ??
       undefined;
-    this.threadToSession.set(inbound.threadId, trimmedSessionId);
     this.setSessionRelayTarget(trimmedSessionId, {
       threadId: inbound.threadId,
       toEmail: existing?.senderMailboxEmail
@@ -2431,14 +2332,12 @@ export class TaskEmailRelayService {
     const persisted = this.loadPersistedSessionRelayTarget(trimmedSessionId);
     if (persisted && this.isSessionRelayTargetAllowed(trimmedSessionId, persisted)) {
       this.sessionTargets.set(trimmedSessionId, persisted);
-      this.threadToSession.set(persisted.threadId, trimmedSessionId);
       return persisted;
     }
 
     const configDerived = this.deriveRelayTargetFromSessionConfig(trimmedSessionId);
     if (configDerived) {
       this.sessionTargets.set(trimmedSessionId, configDerived);
-      this.threadToSession.set(configDerived.threadId, trimmedSessionId);
       return configDerived;
     }
 
@@ -3291,7 +3190,6 @@ export class TaskEmailRelayService {
       const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
       if (receipt.status === 'sent' && receipt.recipientEmail === recipientEmail) {
         this.setSessionRelayTarget(input.sessionId, receipt.target);
-        this.threadToSession.set(receipt.target.threadId, input.sessionId);
         return { ...receipt.result, alreadySent: true };
       }
       return {
@@ -3379,7 +3277,6 @@ export class TaskEmailRelayService {
         )
       );
       this.setSessionRelayTarget(input.sessionId, sentTarget);
-      this.threadToSession.set(sentTarget.threadId, input.sessionId);
       return receiptResult;
     } catch (error) {
       // Retain the claim if delivery or persistence is uncertain.
@@ -3453,40 +3350,6 @@ export class TaskEmailRelayService {
     };
   }
 
-  private readStoredRemoteAccessDeviceId(): string | null {
-    const userDataPath =
-      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
-        ? ((this.storageManager as any).userDataPath as string)
-        : '';
-    if (!userDataPath) {
-      return null;
-    }
-
-    const settingsPath = path.join(userDataPath, 'system-settings.json');
-    if (!fs.existsSync(settingsPath)) {
-      return null;
-    }
-
-    try {
-      const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
-      const settings =
-        parsed.settings && typeof parsed.settings === 'object'
-          ? (parsed.settings as Record<string, unknown>)
-          : parsed;
-      return normalizeRemoteAccessDeviceId(settings.remoteAccessDeviceId);
-    } catch {
-      return null;
-    }
-  }
-
-  private resolveWorkspaceLinkDeviceId(): string {
-    return (
-      normalizeRemoteAccessDeviceId(getManagedRemoteAccessDeviceOverrides().deviceId) ??
-      this.readStoredRemoteAccessDeviceId() ??
-      getDeviceId()
-    );
-  }
-
   private async resolveAgentEmailReplyMailbox(agentId: string): Promise<string | null> {
     const trimmedAgentId = toNonEmptyString(agentId);
     if (!trimmedAgentId) {
@@ -3558,9 +3421,8 @@ export class TaskEmailRelayService {
     if (!trimmedAgentId) {
       return null;
     }
-    const deviceId = this.resolveWorkspaceLinkDeviceId();
-
     try {
+      const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
       const managedAgent = snapshot.agents.find(entry => entry.id === trimmedAgentId);
       if (managedAgent?.source?.workspaceId) {
@@ -3794,6 +3656,10 @@ export class TaskEmailRelayService {
       return;
     }
 
+    const agentId = path.basename(path.dirname(path.dirname(path.dirname(filePath))));
+    void this.emailRouting.upsert(sessionId, agentId, { ...target }).catch(error => {
+      console.error('[TaskEmailRelay] Failed to persist SQL email route:', error);
+    });
     try {
       fs.writeFileSync(filePath, JSON.stringify(target, null, 2), 'utf8');
     } catch {
@@ -3865,246 +3731,6 @@ export class TaskEmailRelayService {
     } catch {
       return null;
     }
-  }
-
-  private async loadPersistedThreadMappings(threadId?: string): Promise<void> {
-    if (!threadId && this.persistedThreadIndexLoaded) {
-      return;
-    }
-    const requestedThreadId = toNonEmptyString(threadId);
-    if (requestedThreadId && this.loadedPersistedThreadIds.has(requestedThreadId)) {
-      return;
-    }
-
-    const userDataPath =
-      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
-        ? ((this.storageManager as any).userDataPath as string)
-        : '';
-    if (!userDataPath) {
-      return;
-    }
-
-    const agentsDir = path.join(userDataPath, 'agents');
-    if (!fs.existsSync(agentsDir)) {
-      return;
-    }
-
-    const latestByThread = new Map<
-      string,
-      {
-        sessionId: string;
-        target: EmailSessionRelayTarget;
-        mtimeMs: number;
-        hasPendingApproval: boolean;
-      }
-    >();
-
-    for (const agentEntry of await fs.promises.readdir(agentsDir)) {
-      const sessionsDir = path.join(agentsDir, agentEntry, 'sessions');
-      if (!fs.existsSync(sessionsDir)) {
-        continue;
-      }
-
-      for (const sessionEntry of await fs.promises.readdir(sessionsDir)) {
-        const filePath = path.join(sessionsDir, sessionEntry, EMAIL_RELAY_TARGET_FILENAME);
-        if (!fs.existsSync(filePath)) {
-          continue;
-        }
-
-        try {
-          const parsed = JSON.parse(
-            await fs.promises.readFile(filePath, 'utf8')
-          ) as Partial<EmailSessionRelayTarget>;
-          const persistedThreadId = toNonEmptyString(parsed.threadId);
-          const toEmail = toNonEmptyString(parsed.toEmail);
-          if (!persistedThreadId || !toEmail) {
-            continue;
-          }
-          if (requestedThreadId && persistedThreadId !== requestedThreadId) {
-            continue;
-          }
-
-          const target: EmailSessionRelayTarget = {
-            threadId: persistedThreadId,
-            toEmail,
-            replyMailboxEmail: toNonEmptyString(parsed.replyMailboxEmail) ?? undefined,
-            subject: toNonEmptyString(parsed.subject) ?? '',
-            sourceMessageId: toNonEmptyString(parsed.sourceMessageId) ?? undefined,
-            internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
-            references: coerceStringArray(parsed.references),
-            progressMessages:
-              typeof parsed.progressMessages === 'boolean' ? parsed.progressMessages : undefined,
-            progressRelayMode:
-              parsed.progressRelayMode === 'off' ||
-              parsed.progressRelayMode === 'first' ||
-              parsed.progressRelayMode === 'all'
-                ? parsed.progressRelayMode
-                : undefined,
-            progressMessageCount:
-              typeof parsed.progressMessageCount === 'number' &&
-              Number.isFinite(parsed.progressMessageCount)
-                ? Math.max(0, Math.floor(parsed.progressMessageCount))
-                : undefined,
-          };
-          const mtimeMs = (await fs.promises.stat(filePath)).mtimeMs;
-          const sessionDir = path.join(sessionsDir, sessionEntry);
-          const hasPendingApproval = await this.sessionHasPendingToolApproval(sessionDir);
-          const existing = latestByThread.get(persistedThreadId);
-          if (
-            !existing ||
-            (hasPendingApproval && !existing.hasPendingApproval) ||
-            (hasPendingApproval === existing.hasPendingApproval && existing.mtimeMs <= mtimeMs)
-          ) {
-            latestByThread.set(persistedThreadId, {
-              sessionId: sessionEntry,
-              target,
-              mtimeMs,
-              hasPendingApproval,
-            });
-          }
-        } catch {
-          continue;
-        }
-      }
-    }
-
-    for (const [persistedThreadId, entry] of latestByThread.entries()) {
-      this.threadToSession.set(persistedThreadId, entry.sessionId);
-      this.sessionTargets.set(entry.sessionId, entry.target);
-    }
-
-    if (!requestedThreadId) {
-      this.persistedThreadIndexLoaded = true;
-    } else {
-      this.loadedPersistedThreadIds.add(requestedThreadId);
-    }
-  }
-
-  private async sessionHasPendingToolApproval(sessionDir: string): Promise<boolean> {
-    const toolUseDir = path.join(sessionDir, 'tool-use');
-    if (!fs.existsSync(toolUseDir)) {
-      return false;
-    }
-
-    try {
-      for (const fileName of await fs.promises.readdir(toolUseDir)) {
-        if (!fileName.endsWith('.json')) {
-          continue;
-        }
-        const parsed = JSON.parse(
-          await fs.promises.readFile(path.join(toolUseDir, fileName), 'utf8')
-        ) as Record<string, any> | null;
-        if (!parsed || typeof parsed !== 'object') {
-          continue;
-        }
-        const response =
-          parsed.response && typeof parsed.response === 'object'
-            ? (parsed.response as Record<string, unknown>)
-            : null;
-        const metadata =
-          parsed.metadata && typeof parsed.metadata === 'object'
-            ? (parsed.metadata as Record<string, unknown>)
-            : null;
-        if (
-          response?.status === 'pending_approval' ||
-          metadata?.status === 'pending' ||
-          metadata?.approvalStatus === 'pending'
-        ) {
-          return true;
-        }
-      }
-    } catch {
-      return false;
-    }
-
-    return false;
-  }
-
-  private async resolvePersistedSessionForInboundFallback(
-    inbound: Partial<Pick<EmailInboundMessage, 'subject' | 'internetMessageId' | 'references'>>
-  ): Promise<string | null> {
-    const userDataPath =
-      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
-        ? ((this.storageManager as any).userDataPath as string)
-        : '';
-    if (!userDataPath) {
-      return null;
-    }
-
-    const agentsDir = path.join(userDataPath, 'agents');
-    if (!fs.existsSync(agentsDir)) {
-      return null;
-    }
-
-    const inboundSubject = normalizeSubjectForReplyMatch(inbound.subject);
-    const inboundReferences = new Set(
-      [
-        toNonEmptyString(inbound.internetMessageId),
-        ...coerceStringArray(inbound.references),
-      ].filter((entry): entry is string => Boolean(entry))
-    );
-    let best: { sessionId: string; mtimeMs: number } | null = null;
-    let pendingCandidateCount = 0;
-    let matchedCandidateCount = 0;
-
-    for (const agentEntry of await fs.promises.readdir(agentsDir)) {
-      const sessionsDir = path.join(agentsDir, agentEntry, 'sessions');
-      if (!fs.existsSync(sessionsDir)) {
-        continue;
-      }
-
-      for (const sessionEntry of await fs.promises.readdir(sessionsDir)) {
-        const sessionDir = path.join(sessionsDir, sessionEntry);
-        const filePath = path.join(sessionDir, EMAIL_RELAY_TARGET_FILENAME);
-        if (!fs.existsSync(filePath)) {
-          continue;
-        }
-
-        try {
-          const parsed = JSON.parse(
-            await fs.promises.readFile(filePath, 'utf8')
-          ) as Partial<EmailSessionRelayTarget>;
-          const targetReferences = new Set(
-            [
-              toNonEmptyString(parsed.internetMessageId),
-              ...coerceStringArray(parsed.references),
-            ].filter((entry): entry is string => Boolean(entry))
-          );
-          const hasReferenceMatch =
-            inboundReferences.size > 0 &&
-            Array.from(inboundReferences).some(reference => targetReferences.has(reference));
-          const hasSubjectMatch =
-            inboundSubject.length > 0 &&
-            inboundSubject === normalizeSubjectForReplyMatch(parsed.subject);
-          if (!hasReferenceMatch && !hasSubjectMatch) {
-            continue;
-          }
-          matchedCandidateCount += 1;
-          if (!(await this.sessionHasPendingToolApproval(sessionDir))) {
-            continue;
-          }
-          pendingCandidateCount += 1;
-
-          const mtimeMs = (await fs.promises.stat(filePath)).mtimeMs;
-          if (!best || best.mtimeMs <= mtimeMs) {
-            best = { sessionId: sessionEntry, mtimeMs };
-          }
-        } catch {
-          continue;
-        }
-      }
-    }
-
-    this.appendDebugLog('resolvePersistedSessionForInboundFallback', {
-      subject: inbound.subject,
-      normalizedSubject: inboundSubject,
-      pendingCandidateCount,
-      matchedCandidateCount,
-      selectedSessionId: best?.sessionId ?? null,
-      referencesCount: inbound.references?.length ?? 0,
-      hasInternetMessageId: Boolean(inbound.internetMessageId),
-    });
-    return best?.sessionId ?? null;
   }
 
   private appendDebugLog(event: string, payload: Record<string, unknown>): void {

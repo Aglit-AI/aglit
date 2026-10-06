@@ -3,6 +3,7 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import type { ChatAttachmentPayload } from './types';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
+import { resolveChatSendText } from './chatInputSessionActivity';
 import {
   clearChatDraftAfterProgrammaticSend,
   deriveChatInputRuntimeState,
@@ -140,13 +141,14 @@ export const useChatInputActions = ({
       onDeliveryFailure?: () => void;
     }) => {
       const trimmed = (options?.message ?? message).trim();
-      if (!trimmed) return;
 
       const attachments =
         Array.isArray(options?.attachments) && options.attachments.length > 0
           ? options.attachments
           : undefined;
       const clientMessageId = options?.clientMessageId?.trim() || undefined;
+      const sendText = resolveChatSendText(trimmed, Boolean(attachments?.length));
+      if (!sendText) return;
       let deliveryFailureReported = false;
       const restoreDraft = () => {
         if (deliveryFailureReported) return;
@@ -155,10 +157,10 @@ export const useChatInputActions = ({
         options?.onDeliveryFailure?.();
       };
 
-      setMessage('');
+      setMessage(current => clearChatDraftAfterProgrammaticSend(current, trimmed));
       try {
         await handleStream({
-          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, sendText),
           attachments,
           ...(clientMessageId ? { clientMessageId } : {}),
           onDeliveryFailure: restoreDraft,

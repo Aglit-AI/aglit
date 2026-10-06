@@ -310,13 +310,11 @@ export async function migrateCanonicalManagerTaskReceipts(
   workspaceId: string
 ): Promise<void> {
   const { getManagedWorkspaceDeviceAssignments } = await import('../workspace/workspace-service');
-  const { getDeviceId } = await import('../remote/remote-access-service');
+  const { container } = await import('tsyringe');
+  const { RemoteAccessService } = await import('../remote/remote-access-service');
   const { readEmployeeTaskReference, saveEmployeeTaskReference } =
     await import('./employee-task-dispatch');
-  const deviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspaceId);
   for (const manager of assignments.filter(entry => entry.primaryLaptopDeviceId === deviceId)) {
     const reports = assignments.filter(entry => entry.managerEmployeeId === manager.employeeId);

@@ -1760,7 +1760,7 @@ export class PushNotificationService {
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Agent');
     const taskTicketId = options?.taskTicketId?.trim();
-    const genericTitle = `${agentLabel} needs approval${taskTicketId ? ` (${taskTicketId})` : ''}`;
+    const genericTitle = `⚠️ ${agentLabel} needs approval${taskTicketId ? ` (${taskTicketId})` : ''}`;
     const genericBody = 'Needs your approval';
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)

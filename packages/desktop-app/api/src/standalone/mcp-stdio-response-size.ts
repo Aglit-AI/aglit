@@ -493,11 +493,11 @@ export class McpStdioResponseSizeLimiter {
     }
 
     let fullResponsePath: string | null = null;
-    const executionId =
+    const sourceExecutionId =
       context.executionId ||
       this.getExecutionIdFromMeta(storedResult._meta) ||
-      this.getExecutionIdFromMeta(modelResult._meta) ||
-      `mcp-stdio-${Date.now()}`;
+      this.getExecutionIdFromMeta(modelResult._meta);
+    const executionId = sourceExecutionId || `mcp-stdio-${Date.now()}`;
 
     const storedSerializedSize = this.getSerializedResultSize(storedResult);
     if (context.sessionPath && storedSerializedSize <= FULL_RESPONSE_SINGLE_FILE_MAX_BYTES) {
@@ -567,6 +567,7 @@ export class McpStdioResponseSizeLimiter {
       fullResponsePath,
     });
     const truncationNotice =
+      (sourceExecutionId ? `[Tool Execution ID: ${sourceExecutionId}]\n\n` : '') +
       `[Response truncated: ${serializedSize} bytes serialized (${totalSize} bytes of text content) exceeded ${maxSize} byte limit.]` +
       hintSuffix;
 

@@ -8,6 +8,55 @@ jest.mock('../../../stores/sessionStreamingStore', () => ({
 }));
 
 describe('queued message scroll notification', () => {
+  it.each(['', '  '])(
+    'submits image-only input and preserves a newer draft (%j)',
+    async message => {
+      const attachments = [{ name: 'image.png', mimeType: 'image/png', size: 1, base64: 'AA==' }];
+      let draft = message;
+      const setMessage = jest.fn(update => {
+        draft = typeof update === 'function' ? update(draft) : update;
+      });
+      let finish!: () => void;
+      const handleStream = jest.fn(
+        () =>
+          new Promise<void>(resolve => {
+            finish = resolve;
+          })
+      );
+      const { result, unmount } = renderHook(() =>
+        useChatInputActions({
+          agentId: 'agle',
+          resolvedAgentName: 'Agle',
+          message,
+          setMessage,
+          sessionId: 'chat',
+          sessionIdRef: { current: 'chat' },
+          currentSessionId: 'chat',
+          showError: jest.fn(),
+          handleStream,
+          queueMessageToSession: jest.fn(),
+        })
+      );
+      let pending!: Promise<void>;
+      act(() => {
+        pending = result.current.handleSendMessage({ attachments });
+      });
+      expect(draft).toBe('');
+      expect(handleStream).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining('Attached files.'),
+          attachments,
+        })
+      );
+      draft = 'next message';
+      await act(async () => {
+        finish();
+        await pending;
+      });
+      expect(draft).toBe('next message');
+      unmount();
+    }
+  );
   it.each(['handleQueueMessage', 'handleQueuePendingMessage'] as const)(
     'notifies immediately from %s while delivery is pending',
     async action => {

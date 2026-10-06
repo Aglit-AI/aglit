@@ -43,6 +43,134 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /api/companies/email-access:
+    post:
+      operationId: check_managed_employee_email_access
+      summary: Check current team access for inbound email using a signed managed-device principal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        '200':
+          description: Current accepted or grandfathered device access; pending invitations grant no task execution
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed]
+                properties:
+                  allowed: { type: boolean }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Registered device signature required }
+        '403': { description: Human requests and non-team devices cannot check other senders }
+        '503': { description: Consistent policy unavailable }
+  /api/companies/teams/{teamId}/access:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: get_team_access
+      summary: Read team invitations and own requests; administrators also receive user management controls
+      responses:
+        '200':
+          description: Team access policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiTeamAccess' }
+        '401': { description: Authentication required }
+        '403': { description: Accepted team administrator required }
+        '503': { description: Consistent storage unavailable }
+    post:
+      operationId: update_team_access
+      summary: Invite an individual, add an eligibility pattern, revoke access or retry failed invitation delivery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, value]
+              properties:
+                action:
+                  {
+                    type: string,
+                    enum:
+                      [
+                        invite,
+                        approve_invite,
+                        reject_invite,
+                        add_pattern,
+                        revoke,
+                        remove_pattern,
+                        retry_invitation,
+                      ],
+                  }
+                value: { type: string, minLength: 1, maxLength: 254 }
+                reason:
+                  {
+                    type: string,
+                    minLength: 1,
+                    maxLength: 2000,
+                    description: Required after trimming for ordinary team member invitation requests,
+                  }
+                requestId:
+                  {
+                    type: string,
+                    minLength: 1,
+                    maxLength: 254,
+                    description: Existing team request identity for approval or rejection,
+                  }
+      responses:
+        '200':
+          description: Saved policy; pending invitations do not grant access, email failures are explicit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiTeamAccess' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authentication required }
+        '403': { description: Accepted team administrator required }
+        '503': { description: Consistent storage unavailable }
+  /api/companies/me/team-invitations:
+    get:
+      operationId: get_my_team_invitations
+      summary: List only teams the authenticated email is invited or eligible to join
+      responses:
+        '200':
+          description: Personal invitations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitations]
+                properties:
+                  invitations:
+                    type: array
+                    maxItems: 100
+                    items: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
+        '401': { description: Authentication required }
+        '503': { description: Consistent storage unavailable }
+  /api/companies/teams/{teamId}/accept:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: accept_team_invitation
+      summary: Accept for the authenticated invited email; GET navigation never accepts an invitation
+      responses:
+        '200':
+          description: Accepted membership
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
+        '401': { description: Authentication required }
+        '403': { description: Current email has no pending invitation or eligible pattern }
+        '503': { description: Consistent storage unavailable }
   /api/users/me/opened-chats:
     get:
       operationId: get_user_opened_chats
@@ -667,6 +795,10 @@ paths:
                 sdp:
                   type: string
                   maxLength: 65536
+                voice:
+                  type: string
+                  enum: [juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove]
+                  description: Cosmetic voice preference selected from authorized employee settings. Does not identify an employee or grant access. Omitted means sol; model, credentials and instructions remain gateway-owned.
       responses:
         '200':
           description: WebRTC answer
@@ -2506,6 +2638,95 @@ components:
         type: string
         minLength: 1
   schemas:
+    PublicApiTeamAccess:
+      type: object
+      required: [teamId, teamName, managerName, managerEmail, members, patterns]
+      properties:
+        canManage: { type: boolean }
+        canApprove: { type: boolean }
+        invitationRequests:
+          type: array
+          maxItems: 250
+          items:
+            type: object
+            required: [id, email, requestedBy, requesterName, reason, status, requestedAt]
+            properties:
+              id: { type: string }
+              email: { type: string, format: email }
+              requestedBy: { type: string, format: email }
+              requesterName: { type: string }
+              reason: { type: string }
+              status: { type: string, enum: [pending, approved, rejected] }
+              requestedAt: { type: string }
+              reviewedBy: { type: string }
+              reviewedAt: { type: string }
+        teamId: { type: string }
+        teamName: { type: string }
+        managerName: { type: string }
+        managerEmail: { type: string, format: email }
+        members:
+          type: array
+          maxItems: 250
+          items:
+            type: object
+            required: [email, role, status]
+            properties:
+              email: { type: string, format: email }
+              role: { type: string, enum: [team_admin, member] }
+              status: { type: string, enum: [pending, accepted, revoked] }
+              invitedBy: { type: string }
+              acceptedAt: { type: string }
+              delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
+              deliveryError: { type: string }
+        patterns:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [id, pattern, grandfathered, deviceIds]
+            properties:
+              id: { type: string }
+              pattern: { type: string }
+              grandfathered: { type: boolean }
+              deviceIds: { type: array, items: { type: string } }
+    PublicApiTeamInvitation:
+      type: object
+      required: [teamId, teamName, managerName, managerEmail, status]
+      properties:
+        teamId: { type: string }
+        teamName: { type: string }
+        managerName: { type: string }
+        managerEmail: { type: string, format: email }
+        status: { type: string, enum: [pending, eligible, accepted] }
+        conversation:
+          type: object
+          additionalProperties: false
+          required:
+            [
+              companyId,
+              teamId,
+              recipientEmail,
+              deviceId,
+              agentId,
+              workspaceId,
+              invitationId,
+              sessionId,
+              state,
+              taskId,
+              ticketId,
+            ]
+          properties:
+            companyId: { type: string }
+            teamId: { type: string }
+            recipientEmail: { type: string, format: email }
+            deviceId: { type: string }
+            agentId: { type: string }
+            workspaceId: { type: string }
+            invitationId: { type: string }
+            sessionId: { type: string }
+            state: { type: string, const: ready }
+            taskId: { type: string }
+            ticketId: { type: string }
     PublicApiOpenedChatLayoutResponse:
       type: object
       required: [chats]
@@ -2997,9 +3218,24 @@ components:
         - chatReplies
         - emailNotifications
       properties:
-        notificationsFromICs: { type: boolean, default: true, description: Enable notifications originating from authenticated individual contributors. }
-        notificationsFromManagers: { type: boolean, default: true, description: Enable notifications originating from authenticated managers. }
-        crossAgentCommunication: { type: boolean, default: true, description: Enable notifications about communication between agents. }
+        notificationsFromICs:
+          {
+            type: boolean,
+            default: true,
+            description: Enable notifications originating from authenticated individual contributors.,
+          }
+        notificationsFromManagers:
+          {
+            type: boolean,
+            default: true,
+            description: Enable notifications originating from authenticated managers.,
+          }
+        crossAgentCommunication:
+          {
+            type: boolean,
+            default: true,
+            description: Enable notifications about communication between agents.,
+          }
         taskCreated: { type: boolean, default: true }
         taskCompleted: { type: boolean, default: true }
         taskUpdates: { type: boolean, default: true }

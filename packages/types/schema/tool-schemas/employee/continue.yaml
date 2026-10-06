@@ -15,7 +15,7 @@ $defs:
       employee_id:
         type: string
         minLength: 1
-        description: Direct report or teammate who shares your manager. Teammates may continue existing tasks only.
+        description: Employee assigned to the authenticated workspace, including your manager. Non-manager follow-ups require an exact existing task; lifecycle controls remain with the assigned manager.
       objective:
         type: string
         description: Current user objective or follow-up request.

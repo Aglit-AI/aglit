@@ -1,4 +1,5 @@
 import type { TaskListPage, TaskListQuery } from './task-list-query';
+import type { AuthorizedTaskDiscoveryQuery, TaskDiscoveryPage } from './task-discovery-query';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -13,7 +14,9 @@ type StorageOperation =
   | 'health'
   | 'watch'
   | 'task-runtime'
-  | 'task-list';
+  | 'task-list'
+  | 'email-routing'
+  | 'task-discovery';
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -267,9 +270,17 @@ export class SqliteStorageBackend {
     return (await this.request('health', '', {})) === true;
   }
 
+  async queryTaskDiscovery(query: AuthorizedTaskDiscoveryQuery): Promise<TaskDiscoveryPage> {
+    return (await this.request('task-discovery', 'tasks', query)) as TaskDiscoveryPage;
+  }
+
   /** Execute a purpose-built durable task-runtime transaction in the shared WAL worker. */
   async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
     return (await this.request('task-runtime', '', { action, payload })) as T;
+  }
+
+  async emailRouting<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return (await this.request('email-routing', 'tool-approvals', { action, payload })) as T;
   }
 
   async close(): Promise<void> {

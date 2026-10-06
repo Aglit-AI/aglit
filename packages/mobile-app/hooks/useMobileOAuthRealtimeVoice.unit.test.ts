@@ -1,9 +1,12 @@
 /** @jest-environment jsdom */
+/// <reference types="jest" />
 import { act, renderHook } from '@testing-library/react';
-import { Platform } from 'react-native';
+import { Platform, NativeEventEmitter } from 'react-native';
 jest.mock('react-native', () => ({
   Platform: { OS: 'ios' },
   AppState: { addEventListener: () => ({ remove() {} }) },
+  NativeModules: { MobileVoiceSessionModule: {} },
+  NativeEventEmitter: jest.fn(() => ({ addListener: jest.fn(() => ({ remove() {} })) })),
 }));
 jest.mock('react-native-webrtc', () => ({}), { virtual: true });
 jest.mock('expo-secure-store', () => ({
@@ -132,6 +135,64 @@ describe('native OAuth Voice shell boundary', () => {
       deviceId: 'native-device',
       workspaceId: 'native-workspace',
     });
+    unmount();
+  });
+  it('accepts bounded previews only from the current voice owner and exact chat', async () => {
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    await act(async () =>
+      result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart',
+        ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat' },
+      })
+    );
+    const preview = {
+      type: 'nativeRealtimeVoicePreview',
+      ownerId: 'owner',
+      scope: { agentId: 'employee', sessionId: 'chat' },
+      jpeg: 'YWJj',
+    };
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({ ...preview, ownerId: 'stale' });
+      await result.current.handleNativeRealtimeVoiceMessage({
+        ...preview,
+        scope: { agentId: 'employee', sessionId: 'other' },
+      });
+      await result.current.handleNativeRealtimeVoiceMessage({
+        ...preview,
+        jpeg: 'a'.repeat(150001),
+      });
+    });
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).not.toHaveBeenCalled();
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage(preview);
+      await result.current.handleNativeRealtimeVoiceMessage(preview);
+    });
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenCalledTimes(1);
+    expect(MobileVoiceSessionModule!.updateVoiceSessionState).toHaveBeenCalledWith({
+      sessionId: 'chat',
+      speaking: false,
+      previewJpeg: 'YWJj',
+    });
+    unmount();
+  });
+  it('ends the native microphone from Android End only for the active chat', async () => {
+    const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
+    await act(async () =>
+      result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart',
+        ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat' },
+      })
+    );
+    const listeners = (NativeEventEmitter as jest.Mock).mock.results.at(-1)!.value.addListener;
+    const listener = listeners.mock.calls[0][1];
+    const stops = stop.mock.calls.length;
+    await act(async () => listener({ type: 'voice_session_stopped', sessionId: 'other' }));
+    expect(stop).toHaveBeenCalledTimes(stops);
+    await act(async () => listener({ type: 'voice_session_stopped', sessionId: 'chat' }));
+    expect(stop).toHaveBeenCalledTimes(stops + 1);
+    expect(inject.mock.calls.at(-1)[0]).toContain('aglitNativeRealtimeVoiceEnded');
     unmount();
   });
   it('rejects a different device before microphone permission or native start', async () => {

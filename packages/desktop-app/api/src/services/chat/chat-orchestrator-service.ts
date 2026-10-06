@@ -1,5 +1,8 @@
 import type { EventEmitter } from 'events';
-import { findOrphanedProviderReplacements, isBoundOrphanGrokProcess } from './orphan-provider-replacement';
+import {
+  findOrphanedProviderReplacements,
+  isBoundOrphanGrokProcess,
+} from './orphan-provider-replacement';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -199,7 +202,7 @@ import type {
 } from '../provider/adapters/base-adapter';
 import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CopilotAdapter } from '../provider/adapters/copilot-adapter';
-import { CodexAdapter, buildCodexDeveloperInstructions } from '../provider/adapters/codex-adapter';
+import { CodexAdapter } from '../provider/adapters/codex-adapter';
 import { resolveCodexNativeSearchBinary } from '../provider/adapters/codex-native-search';
 import {
   hasAuditedSessionHandoff,
@@ -430,7 +433,7 @@ const getCurrentProcessAppPath = (): string | null => {
   return path.resolve(process.execPath.slice(0, markerIndex));
 };
 
-const isCurrentManagedGenerationProcess = async (): Promise<boolean> => {
+export const isCurrentManagedGenerationProcess = async (): Promise<boolean> => {
   if (process.env.AGLIT_TEST_BYPASS_CURRENT_GENERATION_GUARD === '1') {
     return true;
   }
@@ -1742,7 +1745,11 @@ const terminatePersistedInvocationPid = (
   } catch (error) {
     // Legacy providers may not have their own process group. Release the exact
     // validated PID when the group is absent, never when signalling was denied.
-    if (allowExactPidFallback && target !== pid && (error as NodeJS.ErrnoException).code === 'ESRCH') {
+    if (
+      allowExactPidFallback &&
+      target !== pid &&
+      (error as NodeJS.ErrnoException).code === 'ESRCH'
+    ) {
       try {
         process.kill(pid, signal);
         return true;
@@ -3227,6 +3234,8 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
     ) {
       return;
     }
+    const { reconcilePendingFollowUps } = await import('./follow-up-dispatch-runtime');
+    await reconcilePendingFollowUps();
     const result = await recoverStaleCodexProviderInvocations();
     if (result.attempted > 0) {
       console.log('[ProviderInvocationRegistry] Periodic Codex recovery result:', result);
@@ -3285,21 +3294,31 @@ export function registerProviderInvocation(
     // A dead app can leave its detached CLI alive across restart. The directory
     // cache can lag the exact record, and a startup placeholder must not erase
     // that PID before the replacement has a chance to release it.
-    const exact = readJsonObjectFile(getInvocationPath(streamId)) as PersistedInvocationEntry | null;
+    const exact = readJsonObjectFile(
+      getInvocationPath(streamId)
+    ) as PersistedInvocationEntry | null;
     const records = readPersistedInvocationRecords();
     if (exact) records.push(exact);
     const releasedPids = new Set<number>();
     for (const orphan of findOrphanedProviderReplacements({
-      records, agentId: entry.agentId, sessionId: targetSessionId,
-      provider: entry.provider ?? existing?.provider, replacementPid: entry.pid ?? existing?.pid,
-      ownerPid: process.pid, isAlive: pid => isProcessAlive(pid),
+      records,
+      agentId: entry.agentId,
+      sessionId: targetSessionId,
+      provider: entry.provider ?? existing?.provider,
+      replacementPid: entry.pid ?? existing?.pid,
+      ownerPid: process.pid,
+      isAlive: pid => isProcessAlive(pid),
     })) {
       if (!releasedPids.has(orphan.pid!)) {
         if (!isBoundOrphanGrokProcess(orphan)) {
-          throw new Error('The prior Grok process identity could not be verified; replacement was not admitted.');
+          throw new Error(
+            'The prior Grok process identity could not be verified; replacement was not admitted.'
+          );
         }
         if (!terminatePersistedInvocationPid(orphan.pid, 'SIGTERM', true)) {
-          throw new Error('The prior provider owner could not be released; replacement was not admitted.');
+          throw new Error(
+            'The prior provider owner could not be released; replacement was not admitted.'
+          );
         }
         if (isProcessAlive(orphan.pid!)) {
           throw new Error('The prior Grok process is still exiting; replacement was not admitted.');
@@ -3388,6 +3407,7 @@ export function unregisterProviderInvocation(
     return;
   }
 
+  const releasedSessionId = activeProviderInvocations.get(streamId)?.sessionId;
   activeProviderInvocations.delete(streamId);
   lastToolEventSignature.delete(streamId);
   lastPersistedActivityByStreamId.delete(streamId);
@@ -3396,6 +3416,13 @@ export function unregisterProviderInvocation(
   }
   // Notify subscribers that active sessions changed
   notifyActiveSessionsChanged('session-end');
+  // Lifecycle release closes the reply/exit/arrival race; the existing recovery sweep
+  // reconciles durable intents after crashes and cross-generation handoff.
+  if (releasedSessionId && process.env.NODE_ENV !== 'test') {
+    void import('./follow-up-dispatch-runtime')
+      .then(({ reconcilePendingFollowUps }) => reconcilePendingFollowUps(releasedSessionId))
+      .catch(error => console.warn('[FollowUpDispatcher] Release reconciliation failed', error));
+  }
 }
 
 export function getGrokSessionIdForChatSession(sessionId: string): string | null {
@@ -4076,7 +4103,10 @@ export function getActiveProviderInvocations(
       agentName: entry.agentName,
       title: entry.title,
       provider: entry.provider,
-      providerProcessAlive: isProcessAlive(entry.pid),
+      // A finalized invocation no longer owns an active turn while its OS process drains.
+      // Keep physical process accounting in getResidentProviderInvocations.
+      providerProcessAlive:
+        !terminalReason && entry.status !== 'released' && isProcessAlive(entry.pid),
       prewarm: entry.prewarm,
       awaitingUserMessage: entry.awaitingUserMessage ?? false,
       hasPendingApproval: entry.hasPendingApproval ?? false,
@@ -4132,7 +4162,7 @@ export function getActiveProviderInvocations(
       status: terminalReason ? 'ended' : 'active',
       lastActivity: record.lastActivity,
       provider: record.provider,
-      providerProcessAlive: true,
+      providerProcessAlive: !terminalReason,
       prewarm: record.prewarm,
       awaitingUserMessage: record.awaitingUserMessage ?? false,
       hasPendingApproval: record.hasPendingApproval ?? false,
@@ -6991,10 +7021,7 @@ export class ChatOrchestratorService {
     const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
     if (commandSpec.codexNativeInput) {
-      commandSpec.codexNativeInput.developerInstructions = buildCodexDeveloperInstructions(
-        request.developerInstructions,
-        configEnv
-      );
+      commandSpec.codexNativeInput.developerInstructions = request.developerInstructions ?? '';
       container.resolve(PendingUserMessageService).setNativeUserInput(sessionId, true);
     }
     const handle = this.providerProcessManager.spawnInvocation({

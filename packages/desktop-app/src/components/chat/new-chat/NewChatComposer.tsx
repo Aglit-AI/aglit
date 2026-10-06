@@ -33,6 +33,7 @@ interface NewChatComposerProps {
   launchingText: boolean;
   launchingVoice: boolean;
   initializingSession: boolean;
+  connectionPending?: boolean;
   activeSessionLaunch?: boolean;
   canSend: boolean;
   autoFocus?: boolean;
@@ -50,6 +51,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   launchingText,
   launchingVoice,
   initializingSession,
+  connectionPending = false,
   activeSessionLaunch = false,
   canSend,
   autoFocus = false,
@@ -70,7 +72,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     transcriptionOnly: true,
     onTranscription: text => {
       const transcript = text.trim();
-      if (!acceptingTranscriptRef.current || !transcript) return;
+      // A recognizer can finalize silence as punctuation (for example "-").
+      // Keep listening until it recognizes speech before creating a chat.
+      if (!acceptingTranscriptRef.current || !/[\p{L}\p{N}]/u.test(transcript)) return;
       // Claim the first final transcript before dispatch. Repeated finals and late
       // callbacks after cancel cannot create a second chat or send another turn.
       acceptingTranscriptRef.current = false;
@@ -154,15 +158,17 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     hasTextDraft,
     hasPendingAttachments,
   });
-  const primaryDisabled = listening
-    ? false
-    : shouldShowSpeakAction
-      ? startupPending ||
-        launchingText ||
-        launchingVoice ||
-        initializingSession ||
-        activeSessionLaunch
-      : launchingText || !canSendNow;
+  const primaryDisabled =
+    connectionPending ||
+    (listening
+      ? false
+      : shouldShowSpeakAction
+        ? startupPending ||
+          launchingText ||
+          launchingVoice ||
+          initializingSession ||
+          activeSessionLaunch
+        : launchingText || !canSendNow);
 
   React.useLayoutEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
@@ -443,7 +449,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         liveDraftPreview: liveDraft.slice(0, 120),
       });
     }
-    if (!hasSubmitPayload || launchingText) {
+    if (connectionPending || !hasSubmitPayload || launchingText) {
       return;
     }
     if (liveDraft !== draft) {
@@ -460,6 +466,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   }, [
     canSendNow,
     canSend,
+    connectionPending,
     draft,
     handleDraftChange,
     resolveSubmitPayload,

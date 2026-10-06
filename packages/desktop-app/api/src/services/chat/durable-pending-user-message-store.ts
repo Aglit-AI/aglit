@@ -449,8 +449,10 @@ export class DurablePendingUserMessageStore {
     return entries;
   }
 
-  hasPending(sessionId: string): boolean {
-    return this.readQueuedEntries(sessionId).length > 0;
+  hasPending(sessionId: string, idempotencyKey?: string): boolean {
+    return this.readQueuedEntries(sessionId).some(
+      ({ entry }) => !idempotencyKey || entry.idempotencyKey === idempotencyKey
+    );
   }
 
   clear(sessionId: string): void {

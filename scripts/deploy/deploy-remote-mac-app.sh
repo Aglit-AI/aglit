@@ -1320,6 +1320,11 @@ else
     if [[ -d "$source_runtime_root/node_modules/@aglit-ai/sdk" ]]; then
       runtime_delta_entries+=(node_modules/@aglit-ai/sdk)
     fi
+    if [[ ! -d "$source_runtime_root/node_modules/@aglit-ai/types" ]]; then
+      echo "Managed runtime delta is missing its current shared types package" >&2
+      exit 1
+    fi
+    runtime_delta_entries+=(node_modules/@aglit-ai/types)
     if [[ -d "$source_runtime_root/node_modules/node-pty" ]]; then
       runtime_delta_entries+=(node_modules/node-pty)
     fi
@@ -2367,11 +2372,10 @@ managed_macos_retention_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_RETEN
 managed_macos_replayd_watchdog_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64']
 managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
-guest_full_bundle_min_free_kib = 12 * 1024 * 1024
-# Runtime-only candidates clone the serving bundle with APFS copy-on-write and
-# replace a small runtime payload. Keep a separate safety reserve so the full
-# physical bundle size does not block an otherwise isolated delta promotion.
-guest_runtime_delta_min_free_kib = 4 * 1024 * 1024
+guest_full_bundle_min_free_kib = 25 * 1024 * 1024
+# Keep the installation reserve on the guest filesystem in both modes.
+# Host transport separately budgets measured staging/backing-image writes.
+guest_runtime_delta_min_free_kib = 25 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -3276,25 +3280,9 @@ vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
-host_has_headroom() {{
-  local free_kib
-  free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 25 * 1024 * 1024 ))
-}}
-
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
-    continue
-  fi
-
-  if ! host_has_headroom; then
-    printf 'Host disk below 25 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-    sleep 30
     continue
   fi
 
@@ -3802,6 +3790,7 @@ done
         vm_name,
         f'''set -e
 mkdir -p {q(deploy_root)}
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))}
 nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
 ''',
         timeout=20,
@@ -4673,14 +4662,16 @@ def promotion_failure_classifier_source():
         body = {}
     generation = body.get("generation")
     generation = generation if isinstance(generation, dict) else {}
-    detail = " ".join(value for value in (body.get("message"), generation.get("lastError")) if isinstance(value, str))
+    detail = " ".join(value for value in (body.get("message"), body.get("error"), generation.get("lastError")) if isinstance(value, str))
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
         (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
         (("routed verification", "candidate verification", "generation routing"), "routing"),
-        (("invalid_generation_lifecycle_request",), "lifecycle"),
+        (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
+        (("native_artifact_provenance_invalid", "code object is not signed", "invalid resource directory", "a sealed resource is missing or invalid"), "signature"),
+        (("immutable generation path", "Generation executable does not exist", "Generation app bundle does not exist", "Generation application archive is missing", "ENOENT:", "ENOSPC:", "EACCES:", "EPERM:", "EEXIST:"), "staging"),
     ):
         if any(needle in detail for needle in needles):
             gate = label
@@ -4699,6 +4690,25 @@ def promotion_failure_classifier_source():
         ("Live extension version does not match", "extension-version-not-live"),
         ("Extension native messaging is not connected", "extension-disconnected"),
         ("did not pass automatic installation", "extension-install-not-verified"),
+        ("Refusing to replace existing immutable generation path", "immutable-generation-exists"),
+        ("Generation executable does not exist", "generation-executable-missing"),
+        ("Generation app bundle does not exist", "generation-bundle-missing"),
+        ("Generation application archive is missing", "generation-archive-missing"),
+        ("Cannot find module", "packaged-module-missing"),
+        ("generation_not_prepared", "generation-not-prepared"),
+        ("generation_already_exists", "generation-already-exists"),
+        ("generation_promotion_in_progress", "promotion-in-progress"),
+        ("stale_generation_promotion", "stale-generation"),
+        ("prepare_requires_active_generation", "active-generation-required"),
+        ("native_artifact_provenance_invalid", "native-provenance-invalid"),
+        ("code object is not signed", "signature-missing"),
+        ("invalid resource directory", "signature-resource-invalid"),
+        ("a sealed resource is missing or invalid", "signature-resource-invalid"),
+        ("ENOENT:", "filesystem-path-missing"),
+        ("ENOSPC:", "filesystem-disk-full"),
+        ("EACCES:", "filesystem-permission-denied"),
+        ("EPERM:", "filesystem-permission-denied"),
+        ("EEXIST:", "filesystem-path-exists"),
     ):
         if needle in detail:
             reason = f" reason={label}"
@@ -4727,13 +4737,13 @@ def sanitized_deploy_failure(exc):
     for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
         if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
             labels.append(f'HTTP {code}')
-    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'unknown'):
+    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'signature', 'staging', 'unknown'):
         if f'promotion_gate={gate}' in detail:
             labels.append(f'gate={gate}')
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
-    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified'):
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists'):
         if f'reason={reason}' in detail:
             labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
@@ -8332,25 +8342,9 @@ vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
-host_has_headroom() {{
-  local free_kib
-  free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 25 * 1024 * 1024 ))
-}}
-
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
-    continue
-  fi
-
-  if ! host_has_headroom; then
-    printf 'Host disk below 25 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-    sleep 30
     continue
   fi
 
@@ -8856,6 +8850,7 @@ done
         vm_name,
         f'''set -e
 mkdir -p {q(deploy_root)}
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))}
 nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
 ''',
         timeout=20,
@@ -9729,14 +9724,16 @@ def promotion_failure_classifier_source():
         body = {}
     generation = body.get("generation")
     generation = generation if isinstance(generation, dict) else {}
-    detail = " ".join(value for value in (body.get("message"), generation.get("lastError")) if isinstance(value, str))
+    detail = " ".join(value for value in (body.get("message"), body.get("error"), generation.get("lastError")) if isinstance(value, str))
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
         (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
         (("routed verification", "candidate verification", "generation routing"), "routing"),
-        (("invalid_generation_lifecycle_request",), "lifecycle"),
+        (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
+        (("native_artifact_provenance_invalid", "code object is not signed", "invalid resource directory", "a sealed resource is missing or invalid"), "signature"),
+        (("immutable generation path", "Generation executable does not exist", "Generation app bundle does not exist", "Generation application archive is missing", "ENOENT:", "ENOSPC:", "EACCES:", "EPERM:", "EEXIST:"), "staging"),
     ):
         if any(needle in detail for needle in needles):
             gate = label
@@ -9755,6 +9752,25 @@ def promotion_failure_classifier_source():
         ("Live extension version does not match", "extension-version-not-live"),
         ("Extension native messaging is not connected", "extension-disconnected"),
         ("did not pass automatic installation", "extension-install-not-verified"),
+        ("Refusing to replace existing immutable generation path", "immutable-generation-exists"),
+        ("Generation executable does not exist", "generation-executable-missing"),
+        ("Generation app bundle does not exist", "generation-bundle-missing"),
+        ("Generation application archive is missing", "generation-archive-missing"),
+        ("Cannot find module", "packaged-module-missing"),
+        ("generation_not_prepared", "generation-not-prepared"),
+        ("generation_already_exists", "generation-already-exists"),
+        ("generation_promotion_in_progress", "promotion-in-progress"),
+        ("stale_generation_promotion", "stale-generation"),
+        ("prepare_requires_active_generation", "active-generation-required"),
+        ("native_artifact_provenance_invalid", "native-provenance-invalid"),
+        ("code object is not signed", "signature-missing"),
+        ("invalid resource directory", "signature-resource-invalid"),
+        ("a sealed resource is missing or invalid", "signature-resource-invalid"),
+        ("ENOENT:", "filesystem-path-missing"),
+        ("ENOSPC:", "filesystem-disk-full"),
+        ("EACCES:", "filesystem-permission-denied"),
+        ("EPERM:", "filesystem-permission-denied"),
+        ("EEXIST:", "filesystem-path-exists"),
     ):
         if needle in detail:
             reason = f" reason={label}"
@@ -9783,13 +9799,13 @@ def sanitized_deploy_failure(exc):
     for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
         if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
             labels.append(f'HTTP {code}')
-    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'unknown'):
+    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'signature', 'staging', 'unknown'):
         if f'promotion_gate={gate}' in detail:
             labels.append(f'gate={gate}')
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
-    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified'):
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists'):
         if f'reason={reason}' in detail:
             labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')

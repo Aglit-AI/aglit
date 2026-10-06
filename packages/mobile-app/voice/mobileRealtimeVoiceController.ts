@@ -22,7 +22,7 @@ type Dependencies = {
   /** Persist the request before canonical dispatch; use clientMessageId for retry identity. */
   dispatchTurn: (scope: MobileVoiceScope, text: string, clientMessageId: string) => Promise<void>;
   createRequestId: () => string;
-  startAudioSession: (scope: MobileVoiceScope) => Promise<void>;
+  startAudioSession: (scope: MobileVoiceScope, conversation: SessionConversation) => Promise<void>;
   stopAudioSession: () => Promise<void>;
   onEvent: (event: RealtimeVoiceEvent) => void;
   onTurnDispatched?: (scope: MobileVoiceScope, clientMessageId: string) => void;
@@ -38,6 +38,8 @@ type ActiveCall = {
   call: RealtimeVoiceSession;
   seen: Set<string>;
   pollTimer: ReturnType<typeof setTimeout> | null;
+  pollInFlight: boolean;
+  awaitingReplyUntil: number;
 };
 
 /** One native microphone owner. No WebView callback performs dispatch or playback. */
@@ -87,6 +89,8 @@ export class MobileRealtimeVoiceController {
         call,
         seen: new Set(),
         pollTimer: null,
+        pollInFlight: false,
+        awaitingReplyUntil: 0,
       };
       this.active = active;
       try {
@@ -94,7 +98,7 @@ export class MobileRealtimeVoiceController {
         if (this.active !== active) return;
         this.validateConversation(scope, conversation);
         this.consumeSpeech(active, conversation, true);
-        await this.dependencies.startAudioSession(scope);
+        await this.dependencies.startAudioSession(scope, conversation);
         if (this.active !== active) return;
         await call.start();
         if (this.active === active) void this.poll(active);
@@ -124,6 +128,11 @@ export class MobileRealtimeVoiceController {
     const active = this.active;
     if (!active || active.epoch !== epoch) return;
     if (event.type === 'request') {
+      active.awaitingReplyUntil = Date.now() + 30_000;
+      if (active.pollTimer) {
+        clearTimeout(active.pollTimer);
+        active.pollTimer = setTimeout(() => void this.poll(active), 250);
+      }
       const id = this.dependencies.createRequestId();
       // Completed turns remain accepted work after Stop Voice. Stop only ends the audio call.
       // The dispatcher owns durable persistence and canonical idempotent retry.
@@ -163,7 +172,10 @@ export class MobileRealtimeVoiceController {
       const keys = [entry.key, ...entry.aliases];
       const alreadySpoken = keys.some(key => active.seen.has(key));
       keys.forEach(key => active.seen.add(key));
-      if (!seed && !alreadySpoken) active.call.speak(entry.text);
+      if (!seed && !alreadySpoken) {
+        active.awaitingReplyUntil = 0;
+        active.call.speak(entry.text);
+      }
     }
     const approval = conversation.pausedAction;
     if (isNativeApprovalPausedAction(approval) && approval.status === 'pending') {
@@ -177,6 +189,9 @@ export class MobileRealtimeVoiceController {
   }
 
   private async poll(active: ActiveCall): Promise<void> {
+    if (this.active !== active || active.pollInFlight) return;
+    active.pollTimer = null;
+    active.pollInFlight = true;
     try {
       const conversation = await this.dependencies.readConversation(
         active.scope,
@@ -202,10 +217,14 @@ export class MobileRealtimeVoiceController {
       }
       // Transient network failures retain the call; authorization failures release the mic.
     } finally {
+      active.pollInFlight = false;
       if (this.active === active) {
-        active.pollTimer = setTimeout(() => {
-          void this.poll(active);
-        }, 2_000);
+        active.pollTimer = setTimeout(
+          () => {
+            void this.poll(active);
+          },
+          active.awaitingReplyUntil > Date.now() ? 500 : 2_000
+        );
       }
     }
   }

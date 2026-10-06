@@ -465,7 +465,7 @@ The headless stream remains the source of truth. Please recreate the session wit
 
     const hasNewOutput = newEventSegments.length > 0 || newHistorySegments.length > 0;
 
-    if (!hasNewOutput && history.length === 0) {
+    if (!hasNewOutput && history.length === 0 && !session.lastViewOutput) {
       const backlogSnapshot = (await loadBacklogSnapshot())?.trimEnd() ?? '';
       const sanitizedBacklog = sanitizeTerminalPreview(backlogSnapshot);
       const backlogHasMeaningfulOutput =
@@ -475,6 +475,7 @@ The headless stream remains the source of truth. Please recreate the session wit
       if (backlogHasMeaningfulOutput) {
         const trimmedBacklog = trimTerminalTextForModel(sanitizedBacklog);
         const terminalBuffer = trimmedBacklog.text;
+        session.lastViewOutput = terminalBuffer;
 
         session.lastDeliveredEventIndex = events.length;
         session.lastDeliveredCommandIndex = history.length;
@@ -614,6 +615,8 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
             windowId,
             workingDirectory: session.workingDirectory,
             processStatus,
+            output: session.lastViewOutput || '',
+            outputUnchanged: true,
           },
         },
       };
@@ -669,6 +672,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
 
     const fullTerminalBuffer = terminalBuffer;
     const trimmedOutput = trimTerminalTextForModel(terminalBuffer);
+    session.lastViewOutput = trimmedOutput.text;
 
     // Build structured response
     const terminalState = {

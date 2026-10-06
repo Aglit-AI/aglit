@@ -1784,7 +1784,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
     const otherOwner = this.extensionSessionsByTabId.get(String(tabId));
     if (otherOwner && otherOwner !== sessionId) {
-      throw new Error('Requested browser tab belongs to another session');
+      const otherRecord = this.getExtensionSession(otherOwner);
+      // The index records the latest session using a tab, not an exclusive grant.
+      // This session must still have its own persisted exact-target ownership.
+      if (
+        !otherRecord ||
+        otherRecord.agentId !== agentId ||
+        otherRecord.browserType !== saved.browserType ||
+        otherRecord.browserProfileId !== saved.browserProfileId ||
+        otherRecord.browserWindowId !== saved.browserWindowId
+      ) {
+        throw new Error('Requested browser tab belongs to another session');
+      }
     }
     const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
     const live = tabs.find(tab => tab.id === tabId && tab.windowId === saved.browserWindowId);

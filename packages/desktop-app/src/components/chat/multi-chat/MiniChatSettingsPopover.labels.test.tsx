@@ -35,6 +35,7 @@ jest.mock('../ProjectSettingsTasksTab', () => ({
 }));
 jest.mock('../../shared/SecureMedia', () => ({ SecureImage: () => null }));
 jest.mock('./streamAuditNavigation', () => ({ openStreamAuditTarget: jest.fn() }));
+jest.mock('../dialog/ActivityStreamDialog', () => ({ ActivityStreamDialog: () => null }));
 jest.mock('../../Dialog', () => ({
   Dialog: ({ isOpen, title, children }: any) =>
     isOpen ? (
@@ -61,12 +62,12 @@ describe('container settings labels', () => {
       await waitFor(() =>
         expect(getByRole('heading', { level: 2 }).textContent).toBe(`${label} settings`)
       );
-      fireEvent.click(getByRole('button', { name: label, exact: true }));
+      fireEvent.click(getByRole('button', { name: label }));
       expect(getByRole('heading', { level: 3 }).textContent).toBe(`${label} settings`);
       if (kind === 'project') {
-        fireEvent.click(getByRole('button', { name: 'Tasks', exact: true }));
+        fireEvent.click(getByRole('button', { name: 'Tasks' }));
         expect(getByText('Board for task-id')).toBeTruthy();
-      } else expect(queryByRole('button', { name: 'Tasks', exact: true })).toBeNull();
+      } else expect(queryByRole('button', { name: 'Tasks' })).toBeNull();
     }
   );
 });

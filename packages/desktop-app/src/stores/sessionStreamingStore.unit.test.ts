@@ -86,6 +86,40 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().endedSessions['task-2']).toBe(true);
   });
 
+  it('keeps activity during employee bootstrap and clears it at an authenticated boundary', async () => {
+    const { useRemoteScopeStore } = await import('./remoteScopeStore');
+    const initial = {
+      enabled: true,
+      authReady: true,
+      cacheEpoch: 1,
+      workspaceId: 'workspace',
+      deviceId: 'miki',
+      activeContext: {
+        authenticatedEmail: 'user@example.com',
+        workspaceId: 'workspace',
+      },
+    };
+    (useRemoteScopeStore.getState as jest.Mock).mockReturnValueOnce(initial);
+    const { acquireActiveSessionsStoreSubscription } = await import('./sessionStreamingStore');
+    const release = acquireActiveSessionsStoreSubscription();
+    const scopeChanged = (useRemoteScopeStore.subscribe as jest.Mock).mock.calls.at(-1)?.[0];
+    useSessionStreamingStore.getState().markSessionActive('miki-chat', { isStreaming: true });
+    scopeChanged({
+      ...initial,
+      deviceId: 'agle',
+      workspaceId: null,
+      activeContext: null,
+    });
+    scopeChanged({ ...initial, deviceId: 'agle', authReady: false });
+    scopeChanged({ ...initial, deviceId: 'agle' });
+    expect(useSessionStreamingStore.getState().isActive('miki-chat')).toBe(true);
+    expect(sseSubscriptionManagerMock.forceReconnectForScopeChange).toHaveBeenLastCalledWith(true);
+    scopeChanged({ ...initial, cacheEpoch: 2, activeContext: null });
+    expect(useSessionStreamingStore.getState().activeSessions).toEqual({});
+    expect(sseSubscriptionManagerMock.forceReconnectForScopeChange).toHaveBeenLastCalledWith(false);
+    release();
+  });
+
   it('does not let older completed history terminate a newer turn', () => {
     useSessionStreamingStore.getState().markSessionActive('new-turn', {
       lastActivity: 2000,
@@ -124,6 +158,57 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().activeSessions.live.providerProcessAlive).toBe(true);
   });
 
+  it('clears cached provider activity after a missed terminal event and accepts completion', () => {
+    const store = useSessionStreamingStore.getState();
+    store.applySseSnapshot({
+      finished: {
+        startedAt: 1000,
+        lastActivity: 1000,
+        status: 'active',
+        providerProcessAlive: true,
+        executionStatus: 'running',
+        isStreaming: true,
+      },
+    });
+    store.applySseSnapshot({}, ['finished']);
+    expect(store.getActivityState('finished')).toMatchObject({
+      isRunActive: false,
+      canShowRunControls: false,
+      isUnfinished: true,
+    });
+    store.reconcileHistorySummaries([summary('finished', 'completed', 2000)]);
+    expect(store.getActivityState('finished')).toMatchObject({
+      isRunActive: false,
+      isEnded: true,
+      isUnfinished: false,
+    });
+    store.markSessionActive('finished', {
+      isStreaming: true,
+      lastActivity: 3000,
+    });
+    expect(store.getActivityState('finished').isRunActive).toBe(true);
+  });
+
+  it('honors a terminal snapshot while retaining unfinished task progress', () => {
+    const store = useSessionStreamingStore.getState();
+    store.applySseSnapshot({
+      idle: {
+        startedAt: 1000,
+        status: 'stopped',
+        executionStatus: 'running',
+        providerProcessAlive: true,
+        turnEnded: true,
+      },
+    });
+    expect(store.getActivityState('idle')).toMatchObject({
+      isRunActive: false,
+      isStopped: true,
+      isUnfinished: true,
+    });
+    store.reconcileHistorySummaries([summary('idle', 'running', 2000)]);
+    expect(store.getActivityState('idle').isRunActive).toBe(false);
+  });
+
   it('accepts fresh completion once the provider is gone', () => {
     useSessionStreamingStore.getState().applySseSnapshot({
       finished: {
@@ -143,7 +228,11 @@ describe('sessionStreamingStore', () => {
 
   it('does not treat cached display status or malformed timestamps as execution evidence', () => {
     useSessionStreamingStore.getState().reconcileHistorySummaries([
-      { ...summary('display-only', '', 1000), executionStatus: undefined, status: 'completed' },
+      {
+        ...summary('display-only', '', 1000),
+        executionStatus: undefined,
+        status: 'completed',
+      },
       { ...summary('invalid-time', 'running', 1000), lastActivity: 'bad-date' },
     ]);
     expect(useSessionStreamingStore.getState().activeSessions).toEqual({});
@@ -470,7 +559,8 @@ describe('sessionStreamingStore', () => {
       'running'
     );
     expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBeUndefined();
-    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isUnfinished).toBe(true);
   });
 
   it('lets a durable completed projection end a previously unfinished task session', () => {

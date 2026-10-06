@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { CodexNativeGuard } from './codex-native-hooks';
+import { writeCodexPendingMcpCalls } from './codex-pending-mcp-guard';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
@@ -43,6 +44,7 @@ export class CodexNativeConversation {
   private finalMessage: string | null = null;
   private usage: Record<string, number> | undefined;
   private stopped = false;
+  private pendingMcpCalls = new Set<string>();
   private poll: NodeJS.Timeout | null = null;
 
   constructor(
@@ -84,6 +86,9 @@ export class CodexNativeConversation {
 
   async start(): Promise<void> {
     try {
+      if (this.options.guard?.stopGuard) {
+        writeCodexPendingMcpCalls(this.options.guard.stopGuard.statePath, this.pendingMcpCalls);
+      }
       await this.request('initialize', {
         clientInfo: { name: 'aglit_native_conversation', version: '1' },
         capabilities: { experimentalApi: true },
@@ -127,43 +132,57 @@ export class CodexNativeConversation {
     const guard = this.options.guard;
     if (!guard) return;
     const sourcePath = fs.realpathSync(guard.manifestPath);
+    const expected = [
+      { eventName: 'preToolUse', command: guard.command, matcher: guard.matcher },
+      ...(guard.stopGuard
+        ? [{ eventName: 'stop', command: guard.stopGuard.command, matcher: null }]
+        : []),
+    ];
     const inspect = async () => {
       const inventory = await this.request('hooks/list', { cwds: [this.options.cwd] });
       const layer = inventory.data?.[0];
       if (!layer || layer.errors?.length) throw new Error('Cannot load the Codex command guard');
       const hooks = (layer.hooks ?? []).filter((hook: any) => hook.sourcePath === sourcePath);
-      const hook = hooks[0];
-      if (
-        hooks.length !== 1 ||
-        hook.eventName !== 'preToolUse' ||
-        hook.handlerType !== 'command' ||
-        hook.command !== guard.command ||
-        hook.matcher !== guard.matcher ||
-        !hook.enabled ||
-        hook.async ||
-        Number(hook.timeoutSec) !== 5 ||
-        typeof hook.key !== 'string' ||
-        !/^sha256:[a-f0-9]{64}$/.test(hook.currentHash)
-      ) {
+      if (hooks.length !== expected.length)
         throw new Error('Codex command guard differs from the runtime-owned policy');
-      }
-      return hook;
-    };
-    const hook = await inspect();
-    // Trust only this exact, runtime-generated guard, never every discovered hook.
-    if (hook.trustStatus !== 'trusted' && hook.trustStatus !== 'managed') {
-      const written = await this.request('config/value/write', {
-        keyPath: 'hooks.state.' + JSON.stringify(hook.key) + '.trusted_hash',
-        value: hook.currentHash,
-        mergeStrategy: 'replace',
-        filePath: path.join(path.dirname(guard.manifestPath), 'config.toml'),
+      return expected.map(policy => {
+        const hook = hooks.find((entry: any) => entry.eventName === policy.eventName);
+        if (
+          !hook ||
+          hook.handlerType !== 'command' ||
+          hook.command !== policy.command ||
+          hook.matcher !== policy.matcher ||
+          !hook.enabled ||
+          hook.async ||
+          Number(hook.timeoutSec) !== 5 ||
+          typeof hook.key !== 'string' ||
+          !/^sha256:[a-f0-9]{64}$/.test(hook.currentHash)
+        ) {
+          throw new Error('Codex command guard differs from the runtime-owned policy');
+        }
+        return hook;
       });
-      if (written.status !== 'ok') throw new Error('Cannot trust the Codex command guard');
+    };
+    const hooks = await inspect();
+    // Trust only this exact, runtime-generated guard, never every discovered hook.
+    for (const hook of hooks) {
+      if (hook.trustStatus !== 'trusted' && hook.trustStatus !== 'managed') {
+        const written = await this.request('config/value/write', {
+          keyPath: 'hooks.state.' + JSON.stringify(hook.key) + '.trusted_hash',
+          value: hook.currentHash,
+          mergeStrategy: 'replace',
+          filePath: path.join(path.dirname(guard.manifestPath), 'config.toml'),
+        });
+        if (written.status !== 'ok') throw new Error('Cannot trust the Codex command guard');
+      }
     }
     const confirmed = await inspect();
     if (
-      confirmed.currentHash !== hook.currentHash ||
-      !['trusted', 'managed'].includes(confirmed.trustStatus)
+      confirmed.some(
+        (hook: any, index: number) =>
+          hook.currentHash !== hooks[index].currentHash ||
+          !['trusted', 'managed'].includes(hook.trustStatus)
+      )
     ) {
       throw new Error('Codex command guard trust was not confirmed');
     }
@@ -250,6 +269,15 @@ export class CodexNativeConversation {
         this.turnId = params.turn.id;
         this.finalMessage = null;
         this.options.emit({ type: 'turn.started' });
+      } else if (
+        message.method === 'item/started' &&
+        params.item?.type === 'mcpToolCall' &&
+        this.options.guard?.stopGuard
+      ) {
+        if (typeof params.item.id !== 'string')
+          throw new Error('Native pending MCP call has no identity');
+        this.pendingMcpCalls.add(params.item.id);
+        writeCodexPendingMcpCalls(this.options.guard.stopGuard.statePath, this.pendingMcpCalls);
       } else if (message.method === 'item/completed') {
         const item = params.item;
         this.confirmUserItem(item);
@@ -265,6 +293,10 @@ export class CodexNativeConversation {
               },
             });
         } else if (item?.type === 'mcpToolCall') {
+          if (this.options.guard?.stopGuard) {
+            this.pendingMcpCalls.delete(item.id);
+            writeCodexPendingMcpCalls(this.options.guard.stopGuard.statePath, this.pendingMcpCalls);
+          }
           this.options.emit({
             type: 'item.completed',
             item: {

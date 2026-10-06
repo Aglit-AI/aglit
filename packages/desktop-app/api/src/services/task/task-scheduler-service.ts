@@ -188,6 +188,7 @@ type ConditionOutcome = 'true' | 'false' | 'default';
 
 type PersistedChatDispatchEvidence = {
   sessionPresent: boolean;
+  hasConversationHistory: boolean;
   hasUserTurn: boolean;
   hasAgentTurn: boolean;
   taskId?: string;
@@ -198,7 +199,12 @@ function readPersistedChatDispatchEvidence(
   sessionId: string | null | undefined
 ): PersistedChatDispatchEvidence {
   if (!agentId || !sessionId) {
-    return { sessionPresent: false, hasUserTurn: false, hasAgentTurn: false };
+    return {
+      sessionPresent: false,
+      hasConversationHistory: false,
+      hasUserTurn: false,
+      hasAgentTurn: false,
+    };
   }
   const userDataPath = PathManager.getUserDataPath();
   const sessionPaths = [
@@ -207,6 +213,7 @@ function readPersistedChatDispatchEvidence(
   ];
   let taskId: string | undefined;
   let sessionPresent = false;
+  let hasConversationHistory = false;
   let hasUserTurn = false;
   let hasAgentTurn = false;
   for (const sessionPath of sessionPaths) {
@@ -227,6 +234,7 @@ function readPersistedChatDispatchEvidence(
       }
     }
     const hasTimeline = hasSessionTimelineEntries(sessionPath);
+    hasConversationHistory ||= hasTimeline;
     // A bare directory is not a chat session. Task/task-preview bookkeeping can leave an empty
     // agent-scoped shell behind before any provider session is created. Treating that shell as a
     // resumable chat causes manual runs to reuse a dead session id and remain "running" forever
@@ -250,6 +258,7 @@ function readPersistedChatDispatchEvidence(
   }
   return {
     sessionPresent,
+    hasConversationHistory,
     hasUserTurn,
     hasAgentTurn,
     taskId,
@@ -358,16 +367,6 @@ export function extractLiveProviderSessionIds(processOutput: string): Set<string
   }
   return sessionIds;
 }
-
-export const selectRecoveredProviderPid = (
-  persistedProviderPid: number | null,
-  _sidecarPid: number | undefined
-): number | null => persistedProviderPid;
-
-export const shouldDeferProviderRestartForSidecar = (
-  recoveredProviderPid: number | null,
-  hasLiveSidecar: boolean
-): boolean => !recoveredProviderPid && hasLiveSidecar;
 
 class TaskCancelledError extends Error {
   constructor(taskId: string) {
@@ -1993,12 +1992,11 @@ export class TaskSchedulerService {
       let providerPid = run.providerPid;
       let providerAlive = attachedProviderAlive;
       if (run.sessionId && !providerAlive) {
-        // The session-scoped MCP process proves that a provider tree exists, but its PID identifies
-        // the sidecar, not Codex itself. Only the persisted invocation row can supply a replacement
-        // provider PID; ownership evidence from the sidecar is handled separately below.
-        const replacementPid = selectRecoveredProviderPid(
-          await this.readPersistedProviderInvocationPid(run.sessionId, run.taskId),
-          this.liveTaskProcessPidBySessionId.get(run.sessionId)
+        // A surviving MCP helper is transport, not model-turn ownership. Only the persisted
+        // invocation can supply a replacement provider PID; native resume retains its writer lock.
+        const replacementPid = await this.readPersistedProviderInvocationPid(
+          run.sessionId,
+          run.taskId
         );
         const priorProviderIsDead =
           !providerPid || !(await this.isManagedProviderProcessAlive(providerPid));
@@ -2024,31 +2022,6 @@ export class TaskSchedulerService {
             providerAlive = true;
           }
         }
-      }
-      if (
-        run.sessionId &&
-        shouldDeferProviderRestartForSidecar(
-          providerAlive ? (providerPid ?? null) : null,
-          liveTaskProcessSessionIds.has(run.sessionId)
-        )
-      ) {
-        // An MCP sidecar proves that a provider tree still owns this session, but it is not the
-        // provider process and must never replace the durable provider PID. Attaching the sidecar
-        // made its ordinary exit look like a dead provider, while the detached Codex process kept
-        // the native thread writer lock. The next recovery then launched a conflicting resume on
-        // every scheduler tick. Preserve the lease until the real provider record reappears or the
-        // sidecar exits; only then may dead-provider recovery launch a replacement.
-        const renewed = await this.durableRuntime.heartbeat(run.id, this.leaseOwnerId, leaseMs);
-        appendTaskSchedulerDebugLog('durable_runtime.provider_sidecar_owner_preserved', {
-          source,
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-          providerPid,
-          sidecarPid: this.liveTaskProcessPidBySessionId.get(run.sessionId) ?? null,
-          renewed,
-        });
-        continue;
       }
       if (!run.sessionId || !providerPid || !providerAlive) {
         if (
@@ -2611,7 +2584,9 @@ export class TaskSchedulerService {
     if (
       !persistedRun ||
       !(
-        (run.state === 'running' && persistedRun.status === 'pending' && !persistedRun.finishedAt) ||
+        (run.state === 'running' &&
+          persistedRun.status === 'pending' &&
+          !persistedRun.finishedAt) ||
         (persistedRun.status === 'failed' && this.isRuntimeInterruptionFailure(persistedRun))
       )
     ) {
@@ -2621,9 +2596,10 @@ export class TaskSchedulerService {
     await this.taskService.recordTaskRun(run.taskId, {
       ...resumedRun,
       status: 'running',
-      summary: persistedRun.status === 'pending'
-        ? `Task "${task.name || run.taskId}" is running with a verified provider.`
-        : `Task "${task.name || run.taskId}" resumed after a provider interruption.`,
+      summary:
+        persistedRun.status === 'pending'
+          ? `Task "${task.name || run.taskId}" is running with a verified provider.`
+          : `Task "${task.name || run.taskId}" resumed after a provider interruption.`,
     });
     await this.taskService.updateTask(run.taskId, {
       status: 'active',
@@ -3161,23 +3137,6 @@ export class TaskSchedulerService {
           // The restart request for this bounded retry window was already dispatched. Leave the
           // durable row untouched until that provider attaches or the next window opens instead of
           // claiming/requeueing it on every scheduler tick.
-          continue;
-        }
-        if (
-          shouldDeferProviderRestartForSidecar(
-            recoveredProviderPid,
-            this.liveTaskProcessSessionIds.has(run.sessionId)
-          )
-        ) {
-          // The session-scoped MCP sidecar is ownership evidence, not a provider PID. Do not
-          // claim or resume the native thread while that ownership is still live. This leaves the
-          // durable row recoverable without overwriting its provider identity with the sidecar.
-          appendTaskSchedulerDebugLog('durable_runtime.provider_restart_deferred_for_sidecar', {
-            taskId: run.taskId,
-            runId: run.id,
-            sessionId: run.sessionId,
-            sidecarPid: this.liveTaskProcessPidBySessionId.get(run.sessionId) ?? null,
-          });
           continue;
         }
         const recoveryAdmission = recoveredProviderPid
@@ -7863,6 +7822,7 @@ export class TaskSchedulerService {
         task.chatSessionId === reconciledRun.chatSessionId;
       if (
         !recurringReportHandoff &&
+        !(task.status === 'completed' && task.resolution === 'completed') &&
         (terminalReason.type === 'final_message' ||
           (terminalReason.type === 'handoff' && terminalReason.responseIntent === 'reply'))
       ) {
@@ -8589,13 +8549,15 @@ export class TaskSchedulerService {
     const configuredExistingSessionId =
       coerceOptionalString(resolvedTaskArgs.sessionId) ??
       coerceOptionalString(resolvedTaskArgs.session_id);
+    // A task-bound config shell preserves its preallocated ID, but only timeline history can
+    // turn a generated create request into an existing-session resume (the same ChatTool rule).
     const configuredCreateSessionExists = Boolean(
       isChatSendMessage &&
       configuredCreateSessionId &&
       configuredCreateSessionId === context.sessionId &&
       configuredTaskAgentId &&
       readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
-        .sessionPresent
+        .hasConversationHistory
     );
     if (configuredCreateSessionExists && configuredCreateSessionId) {
       delete toolArgs.createSessionId;

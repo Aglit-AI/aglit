@@ -8,13 +8,15 @@ import {
   type EmployeeTaskReference,
 } from '../../../../devices/employee-task-dispatch';
 import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
+import { listEmployeeTasks } from '../../../../devices/employee-task-discovery';
+import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 import { TaskService } from '../../../../task/task-service';
 import { container } from 'tsyringe';
 import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
-import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 
 const EMPLOYEE_ACTIONS = new Set([
   'list',
+  'list_tasks',
   'computer_load',
   'create',
   'continue',
@@ -85,7 +87,7 @@ export class EmployeeTool extends BaseTool {
   }
 
   get shortDescription(): string {
-    return 'List teammates and delegate work to employee laptops';
+    return 'Discover team tasks and delegate work to employee laptops';
   }
 
   get categories(): string[] {
@@ -99,9 +101,30 @@ export class EmployeeTool extends BaseTool {
     const action = typeof args.action === 'string' ? args.action : '';
     if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid scoped employee approval input.');
+    if (action === 'list_tasks') {
+      const validation = validateGeneratedToolInput('p1_employee', args);
+      if (!validation.ok) return this.createErrorResult('Invalid employee task discovery input');
+      const discoveryArgs = Object.fromEntries(
+        [
+          'action',
+          'employee_id',
+          'workspace_id',
+          'search',
+          'status',
+          'project_id',
+          'limit',
+          'cursor',
+          'view',
+          'read_task',
+        ]
+          .filter(key => args[key] !== undefined)
+          .map(key => [key, args[key]])
+      );
+      return this.createSuccessResult(await listEmployeeTasks(discoveryArgs, context));
+    }
     if (!action || !EMPLOYEE_ACTIONS.has(action)) {
       return this.createErrorResult(
-        'action is required. Valid p1_employee actions: list, computer_load, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'
+        'action is required. Valid p1_employee actions: list, list_tasks, computer_load, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'
       );
     }
     if (action === 'list') {

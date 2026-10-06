@@ -139,8 +139,6 @@ export async function fetchEmployeeCapacity(
     const peers = assignments.filter(
       entry =>
         entry.employeeId === employeeId &&
-        Boolean(caller.managerEmployeeId) &&
-        entry.managerEmployeeId === caller.managerEmployeeId &&
         entry.employeeId !== caller.employeeId
     );
     const employee = reports.length === 1 ? reports[0] : peers.length === 1 ? peers[0] : null;

@@ -166,6 +166,37 @@ const renderEmployeeSelector = async ({
   );
 
 describe('RemoteWorkspaceDeviceSelector employee options', () => {
+  it('keeps connection progress visible after the selected route updates until runtime is ready', async () => {
+    const workspace = createWorkspace({ id: 'squad', label: 'Squad' });
+    const devices = [
+      createManagedDevice({ deviceId: 'mike', deviceName: 'Mike' }),
+      createManagedDevice({ deviceId: 'agle', deviceName: 'Agle' }),
+    ];
+    const selector = (deviceId: string, selectionPending: boolean) => (
+      <RemoteWorkspaceDeviceSelector
+        devices={devices}
+        selectedDeviceId={deviceId}
+        onSelectDevice={jest.fn()}
+        workspaces={[workspace]}
+        selectedWorkspaceId={workspace.id}
+        onSelectWorkspace={jest.fn()}
+        flattenWorkspaces
+        selectionPending={selectionPending}
+      />
+    );
+    const { host, rerender, cleanup } = await renderSelector(selector('mike', false));
+    const trigger = host.querySelector('button[aria-label="Select employee"]');
+    expect(trigger?.getAttribute('aria-busy')).toBe('false');
+    await rerender(selector('agle', true));
+    expect(host.querySelector('button[aria-label="Select employee"]')).toBe(trigger);
+    expect(trigger?.getAttribute('aria-busy')).toBe('true');
+    expect(trigger?.textContent).toContain('Contacting Agle...');
+    await rerender(selector('agle', false));
+    expect(trigger?.getAttribute('aria-busy')).toBe('false');
+    expect(trigger?.textContent).not.toContain('Contacting');
+    await cleanup();
+  });
+
   it('groups teams with their manager first and explicit role labels', async () => {
     const workspace = createWorkspace({
       id: 'teams',
@@ -523,7 +554,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(employeeRow?.textContent).toContain('Milly');
     expect(employeeRow?.textContent).not.toContain('Sales Assistant');
     expect(employeeRow?.textContent).not.toContain('Support Assistant');
-    expect(employeeRow?.getAttribute('href')).toContain(salesWorkspace.id);
+    expect(employeeRow?.getAttribute('href')).toBe(`/employees/${milly.deviceId}/chats`);
 
     await cleanup();
   });
@@ -563,7 +594,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const employeeRow = host.querySelector<HTMLAnchorElement>('a[href]');
     expect(employeeRow?.textContent).toContain('Milly');
     expect(employeeRow?.textContent).not.toContain('Recruiting Assistant');
-    expect(employeeRow?.getAttribute('href')).toContain(workspace.id);
+    expect(employeeRow?.getAttribute('href')).toBe(`/employees/${milly.deviceId}/chats`);
 
     await cleanup();
   });
@@ -1078,7 +1109,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     });
 
     const secondEmployeeLink = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).find(
-      link => link.getAttribute('href')?.includes(`/devices/${secondDevice.deviceId}/`)
+      link => link.getAttribute('href')?.includes(`/employees/${secondDevice.deviceId}/`)
     );
     expect(secondEmployeeLink).toBeTruthy();
     expect(secondEmployeeLink?.getAttribute('href')).toBe(
@@ -1201,8 +1232,8 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(millyRows).toHaveLength(2);
     expect(millyRows.map(link => link.getAttribute('href'))).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('/devices/milly-device-a/'),
-        expect.stringContaining('/devices/milly-device-b/'),
+        expect.stringContaining('/employees/milly-device-a/'),
+        expect.stringContaining('/employees/milly-device-b/'),
       ])
     );
 

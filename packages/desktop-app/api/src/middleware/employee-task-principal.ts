@@ -3,8 +3,10 @@ import type {
   EmployeeTaskDelegation,
   EmployeeFileTransferManifest,
   EmployeeCapacityScope,
+  EmployeeTaskDiscoveryRequest,
 } from '@aglit-ai/types/employee-task-delegation';
 export type EmployeeAuthenticatedRequest = Request & {
+  employeeTaskDiscovery?: EmployeeTaskDiscoveryRequest;
   employeeCapacity?: EmployeeCapacityScope;
   employeeTaskDelegation?: EmployeeTaskDelegation;
   employeeFileTransfer?: { manifest: EmployeeFileTransferManifest; claimPath: string };
@@ -32,4 +34,11 @@ export const getAuthenticatedEmployeeCapacity = (
 ): EmployeeCapacityScope | undefined =>
   authenticatedEmployeeRequests.has(req)
     ? (req as EmployeeAuthenticatedRequest).employeeCapacity
+    : undefined;
+
+export const getAuthenticatedEmployeeTaskDiscovery = (
+  req: Request
+): EmployeeTaskDiscoveryRequest | undefined =>
+  authenticatedEmployeeRequests.has(req)
+    ? (req as EmployeeAuthenticatedRequest).employeeTaskDiscovery
     : undefined;

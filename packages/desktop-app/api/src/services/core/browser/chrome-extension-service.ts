@@ -74,7 +74,7 @@ export const buildChromeProfileBootstrapArgs = (options: {
 export const shouldBootstrapChromeWindow = (options: {
   chromeRunning: boolean;
   preferredUrl?: string;
-}): boolean => !options.chromeRunning || Boolean(options.preferredUrl);
+}): boolean => !options.chromeRunning;
 
 type OwnedChromeCdpTarget = {
   id: string;

@@ -309,7 +309,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   ]);
   const hasSuggestedFollowUps = visibleFollowUpSuggestions.length > 0;
   const canQueueCurrentMessage =
-    !todo?.queueing && todo?.queueDisabled !== true && trimmedMessage.length > 0;
+    !todo?.queueing &&
+    todo?.queueDisabled !== true &&
+    trimmedMessage.length > 0 &&
+    pendingAttachments.length === 0;
   const enqueuePendingMessage = todo?.onQueuePendingMessage ?? todo?.onEnqueueClick;
   useEffect(() => {
     const lastHandled = lastHandledTodoDialogRequestRef.current;
@@ -437,11 +440,15 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
-  const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort && !activeSessionHasRun;
+  const keepVoiceAction = isVoiceActive && !hasContent && !hasAttachment;
+  const shouldShowSpeakAction =
+    keepVoiceAction || (!hasContent && !hasAttachment && !onAbort && !activeSessionHasRun);
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
     canEnqueueMessage: shouldShowEnqueueButton,
+    hasPendingAttachments: hasAttachment,
     showSpeakAction: shouldShowSpeakAction,
+    keepVoiceAction,
   });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout
@@ -716,6 +723,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               isInlineLayout={isInlineLayout}
               isSending={isSending}
               isStreaming={isStreaming}
+              // Existing chats accept attachment follow-ups during a response.
+              allowWhileStreaming
               attachmentOverride={attachment as AttachmentProps | undefined}
               allowAppCapture={allowAppCapture}
               allowCameraCapture={allowCameraCapture}
@@ -815,6 +824,15 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     audioLevel={audioLevel}
                     size={isInlineLayout ? 34 : 32}
                     isVoiceMode={isVoiceActive}
+                    captureConfirmed={recordingState === 'recording'}
+                    iconOnly
+                    label={
+                      recordingState === 'recording'
+                        ? 'Microphone on · End voice session'
+                        : isVoiceActive
+                          ? 'Voice session active · End voice session'
+                          : 'Start voice session'
+                    }
                   />
                 ) : (
                   <button

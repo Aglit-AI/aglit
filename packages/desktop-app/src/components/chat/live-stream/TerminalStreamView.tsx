@@ -10,6 +10,7 @@ import { Loader2 } from 'lucide-react';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { TerminalWindowHeader } from './TerminalWindowHeader';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
+import { suppressTerminalProtocolReplies } from './terminalInput';
 import {
   COMPACT_TERMINAL_PREVIEW_WIDTH,
   hasVisibleTerminalText,
@@ -595,6 +596,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       rows: 30, // Start with reasonable default, FitAddon will adjust
     });
 
+    const stopProtocolReplySuppression = suppressTerminalProtocolReplies(terminal);
+
     // Use the canvas renderer for all terminal variants. The fullscreen terminal was
     // still going blank even though the logs showed both SSE and frame-asset fetches
     // succeeding, which points to a renderer/compositing failure rather than missing data.
@@ -736,6 +739,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       inputDisposableRef.current?.dispose();
       inputDisposableRef.current = null;
       terminalRef.current = null;
+      stopProtocolReplySuppression();
       terminal.dispose();
     };
   }, [variant, resolvedStreamId, isCompact, syncHostSizeFromParent, autoFocusTerminal]);

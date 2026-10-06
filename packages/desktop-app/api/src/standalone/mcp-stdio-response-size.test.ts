@@ -273,6 +273,46 @@ describe('McpStdioResponseSizeLimiter', () => {
     expect(stored.result.metadata.giantPreview).toBe('Y'.repeat(150_000));
   });
 
+  it.each([20480, 2048])(
+    'keeps the source execution ID visible after truncation at %s bytes',
+    async maxToolResponseSize => {
+      const executionId = 'earlier-source-execution';
+      const result = await limiter.apply(
+        {
+          content: [
+            {
+              type: 'text',
+              text: 'Audited output.\n'.repeat(10_000) + `\n\n[Tool Execution ID: ${executionId}]`,
+            },
+          ],
+          isError: false,
+          _meta: { executionId },
+        } as any,
+        { maxToolResponseSize }
+      );
+      const text = getResultContent(result)
+        .filter(item => item.type === 'text')
+        .map(item => item.text)
+        .join('\n');
+      expect(text).toContain(`[Tool Execution ID: ${executionId}]`);
+      expect(result._meta?.executionId).toBe(executionId);
+      expect(result._meta?.x_aglit_ai_tool_response_truncated).toBe(true);
+      expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(
+        maxToolResponseSize
+      );
+    }
+  );
+
+  it('keeps a context execution ID visible when a response has no metadata ID', async () => {
+    const result = await limiter.apply(
+      { content: [{ type: 'text', text: 'X'.repeat(50_000) }] } as any,
+      { executionId: 'context-source-execution', maxToolResponseSize: 20480 }
+    );
+    expect(getResultContent(result)[0]?.text).toContain(
+      '[Tool Execution ID: context-source-execution]'
+    );
+  });
+
   it('preserves browser routing ids when truncating oversized navigate results', async () => {
     const result = await limiter.apply(
       {

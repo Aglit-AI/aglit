@@ -87,7 +87,7 @@ const resolveReturnView = (value: unknown): MiniChatReturnView | undefined =>
 
 export type MiniChatIdentity = Pick<
   MiniChatDescriptor,
-  'deviceId' | 'workspaceId' | 'agentId' | 'sessionId'
+  'deviceId' | 'workspaceId' | 'agentId' | 'sessionId' | 'taskId'
 >;
 
 export const miniChatIdentityKey = (chat: MiniChatIdentity): string =>
@@ -176,7 +176,7 @@ export const filterDockChatsForEmployee = (
   return chats.filter(chat => {
     if (
       options.excludeIdentity
-        ? sameChat(chat, options.excludeIdentity)
+        ? sameDockEntry(chat, options.excludeIdentity)
         : excludeSessionId &&
           chat.sessionId === excludeSessionId &&
           scopeKey &&
@@ -206,7 +206,7 @@ export const filterUniversalDockChats = (
 ): MiniChatDescriptor[] => {
   return chats.filter(
     chat =>
-      (!options?.excludeIdentity || !sameChat(chat, options.excludeIdentity)) &&
+      (!options?.excludeIdentity || !sameDockEntry(chat, options.excludeIdentity)) &&
       (!options?.authorizedScopes ||
         options.authorizedChatKeys?.includes(miniChatIdentityKey(chat)) ||
         options.authorizedScopes.some(scope =>
@@ -218,14 +218,42 @@ export const filterUniversalDockChats = (
   );
 };
 
+const dockTaskKey = (chat: MiniChatIdentity): string | null =>
+  chat.taskId && chat.deviceId && chat.workspaceId
+    ? JSON.stringify([chat.deviceId, chat.workspaceId, chat.agentId, chat.taskId])
+    : null;
+
+const sameDockEntry = (left: MiniChatIdentity, right: MiniChatIdentity): boolean =>
+  sameChat(left, right) || Boolean(dockTaskKey(left) && dockTaskKey(left) === dockTaskKey(right));
+
+// A task's coordination and run sessions share one window within their owner scope.
+// A saved layout can also contain repeated descriptors. Presentation deduplication must
+// retain the complete authenticated target, never infer an owner from a session ID.
+const uniqueDockChats = (chats: MiniChatDescriptor[]): MiniChatDescriptor[] => {
+  const seen = new Set<string>();
+  const seenTasks = new Set<string>();
+  return chats.filter(chat => {
+    const key = miniChatIdentityKey(chat);
+    const taskKey = dockTaskKey(chat);
+    const duplicate = seen.has(key) || Boolean(taskKey && seenTasks.has(taskKey));
+    seen.add(key);
+    if (taskKey) seenTasks.add(taskKey);
+    return !duplicate;
+  });
+};
+
 const mergeOpenedDockChat = (
   chats: MiniChatDescriptor[],
   next: MiniChatDescriptor,
   _authenticatedOwner = false
-): MiniChatDescriptor[] =>
-  chats.some(chat => sameChat(chat, next))
-    ? chats.map(chat => (sameChat(chat, next) ? next : chat))
-    : [...chats, next];
+): MiniChatDescriptor[] => {
+  const unique = uniqueDockChats(chats);
+  return uniqueDockChats(
+    unique.some(chat => sameDockEntry(chat, next))
+      ? unique.map(chat => (sameDockEntry(chat, next) ? next : chat))
+      : [...unique, next]
+  );
+};
 
 const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   if (!value || typeof value !== 'object') {
@@ -286,7 +314,9 @@ export const readPersistedChats = (accountScopeKey: string | null): MiniChatDesc
     if (!Array.isArray(value)) {
       return [];
     }
-    return value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat));
+    return uniqueDockChats(
+      value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat))
+    );
   } catch {
     return [];
   }
@@ -379,9 +409,9 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   chats: [],
   replaceSavedChats: candidates =>
     set(state => {
-      const chats = candidates
-        .map(normalizeChat)
-        .filter((chat): chat is MiniChatDescriptor => Boolean(chat));
+      const chats = uniqueDockChats(
+        candidates.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat))
+      );
       persistChats(chats, state.accountScopeKey);
       return { chats };
     }),
@@ -437,7 +467,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       ) {
         return state;
       }
-      const existing = state.chats.find(item => sameChat(item, normalized));
+      const existing = state.chats.find(item => sameDockEntry(item, normalized));
       const next = {
         ...normalized,
         // Reopening descriptors may identify only the owner, not the full roster.
@@ -505,10 +535,12 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         outcome = 'dismissed';
         return state;
       }
-      const existing = state.chats.find(item => sameChat(item, normalized));
+      const existing = state.chats.find(item => sameDockEntry(item, normalized));
       const next = {
         ...normalized,
         // An attention event carries its speaker, not a replacement participant inventory.
+        // A background event must not switch a task window away from the session being read.
+        sessionId: existing?.sessionId ?? normalized.sessionId,
         participants: existing?.participants.length
           ? existing.participants
           : normalized.participants,
@@ -533,9 +565,10 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   },
   updateChat: (identity, patch) =>
     set(state => {
-      const target = resolveChat(state.chats, identity);
+      const unique = uniqueDockChats(state.chats);
+      const target = resolveChat(unique, identity);
       if (!target) return state;
-      const chats = state.chats.map(chat => {
+      const chats = unique.map(chat => {
         if (!sameChat(chat, target)) {
           return chat;
         }
@@ -550,8 +583,9 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
           }) ?? chat
         );
       });
-      persistChats(chats, state.accountScopeKey);
-      return { chats };
+      const deduplicated = uniqueDockChats(chats);
+      persistChats(deduplicated, state.accountScopeKey);
+      return { chats: deduplicated };
     }),
   closeChat: async (sessionId, descriptor) => {
     const epoch = get().viewedUpdateEpoch;

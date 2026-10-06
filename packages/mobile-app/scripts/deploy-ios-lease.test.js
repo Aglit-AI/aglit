@@ -105,6 +105,17 @@ test('successful extension signing does not retry an unrelated Metro failure uns
   assert.equal(isRecoverableArchiveSigningFailure(log), false);
 });
 
+test('stale automatic profiles retry only with complete distribution profiles', () => {
+  const log = [
+    'project: error: No Accounts: Add a new account in Accounts settings.',
+    'project: error: Provisioning profile "iOS Team Provisioning Profile" doesn\'t include the App Groups capability.',
+    '** ARCHIVE FAILED **',
+  ].join('\n');
+  assert.equal(isRecoverableArchiveSigningFailure(log), false);
+  assert.equal(isRecoverableArchiveSigningFailure(log, true), true);
+  assert.equal(isRecoverableArchiveSigningFailure(`${log}\nerror: Unable to resolve module example`, true), false);
+});
+
 test('actual failed signing remains eligible for export-time signing fallback', () => {
   assert.equal(isRecoverableArchiveSigningFailure('Command CodeSign failed with a nonzero exit code'), true);
   assert.equal(isRecoverableArchiveSigningFailure('codesign: errSecInternalComponent'), true);

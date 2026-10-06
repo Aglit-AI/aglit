@@ -241,6 +241,7 @@ p1_task:
             description: Config.
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateInput
+      - $ref: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressInput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateInput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteInput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneInput
@@ -275,6 +276,7 @@ p1_task:
       propertyName: action
       mapping:
         create: ./create.yaml#/$defs/P1TaskCreateInput
+        record_project_progress: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressInput
         update: ./update.yaml#/$defs/P1TaskUpdateInput
         delete: ./delete.yaml#/$defs/P1TaskDeleteInput
         clone: ./clone.yaml#/$defs/P1TaskCloneInput
@@ -353,6 +355,9 @@ p1_task:
           - createdAt
           - updatedAt
         properties:
+          attentionReason:
+            type: [string, 'null']
+            description: Persisted actionable acceptance or review gap, visible in Needs attention.
           latestRunId:
             type: string
             readOnly: true
@@ -362,6 +367,15 @@ p1_task:
           icon:
             type: string
             enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          percentageComplete:
+            type: [number, 'null']
+            minimum: 0
+            maximum: 100
+            readOnly: true
+            description: Canonical progress percentage, identical to progress.percentageComplete. Null when original scope or acceptance evidence is unavailable.
+          progress:
+            $ref: '../../api/components/schemas.yaml#/components/schemas/WorkProgress'
+            readOnly: true
           complexity:
             type: string
             enum: [low, medium, high]
@@ -545,6 +559,7 @@ p1_task:
         additionalProperties: false
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateOutput
+      - $ref: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressOutput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateOutput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteOutput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneOutput

@@ -244,8 +244,10 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     effectiveLiveEvent.streamId ?? event.streamId
   );
   const shouldAutoRequestWebRtc = useCallback((): boolean => {
-    return eligibleForDedicatedWebRtcViewer;
-  }, [eligibleForDedicatedWebRtcViewer]);
+    // An explicit audit frame must survive mount even when this target is
+    // eligible for a live connection. Activation runs independently.
+    return eligibleForDedicatedWebRtcViewer && startFrame == null;
+  }, [eligibleForDedicatedWebRtcViewer, startFrame]);
 
   useEffect(() => {
     setSelectedStartFrame(defaultStartFrame);

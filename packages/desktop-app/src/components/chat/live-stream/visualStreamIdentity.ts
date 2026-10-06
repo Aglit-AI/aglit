@@ -121,8 +121,12 @@ export const resolveBrowserStreamTarget = ({
   const browserTabId =
     streamType === 'browser'
       ? (extractNumericId(normalizedTabId || null) ??
-        extractNumericId(normalizedWindowId || null) ??
-        extractNumericId(normalizedStreamId || null))
+        // Extension captures are keyed by tab id. Chrome's containing window
+        // is a different target even when both identifiers are numeric.
+        (/^\d+$/.test(normalizedStreamId) ? extractNumericId(normalizedStreamId) : null) ??
+        // Retain legacy streams whose window field was the tab identifier,
+        // but never interpret a native window/display target as a browser tab.
+        (/^\d+$/.test(normalizedWindowId) ? extractNumericId(normalizedWindowId) : null))
       : null;
   const isExtensionBrowserStream =
     streamType === 'browser' && (browserTabId != null || appId === 'browser');

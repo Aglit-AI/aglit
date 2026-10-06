@@ -165,12 +165,15 @@ for (const pattern of [
 
 // The inlined root-workspace module eagerly reads this Markdown resource next
 // to main.js. A separate file set preserves it despite the general *.md exclusion.
-const rootAgentSkillDirectory = 'dist-electron/desktop-app/electron/skills/agent-configuration';
-config.files.push({
-  from: rootAgentSkillDirectory,
-  to: rootAgentSkillDirectory,
-  filter: ['SKILL.md'],
-});
+const { rootSkillRuntimeResources } = require('./scripts/utils/root-skill-runtime-resources.cjs');
+for (const relativePath of rootSkillRuntimeResources) {
+  const resourceDirectory = `dist-electron/desktop-app/electron/${relativePath.slice(0, -'/SKILL.md'.length)}`;
+  config.files.push({
+    from: resourceDirectory,
+    to: resourceDirectory,
+    filter: ['SKILL.md'],
+  });
+}
 
 // The managed supervisor verifies a candidate bundle before replacing the
 // canonical app. Keep the generated identity manifest explicit: broad
@@ -193,7 +196,9 @@ if (!config.asarUnpack.includes(managedBuildIdentityPattern)) {
 const sqliteStorageWorkerPatterns = [
   'dist-electron/desktop-app/api/src/services/core/sqlite-storage-worker.cjs',
   'dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs',
+  'dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs',
   'dist-electron/desktop-app/api/src/services/core/sqlite-storage-revisions.cjs',
+  'dist-electron/desktop-app/api/src/services/core/sqlite-email-routing-index.cjs',
 ];
 for (const pattern of sqliteStorageWorkerPatterns) {
   if (!config.asarUnpack.includes(pattern)) {

@@ -1,6 +1,14 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 export interface GeneratedPublicApiRoutes {
+  '/companies/email-access': {
+    input: {
+  "email": string;
+};
+    output: {
+  "allowed": boolean;
+};
+  };
   '/companies/join-options': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -29,9 +37,34 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['PublicApiCompanyRolesResponse'];
   };
+  '/companies/me/team-invitations': {
+    input: {};
+    output: {
+  "invitations": components['schemas']['PublicApiTeamInvitation'][];
+};
+  };
   '/companies/members': {
     input: {};
     output: components['schemas']['GenericObject'];
+  };
+  '/companies/teams/:teamId/accept': {
+    input: {
+  "teamId": string;
+};
+    output: components['schemas']['PublicApiTeamInvitation'];
+  };
+  '/companies/teams/:teamId/access': {
+    input: {
+  "teamId": string;
+} | {
+  "teamId": string;
+} & {
+  "action": "invite" | "approve_invite" | "reject_invite" | "add_pattern" | "revoke" | "remove_pattern" | "retry_invitation";
+  "value": string;
+  "reason"?: string;
+  "requestId"?: string;
+};
+    output: components['schemas']['PublicApiTeamAccess'];
   };
   '/demo-requests': {
     input: components['schemas']['PublicApiDemoRequest'];
@@ -48,6 +81,7 @@ export interface GeneratedPublicApiRoutes {
   '/models/voice/realtime': {
     input: {
   "sdp": string;
+  "voice"?: "juniper" | "maple" | "spruce" | "ember" | "vale" | "breeze" | "arbor" | "sol" | "cove";
 };
     output: {
   "sdp": string;
@@ -458,6 +492,14 @@ export type GeneratedPublicApiRouteSpec = {
 };
 
 export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
+  '/companies/email-access': {
+    pathTemplate: '/companies/email-access',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["email"],
+  },
   '/companies/join-options': {
     pathTemplate: '/companies/join-options',
     method: 'GET',
@@ -506,10 +548,34 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/companies/me/team-invitations': {
+    pathTemplate: '/companies/me/team-invitations',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/companies/members': {
     pathTemplate: '/companies/members',
     method: 'GET',
     methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/accept': {
+    pathTemplate: '/companies/teams/:teamId/accept',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/access': {
+    pathTemplate: '/companies/teams/:teamId/access',
+    method: 'GET',
+    methods: ["GET","POST"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
@@ -536,7 +602,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["sdp"],
+    requestBodyKeys: ["sdp","voice"],
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',

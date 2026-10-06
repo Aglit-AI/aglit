@@ -9,7 +9,6 @@ payload_kib="${4:?measured source bundle size in KiB required}"
 [[ "$guest_count" =~ ^[0-9]+$ && "$payload_kib" =~ ^[0-9]+$ ]] && (( payload_kib > 0 )) || {
   echo "Invalid managed deployment disk budget inputs" >&2; exit 1;
 }
-reserve_kib=$((25 * 1024 * 1024))
 stage_path="$deploy_root"
 [[ -d "$stage_path" ]] || stage_path="$(dirname "$stage_path")"
 
@@ -24,7 +23,9 @@ read -r stage_device free_kib < <(read_df "$stage_path")
 # Each guest: downloaded uncompressed tar plus candidate extraction (2 bundles).
 # Allow 1 GiB per guest for tar headers, filesystem metadata and runtime setup.
 # Budget deltas conservatively against the entire sealed source bundle too.
-required_kib=$((reserve_kib + payload_kib * (2 + 2 * guest_count) + guest_count * 1024 * 1024))
+# The installation reserve belongs to the guest filesystem. This transport host
+# only needs the measured staging and backing-image writes budgeted here.
+required_kib=$((payload_kib * (2 + 2 * guest_count) + guest_count * 1024 * 1024))
 found=0
 seen_images=' '
 for image in "$HOME"/.tart/vms/*/disk.img "$HOME"/Projects/aglit-mac/*/disk.img; do
@@ -45,7 +46,7 @@ if (( found < guest_count )); then
   exit 1
 fi
 if (( free_kib < required_kib )); then
-  echo "Managed host has ${free_kib} KiB free; requires ${required_kib} KiB for measured deployment staging and 25 GiB reserve. Refusing deploy before writes." >&2
+  echo "Managed host has ${free_kib} KiB free; requires ${required_kib} KiB for measured deployment staging. The VM installation reserve is checked inside each guest. Refusing deploy before writes." >&2
   exit 1
 fi
 echo "Managed host disk budget passed: ${free_kib} KiB free, ${required_kib} KiB required."

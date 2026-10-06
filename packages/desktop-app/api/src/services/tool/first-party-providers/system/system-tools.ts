@@ -810,6 +810,20 @@ export class SystemToolsProvider {
               console.warn('[SystemTools] Failed to reactivate task after adding todos:', error);
             });
         }
+        if (
+          context?.sessionId &&
+          context.agentId &&
+          action === 'mark_done' &&
+          result.isError !== true
+        ) {
+          // Reconcile only after proof and the completion card have persisted.
+          // Updating the task does not stop its provider or replace its final reply.
+          await this.taskService
+            .reconcileChatSessionTaskTodos(context.sessionId, context.agentId)
+            .catch(error => {
+              console.warn('[SystemTools] Failed to reconcile task after completing a todo:', error);
+            });
+        }
         return result;
       }
 

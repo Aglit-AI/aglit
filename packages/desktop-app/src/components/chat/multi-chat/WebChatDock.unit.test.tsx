@@ -13,6 +13,40 @@ import {
 describe('WebChatDock presentation handoff', () => {
   beforeEach(resetWebChatDockTestState);
 
+  it('preserves the focused composer position across passive chat arrivals', () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
+    const scrollTo = jest.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      configurable: true,
+      value: scrollTo,
+    });
+    const composer = document.createElement('div');
+    composer.className = 'pasted-content-input';
+    composer.setAttribute('contenteditable', 'true');
+    composer.tabIndex = 0;
+    document.body.appendChild(composer);
+    try {
+      const props = { onClose: jest.fn(), onExpand: jest.fn() };
+      const view = render(<WebChatDock {...props} chats={[chat]} />);
+      composer.focus();
+      view.rerender(<WebChatDock {...props} chats={[chat, { ...chat, sessionId: 'session-2' }]} />);
+      expect(document.activeElement).toBe(composer);
+      expect(scrollTo).not.toHaveBeenCalled();
+      composer.blur();
+      view.rerender(
+        <WebChatDock
+          {...props}
+          chats={[chat, { ...chat, sessionId: 'session-2' }, { ...chat, sessionId: 'session-3' }]}
+        />
+      );
+      expect(scrollTo).toHaveBeenCalled();
+    } finally {
+      composer.remove();
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollTo', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+    }
+  });
+
   it('keeps saved chats from different employees visible in a short desktop window', () => {
     const originalWidth = window.innerWidth;
     const originalHeight = window.innerHeight;
@@ -158,7 +192,6 @@ describe('WebChatDock presentation handoff', () => {
       expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith('session-1', {
         ...hydrated,
         sessionContext: {
-          ...hydrated.sessionContext,
           deviceId: chat.deviceId,
           workspaceId: chat.workspaceId,
         },

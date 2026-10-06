@@ -5,7 +5,9 @@ import {
   parseEmployeeTaskDelegation,
   parseEmployeeTaskRequest,
   isEmployeePeerCoordinationAction,
+  isEmployeePeerCoordinationAuthorized,
 } from './employee-task-delegation';
+import type { EmployeeDeviceAssignment, RegisteredDeviceCatalog } from './device-registration';
 
 const delegation = {
   version: 1 as const,
@@ -19,6 +21,45 @@ const delegation = {
   employeeTaskId: `et-${'a'.repeat(40)}`,
   requestId: 'request',
 };
+
+const workspaceAssignments: EmployeeDeviceAssignment[] = [
+  { employeeId: 'manager', agentId: 'manager-agent', primaryLaptopDeviceId: 'manager-device', additionalDeviceIds: [] },
+  { employeeId: 'employee', agentId: 'employee-agent', primaryLaptopDeviceId: 'employee-device', additionalDeviceIds: [], managerEmployeeId: 'manager' },
+  { employeeId: 'other-team', agentId: 'other-agent', primaryLaptopDeviceId: 'other-device', additionalDeviceIds: [] },
+];
+const workspaceCatalog = {
+  version: 1,
+  runtimeRegistrations: [],
+  devices: workspaceAssignments.map(entry => ({
+    descriptor: { deviceId: entry.primaryLaptopDeviceId, displayName: entry.employeeId, kind: 'laptop', capabilities: [] },
+    workspaceIds: ['workspace'],
+  })),
+} as RegisteredDeviceCatalog;
+
+test('workspace employee can follow up to their manager and a different reporting team', () => {
+  for (const recipient of [workspaceAssignments[0], workspaceAssignments[2]]) {
+    const scope = { ...delegation, sourceDeviceId: 'employee-device', employeeId: recipient.employeeId,
+      targetDeviceId: recipient.primaryLaptopDeviceId, agentId: recipient.agentId };
+    for (const action of ['continue', 'get', 'get_run', 'list_runs', 'capacity'])
+      assert.equal(isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, workspaceCatalog, action), true);
+    for (const action of ['run', 'update', 'cancel', 'resume', 'pause_until', 'approve_pending_tool', 'reject_pending_tool'])
+      assert.equal(isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, workspaceCatalog, action), false);
+  }
+});
+
+test('workspace coordination rejects forged identity, ambiguous assignment and cross-workspace devices', () => {
+  const scope = { ...delegation, sourceDeviceId: 'employee-device', employeeId: 'manager', targetDeviceId: 'manager-device', agentId: 'manager-agent' };
+  for (const invalid of [
+    { ...scope, agentId: 'other-agent' },
+    { ...scope, targetDeviceId: 'other-device' }, { ...scope, workspaceId: 'other-workspace' },
+    { ...scope, sourceDeviceId: 'unassigned-device' },
+  ]) assert.equal(isEmployeePeerCoordinationAuthorized(invalid, workspaceAssignments, workspaceCatalog, 'continue'), false);
+  assert.equal(isEmployeePeerCoordinationAuthorized(scope, [...workspaceAssignments, workspaceAssignments[1]], workspaceCatalog, 'continue'), false);
+  assert.equal(isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, { ...workspaceCatalog, devices: workspaceCatalog.devices.filter(entry => entry.descriptor.deviceId !== 'manager-device') }, 'continue'), false);
+  // Reporting metadata is not an authorization credential; the signed source and team are.
+  assert.equal(isEmployeePeerCoordinationAuthorized({ ...scope, managerEmployeeId: 'unrelated-manager' }, workspaceAssignments, workspaceCatalog, 'continue'), true);
+  assert.equal(isEmployeePeerCoordinationAuthorized({ ...scope, managerEmployeeId: 'unrelated-manager' }, workspaceAssignments, workspaceCatalog, 'cancel'), false);
+});
 
 const request = (parentTaskId: string | null, projectParentTaskId?: string) => ({
   method: 'tools/call',

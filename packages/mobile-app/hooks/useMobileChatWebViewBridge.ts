@@ -833,7 +833,7 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
-      if (parsed.type === 'nativeRealtimeVoiceStart' || parsed.type === 'nativeRealtimeVoiceStop') {
+      if (parsed.type === 'nativeRealtimeVoiceStart' || parsed.type === 'nativeRealtimeVoiceStop' || parsed.type === 'nativeRealtimeVoicePreview') {
         if (!messageIsRemoteSurface && typeof onNativeRealtimeVoiceMessage === 'function') {
           await onNativeRealtimeVoiceMessage(parsed);
         }

@@ -41,12 +41,30 @@ const readPersistedSpeaker = (
 export const getMessageAuthor = (message: { metadata?: Record<string, unknown> }) => {
   const speaker = readPersistedSpeaker(message, new Set(['agent']));
   if (!speaker) return null;
-  return { id: speaker.id, displayName: speaker.displayName, role: speaker.role };
+  return {
+    id: speaker.id,
+    displayName: speaker.displayName,
+    role: speaker.role,
+  };
 };
 
 /** Read persisted agent or human speaker metadata without inferring from prose or routes. */
 export const getPersistedMessageSpeaker = (message: { metadata?: Record<string, unknown> }) =>
   readPersistedSpeaker(message, new Set(['agent', 'user']));
+
+/** A generated preview has no sender. A projected message keeps its own provenance. */
+export const resolveFallbackRequestMetadata = (
+  hiddenMessage: { metadata?: Record<string, unknown> } | undefined,
+  isTaskPreview: boolean
+): Record<string, unknown> => {
+  if (!hiddenMessage) return { source: isTaskPreview ? 'task_preview' : 'chat_preview' };
+  const metadata = hiddenMessage.metadata;
+  return {
+    ...(metadata?.author ? { author: metadata.author } : {}),
+    ...(typeof metadata?.source === 'string' ? { source: metadata.source } : {}),
+    ...(typeof metadata?.sourceDetail === 'string' ? { sourceDetail: metadata.sourceDetail } : {}),
+  };
+};
 
 export const resolveMessageSenderLabel = ({
   message,
@@ -64,9 +82,6 @@ export const resolveMessageSenderLabel = ({
 }): string => {
   const speaker = getPersistedMessageSpeaker(message);
   if (speaker?.displayName) {
-    if (speaker.kind === 'agent' && !isAssistantMessage) {
-      return `${speaker.displayName} · Agent follow-up`;
-    }
     return speaker.displayName;
   }
   if (isAssistantMessage) {
@@ -74,6 +89,8 @@ export const resolveMessageSenderLabel = ({
     return name || 'Assistant';
   }
   const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
+  if (source === 'task_preview') return 'Task preview';
+  if (source === 'chat_preview') return 'Chat preview';
   // The backend marks scheduler dispatches separately from authenticated authors.
   // Present their origin without inventing a person or changing persisted identity.
   if (source === 'p1_chat' && message.metadata?.sourceDetail === 'background_task_execution') {

@@ -1,4 +1,5 @@
 import { Response } from 'express';
+import { checkManagedTeamEmailAccess } from '../services/auth/managed-team-email-access';
 import { container } from 'tsyringe';
 import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service';
 import {
@@ -669,6 +670,18 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   };
 };
 
+const managedEmailChecks = new WeakMap<RemoteAccessRequest, Map<string, Promise<boolean>>>();
+async function isCurrentEmailAllowed(req: RemoteAccessRequest, email: string | null | undefined, patterns: string[]): Promise<boolean> {
+  if (!email) return false;
+  if (process.env.AGLIT_MANAGED_DEVICE !== '1') return isAllowedEmailForPatterns(email, patterns);
+  let checks = managedEmailChecks.get(req);
+  if (!checks) { checks = new Map(); managedEmailChecks.set(req, checks); }
+  const normalized = email.trim().toLowerCase();
+  let check = checks.get(normalized);
+  if (!check) { check = checkManagedTeamEmailAccess(getStorageManager(), normalized); checks.set(normalized, check); }
+  return check;
+}
+
 const handleDeviceRemoteRouteAuthState = async (
   req: RemoteAccessRequest,
   res: Response
@@ -697,7 +710,7 @@ const handleDeviceRemoteRouteAuthState = async (
   const allowedEmailPatterns = normalizeAllowedEmailPatterns({
     allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
   });
-  if (!isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)) {
+  if (!(await isCurrentEmailAllowed(req, trustedOAuthEmail, allowedEmailPatterns))) {
     const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
     res.status(403).json({
       authenticated: false,
@@ -1797,7 +1810,7 @@ export const resolvePublicRouteAuthState = async (
       authenticatedEmail ?? (await resolveWorkspaceAuthenticatedEmail(req));
     if (
       workspaceAuthenticatedEmail &&
-      isAllowedEmailForPatterns(workspaceAuthenticatedEmail, allowedEmailPatterns)
+      (await isCurrentEmailAllowed(req, workspaceAuthenticatedEmail, allowedEmailPatterns))
     ) {
       clearRequestApiKey(req);
       writeResolvedDeviceId(req, sessionDeviceId ?? expectedDeviceId ?? null);
@@ -1815,7 +1828,7 @@ export const resolvePublicRouteAuthState = async (
     }
 
     const trustedOAuthEmail = getTrustedOAuthEmail(req);
-    if (trustedOAuthEmail && isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)) {
+    if (trustedOAuthEmail && (await isCurrentEmailAllowed(req, trustedOAuthEmail, allowedEmailPatterns))) {
       clearRequestApiKey(req);
       writeResolvedDeviceId(req, expectedDeviceId ?? null);
       req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] = trustedOAuthEmail;
@@ -1840,7 +1853,7 @@ export const resolvePublicRouteAuthState = async (
     );
     if (
       restoredLoginSession &&
-      isAllowedEmailForPatterns(restoredLoginSession.authenticatedEmail, allowedEmailPatterns)
+      (await isCurrentEmailAllowed(req, restoredLoginSession.authenticatedEmail, allowedEmailPatterns))
     ) {
       clearRequestApiKey(req);
       writeResolvedDeviceId(req, expectedDeviceId ?? null);
@@ -1890,10 +1903,10 @@ export const resolvePublicRouteAuthState = async (
     sessionAuthMode !== 'email' ||
     !sessionId ||
     !authenticatedEmail ||
-    !isAllowedEmailForPatterns(authenticatedEmail, allowedEmailPatterns)
+    !(await isCurrentEmailAllowed(req, authenticatedEmail, allowedEmailPatterns))
   ) {
     const trustedOAuthEmail = getTrustedOAuthEmail(req);
-    if (trustedOAuthEmail && isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)) {
+    if (trustedOAuthEmail && (await isCurrentEmailAllowed(req, trustedOAuthEmail, allowedEmailPatterns))) {
       const created = getRemoteAccessService().createPublicChatEmailSession(
         resolvedAgentId,
         trustedOAuthEmail,
@@ -2044,7 +2057,7 @@ const createPublicRouteAuthSession = async (
       !isRequestCode &&
       !normalizedCode &&
       trustedOAuthEmail &&
-      isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
+      (await isCurrentEmailAllowed(req, trustedOAuthEmail, allowedEmailPatterns))
     ) {
       if (!isRemoteScopedRequest) {
         const created = getRemoteAccessService().createPublicChatEmailSession(
@@ -2120,7 +2133,7 @@ const createPublicRouteAuthSession = async (
       return;
     }
 
-    if (!isAllowedEmailForPatterns(normalizedEmail, allowedEmailPatterns)) {
+    if (!(await isCurrentEmailAllowed(req, normalizedEmail, allowedEmailPatterns))) {
       const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
       res.status(403).json({
         error: 'email_not_allowed',

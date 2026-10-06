@@ -174,8 +174,12 @@ export class RealtimeVoiceSession {
       if (this.stopped) return;
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (this.stopped) return;
+      // A suspended/busy native bridge can take longer than the sample interval.
+      // Keep a single request in flight rather than accumulate bridge callbacks.
+      let statsPending = false;
       this.levelTimer = setInterval(() => {
-        if (this.stopped) return;
+        if (this.stopped || statsPending) return;
+        statsPending = true;
         void peer
           .getStats()
           .then(stats => {
@@ -189,7 +193,10 @@ export class RealtimeVoiceSession {
               }
             });
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            statsPending = false;
+          });
       }, 150);
     } catch (error) {
       if (this.stopped) return;

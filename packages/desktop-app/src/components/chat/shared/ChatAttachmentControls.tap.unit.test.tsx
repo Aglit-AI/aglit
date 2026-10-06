@@ -35,9 +35,14 @@ jest.mock('../SketchCaptureDialog', () => ({ SketchCaptureDialog: () => null }))
 jest.mock('../VideoCaptureDialog', () => ({ VideoCaptureDialog: () => null }));
 
 describe('ChatAttachmentControls pointer selection', () => {
-  it.each([1280, 390])(
-    'executes every portaled attachment action at viewport width %i',
-    async width => {
+  it.each<[number, boolean]>([
+    [1280, false],
+    [390, false],
+    [1280, true],
+    [390, true],
+  ])(
+    'executes every portaled attachment action at viewport width %i while streaming=%s',
+    async (width, streaming) => {
       const originalWidth = window.innerWidth;
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
       const host = document.createElement('div');
@@ -59,13 +64,15 @@ describe('ChatAttachmentControls pointer selection', () => {
             <ChatAttachmentControls
               sessionId="attachment-qa"
               isInlineLayout={false}
-              isSending={false}
-              isStreaming={false}
+              isSending={streaming}
+              isStreaming={streaming}
+              allowWhileStreaming
               attachmentOverride={attachment}
             />
           )
         );
         const trigger = host.querySelector<HTMLButtonElement>('[data-chat-attachment-trigger]')!;
+        expect(trigger.disabled).toBe(false);
         for (const [label, callback] of [
           ['Upload File', attachment.onAttachmentClick],
           ['Capture App', attachment.onSelectAppClick],

@@ -209,6 +209,135 @@ describe('web chat dock persistence', () => {
     mockUpdateChatViewedUpdate.mockReset();
   });
 
+  it('restores each scoped chat once while keeping its position and minimized state', () => {
+    const first = { ...chat('duplicate', 'device-agle', 'workspace-1'), minimized: true };
+    const other = chat('other', 'device-mike', 'workspace-1');
+    const differentOwner = { ...first, deviceId: 'device-mike' };
+    window.localStorage.setItem(
+      DOCK_STORAGE_KEY,
+      JSON.stringify([first, other, { ...first, minimized: false }, differentOwner])
+    );
+    expect(readPersistedChats(ACCOUNT_A)).toMatchObject([first, other, differentOwner]);
+    useWebChatDockStore.getState().setAccountScope(ACCOUNT_B);
+    useWebChatDockStore.getState().setAccountScope(ACCOUNT_A);
+    expect(useWebChatDockStore.getState().chats).toHaveLength(3);
+  });
+
+  it.each(['manual', 'batch', 'attention', 'update', 'replace'] as const)(
+    'repairs duplicate scoped descriptors on %s while keeping other owners distinct',
+    action => {
+      const first = chat('duplicate', 'device-agle', 'workspace-1');
+      const other = chat('other', 'device-mike', 'workspace-1');
+      const differentOwner = { ...first, deviceId: 'device-mike' };
+      const candidates = [first, other, { ...first }, differentOwner];
+      useWebChatDockStore.setState({ chats: candidates });
+      const store = useWebChatDockStore.getState();
+      if (action === 'manual') store.openChat(first);
+      if (action === 'batch') store.openChats([first, first]);
+      if (action === 'attention')
+        store.openAttentionChat(first, {
+          eventKey: 'duplicate-repair',
+          occurredAt: Date.now(),
+        });
+      if (action === 'update') store.updateChat(first, { title: 'Updated' });
+      if (action === 'replace') store.replaceSavedChats(candidates);
+      expect(useWebChatDockStore.getState().chats.map(miniChatIdentityKey)).toEqual([
+        miniChatIdentityKey(first),
+        miniChatIdentityKey(other),
+        miniChatIdentityKey(differentOwner),
+      ]);
+      expect(JSON.parse(readDockStorage())).toHaveLength(3);
+    }
+  );
+
+  it('opens coordination and run sessions of one task in one window at the saved position', () => {
+    const original = {
+      ...chat('coordination', 'device-agle', 'workspace-1'),
+      agentId: 'agle',
+      taskId: 'task-2673',
+    };
+    const run = { ...original, sessionId: 'scheduled-run' };
+    const other = chat('other', 'device-mike', 'workspace-1');
+    const store = useWebChatDockStore.getState();
+    store.openChats([original, other]);
+    store.openChat(run);
+    expect(useWebChatDockStore.getState().chats.map(item => item.sessionId)).toEqual([
+      'scheduled-run',
+      'other',
+    ]);
+    store.openAttentionChat(original, { eventKey: 'coordination-update', occurredAt: Date.now() });
+    expect(useWebChatDockStore.getState().chats[0].sessionId).toBe('scheduled-run');
+    store.openChats([original, run]);
+    expect(useWebChatDockStore.getState().chats).toHaveLength(2);
+    expect(readPersistedChats(ACCOUNT_A)).toHaveLength(2);
+  });
+
+  it('restores one task window without combining employees, workspaces or agents', () => {
+    const original = {
+      ...chat('coordination', 'device-agle', 'workspace-1'),
+      agentId: 'agle',
+      taskId: 'task-2673',
+      minimized: true,
+    };
+    const run = { ...original, sessionId: 'scheduled-run', minimized: false };
+    const distinct = [
+      { ...run, deviceId: 'device-mike' },
+      { ...run, workspaceId: 'workspace-2' },
+      { ...run, agentId: 'mike' },
+    ];
+    window.localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify([original, run, ...distinct]));
+    expect(readPersistedChats(ACCOUNT_A)).toMatchObject([original, ...distinct]);
+    useWebChatDockStore.getState().replaceSavedChats([original, run, ...distinct]);
+    expect(useWebChatDockStore.getState().chats).toHaveLength(4);
+  });
+
+  it('collapses task windows when hydration supplies their shared task identity', () => {
+    const original = {
+      ...chat('coordination', 'device-agle', 'workspace-1'),
+      agentId: 'agle',
+      taskId: 'task-2673',
+    };
+    const run = { ...original, sessionId: 'scheduled-run', taskId: null };
+    const store = useWebChatDockStore.getState();
+    store.openChats([original, run]);
+    store.updateChat(run, { taskId: original.taskId });
+    expect(useWebChatDockStore.getState().chats).toHaveLength(1);
+  });
+
+  it('hides a task run dock window when its coordination session is expanded', () => {
+    const original = {
+      ...chat('coordination', 'device-agle', 'workspace-1'),
+      agentId: 'agle',
+      taskId: 'task-2673',
+    };
+    const run = { ...original, sessionId: 'scheduled-run' };
+    const anotherOwner = { ...run, deviceId: 'device-mike' };
+    expect(filterUniversalDockChats([run, anotherOwner], { excludeIdentity: original })).toEqual([
+      anotherOwner,
+    ]);
+    expect(
+      filterDockChatsForEmployee([run], {
+        deviceId: original.deviceId,
+        workspaceId: original.workspaceId,
+        excludeIdentity: original,
+      })
+    ).toEqual([]);
+  });
+
+  it('merges both session and task matches when an opened chat gains its task identity', () => {
+    const original = {
+      ...chat('coordination', 'device-agle', 'workspace-1'),
+      agentId: 'agle',
+      taskId: 'task-2673',
+    };
+    const run = { ...original, sessionId: 'scheduled-run' };
+    const store = useWebChatDockStore.getState();
+    store.openChats([{ ...original, taskId: null }, run]);
+    store.openChat(original);
+    expect(useWebChatDockStore.getState().chats).toHaveLength(1);
+    expect(useWebChatDockStore.getState().chats[0].sessionId).toBe('coordination');
+  });
+
   it('keeps opened and minimized chats separate when the signed-in account changes', () => {
     const store = useWebChatDockStore.getState();
     store.openChat(chat('allen-chat', 'device-agle', 'workspace-1'));
@@ -344,8 +473,13 @@ describe('web chat dock persistence', () => {
     store.acknowledgeChatReveal(repeatedRequest);
     expect(useWebChatDockStore.getState().chatRevealRequest).toBeNull();
     store.openChat(second);
-    expect(useWebChatDockStore.getState().chatRevealRequest).toEqual({ identityKey: miniChatIdentityKey(second) });
-    expect(useWebChatDockStore.getState().chats.map(miniChatIdentityKey)).toEqual([miniChatIdentityKey(first), miniChatIdentityKey(second)]);
+    expect(useWebChatDockStore.getState().chatRevealRequest).toEqual({
+      identityKey: miniChatIdentityKey(second),
+    });
+    expect(useWebChatDockStore.getState().chats.map(miniChatIdentityKey)).toEqual([
+      miniChatIdentityKey(first),
+      miniChatIdentityKey(second),
+    ]);
     store.setAccountScope(ACCOUNT_B);
     expect(useWebChatDockStore.getState().chatRevealRequest).toBeNull();
   });

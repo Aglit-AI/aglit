@@ -43,6 +43,7 @@ import { SecureImage } from '../../shared/SecureMedia';
 import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
 import { TaskProjectSettingsCard } from '../TaskProjectSettingsCard';
 import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
+import { ActivityStreamDialog } from '../dialog/ActivityStreamDialog';
 import { ChatNameEditor } from './ChatNameEditor';
 import { openStreamAuditTarget } from './streamAuditNavigation';
 
@@ -157,6 +158,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('participants');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [activityStream, setActivityStream] = useState<LiveStream | null>(null);
   const [email, setEmail] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -538,7 +540,19 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                               sessionId: chat.sessionId,
                               workspaceId: chat.workspaceId,
                               deviceId: chat.deviceId,
-                              onFocused: () => setOpen(false),
+                              onOpening: () => setNotice('Opening tab or window…'),
+                              onOpenFrames: () => {
+                                setNotice(null);
+                                setOpen(false);
+                                setActivityStream(stream);
+                              },
+                              onFocused: () => {
+                                setNotice(null);
+                                setOpen(false);
+                                setActivityStream(current =>
+                                  current?.streamId === stream.streamId ? null : current
+                                );
+                              },
                               onOpenHistory: () => setHistoryOpen(true),
                               onError: message => setNotice(message),
                             })
@@ -730,6 +744,16 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
         </div>
       </Dialog>
       <ActionHistory open={historyOpen} onClose={() => setHistoryOpen(false)} items={actions} />
+      <ActivityStreamDialog
+        isOpen={activityStream != null}
+        stream={activityStream}
+        sessionId={chat.sessionId}
+        agentId={chat.agentId}
+        workspaceId={chat.workspaceId}
+        deviceId={chat.deviceId}
+        interactionBlocked
+        onClose={() => setActivityStream(null)}
+      />
     </>
   );
 }

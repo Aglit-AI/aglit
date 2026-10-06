@@ -45,6 +45,7 @@ interface ActiveSessionMetadata {
   streamingUpdatedAt?: number;
   isStreaming?: boolean;
   providerProcessAlive?: boolean;
+  turnEnded?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
   showInRecentConversations?: boolean;
@@ -86,7 +87,9 @@ interface SessionStreamingState {
   ) => SessionActivityState;
   markSessionActive: (
     sessionId: string,
-    metadata?: Partial<Omit<ActiveSessionEntry, 'startedAt' | 'status'>> & { startedAt?: number }
+    metadata?: Partial<Omit<ActiveSessionEntry, 'startedAt' | 'status'>> & {
+      startedAt?: number;
+    }
   ) => void;
 
   // Fresh history is reconciled at the data boundary, never by a mounted view.
@@ -130,6 +133,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     title: session.title,
     provider: session.provider,
     providerProcessAlive: session.providerProcessAlive,
+    turnEnded: session.turnEnded,
     lastActivity: session.lastActivity,
     streamId: session.streamId,
     status: session.status,
@@ -165,8 +169,11 @@ const isSessionStreamingDebugLoggingEnabled = (): boolean => {
     return (
       window.localStorage?.getItem('aglit:session-streaming-debug') === '1' ||
       window.localStorage?.getItem('aglit:live-stream-debug') === '1' ||
-      (window as typeof window & { __AGLIT_SESSION_STREAMING_DEBUG_LOGS__?: boolean })
-        .__AGLIT_SESSION_STREAMING_DEBUG_LOGS__ === true
+      (
+        window as typeof window & {
+          __AGLIT_SESSION_STREAMING_DEBUG_LOGS__?: boolean;
+        }
+      ).__AGLIT_SESSION_STREAMING_DEBUG_LOGS__ === true
     );
   } catch {
     return false;
@@ -352,6 +359,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           title: metadata?.title ?? existing?.title,
           provider: metadata?.provider ?? existing?.provider,
           providerProcessAlive: metadata?.providerProcessAlive ?? existing?.providerProcessAlive,
+          turnEnded: completed
+            ? true
+            : (metadata?.turnEnded ??
+              (metadata?.isStreaming === true ? false : existing?.turnEnded)),
           lastActivity: metadata?.lastActivity ?? now,
           streamId: metadata?.streamId ?? existing?.streamId ?? null,
           status: nextStatus,
@@ -413,7 +424,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const existing = get().activeSessions[summary.id];
         if (existing && lastActivity < (existing.lastActivity ?? existing.startedAt)) continue;
         // Provider liveness is authoritative even when durable history reports completion.
-        if (executionStatus === 'completed' && existing?.providerProcessAlive === true) continue;
+        if (
+          executionStatus === 'completed' &&
+          existing?.providerProcessAlive === true &&
+          existing.turnEnded !== true
+        )
+          continue;
         const awaitingUserMessage =
           summary.awaitingUserMessage === true || context?.awaitingUserMessage === true;
         get().markSessionActive(summary.id, {
@@ -476,6 +492,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           streamId: existing?.streamId ?? null,
           recentStopAt: Date.now(),
           status: 'stopped',
+          turnEnded: true,
           streamingOutput: existing?.streamingOutput ?? null,
           streamingUpdatedAt: Date.now(),
           isStreaming: false,
@@ -549,6 +566,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             [sessionId]: {
               ...existing,
               status: 'active',
+              turnEnded: false,
               recentStopAt: undefined,
             },
           },
@@ -589,6 +607,17 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             ...existing,
             status: existing.status === 'ended' ? 'active' : existing.status,
             isStreaming: false,
+            // Keep task progress, but never carry cached provider activity beyond a terminal
+            // snapshot. The manager preserves explicit pending sends in its active map.
+            ...(recentlyEnded.includes(sessionId)
+              ? {
+                  status: 'stopped' as const,
+                  turnEnded: true,
+                  hasPendingApproval: false,
+                  awaitingUserMessage: false,
+                  pausedAction: null,
+                }
+              : {}),
           };
         }
 
@@ -711,20 +740,40 @@ const buildRemoteScopeSignature = (
   JSON.stringify({
     enabled: state.enabled,
     authReady: state.authReady,
+    cacheEpoch: state.cacheEpoch,
+    authenticatedEmail: state.activeContext?.authenticatedEmail ?? null,
     workspaceId: state.workspaceId ?? state.activeContext?.workspaceId ?? null,
     deviceId: state.deviceId ?? state.activeContext?.deviceId ?? null,
   });
 
 const subscribeRemoteScopeChanges = () => {
-  let previousSignature = buildRemoteScopeSignature(useRemoteScopeStore.getState());
+  const initial = useRemoteScopeStore.getState();
+  let previousSignature = buildRemoteScopeSignature(initial);
+  let previousEnabled = initial.enabled;
+  let previousEpoch = initial.cacheEpoch;
+  let authenticatedWorkspace = initial.workspaceId ?? initial.activeContext?.workspaceId ?? null;
+  let authenticatedEmail = initial.activeContext?.authenticatedEmail ?? null;
   return useRemoteScopeStore.subscribe(state => {
     const nextSignature = buildRemoteScopeSignature(state);
     if (previousSignature === nextSignature) {
       return;
     }
     previousSignature = nextSignature;
-    useSessionStreamingStore.getState().clearAll();
-    sseSubscriptionManager.forceReconnectForScopeChange();
+    const workspace = state.workspaceId ?? state.activeContext?.workspaceId ?? null;
+    const email = state.activeContext?.authenticatedEmail ?? null;
+    // Employee navigation temporarily removes resolved context. Only an actual
+    // account/workspace boundary invalidates activity for all conversations.
+    const invalidate =
+      previousEnabled !== state.enabled ||
+      previousEpoch !== state.cacheEpoch ||
+      Boolean(workspace && authenticatedWorkspace && workspace !== authenticatedWorkspace) ||
+      Boolean(email && authenticatedEmail && email !== authenticatedEmail);
+    previousEnabled = state.enabled;
+    previousEpoch = state.cacheEpoch;
+    if (workspace) authenticatedWorkspace = workspace;
+    if (email) authenticatedEmail = email;
+    if (invalidate) useSessionStreamingStore.getState().clearAll();
+    sseSubscriptionManager.forceReconnectForScopeChange(!invalidate);
     sessionEventsManager.forceReconnectAllForScopeChange();
   });
 };

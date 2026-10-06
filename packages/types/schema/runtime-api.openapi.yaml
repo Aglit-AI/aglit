@@ -323,11 +323,13 @@ components:
           description: Stable create identity for a retry delivery. Legacy requests derive it from requestId.
       description: >-
         Origin-approved manager task operation for a code-owned direct report, or a
-        teammate continue/get on that employee's existing task. For manager operations,
-        sourceDeviceId is the manager computer. For teammate continue/get/list_runs,
-        sourceDeviceId is the calling teammate computer; managerEmployeeId remains the
-        shared manager; the signer must be a sibling of employeeId. targetDeviceId is
-        the employee computer. agentId is the employee agent. For create, employeeTaskId
+        workspace colleague coordination on an existing task. Coordination authenticates
+        the signed source device key and both devices' current team assignments;
+        managerEmployeeId is reporting metadata, not coordination authority. No outbound
+        receipt or shared reporting manager is required. The exact existing task ID may
+        be a normal UUID. targetDeviceId is the employee computer and agentId is the
+        destination agent. Manager lifecycle controls retain their assigned-manager role
+        checks. For create, employeeTaskId
         is et- plus the first 40 hexadecimal SHA-256 characters of JSON.stringify(
         [workspaceId,managerEmployeeId,employeeId,sourceDeviceId,targetDeviceId,agentId,
         originSessionId,creationRequestId ?? requestId]). Later manager operations require the
@@ -335,6 +337,33 @@ components:
         creationRequestId. Teammate continue does not
         rewrite that ownership; it follows up in the existing chat. Ordinary tools execute
         locally; this principal never grants general remote tool access.
+    EmployeeTaskDiscoveryQuery:
+      type: object
+      additionalProperties: false
+      properties:
+        current_only: { type: boolean, default: false }
+        details: { type: boolean, default: false, description: Exact ticket or UUID read only. }
+        search:
+          type: string
+          maxLength: 200
+          description: Exact canonical ticket or task UUID, or title search. Descriptions are not searched.
+        status:
+          type: string
+          enum: [draft, active, paused, completed]
+        project_id:
+          type: string
+          maxLength: 256
+          description: Canonical Project ancestor in the authenticated workspace. Does not grant access.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+        cursor:
+          type: string
+          maxLength: 2048
+          description: Opaque cursor bound to current authenticated owner, workspace and filters.
+      description: Bounded persisted task discovery. Authorization precedes filtering and pagination; no catalogue hydration or mutation.
     EmployeeCapacityScope:
       type: object
       additionalProperties: false
@@ -366,6 +395,17 @@ components:
         requestId:
           $ref: '#/components/schemas/EmployeeDelegationId'
       description: Read-only direct-report capacity scope. Device signatures, owner keys and code-owned workspace assignment authorize access; identifiers alone never do.
+    EmployeeTaskDiscoveryRequest:
+      type: object
+      additionalProperties: false
+      required: [method, delegation, query]
+      properties:
+        method: { type: string, enum: [employee/tasks] }
+        delegation:
+          $ref: '#/components/schemas/EmployeeCapacityScope'
+        query:
+          $ref: '#/components/schemas/EmployeeTaskDiscoveryQuery'
+      description: Signed roster-authorized read without an outbound delegation receipt; never authorizes task mutations or provider creation.
     EmployeeCapacityRequest:
       type: object
       additionalProperties: false

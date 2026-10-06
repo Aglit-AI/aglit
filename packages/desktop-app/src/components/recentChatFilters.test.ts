@@ -2,6 +2,7 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import {
   DEFAULT_RECENT_CHAT_FILTERS as defaults,
   matchesRecentChatFilters,
+  matchesRecentChatParticipants,
   matchesRecentChatScope,
   matchesRecentChatSearch,
   persistRecentChatFilters,
@@ -39,7 +40,11 @@ describe('Recent Chats employee and applicable Tasks filters', () => {
     expect(matchesRecentChatSearch(chat(), ' ')).toBe(false);
   });
   it('narrows Mike, rejects other devices/workspaces/agents and unknown ownership', () => {
-    const scope = { deviceId: 'mike', workspaceId: 'squad', agentId: 'mike-agent' };
+    const scope = {
+      deviceId: 'mike',
+      workspaceId: 'squad',
+      agentId: 'mike-agent',
+    };
     expect(matchesRecentChatScope(chat(), scope)).toBe(true);
     expect(matchesRecentChatScope(chat('miki'), scope)).toBe(false);
     expect(matchesRecentChatScope(chat('mike', 'private'), scope)).toBe(false);
@@ -163,7 +168,11 @@ describe('Recent Chats employee and applicable Tasks filters', () => {
       recentChatTaskMetadata({
         categories: ['feature', 4],
         cycleStartDate: '2026-09-28',
-        projectReference: { status: 'project', projectId: 'project-1', projectName: 'Work' },
+        projectReference: {
+          status: 'project',
+          projectId: 'project-1',
+          projectName: 'Work',
+        },
       })
     ).toMatchObject({
       projectId: 'project-1',
@@ -172,26 +181,71 @@ describe('Recent Chats employee and applicable Tasks filters', () => {
       cycleStartDate: '2026-09-28',
     });
     expect(
-      recentChatTaskMetadata({ projectReference: { status: 'unavailable', projectId: 'hidden' } })
-        .projectId
+      recentChatTaskMetadata({
+        projectReference: { status: 'unavailable', projectId: 'hidden' },
+      }).projectId
     ).toBeUndefined();
   });
-  it('preserves filters through reopening, isolates accounts/employees/workspaces, and clears to defaults', () => {
-    window.sessionStorage.clear();
+  it('persists browser preferences across employee changes and isolates accounts', () => {
+    window.localStorage.clear();
     const key = recentChatFilterScopeKey('allen@aglit.ai', {
       deviceId: 'mike',
       workspaceId: 'squad',
     });
-    persistRecentChatFilters(key, { ...defaults, tag: 'feature', after: '2026-10-04' });
-    expect(readRecentChatFilters(key)).toMatchObject({ tag: 'feature', after: '2026-10-04' });
+    persistRecentChatFilters(key, {
+      ...defaults,
+      tag: 'feature',
+      after: '2026-10-04',
+    });
+    expect(readRecentChatFilters(key)).toMatchObject({
+      tag: 'feature',
+      after: '2026-10-04',
+    });
     for (const other of [
-      recentChatFilterScopeKey('other@aglit.ai', { deviceId: 'mike', workspaceId: 'squad' }),
-      recentChatFilterScopeKey('allen@aglit.ai', { deviceId: 'miki', workspaceId: 'squad' }),
-      recentChatFilterScopeKey('allen@aglit.ai', { deviceId: 'mike', workspaceId: 'private' }),
+      recentChatFilterScopeKey('other@aglit.ai', {
+        deviceId: 'mike',
+        workspaceId: 'squad',
+      }),
       recentChatFilterScopeKey('', {}),
     ])
       expect(readRecentChatFilters(other)).toEqual(defaults);
+    window.sessionStorage.clear();
+    expect(
+      readRecentChatFilters(recentChatFilterScopeKey('allen@aglit.ai', { deviceId: 'miki' }))
+    ).toMatchObject({ tag: 'feature' });
     persistRecentChatFilters(key, defaults);
     expect(readRecentChatFilters(key)).toEqual(defaults);
+  });
+});
+
+describe('participant preferences', () => {
+  it('defaults to Me and all employees', () => {
+    expect(readRecentChatFilters(null)).toMatchObject({
+      participants: 'me',
+      employee: 'all',
+    });
+  });
+  it('includes a participant even when someone else requested the chat', () => {
+    const summary = {
+      sessionContext: {
+        participantEmails: ['ALLEN@AGLIT.AI'],
+        requestedByEmail: 'other@aglit.ai',
+      },
+    };
+    expect(matchesRecentChatParticipants(summary, 'me', 'allen@aglit.ai')).toBe(true);
+    expect(matchesRecentChatParticipants(summary, 'me', 'another@aglit.ai')).toBe(false);
+    expect(matchesRecentChatParticipants(summary, 'anyone', 'another@aglit.ai')).toBe(true);
+  });
+  it('supports requester-only history without guessing unknown participants', () => {
+    expect(
+      matchesRecentChatParticipants(
+        { sessionContext: { requestedByEmail: 'allen@aglit.ai' } },
+        'me',
+        'allen@aglit.ai'
+      )
+    ).toBe(true);
+    expect(
+      matchesRecentChatParticipants({ sessionContext: undefined }, 'me', 'allen@aglit.ai')
+    ).toBe(false);
   });
 });

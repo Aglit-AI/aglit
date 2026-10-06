@@ -29,7 +29,9 @@ import {
 } from '../../../../chat/session-timeline-log';
 import { resolveAgentProviderSettings } from '../../../../agent/agent-provider-settings';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
-import { isSessionPersistentlyTerminal } from '../../../../chat/session-lifecycle-state-service';
+import { clearSessionTerminalState } from '../../../../chat/session-lifecycle-state-service';
+import { randomUUID } from 'crypto';
+import { getFollowUpDispatcher } from '../../../../chat/follow-up-dispatch-runtime';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
@@ -41,8 +43,6 @@ type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
 type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
 
-const INACTIVE_FOLLOW_UP_RETRY_DELAYS_MS = [50, 250, 1_000] as const;
-const TERMINAL_RELEASE_RETRY_DELAYS_MS = [0, 100, 250, 500, 1_000, 2_000, 3_000, 4_000] as const;
 type ChatHistoryInput = Extract<
   P1ChatInput,
   {
@@ -236,7 +236,8 @@ import {
   extractLatestCodexSessionIdFromLog,
   getActiveProviderInvocations,
   hasProviderInvocationOwnerForSession,
-  isSessionProviderExplicitlyReleased,
+  clearUserCancelledFlag,
+  wasSessionUserCancelled,
   isSessionActive,
   invokeSession,
   markSessionAsFinalized,
@@ -279,10 +280,7 @@ import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task
 import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
-import {
-  shouldReleaseManualStopForFollowUp,
-  shouldResumeInactiveChatSession,
-} from './chat-inactive-resume-policy';
+import { shouldReleaseManualStopForFollowUp } from './chat-inactive-resume-policy';
 import { extractLatestGrokSessionId } from '../../../../provider/adapters/grok-adapter';
 import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';
 
@@ -638,11 +636,6 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
     const agentId = requestedAgentId;
-    const wasPersistentlyTerminal = isSessionPersistentlyTerminal(
-      sessionId,
-      agentId,
-      resolvedSession.sessionPath
-    );
     const passiveCoordination = this.isPassiveCoordinationMessage(
       agentId ?? '',
       sessionId,
@@ -687,8 +680,8 @@ export class ChatTool extends ChatInvocationTool {
         resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null),
         context
       );
-      // Persist the visible turn before waking a provider. Otherwise a fast reply can
-      // precede its own input in the timeline. The mailbox owns delivery across restarts.
+      // The mailbox owns acceptance; a timeline row is only a projection. Log before
+      // starting an idle provider, using the acceptance time to preserve turn ordering.
       const existingMessagePath =
         resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null);
       const alreadyLogged = Boolean(
@@ -700,19 +693,53 @@ export class ChatTool extends ChatInvocationTool {
             clientMessageId
         )
       );
-      if (!alreadyLogged)
-        await container
-          .resolve(ChatHistoryService)
-          .logUserMessage(sessionId, agentId ?? 'unknown', {
-            content: message,
-            timestamp: new Date(),
-            metadata: {
-              source: continuationAuthor ? 'manager_task_follow_up' : queuedMessageSource,
-              ...authorMetadata,
-              ...(clientMessageId ? { clientMessageId } : {}),
-              ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
-            },
-          });
+      const messageTimestamp = new Date();
+      const sessionPath = resolvedSession.sessionPath;
+      const explicitInactiveResume = args.resume_inactive_session;
+      const employeeReportScope = getEmployeeReportScope(context);
+      const acceptedEmployeeReport =
+        agentId && shouldWakeForEmployeeReport(context) && employeeReportScope
+          ? isAcceptedEmployeeReport(
+              context,
+              await container
+                .resolve(TaskService)
+                .getTaskForExecution(employeeReportScope.taskId, employeeReportScope.workspaceId),
+              agentId,
+              sessionId
+            )
+          : false;
+
+      const dispatcher = getFollowUpDispatcher();
+      const messageId = clientMessageId ?? randomUUID();
+      const shouldWake =
+        (explicitInactiveResume ?? true) &&
+        (!passiveCoordination || shouldWakeForEmployeeReport(context)) &&
+        !acceptedEmployeeReport &&
+        this.sessionExists(sessionPath);
+      if (!passiveCoordination) await this.persistTaskRuntimeIdentity(sessionPath, context);
+      if (
+        shouldReleaseManualStopForFollowUp({
+          manuallyStopped:
+            wasSessionUserCancelled(sessionId) ||
+            ['stopped', 'cancelled'].includes(readSessionConfig(sessionPath)?.terminalReason ?? ''),
+          userInitiated,
+          explicitInactiveResume,
+        })
+      ) {
+        clearUserCancelledFlag(sessionId);
+        await clearSessionTerminalState(sessionId, agentId, sessionPath);
+      }
+      // Prepare before publishing the mailbox entry. A crash between publication and
+      // ready is recovered from this exact message ID, without scanning old conversations.
+      const dispatchRecord = shouldWake
+        ? await dispatcher.prepare({
+            agentId,
+            sessionId,
+            sessionPath,
+            messageId,
+            userInitiated,
+          })
+        : null;
       pendingMessageService.queue(sessionId, deliveryMessage, {
         displayMessage: message,
         hiddenFromConversation:
@@ -721,8 +748,21 @@ export class ChatTool extends ChatInvocationTool {
           isEmployeeReportContext(context) ||
           Boolean(continuationAuthor),
         source: queuedMessageSource,
-        ...(clientMessageId ? { idempotencyKey: clientMessageId } : {}),
+        idempotencyKey: messageId,
       });
+      if (!alreadyLogged)
+        await container
+          .resolve(ChatHistoryService)
+          .logUserMessage(sessionId, agentId ?? 'unknown', {
+            content: message,
+            timestamp: messageTimestamp,
+            metadata: {
+              source: continuationAuthor ? 'manager_task_follow_up' : queuedMessageSource,
+              ...authorMetadata,
+              ...(clientMessageId ? { clientMessageId } : {}),
+              ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
+            },
+          });
       if (!alreadyLogged) {
         this.notifyAgentToAgentMessage(
           agentId,
@@ -734,9 +774,7 @@ export class ChatTool extends ChatInvocationTool {
         );
       }
       let resumedInactiveSession = false;
-      let resumedPausedTaskRun = false;
       let deliveredToWaitingClarification = false;
-      let resumeAfterDeadClarification = false;
       try {
         // Human composer follow-ups supersede a pending approval. Treat any message other than an
         // explicit approval as rejection so the unresolved tool result releases immediately and
@@ -756,8 +794,6 @@ export class ChatTool extends ChatInvocationTool {
         if (waitingReply?.action === 'reply' && waitingReply.success) {
           if (waitingReply.handled) {
             deliveredToWaitingClarification = true;
-          } else {
-            resumeAfterDeadClarification = true;
           }
         }
       } catch (waitingReplyError) {
@@ -766,249 +802,18 @@ export class ChatTool extends ChatInvocationTool {
           waitingReplyError
         );
       }
-      const sessionPath = agentId
-        ? (resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId))
-        : null;
-      let taskRunIdentity = passiveCoordination ? null : this.resolveTaskRuntimeIdentity(context);
 
-      // Task recovery ownership must be durable before inspecting or starting a provider. A
-      // concurrent invocation can become visible between those operations; persisting only in
-      // the inactive-session branch leaves that provider with the previous generation's owner.
-      if (sessionPath && !passiveCoordination) {
-        await this.persistTaskRuntimeIdentity(sessionPath, context);
-      }
-
-      const employeeReportScope = getEmployeeReportScope(context);
-      const acceptedEmployeeReport =
-        agentId && shouldWakeForEmployeeReport(context) && employeeReportScope
-          ? isAcceptedEmployeeReport(
-              context,
-              await container
-                .resolve(TaskService)
-                .getTaskForExecution(employeeReportScope.taskId, employeeReportScope.workspaceId),
-              agentId,
-              sessionId
-            )
-          : false;
-      if (
-        agentId &&
-        (!passiveCoordination || shouldWakeForEmployeeReport(context)) &&
-        !acceptedEmployeeReport &&
-        !deliveredToWaitingClarification
-      ) {
-        try {
-          const { clearUserCancelledFlag, invokeSession, wasSessionUserCancelled } =
-            await import('../../../../chat/chat-orchestrator-service');
-          // A task run registers a synthetic `provider: task` invocation so the run remains
-          // auditable while its chat provider starts. That record is not a provider owner and can
-          // survive a generation handoff. Treating it as a running chat invocation leaves the
-          // follow-up queued forever instead of restarting Codex for the existing session.
-          let hasRunningInvocation = resumeAfterDeadClarification
-            ? false
-            : hasProviderInvocationOwnerForSession(sessionId);
-          const explicitInactiveResume = (args as { resume_inactive_session?: boolean })
-            .resume_inactive_session;
-          // respond_to_user releases its native provider from inside the provider's own
-          // tool call. A composer follow-up can land after the final response is visible but
-          // before that one-shot process exits. Its durable lease is `releasing`, so treating
-          // it as ordinary active work leaves the new mailbox entry orphaned forever. Wait a
-          // bounded interval for that already-terminal owner to unregister, then resume the
-          // same native session below. Never interrupt a genuinely active provider here.
-          if (
-            hasRunningInvocation &&
-            userInitiated &&
-            explicitInactiveResume !== false &&
-            (wasPersistentlyTerminal || isSessionProviderExplicitlyReleased(sessionId))
-          ) {
-            for (const retryDelayMs of TERMINAL_RELEASE_RETRY_DELAYS_MS) {
-              if (retryDelayMs > 0) {
-                await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-              }
-              hasRunningInvocation = hasProviderInvocationOwnerForSession(sessionId);
-              if (!hasRunningInvocation) break;
-              if (!wasPersistentlyTerminal && !isSessionProviderExplicitlyReleased(sessionId))
-                break;
-            }
-          }
-          let manuallyStopped = wasSessionUserCancelled(sessionId);
-          if (
-            shouldReleaseManualStopForFollowUp({
-              manuallyStopped,
-              userInitiated,
-              explicitInactiveResume,
-            })
-          ) {
-            // A manual stop blocks automatic recovery, but a later composer submission is an
-            // explicit request to continue this same chat. The renderer can clear only its local
-            // stopped marker; release the backend cancellation barrier before evaluating resume.
-            clearUserCancelledFlag(sessionId);
-            manuallyStopped = false;
-          }
-          const allowInactiveResume = explicitInactiveResume ?? Boolean(resolvedSession);
-          const shouldResumeInactiveSession = shouldResumeInactiveChatSession({
-            explicitInactiveResume,
-            resolvedSessionExists: Boolean(resolvedSession),
-            hasRunningInvocation,
-            manuallyStopped,
+      if (dispatchRecord) {
+        if (deliveredToWaitingClarification) {
+          await dispatcher.forget(dispatchRecord);
+        } else {
+          await dispatcher.ready(dispatchRecord);
+          // One attempt for prompt response; lifecycle release and the bounded recovery
+          // sweep own subsequent attempts. No sleeps or restart ladder in ingress.
+          resumedInactiveSession = await dispatcher.dispatch(dispatchRecord).catch(error => {
+            console.warn('[ChatTool] Follow-up remains durably pending', error);
+            return false;
           });
-
-          if (shouldResumeInactiveSession) {
-            if (!taskRunIdentity) {
-              taskRunIdentity = await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
-              resumedPausedTaskRun = Boolean(taskRunIdentity);
-              if (taskRunIdentity && sessionPath) {
-                await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
-              }
-            }
-            if (resumedPausedTaskRun) {
-              console.log(
-                `▶️ [ChatTool] Resumed paused durable task run for ${sessionId}; launching its provider directly`
-              );
-            }
-            const agentConfig = await this.agentService.getAgent(agentId);
-            if (!sessionPath) {
-              throw new Error(`Unable to resolve session path for ${sessionId}`);
-            }
-            const hasConversationHistory = this.sessionExists(sessionPath);
-            const sessionConfig = readSessionConfig(sessionPath);
-            const sessionProvider = normalizeProviderInput(
-              sessionConfig?.providerSettings?.chatProvider
-            );
-            const systemDefaults = await this.getSystemChatDefaults();
-            const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
-            const provider =
-              sessionProvider ??
-              (normalizeProviderInput(
-                resolvedAgentProviderSettings.chatProvider ?? undefined
-              ) as Provider | null) ??
-              systemDefaults.provider;
-            const model =
-              (typeof sessionConfig?.providerSettings?.chatModel === 'string'
-                ? sessionConfig.providerSettings.chatModel
-                : null) ??
-              resolvedAgentProviderSettings.chatModel ??
-              systemDefaults.model ??
-              null;
-            const codexResumeSessionId =
-              provider === 'codex' || provider === 'aglit'
-                ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
-                : null;
-            const grokResumeSessionId =
-              provider === 'grok' ? extractLatestGrokSessionId(sessionPath) : null;
-            const reviewerNeedsNativeThread =
-              context?.metadata?.completionProofFollowUp === true &&
-              (provider === 'codex' || provider === 'aglit' || provider === 'grok') &&
-              !codexResumeSessionId &&
-              !grokResumeSessionId;
-            if (reviewerNeedsNativeThread) {
-              // A tool-only SDK session has timeline records but no native owner to resume.
-              // Keep feedback visible and queued; never create a competing worker for its caller.
-              console.info(
-                '[ChatTool] Reviewer feedback queued without starting a new native thread',
-                {
-                  sessionId,
-                  provider,
-                }
-              );
-            } else if (!hasConversationHistory) {
-              console.log(
-                `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
-              );
-            } else if (provider) {
-              // A stopped provider should resume with the follow-up itself. The durable mailbox
-              // remains the delivery fallback, but using a synthetic "inspect your mailbox"
-              // prompt as the primary native resume makes the agent narrate transport details and
-              // delays the user's instruction by an extra tool turn. Drain the messages we just
-              // persisted, pass them directly to the native session, and restore them only when
-              // startup fails or another generation wins the ownership race.
-              const pendingEntriesForDirectResume =
-                pendingMessageService.consumeAllEntries(sessionId);
-              const directResumePrompt =
-                pendingEntriesForDirectResume
-                  .map(entry => entry.message)
-                  .join('\n\n')
-                  .trim() || deliveryMessage;
-              let directResumeAccepted = false;
-              const restorePendingEntries = () => {
-                for (const entry of pendingEntriesForDirectResume) {
-                  pendingMessageService.queue(sessionId, entry.message, {
-                    displayMessage: entry.displayMessage,
-                    hiddenFromConversation: entry.hiddenFromConversation,
-                    source: entry.source,
-                    idempotencyKey: entry.idempotencyKey,
-                  });
-                }
-              };
-              const invokeInactiveFollowUp = async () => {
-                const accepted = await invokeSession({
-                  agentId,
-                  sessionId,
-                  query: directResumePrompt,
-                  provider,
-                  model,
-                  requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
-                  suppressUserMessageLog: true,
-                  recordUserMessage: false,
-                  // This owns the durable chat turn, not a disposable side invocation.
-                  isSubInvocation: false,
-                  taskRunIdentity: taskRunIdentity ?? undefined,
-                  codexResumeSessionId,
-                  grokResumeSessionId,
-                  returnAfterStart: true,
-                }).catch(error => {
-                  console.warn(
-                    `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
-                    error
-                  );
-                  return false;
-                });
-                directResumeAccepted ||= accepted;
-                return accepted;
-              };
-              resumedInactiveSession = await invokeInactiveFollowUp();
-              for (const retryDelayMs of INACTIVE_FOLLOW_UP_RETRY_DELAYS_MS) {
-                if (resumedInactiveSession) break;
-
-                // Managed deploys can leave the accepting generation alive before the next
-                // generation is ready to own provider work. A single event-loop retry is too
-                // short for that handoff and turns an acknowledged follow-up into an orphaned
-                // mailbox entry. Give the durable owner a bounded recovery window, while
-                // stopping immediately if another generation acquires the session.
-                await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-                if (hasProviderInvocationOwnerForSession(sessionId)) {
-                  resumedInactiveSession = true;
-                  break;
-                }
-                resumedInactiveSession = await invokeInactiveFollowUp();
-              }
-              if (!directResumeAccepted) {
-                restorePendingEntries();
-              }
-              if (resumedInactiveSession) {
-                console.log(
-                  `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
-                );
-              } else {
-                console.warn(
-                  `⚠️ [ChatTool] Session ${sessionId} inactive; follow-up invocation did not start. Keeping message queued.`
-                );
-              }
-            } else {
-              console.warn(
-                `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
-              );
-            }
-          } else if (!allowInactiveResume && !hasRunningInvocation) {
-            console.log(
-              `⏱️ [ChatTool] Session ${sessionId} inactive; keeping message queued (resume_inactive_session not enabled)`
-            );
-          } else if (manuallyStopped) {
-            console.log(
-              `⏸️ [ChatTool] Session ${sessionId} was manually stopped; queue_message will remain queued until an explicit user follow-up`
-            );
-          }
-        } catch (resumeError) {
-          console.warn('⚠️ [ChatTool] Failed to inspect active session state:', resumeError);
         }
       }
 
@@ -1962,26 +1767,22 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
-    await container.resolve(ChatHistoryService).logUserMessage(
-      sessionId,
-      agentId,
-      {
-        content: message,
-        timestamp: new Date(),
-        metadata: {
-          provider,
-          source: this.id,
-          excludeFromLLM: false,
-          ...authorMetadata,
-          ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-          ...(passiveCoordination ? {} : getTaskDispatchVisibilityMetadata(context)),
-          attachments: attachmentMetadata,
-          imageAttachment: imageAttachment
-            ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
-            : undefined,
-        },
-      }
-    );
+    await container.resolve(ChatHistoryService).logUserMessage(sessionId, agentId, {
+      content: message,
+      timestamp: new Date(),
+      metadata: {
+        provider,
+        source: this.id,
+        excludeFromLLM: false,
+        ...authorMetadata,
+        ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
+        ...(passiveCoordination ? {} : getTaskDispatchVisibilityMetadata(context)),
+        attachments: attachmentMetadata,
+        imageAttachment: imageAttachment
+          ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
+          : undefined,
+      },
+    });
     void this.publishChatStreamSnapshot({
       sessionPath,
       agentId,

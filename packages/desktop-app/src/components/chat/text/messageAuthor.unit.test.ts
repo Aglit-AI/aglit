@@ -1,11 +1,53 @@
 import {
   getMessageAuthor,
   getPersistedMessageSpeaker,
+  resolveFallbackRequestMetadata,
   resolveMessageSenderLabel,
 } from './messageAuthor';
 
 describe('message author presentation', () => {
-  it('distinguishes a same-agent handoff from the receiving assistant reply', () => {
+  it.each([true, false])(
+    'labels generated previews without inventing a sender (task=%s)',
+    isTask => {
+      const message = {
+        metadata: resolveFallbackRequestMetadata(undefined, isTask),
+      };
+      expect(
+        resolveMessageSenderLabel({
+          message,
+          isAssistantMessage: false,
+          requesterEmail: 'allen@aglit.ai',
+        })
+      ).toBe(isTask ? 'Task preview' : 'Chat preview');
+      expect(getPersistedMessageSpeaker(message)).toBeNull();
+    }
+  );
+
+  it('preserves a hidden request author and excludes internal prompt metadata', () => {
+    const author = { kind: 'agent', id: 'mike', displayName: 'Mike' };
+    const metadata = resolveFallbackRequestMetadata(
+      { metadata: { author, source: 'p1_chat', internalOnly: 'secret' } },
+      true
+    );
+    expect(metadata).toEqual({ author, source: 'p1_chat' });
+    expect(
+      resolveMessageSenderLabel({
+        message: { metadata },
+        isAssistantMessage: false,
+      })
+    ).toBe('Mike');
+  });
+
+  it('keeps an unattributed hidden authored message unknown even inside a task', () => {
+    const metadata = resolveFallbackRequestMetadata({ metadata: {} }, true);
+    expect(
+      resolveMessageSenderLabel({
+        message: { metadata },
+        isAssistantMessage: false,
+      })
+    ).toBe('Unknown sender');
+  });
+  it('labels a same-agent handoff and assistant reply with the authored name', () => {
     const message = {
       metadata: {
         source: 'manager_task_follow_up',
@@ -13,10 +55,18 @@ describe('message author presentation', () => {
       },
     };
     expect(
-      resolveMessageSenderLabel({ message, isAssistantMessage: false, agentName: 'Agle' })
-    ).toBe('Agle · Agent follow-up');
+      resolveMessageSenderLabel({
+        message,
+        isAssistantMessage: false,
+        agentName: 'Agle',
+      })
+    ).toBe('Agle');
     expect(
-      resolveMessageSenderLabel({ message, isAssistantMessage: true, agentName: 'Agle' })
+      resolveMessageSenderLabel({
+        message,
+        isAssistantMessage: true,
+        agentName: 'Agle',
+      })
     ).toBe('Agle');
   });
   it('renders the backend speaker independently of the provider message role', () => {
@@ -31,11 +81,19 @@ describe('message author presentation', () => {
           },
         },
       })
-    ).toEqual({ id: 'reviewer', displayName: 'Song (Reviewer)', role: 'reviewer' });
+    ).toEqual({
+      id: 'reviewer',
+      displayName: 'Song (Reviewer)',
+      role: 'reviewer',
+    });
   });
 
   it('does not infer an author from routing fields or prose', () => {
-    expect(getMessageAuthor({ metadata: { agentId: 'reviewer', source: 'reviewer' } })).toBeNull();
+    expect(
+      getMessageAuthor({
+        metadata: { agentId: 'reviewer', source: 'reviewer' },
+      })
+    ).toBeNull();
     expect(getMessageAuthor({ metadata: { author: { id: 'reviewer' } } })).toBeNull();
   });
 
@@ -57,7 +115,13 @@ describe('message author presentation', () => {
     expect(
       resolveMessageSenderLabel({
         message: {
-          metadata: { author: { kind: 'user', id: 'allen@aglit.ai', displayName: 'Allen' } },
+          metadata: {
+            author: {
+              kind: 'user',
+              id: 'allen@aglit.ai',
+              displayName: 'Allen',
+            },
+          },
         },
         isAssistantMessage: false,
         requesterEmail: 'other@aglit.ai',
@@ -68,13 +132,17 @@ describe('message author presentation', () => {
         message: {
           metadata: {
             source: 'manager_task_follow_up',
-            author: { kind: 'agent', id: 'aglit-mike-agent', displayName: 'Mike' },
+            author: {
+              kind: 'agent',
+              id: 'aglit-mike-agent',
+              displayName: 'Mike',
+            },
           },
         },
         isAssistantMessage: false,
         requesterEmail: 'allen@aglit.ai',
       })
-    ).toBe('Mike · Agent follow-up');
+    ).toBe('Mike');
   });
 
   it('does not infer an unlabeled sender from the task requester', () => {
@@ -153,7 +221,10 @@ describe('message author presentation', () => {
   it('presents the internally marked background task origin without inventing an author', () => {
     const message = {
       clientMessageId: 'local-optimistic-untrusted-id',
-      metadata: { source: 'p1_chat', sourceDetail: 'background_task_execution' },
+      metadata: {
+        source: 'p1_chat',
+        sourceDetail: 'background_task_execution',
+      },
     };
     expect(
       resolveMessageSenderLabel({
@@ -172,21 +243,31 @@ describe('message author presentation', () => {
           metadata: {
             source: 'p1_chat',
             sourceDetail: 'background_task_execution',
-            author: { kind, id: 'verified-speaker', displayName: 'Verified speaker' },
+            author: {
+              kind,
+              id: 'verified-speaker',
+              displayName: 'Verified speaker',
+            },
           },
         },
         isAssistantMessage: false,
       })
-    ).toBe(kind === 'agent' ? 'Verified speaker · Agent follow-up' : 'Verified speaker');
+    ).toBe('Verified speaker');
   });
 
   it.each([
     { source: 'p1_chat' },
     { sourceDetail: 'background_task_execution' },
-    { source: 'manager_task_follow_up', sourceDetail: 'background_task_execution' },
+    {
+      source: 'manager_task_follow_up',
+      sourceDetail: 'background_task_execution',
+    },
   ])('retains unknown identity without the complete task-origin marker', metadata => {
-    expect(resolveMessageSenderLabel({ message: { metadata }, isAssistantMessage: false })).toBe(
-      'Unknown sender'
-    );
+    expect(
+      resolveMessageSenderLabel({
+        message: { metadata },
+        isAssistantMessage: false,
+      })
+    ).toBe('Unknown sender');
   });
 });

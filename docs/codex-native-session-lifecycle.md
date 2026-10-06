@@ -1,5 +1,39 @@
 # Codex native session lifecycle
 
+## Pending MCP approvals in code mode
+
+Codex 0.159.2 routes MCP calls through code-mode `functions.exec` by default. Its executor may yield a running cell while the inner MCP request still awaits approval. `mcp_servers.<id>.tool_timeout_sec` controls the inner request and does not control this executor yield. Keep code mode enabled and wait on the yielded cell until the actual result arrives.
+
+The native app-server conversation tracks `mcpToolCall` started/completed invocation IDs in an atomic session-home snapshot. A runtime-owned synchronous `Stop` hook blocks finalization while any ID remains pending, and fails closed when that snapshot cannot be read. Only IDs are persisted; tool arguments and credentials are excluded. Before inference, Aglit verifies the exact generated PreToolUse and Stop hook commands, settings and hashes. Approval decisions remain owned by the Aglit MCP server.
+
+```mermaid
+sequenceDiagram
+    participant Model
+    participant Codex
+    participant Aglit
+    participant User
+    Model->>Codex: functions.exec MCP call
+    Codex->>Aglit: native MCP started / request
+    Aglit->>Aglit: atomically record pending invocation ID
+    Aglit->>User: request tool approval
+    Codex-->>Model: yielded running cell
+    Model->>Codex: premature final answer
+    Codex->>Aglit: Stop hook
+    Aglit-->>Codex: block while MCP remains pending
+    Codex-->>Model: continue waiting on cell
+    User->>Aglit: approve or reject
+    Aglit-->>Codex: actual MCP result
+    Codex->>Aglit: native MCP completed
+    Aglit->>Aglit: remove completed invocation ID
+    Codex-->>Model: completed cell with result
+    Model->>Codex: final answer
+    Codex->>Aglit: Stop hook
+    Aglit-->>Codex: allow when no MCP calls remain
+```
+
+`codex-code-mode-approval.protocol.test.ts` exercises the generated config with the actual CLI and synthetic local protocol: the unguarded premature-final reproduction, guarded approval and guarded rejection. Native unit coverage includes multiple pending IDs and malformed/missing state. Neither `yield_time_ms` nor the MCP timeout was increased.
+
+
 An Aglit chat session and a Codex native thread are related but distinct identities:
 
 - `sessionId` identifies the durable Aglit chat, timeline, tasks, tools, and UI route.

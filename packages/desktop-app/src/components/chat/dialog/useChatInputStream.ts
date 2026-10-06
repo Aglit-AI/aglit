@@ -18,6 +18,7 @@ import {
   resolveTurnId,
   resolveCompletedSessionSendGates,
   shouldQueueDurableSessionFollowUp,
+  resolveChatSendText,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId, resolveSessionActionAgentId } from './resolveInvocationAgentId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
@@ -95,6 +96,7 @@ export const useChatInputStream = (
     normalizeProviderInput,
     workspaceId,
     deviceId,
+    conversationScope,
   } = runtime;
 
   const handleStream = useCallback(
@@ -127,7 +129,7 @@ export const useChatInputStream = (
         rollbackLocalTurn?.();
         onDeliveryFailure?.();
       };
-      const trimmed = userMessage.trim();
+      const trimmed = resolveChatSendText(userMessage, Boolean(attachments?.length));
       if (!trimmed) {
         return;
       }
@@ -142,7 +144,9 @@ export const useChatInputStream = (
       const isScopedRemoteContext = runtimeAPI.hasScopedRemoteContext();
       const invocationDeviceId = resolveSessionActionDeviceId(
         activeSessionId
-          ? useSessionConversationStore.getState().getConversation(activeSessionId)
+          ? useSessionConversationStore
+              .getState()
+              .getConversation(activeSessionId, conversationScope)
           : null,
         currentSession?.id === activeSessionId ? currentSession : null,
         deviceId
@@ -172,7 +176,7 @@ export const useChatInputStream = (
       if ((isKnownEndedSession || isKnownStoppedSession) && activeSessionId) {
         const turnAgentId = resolveSessionActionAgentId(
           activeSessionId,
-          useSessionConversationStore.getState().getConversation(activeSessionId),
+          useSessionConversationStore.getState().getConversation(activeSessionId, conversationScope),
           currentSession,
           null
         );
@@ -213,7 +217,7 @@ export const useChatInputStream = (
           clientMessageId: requestedClientMessageId,
           toolReason: voiceMode
             ? 'UI: Deliver completed spoken turn to its chat'
-            : 'UI: Resume completed session with durable follow-up',
+            : 'UI: Deliver chat turn with durable follow-up',
           onDeliveryFailure: reportDeliveryFailure,
         });
         if (!delivered) reportDeliveryFailure();
@@ -224,7 +228,7 @@ export const useChatInputStream = (
           (awaitingUserMessageRef.current[activeSessionId] ||
             hiddenUntilUserMessageRef.current[activeSessionId])
         : false;
-      if (awaitingUserMessage) {
+      if (awaitingUserMessage && !attachments?.length) {
         if (isPublicRemoteContext && activeSessionId) {
           console.warn(
             '[ChatDialogController] Clearing stale awaiting-user state for public remote send',
@@ -238,11 +242,6 @@ export const useChatInputStream = (
           });
           updateAwaitingUserMessageState(activeSessionId);
         } else {
-          if (attachments && attachments.length > 0) {
-            showError('Attachments are not supported while awaiting a prewarmed message.');
-            reportDeliveryFailure();
-            return;
-          }
           const delivered = await queueMessageToSession(trimmed, {
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
@@ -258,12 +257,7 @@ export const useChatInputStream = (
       const pendingApproval = completedSessionSendGates.pendingApproval
         ? pendingToolApproval
         : null;
-      if (pendingApproval) {
-        if (attachments && attachments.length > 0) {
-          showError('Attachments are not supported while a tool approval is pending.');
-          reportDeliveryFailure();
-          return;
-        }
+      if (pendingApproval && !attachments?.length) {
         if (isPublicRemoteContext && activeSessionId) {
           console.warn(
             '[ChatDialogController] Clearing stale pending-approval gate for public remote send',
@@ -312,17 +306,12 @@ export const useChatInputStream = (
         }
         isSessionStreaming = false;
       }
-      if (isSessionStreaming) {
+      if (isSessionStreaming && !attachments?.length) {
         if (isConnectionDegraded || isPublicRemoteContext) {
           if (activeSessionId) {
             markSessionActive(activeSessionId, { lastActivity: Date.now(), isStreaming: false });
           }
         } else {
-          if (attachments && attachments.length > 0) {
-            showError('Attachments are not supported while a session is active.');
-            reportDeliveryFailure();
-            return;
-          }
           const delivered = await queueMessageToSession(trimmed, {
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
@@ -344,12 +333,9 @@ export const useChatInputStream = (
       const agentVisionModel = resolvedApiAgent?.providerSettings?.visionModel;
 
       sessionEndedRef.current = false;
-      if (isSendingRef.current) {
-        if (attachments && attachments.length > 0) {
-          showError('Please wait for the current response before sending attachments.');
-          reportDeliveryFailure();
-          return;
-        }
+      // The owning runtime accepts and persists attachment follow-ups before
+      // reconnecting to its existing provider. Text-only UI queues cannot carry files.
+      if (isSendingRef.current && !attachments?.length) {
         const queuedSessionId = sessionId || currentSession?.id;
         const delivered = await queueMessageToSession(trimmed, {
           sessionId: queuedSessionId,
@@ -383,7 +369,7 @@ export const useChatInputStream = (
       if (existingSessionId && endedSessionsMap[existingSessionId]) {
         const existingConversation = useSessionConversationStore
           .getState()
-          .getConversation(existingSessionId);
+          .getConversation(existingSessionId, conversationScope);
         const hasConversationContext =
           Boolean(existingConversation) ||
           currentSession?.id === existingSessionId ||
@@ -551,7 +537,7 @@ export const useChatInputStream = (
 
       const storedConversation = useSessionConversationStore
         .getState()
-        .getConversation(resolvedSessionId);
+        .getConversation(resolvedSessionId, conversationScope);
       if (!sourceSession && storedConversation) {
         sourceSession = storedConversation;
       }
@@ -918,9 +904,11 @@ export const useChatInputStream = (
             if (resolvedSessionId) {
               const hydratedConversation = useSessionConversationStore
                 .getState()
-                .getConversation(resolvedSessionId);
+                .getConversation(resolvedSessionId, conversationScope);
               const hydratedContext = hydratedConversation?.sessionContext as
-                | (SessionConversation['sessionContext'] & { respondedAt?: unknown })
+                | (SessionConversation['sessionContext'] & {
+                    respondedAt?: unknown;
+                  })
                 | undefined;
               const hasFinalizedSessionContext = Boolean(
                 hydratedContext?.awaitingUserMessage === true || hydratedContext?.respondedAt
@@ -1089,6 +1077,7 @@ export const useChatInputStream = (
       removeMessageFromSessionEvents,
       workspaceId,
       deviceId,
+      conversationScope,
     ]
   );
 

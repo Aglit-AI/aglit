@@ -763,7 +763,7 @@ function ToolDetailDialogComponent({
             title={headerTitle}
             description={headerDescription}
             headerExtra={batchHeaderTabs}
-            widthClassName="w-[min(92vw,40rem)]"
+            widthClassName={isApprovalMode ? 'w-[min(92vw,40rem)]' : 'w-[min(92vw,56rem)]'}
             className="flex max-h-[82vh] select-text flex-col bg-white text-neutral-950"
             bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden px-3 pb-3 pt-2"
             compact={true}
@@ -808,7 +808,7 @@ function ToolDetailDialogComponent({
               {hasDetailsPanel && (
                 <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-transparent text-foreground">
                   {tabBar}
-                  <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+                  <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh]">
                     {activeTab === 'request' && (
                       <div className="pr-1">
                         {viewMode === 'stream' && hasStreamPreview ? (

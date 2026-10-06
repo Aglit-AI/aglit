@@ -989,7 +989,6 @@ function loadPersistedRemoteTasks(
       return null;
     }
     if (parsed.savedAt && Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null; // 1 day expiry
-    // tasks are already normalized Task shape from prior successful query
     return {
       tasks: parsed.tasks as Task[],
       savedAt: Number(parsed.savedAt) || Date.now(),

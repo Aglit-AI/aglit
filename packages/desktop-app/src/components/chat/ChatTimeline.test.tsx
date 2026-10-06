@@ -569,10 +569,9 @@ describe('ChatTimeline', () => {
       'Reply from agent-a',
       'Reply from agent-b',
     ]);
-    expect(collapseAssistantTimelineItems(items).map(item => item.data.metadata.author.id)).toEqual([
-      'agent-a',
-      'agent-b',
-    ]);
+    expect(collapseAssistantTimelineItems(items).map(item => item.data.metadata.author.id)).toEqual(
+      ['agent-a', 'agent-b']
+    );
   });
 
   it('does not hide another agent behind a different speakers final reply', () => {
@@ -708,7 +707,6 @@ describe('ChatTimeline', () => {
         {...baseProps()}
         sessionProp={
           {
-            ...baseProps().sessionProp,
             id: 'session-1',
             agentId: 'test-agent',
             messages: [],

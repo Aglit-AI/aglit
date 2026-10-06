@@ -3,9 +3,7 @@ import {
   sanitizeProviderPolicyFailure,
 } from '../provider-policy-rejection';
 import { createCodexNativeGuard, codexNativeGuardManifest } from '../codex-native-hooks';
-import type { AgentConfig } from '@aglit-ai/types';
 import { CODEX_MCP_ONLY_GUARD } from './codex-mcp-only-guard';
-import { GLM_CODEX_TOOL_INSTRUCTIONS, isGlmModel } from './glm-codex-policy';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -38,12 +36,7 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
-import {
-  CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
-  CODEX_SUBAGENT_MAX_DEPTH,
-  CODEX_SUBAGENT_MAX_THREADS,
-  resolveCodexDefaultSettings,
-} from './codex-config';
+import { resolveCodexDefaultSettings } from './codex-config';
 import { normalizeCodexCompatibleModel } from '../codex-model-compat';
 import {
   buildCodexNativeSearchGuardSource,
@@ -388,20 +381,6 @@ export const resolveCodexOpenAiCompatibleBaseUrl = (
   }
 };
 
-/** Canonical complete Aglit developer text for config and native thread resume. */
-export function buildCodexDeveloperInstructions(
-  instructions?: string,
-  env: Record<string, string | undefined> = {}
-): string {
-  return [
-    instructions?.trim(),
-    isGlmModel(env.AGLIT_MODEL ?? env.OPENAI_MODEL) ? GLM_CODEX_TOOL_INSTRUCTIONS : undefined,
-    CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-}
-
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
   readonly displayName = 'Codex';
@@ -437,62 +416,6 @@ export class CodexAdapter implements ProviderAdapter {
 
   generateServerName(agentId: string): string {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-  }
-
-  getProviderToolGuardrail(params: {
-    agentConfig?: AgentConfig | null;
-    allowedToolIds?: string[];
-    disableTools?: boolean;
-  }): string | null {
-    const effectiveToolIds = Array.isArray(params.allowedToolIds)
-      ? params.allowedToolIds
-      : Array.isArray(params.agentConfig?.toolIds)
-        ? params.agentConfig.toolIds
-        : [];
-    const hasP1FileTool = params.disableTools !== true && effectiveToolIds.includes('p1_file');
-    const hasP1DesktopTool =
-      params.disableTools !== true && effectiveToolIds.includes('p1_desktop');
-
-    return [
-      ...(hasP1FileTool
-        ? [
-            'FILE READS:',
-            '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
-            '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, prefer targeted patches: use `p1_file` with `action:"patch"` or `action:"update"`. Use `action:"write"` only for new files or intentional full-file replacement; never pass a partial snippet to write as an edit.',
-            ...(process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0'
-              ? [
-                  '- Native repository search is available through direct `rg` commands. Use only one `rg` invocation with single-quoted patterns, an optional concrete repository root, and allowlisted read-only flags; do not use pipes, redirects, command substitution, `find`, `sed`, `awk`, or shell composition.',
-                  '- Native command execution is search-only. Continue to use `apply_patch` or `p1_file` for edits and Aglit tools for builds, tests, git, network, or terminal workflows.',
-                ]
-              : []),
-            '- Provider-native patch tools such as `apply_patch` are acceptable when available and safer for contextual repository edits. When using Aglit file tools, prefer `p1_file` patch/update so approvals and evidence stay in Aglit.',
-            '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
-            '- Session read paths are read mirrors only. Never target them with `write`/`update`/`patch`; edit canonical workspace paths instead.',
-          ]
-        : []),
-      'VISION:',
-      ...(hasP1FileTool
-        ? [
-            '- Codex supports the built-in `view_image` tool. Prefer it for image inspection when available.',
-            '- If you need to inspect a local image, first call `p1_file` action="view" on the path so the UI can mirror the read and you can obtain a session read path if provided.',
-            '- Then call `view_image` with the (session read) path and answer directly from what you see.',
-            '- Use `p1_file` action="image_to_text" only as a schema-valid fallback when `view_image` is unavailable or fails.',
-          ]
-        : [
-            '- Codex supports the built-in `view_image` tool. Use it for local image inspection when available.',
-          ]),
-      ...(hasP1DesktopTool
-        ? [
-            'CODEX COMPUTER USE:',
-            '- When `p1_desktop` is available, Codex native Computer Use (CUA) is also enabled as a fallback for desktop interaction.',
-            '- Use `p1_desktop` first for Aglit-audited desktop work. If `p1_desktop` fails, gets stuck, or cannot inspect/control the target reliably, switch to CUA for the problematic step, then return to `p1_desktop` when it is healthy.',
-          ]
-        : []),
-      'NATIVE IMAGE GENERATION:',
-      '- Codex may expose `imagegen` as a native skill/capability seeded into the session-scoped Codex home.',
-      '- `imagegen` is not an Aglit MCP tool, not a `p1_custom` target, and not a child for `p1_system execute_tools`; use it directly when the current Codex session offers it.',
-      '- If native image generation is unavailable or fails, fall back to the Aglit tools available in list_tools and continue without repeatedly searching for an `imagegen` tool id.',
-    ].join('\n');
   }
 
   sanitizeArgs(
@@ -755,12 +678,6 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push('-c', 'features.hooks=true');
       sanitizedProviderArgs.push('--dangerously-bypass-hook-trust');
     }
-    sanitizedProviderArgs.push('-c', `agents.max_threads=${CODEX_SUBAGENT_MAX_THREADS}`);
-    sanitizedProviderArgs.push('-c', `agents.max_depth=${CODEX_SUBAGENT_MAX_DEPTH}`);
-    // Do not emit agents.interrupt_message. Older bundled Codex CLIs interpret an unknown
-    // scalar under [agents] as a named agent role and abort config loading with
-    // "expected struct AgentRoleToml". Multi-agent execution is already disabled below, so
-    // this optional cosmetic setting is unnecessary and breaks otherwise valid sessions.
     sanitizedProviderArgs.push('-c', 'features.multi_agent=false');
     const hasReasoningEffortOverride = sanitizedProviderArgs.some(arg =>
       /model_reasoning_effort\s*=/i.test(arg)
@@ -1033,83 +950,13 @@ enabled = true
     const serviceTierConfigLine = defaultSettings.serviceTier
       ? `service_tier = "${defaultSettings.serviceTier}"\n`
       : '';
-    const developerInstructions = buildCodexDeveloperInstructions(
-      params.developerInstructions,
-      env
-    );
+    const developerInstructions = params.developerInstructions ?? '';
 
     const envEntries: [string, string | undefined][] = Object.entries(env);
     const envSection = envEntries
       .filter(([, value]) => value !== undefined && value !== null && value !== '')
       .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
       .join('\n');
-
-    if (envSection) {
-      return `${summaryComment}${modelProviderConfigLine}trust_level = "trusted"
-model_reasoning_effort = "${defaultSettings.reasoningEffort}"
-${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
-include_apply_patch_tool = false
-web_search = "disabled"
-tools_view_image = true
-developer_instructions = ${JSON.stringify(developerInstructions)}
-
-[features]
-fast_mode = true
-apply_patch_freeform = false
-computer_use = ${computerUseEnabled ? 'true' : 'false'}
-hooks = true
-image_generation = true
-memories = false
-multi_agent = false
-plugins = ${computerUseEnabled ? 'true' : 'false'}
-shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
-unified_exec = true
-view_image_tool = true
-
-[agents]
-max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
-max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
-
-# Keep the generic alias structurally valid even when the host config does not define it.
-# The scoped server below is the only active Aglit MCP server for this session.
-[mcp_servers.aglit]
-command = "${escapedNodeExecutable}"
-args = [${mcpArgs}]
-enabled = false
-
-[mcp_servers."${serverName}"]
-command = "${escapedNodeExecutable}"
-args = [${mcpArgs}]
-required = true
-startup_timeout_sec = ${startupTimeoutSec}
-tool_timeout_sec = ${toolTimeoutSec}
-${mcpApprovalConfigLine}
-
-[mcp_servers."${serverName}".env]
-${envSection}
-
-[tools]
-command = ${nativeSearchEnabled ? 'true' : 'false'}
-exec = ${nativeSearchEnabled ? 'true' : 'false'}
-bash = ${nativeSearchEnabled ? 'true' : 'false'}
-web_search = false
-view_image = true
-
-[exec_command]
-enabled = ${nativeSearchEnabled ? 'true' : 'false'}
-
-[shell]
-enabled = ${nativeSearchEnabled ? 'true' : 'false'}
-
-[shell_environment_policy]
-inherit = "none"
-
-${computerUsePluginConfig}
-[projects."${escapedProject}"]
-trust_level = "${projectTrustLevel}"
-
-${aglitModelProviderConfig}`;
-    }
 
     return `${summaryComment}${modelProviderConfigLine}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
@@ -1132,10 +979,8 @@ shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 unified_exec = true
 view_image_tool = true
 
-[agents]
-max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
-max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
-
+# Keep the generic alias structurally valid even when the host config does not define it.
+# The scoped server below is the only active Aglit MCP server for this session.
 [mcp_servers.aglit]
 command = "${escapedNodeExecutable}"
 args = [${mcpArgs}]
@@ -1148,6 +993,8 @@ required = true
 startup_timeout_sec = ${startupTimeoutSec}
 tool_timeout_sec = ${toolTimeoutSec}
 ${mcpApprovalConfigLine}
+
+${envSection ? `[mcp_servers."${serverName}".env]\n${envSection}\n` : ''}
 
 [tools]
 command = ${nativeSearchEnabled ? 'true' : 'false'}

@@ -97,6 +97,18 @@ exports.ROOT_DEVICE_MANAGEMENT_SKILL = {
     ].join('\n\n'),
     actions: [
         {
+            "id": "discover-current-work",
+            "name": "Find employee work and exact tasks",
+            "description": "Read authorized current work and canonical task ownership without delegation receipts.",
+            "tags": [
+                "employee",
+                "tasks",
+                "ownership",
+                "discovery"
+            ],
+            "content": "Read the installed p1_employee schema first. Use list_tasks with view current_work for one fair overview of every authorized workspace employee. Inspect each owner availability and run_is_active; an active task label, stale lease, offline runtime or unknown result never proves running or idle. For an exact ticket or UUID, use list_tasks search, then the returned next_read with employee_id and read_task true. Preserve canonical task, owner, device, agent, run and chat identifiers and use only the returned supported route. Continue existing work in its owning authenticated runtime; discovery does not grant manager lifecycle authority. Claimed IDs, other workspaces and revoked roster entries grant no access. If the installed action is unavailable, record the runtime generation and observed schema rather than inventing a plural tool alias, scraping provider state or starting a replacement task."
+        },
+        {
             id: 'balance-work',
             name: 'Balance work before dispatch',
             description: 'Allocate work using fresh device load and verified task ownership; pause conflicts before transferring work.',
@@ -162,4 +174,5 @@ exports.ROOT_DEVICE_MANAGEMENT_SKILL = {
 }
 exports.ROOT_MANAGER_SKILL = { id: 'root_manager_delivery', name: 'Manage delegated work and review delivery', description: 'Delegate useful outcomes and unblock delivery.', kind: 'general', tags: ['manager', 'delivery', 'review'], content: require('./guidance.cjs').ROOT_MANAGER_ROLE_PROMPT + '\n\n' + require('./guidance.cjs').ROOT_MANAGER_DELIVERY_GUIDANCE + '\n\nRead recent task sessions; follow up directly when feature quality is lacking.' };
 exports.ROOT_AGENT_CONFIGURATION_SKILL = require('./agent-configuration.cjs').ROOT_AGENT_CONFIGURATION_SKILL;
-exports.ROOT_GENERAL_SKILLS = [exports.ROOT_AGENT_CONFIGURATION_SKILL, exports.ROOT_CODING_SKILL, exports.ROOT_MANAGER_SKILL, exports.ROOT_DEVICE_MANAGEMENT_SKILL];
+exports.ROOT_EMPLOYEE_EMAIL_SKILL = require('./employee-email-setup.cjs').ROOT_EMPLOYEE_EMAIL_SKILL;
+exports.ROOT_GENERAL_SKILLS = [exports.ROOT_AGENT_CONFIGURATION_SKILL, exports.ROOT_EMPLOYEE_EMAIL_SKILL, exports.ROOT_CODING_SKILL, exports.ROOT_MANAGER_SKILL, exports.ROOT_DEVICE_MANAGEMENT_SKILL];

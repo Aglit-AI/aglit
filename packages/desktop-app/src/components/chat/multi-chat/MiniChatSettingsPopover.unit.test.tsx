@@ -1,9 +1,19 @@
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
 import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
 
 const mockExecute = jest.fn();
 const mockUpdate = jest.fn();
+const mockNavigate = jest.fn();
+let mockStreams: any = {};
+jest.mock('../../../hooks/useChatSettingsIdentity', () => ({
+  useChatSettingsIdentity: () => ({
+    kind: 'chat',
+    label: 'Chat',
+    settingsLabel: 'Chat settings',
+    taskId: '',
+  }),
+}));
 jest.mock('../../../config/api', () => ({ buildRemoteAccessViewPath: () => '/chats/session' }));
 let mockConversation: any;
 jest.mock('../../../hooks/useToolsAPI', () => ({
@@ -22,7 +32,7 @@ jest.mock('../../../stores/sessionConversationStore', () => ({
   ),
 }));
 jest.mock('../../../stores/liveStreamStore', () => ({
-  useLiveStreamStore: (selector: any) => selector({ streams: {} }),
+  useLiveStreamStore: (selector: any) => selector({ streams: mockStreams }),
 }));
 jest.mock('../../../stores/webChatDockStore', () => ({
   useWebChatDockStore: (selector: any) => selector({ updateChat: jest.fn() }),
@@ -33,8 +43,19 @@ jest.mock('../../Dialog', () => ({
 jest.mock('../../shared/SecureMedia', () => ({ SecureImage: () => null }));
 jest.mock('../TaskProjectSettingsCard', () => ({ TaskProjectSettingsCard: () => null }));
 jest.mock('../TaskTriggerSettingsCard', () => ({ TaskTriggerSettingsCard: () => null }));
+jest.mock('../ProjectSettingsTasksTab', () => ({ ProjectSettingsTasksTab: () => null }));
+jest.mock('../dialog/ActivityStreamDialog', () => ({
+  ActivityStreamDialog: ({ isOpen, stream }: any) =>
+    isOpen ? (
+      <div role="dialog" aria-label="Saved frames">
+        {stream.displayName}
+      </div>
+    ) : null,
+}));
 jest.mock('./ChatNameEditor', () => ({ ChatNameEditor: () => null }));
-jest.mock('./streamAuditNavigation', () => ({ openStreamAuditTarget: jest.fn() }));
+jest.mock('./streamAuditNavigation', () => ({
+  openStreamAuditTarget: (input: any) => mockNavigate(input),
+}));
 const chat = {
   sessionId: 'session',
   agentId: 'owner',
@@ -56,6 +77,7 @@ const open = () => {
 describe('chat approval settings', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockStreams = {};
     mockConversation = {
       agentId: 'owner',
       sessionContext: { autoApproveTools: true },
@@ -76,6 +98,41 @@ describe('chat approval settings', () => {
     fireEvent.click(title);
     expect(title.getAttribute('aria-expanded')).toBe('true');
     expect(view.getByRole('button', { name: 'Approval method' })).toBeTruthy();
+    await waitFor(() => expect(mockExecute).toHaveBeenCalled());
+  });
+
+  it('keeps past frames closed while a live tab activates and dismisses settings on success', async () => {
+    mockStreams = {
+      session: { tab: { streamId: 'tab', type: 'browser', displayName: 'Live tab', frames: [] } },
+    };
+    mockNavigate.mockImplementation(input => input.onOpening());
+    const view = render(<MiniChatSettingsPopover chat={chat} buttonClassName="" />);
+    fireEvent.click(view.getByRole('button', { name: 'Chat settings' }));
+    fireEvent.click(view.getByRole('button', { name: 'Audit history' }));
+    fireEvent.click(view.getByRole('button', { name: /Live tab/ }));
+    expect(view.getByText('Opening tab or window…')).toBeTruthy();
+    expect(view.queryByRole('dialog', { name: 'Saved frames' })).toBeNull();
+    act(() => mockNavigate.mock.calls[0][0].onFocused());
+    expect(view.queryByRole('dialog', { name: 'Saved frames' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'View all actions' })).toBeNull();
+    expect(view.queryByText('Opening tab or window…')).toBeNull();
+    await waitFor(() => expect(mockExecute).toHaveBeenCalled());
+  });
+
+  it('shows saved frames after target activation is unavailable', async () => {
+    mockStreams = {
+      session: { tab: { streamId: 'tab', type: 'browser', displayName: 'Saved tab', frames: [] } },
+    };
+    mockNavigate.mockImplementation(input => input.onOpening());
+    const view = render(<MiniChatSettingsPopover chat={chat} buttonClassName="" />);
+    fireEvent.click(view.getByRole('button', { name: 'Chat settings' }));
+    fireEvent.click(view.getByRole('button', { name: 'Audit history' }));
+    fireEvent.click(view.getByRole('button', { name: /Saved tab/ }));
+    expect(view.queryByRole('dialog', { name: 'Saved frames' })).toBeNull();
+    act(() => mockNavigate.mock.calls[0][0].onOpenFrames());
+    expect(view.getByRole('dialog', { name: 'Saved frames' }).textContent).toBe('Saved tab');
+    expect(view.queryByRole('button', { name: 'View all actions' })).toBeNull();
+    expect(view.queryByText('Opening tab or window…')).toBeNull();
     await waitFor(() => expect(mockExecute).toHaveBeenCalled());
   });
 

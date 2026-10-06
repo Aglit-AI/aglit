@@ -59,7 +59,106 @@ jest.mock('../../../../agent/agent-management-service', () => ({
 import { TaskTool } from './task-tool';
 import * as callerChatHistory from '../../../../chat/chat-history-service';
 
+describe('canonical project progress authorization', () => {
+  beforeEach(() => jest.clearAllMocks());
+  it('rejects missing authentication, delegated authority and unknown inputs before reading storage', async () => {
+    const getTaskForLifecycle = jest.fn();
+    const tool = new TaskTool({ getTaskForLifecycle } as any, {} as any);
+    const request = { action: 'record_project_progress', task_id: 'project', operation: 'declare_scope',
+      evidence_id: 'proof', deliverable_ids: [] };
+    for (const [args, context] of [
+      [request, undefined],
+      [request, { agentId: 'manager', sessionId: 'session', employeeTaskDelegation: {} }],
+      [{ ...request, workspaceId: 'claimed' }, { agentId: 'manager', sessionId: 'session' }],
+    ]) expect((await tool.execute(args as any, context as any)).isError).toBe(true);
+    expect(getTaskForLifecycle).not.toHaveBeenCalled();
+    expect(mockContainerResolve).not.toHaveBeenCalled();
+    expect(mockResolveWorkspaceScope).not.toHaveBeenCalled();
+  });
+  it('rejects default workspace and configured employees without manager authority', async () => {
+    const getTaskForLifecycle = jest.fn();
+    const put = jest.fn();
+    mockContainerResolve.mockReturnValue({ put });
+    const tool = new TaskTool({ getTaskForLifecycle } as any, {} as any);
+    const request = { action: 'record_project_progress', task_id: 'project', operation: 'declare_scope',
+      evidence_id: 'proof', deliverable_ids: [] };
+    const context = { agentId: 'employee', sessionId: 'session' } as any;
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'default', workspaceIdSource: 'default' });
+    expect((await tool.execute(request, context)).isError).toBe(true);
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'session' });
+    mockGetManagedWorkspaceDeviceAssignments.mockResolvedValue([{ agentId: 'employee', managerEmployeeId: 'manager' }]);
+    expect((await tool.execute(request, context)).isError).toBe(true);
+    expect(getTaskForLifecycle).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+});
+
 describe('TaskTool', () => {
+  it('forwards attention updates through the authorized canonical update', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'workspace', defaultWorkspaceId: 'workspace' });
+    const task = { id: 'attention-task', name: 'Finish proof', status: 'active', workspaceId: 'workspace', trigger: [], sequence: { tool: { id: 'chat', type: 'call-tool', config: { toolId: 'p1_chat', agentId: 'manager', arguments: {} } } } };
+    const updateTask = jest.fn(async (_id, updates) => ({ ...task, ...updates }));
+    const tool = new TaskTool({ getTaskForLifecycle: jest.fn().mockResolvedValue(task), getTaskForExecution: jest.fn().mockResolvedValue(task), getTask: jest.fn().mockResolvedValue(task), updateTask } as any, {} as any, { sendTaskUpdatedPushNotification: jest.fn() } as any);
+    for (const reason of ['Owner: attach working proof and mark complete', null]) {
+      const result = await tool.execute({ action: 'update', taskId: task.id, attention_reason: reason }, { agentId: 'manager' } as any);
+      if (result.isError) throw new Error(JSON.stringify(result));
+      expect(updateTask).toHaveBeenLastCalledWith(task.id, { attentionReason: reason }, undefined);
+    }
+  });
+
+  it('keeps delegated manager attention local and rejects a foreign manager or mixed execution edit', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'workspace', defaultWorkspaceId: 'workspace' });
+    const task = { id: 'manager-gap', status: 'completed', workspaceId: 'workspace', delegatedExecution: { role: 'manager', managerAgentId: 'manager', employeeId: 'employee', taskId: 'employee-task' } };
+    const updateTask = jest.fn(async (_id, updates) => ({ ...task, ...updates }));
+    const tool = new TaskTool({ getTaskForLifecycle: jest.fn().mockResolvedValue(task), updateTask } as any, {} as any, { sendTaskUpdatedPushNotification: jest.fn() } as any);
+    const args = { action: 'update', taskId: task.id, attention_reason: 'Owner: fix proof and complete' };
+    const accepted = await tool.execute(args, { agentId: 'manager' } as any);
+    if (accepted.isError) throw new Error(JSON.stringify(accepted));
+    expect(updateTask).toHaveBeenCalledWith(task.id, { attentionReason: args.attention_reason }, undefined);
+    updateTask.mockClear();
+    expect((await tool.execute(args, { agentId: 'foreign' } as any)).isError).toBe(true);
+    expect((await tool.execute({ ...args, description: 'Edit employee work' }, { agentId: 'manager' } as any)).isError).toBe(true);
+    expect(updateTask).not.toHaveBeenCalled();
+  });
+
+  it('filters attention before scoped pagination and preserves the reason in summaries', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'session', defaultWorkspaceId: 'workspace' });
+    const base = { status: 'active', workspaceId: 'workspace', trigger: [], sequence: { tool: { id: 'chat', type: 'call-tool', config: {} } }, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' };
+    const tasks = [{ ...base, id: 'gap', attentionReason: 'Owner: fix acceptance and mark complete' }, { ...base, id: 'clean', attentionReason: null }, { ...base, id: 'foreign', workspaceId: 'foreign', attentionReason: 'private gap' }];
+    const queryTaskList = jest.fn(async (rows: any[]) => ({ page: rows.slice(0, 1), total: rows.length, hasMore: rows.length > 1 }));
+    mockContainerResolve.mockImplementation((token: any) => token?.name === 'FileStorageManager' ? { queryTaskList } : token?.name === 'AgentManagementService' ? { getAgent: jest.fn() } : {});
+    const tool = new TaskTool({ listTasks: jest.fn().mockResolvedValue(tasks), projectTaskPageExecution: jest.fn(async rows => rows), attachCanonicalProgress: jest.fn(async rows => rows) } as any, {} as any);
+    const result = await tool.execute({ action: 'list', needs_attention: true, summary_only: true, strict_workspace_scope: true, limit: 1 }, { agentId: 'root-agent' } as any);
+    if (result.isError) throw new Error(JSON.stringify(result));
+    expect(queryTaskList.mock.calls[0][0].map(row => row.id)).toEqual(['gap']);
+    expect(result._meta.result.tasks).toEqual([expect.objectContaining({ id: 'gap', attentionReason: tasks[0].attentionReason })]);
+  });
+
+  it('reads a listed historical Completed record without executable admission and denies foreign scope', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'session' });
+    const task = { id: 'historical-completed', name: 'Extension diagnostics', status: 'completed',
+      delegatedExecution: { role: 'manager', managerAgentId: 'manager', employeeId: 'missing-mirror' },
+      workspaceId: 'workspace', trigger: [], sequence: { steps: [] },
+      createdAt: '2026-10-03T00:00:00Z', updatedAt: '2026-10-03T00:00:00Z' };
+    const progress = { percentageComplete: null, reason: 'original_acceptance_scope_unavailable' };
+    const taskService = {
+      getTaskForLifecycle: jest.fn().mockResolvedValue(task),
+      getTaskForExecution: jest.fn().mockResolvedValue(null),
+      attachCanonicalProgress: jest.fn(async (tasks: any[]) => tasks.map(row => ({ ...row, percentageComplete: null, progress }))),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute({ action: 'get', taskId: task.id }, { agentId: 'manager', sessionId: 'manager-chat' } as any);
+    expect(result.isError).toBe(false);
+    expect(result._meta.result.task).toEqual(expect.objectContaining({ id: task.id, status: 'completed', percentageComplete: null, progress }));
+    expect(taskService.getTaskForLifecycle).toHaveBeenCalledWith(task.id, 'workspace');
+    expect(taskService.getTaskForExecution).not.toHaveBeenCalled();
+    taskService.attachCanonicalProgress.mockClear();
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'other-workspace', workspaceIdSource: 'session' });
+    const denied = await tool.execute({ action: 'get', taskId: task.id }, { agentId: 'manager', sessionId: 'manager-chat' } as any);
+    expect(denied.isError).toBe(true);
+    expect(taskService.attachCanonicalProgress).not.toHaveBeenCalled();
+  });
+
   it('opts an authorized existing hourly task into its persistent report chat without replacing its sequence', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'workspace-report', defaultWorkspaceId: 'workspace-report' });
     const existingTask = { id: 'hourly-task', name: 'Team Standup', status: 'active', workspaceId: 'workspace-report',
@@ -127,7 +226,10 @@ describe('TaskTool', () => {
     const originals = [project, parent, child, denied, missing];
     const before = JSON.stringify(originals);
     const tool = new TaskTool(
-      { listTasks: jest.fn().mockResolvedValue(originals) } as any,
+      { listTasks: jest.fn().mockResolvedValue(originals),
+        projectTaskPageExecution: jest.fn(async (rows: any[]) => rows),
+        attachCanonicalProgress: jest.fn(async (rows: any[]) => rows),
+      } as any,
       {} as any
     );
     const result = await tool.execute(
@@ -181,7 +283,7 @@ describe('TaskTool', () => {
       updatedAt: '2026-09-01T00:00:00Z',
     };
     const listTasks = jest.fn();
-    const tool = new TaskTool({ listTasks } as any, {} as any);
+    const tool = new TaskTool({ listTasks, attachCanonicalProgress: jest.fn(async (rows: any[]) => rows) } as any, {} as any);
     const resolve = jest
       .fn()
       .mockImplementation(
@@ -366,6 +468,7 @@ describe('TaskTool', () => {
       sequence: { steps: [] },
     };
     const taskService = {
+      attachCanonicalProgress: jest.fn(async (rows: any[]) => rows),
       listTaskRuns: jest.fn().mockResolvedValue([
         {
           id: 'already-running',

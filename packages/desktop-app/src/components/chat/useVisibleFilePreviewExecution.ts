@@ -1,9 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
+
 import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
+import { resolveToolDetailExecution } from './shared/toolDetailExecution';
+import { normalizeToolIdentifier } from './toolIdentifiers';
 
-/** Fetch omitted file results only for an inline preview entering the viewport. */
+/** Compact history omits audited arguments and response bodies. */
+export function needsTerminalOrWaitAudit(execution: ToolExecutionRecord): boolean {
+  if (execution.fullToolData) return false;
+  const toolName = normalizeToolIdentifier(execution.toolName ?? execution.toolId);
+  const action = execution.arguments?.action;
+  const isTerminal = toolName === 'p1_terminal' || toolName.startsWith('p1_terminal_');
+  const isSystem = toolName === 'p1_system' || toolName === 'p1_system_wait';
+  return (
+    (isTerminal && (execution.result == null || typeof execution.result === 'string')) ||
+    (isSystem && (!action || (action === 'wait' && execution.result == null)))
+  );
+}
+
+/** Fetch omitted audit data only for a relevant preview entering the viewport. */
 export function useVisibleFilePreviewExecution(
   execution: ToolExecutionRecord,
   sessionId: string | undefined,
@@ -18,7 +34,7 @@ export function useVisibleFilePreviewExecution(
   const key = JSON.stringify([agentId, sessionId, id]);
   const action = execution.arguments?.action;
   const toolName = execution.toolName ?? execution.toolId;
-  const needsResult =
+  const needsFileResult =
     enabled &&
     (toolName === 'p1_file' || toolName === 'p1_file_view' || toolName === 'p1_file_read') &&
     (action === 'view' ||
@@ -29,6 +45,7 @@ export function useVisibleFilePreviewExecution(
       toolName === 'p1_file_view' ||
       toolName === 'p1_file_read') &&
     execution.result == null;
+  const needsResult = needsFileResult || needsTerminalOrWaitAudit(execution);
 
   useEffect(() => {
     if (!needsResult || !agentId || !sessionId || !id || !previewRef.current) return;
@@ -55,7 +72,7 @@ export function useVisibleFilePreviewExecution(
             tool_execution_limit: 1,
             tool_execution_offset: tools.length - 1 - index,
           },
-          'UI: Hydrate visible file preview',
+          'UI: Hydrate visible tool preview',
           { agentId: 'root-agent', sessionId }
         );
         const conversation =
@@ -63,11 +80,11 @@ export function useVisibleFilePreviewExecution(
             ? (response.data as { conversation?: SessionConversation }).conversation
             : undefined;
         const full = conversation?.toolExecutions?.find(tool => tool.id === id);
-        if (!disposed && response.success && full && full.result != null) {
-          setHydrated({ key, execution: full });
+        if (!disposed && response.success && full && (full.result != null || full.fullToolData)) {
+          setHydrated({ key, execution: resolveToolDetailExecution(full) ?? full });
         }
       } catch (error) {
-        console.warn('[FilePreview] Failed to hydrate visible result:', error);
+        console.warn('[ToolPreview] Failed to hydrate visible result:', error);
       }
     };
     if (typeof IntersectionObserver === 'undefined') {
@@ -91,6 +108,6 @@ export function useVisibleFilePreviewExecution(
 
   return {
     previewRef,
-    execution: execution.result == null && hydrated?.key === key ? hydrated.execution : execution,
+    execution: needsResult && hydrated?.key === key ? hydrated.execution : execution,
   };
 }

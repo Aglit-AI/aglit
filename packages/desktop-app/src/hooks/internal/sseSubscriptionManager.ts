@@ -10,6 +10,7 @@ import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
 import { isRemoteDeviceOnlySurfaceRoutePath } from '../../config/remote-route-paths';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useAgentStore } from '../../stores/agentStore';
+import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { agentKeys } from '../useAgents';
 import { readDocumentVisibility, subscribeToDocumentVisibility } from '../useDocumentVisibility';
 import { sessionEventsManager } from './sessionEventsManager';
@@ -92,7 +93,7 @@ const resolveIsPendingToolApproval = ({
   }
 
   const metadataStatus = toNonEmptyString(toolMeta?.status)?.toLowerCase() ?? null;
-  if (metadataStatus === 'pending' || metadataStatus === 'pending_approval') {
+  if (metadataStatus === 'awaiting_approval' || metadataStatus === 'pending_approval') {
     return true;
   }
 
@@ -117,6 +118,8 @@ const resolveIsPendingToolApproval = ({
  * This data comes from the backend SSE stream at /chats/active
  */
 export interface ActiveSession {
+  /** Authenticated overview scope that owns absence reconciliation. */
+  sourceScope?: string;
   streamId: string;
   agentId: string;
   sessionId?: string;
@@ -136,6 +139,7 @@ export interface ActiveSession {
   title?: string;
   provider?: string;
   providerProcessAlive?: boolean;
+  turnEnded?: boolean;
   messageStreamActive?: boolean; // True when model is actively generating text
   toolExecutionActive?: boolean; // True when tools are executing (for loading state)
   hasPendingApproval?: boolean; // True when session is waiting for user approval
@@ -721,6 +725,7 @@ class SSESubscriptionManager {
     const stoppedAt = Date.now();
     if (session) {
       session.status = 'stopped';
+      session.turnEnded = true;
       session.messageStreamActive = false;
       session.recentStopAt = stoppedAt;
     }
@@ -745,6 +750,7 @@ class SSESubscriptionManager {
     const session = this.sessions.get(sessionId);
     if (session) {
       session.status = 'active';
+      session.turnEnded = false;
     }
     this.notifyListeners(true);
   }
@@ -762,7 +768,10 @@ class SSESubscriptionManager {
     )
       return () => {};
     if (this.localPendingTurns.has(sessionId)) return () => {};
-    const pending = { startedAt: Date.now(), previous: previous ? { ...previous } : undefined };
+    const pending = {
+      startedAt: Date.now(),
+      previous: previous ? { ...previous } : undefined,
+    };
     this.localPendingTurns.set(sessionId, pending);
     this.localStoppedSessions.delete(sessionId);
     this.recentlyEndedSessions.delete(sessionId);
@@ -775,6 +784,7 @@ class SSESubscriptionManager {
       lastActivity: pending.startedAt,
       status: 'active',
       executionStatus: undefined,
+      turnEnded: false,
       prewarm: false,
       awaitingUserMessage: false,
       pausedAction: null,
@@ -791,7 +801,10 @@ class SSESubscriptionManager {
       else this.sessions.delete(sessionId);
       if (!pending.previous || pending.previous.status !== 'active') {
         this.markSessionEnded(sessionId);
-        this.localStoppedSessions.set(sessionId, { agentId, stoppedAt: pending.startedAt });
+        this.localStoppedSessions.set(sessionId, {
+          agentId,
+          stoppedAt: pending.startedAt,
+        });
       }
       this.notifyListeners(true);
     };
@@ -884,10 +897,14 @@ class SSESubscriptionManager {
   private connectHTTP(): void {
     this.abortController = new AbortController();
     const controller = this.abortController;
+    const sourceScope = this.getSnapshotScope();
+    const isCurrentConnection = () =>
+      !controller.signal.aborted && this.abortController === controller;
 
     const connectToStream = async () => {
       let authFailureDispatched = false;
       const emitAuthFailure = (reason?: string) => {
+        if (!isCurrentConnection()) return;
         if (authFailureDispatched) {
           return;
         }
@@ -927,6 +944,7 @@ class SSESubscriptionManager {
                 });
               })();
 
+        if (!isCurrentConnection()) return;
         if (!response.ok) {
           let parsedBody: unknown = null;
           let rawBody = '';
@@ -969,6 +987,8 @@ class SSESubscriptionManager {
           ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
           : null;
 
+        if (!isCurrentConnection()) return;
+
         debugLog('✅ [SSEManager] Connected via HTTP SSE');
         this.isConnecting = false;
         this.updateConnectionState('connected');
@@ -981,6 +1001,7 @@ class SSESubscriptionManager {
 
         while (true) {
           const { done, value } = await reader.read();
+          if (!isCurrentConnection()) return;
           if (done) {
             debugLog('✅ [SSEManager] Stream ended');
             this.scheduleReconnect();
@@ -1017,10 +1038,11 @@ class SSESubscriptionManager {
                   return;
                 }
               }
+              if (!isCurrentConnection()) return;
               // Update last event time for inactivity watchdog
               this.lastEventTime = Date.now();
               if (event.type === 'sessions' && Array.isArray(event.sessions)) {
-                this.updateSessions(event.sessions);
+                this.updateSessions(event.sessions, sourceScope);
               } else if (event.type === 'history_refresh') {
                 this.requestRecentHistoryRefresh();
               } else if (event.type === 'session_event' && event.event) {
@@ -1032,6 +1054,7 @@ class SSESubscriptionManager {
           }
         }
       } catch (error) {
+        if (!isCurrentConnection()) return;
         const transientTunnelFailure = this.isTransientTunnelStreamFailure(error);
         if (controller.signal.aborted) {
           debugLog('🔌 [SSEManager] Connection aborted');
@@ -1148,7 +1171,9 @@ class SSESubscriptionManager {
         if (queryClient?.invalidateQueries) {
           queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
           if (updatedAgentId) {
-            queryClient.invalidateQueries({ queryKey: agentKeys.detail(updatedAgentId) });
+            queryClient.invalidateQueries({
+              queryKey: agentKeys.detail(updatedAgentId),
+            });
           }
           queryClient.invalidateQueries({ queryKey: ['memories'] });
         }
@@ -1184,14 +1209,38 @@ class SSESubscriptionManager {
           : undefined;
       const toolName =
         toolData && typeof toolData === 'object'
-          ? ((toolData as { toolName?: string; name?: string; toolId?: string; tool_id?: string })
-              .toolName ??
-            (toolData as { toolName?: string; name?: string; toolId?: string; tool_id?: string })
-              .name ??
-            (toolData as { toolName?: string; name?: string; toolId?: string; tool_id?: string })
-              .toolId ??
-            (toolData as { toolName?: string; name?: string; toolId?: string; tool_id?: string })
-              .tool_id ??
+          ? ((
+              toolData as {
+                toolName?: string;
+                name?: string;
+                toolId?: string;
+                tool_id?: string;
+              }
+            ).toolName ??
+            (
+              toolData as {
+                toolName?: string;
+                name?: string;
+                toolId?: string;
+                tool_id?: string;
+              }
+            ).name ??
+            (
+              toolData as {
+                toolName?: string;
+                name?: string;
+                toolId?: string;
+                tool_id?: string;
+              }
+            ).toolId ??
+            (
+              toolData as {
+                toolName?: string;
+                name?: string;
+                toolId?: string;
+                tool_id?: string;
+              }
+            ).tool_id ??
             null)
           : null;
       const toolAction =
@@ -1206,11 +1255,27 @@ class SSESubscriptionManager {
           : undefined);
       const executionIdRaw =
         toolData && typeof toolData === 'object'
-          ? ((toolData as { id?: string; executionId?: string; toolExecutionId?: string }).id ??
-            (toolData as { id?: string; executionId?: string; toolExecutionId?: string })
-              .executionId ??
-            (toolData as { id?: string; executionId?: string; toolExecutionId?: string })
-              .toolExecutionId ??
+          ? ((
+              toolData as {
+                id?: string;
+                executionId?: string;
+                toolExecutionId?: string;
+              }
+            ).id ??
+            (
+              toolData as {
+                id?: string;
+                executionId?: string;
+                toolExecutionId?: string;
+              }
+            ).executionId ??
+            (
+              toolData as {
+                id?: string;
+                executionId?: string;
+                toolExecutionId?: string;
+              }
+            ).toolExecutionId ??
             null)
           : null;
       const executionId =
@@ -1336,7 +1401,9 @@ class SSESubscriptionManager {
           );
         })();
         if (eventType === 'tool_start') {
-          const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
+          const toolPayload = normalizedEvent as {
+            data?: Record<string, unknown> | null;
+          };
           const { toolData, toolArgs, toolMeta, toolName, executionId } =
             resolvedToolData ?? resolveToolData(toolPayload);
           const isPendingApproval = resolveIsPendingToolApproval({
@@ -1404,7 +1471,9 @@ class SSESubscriptionManager {
         }
         if (shouldMarkStreaming) {
           if (eventType === 'tool_start') {
-            const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
+            const toolPayload = normalizedEvent as {
+              data?: Record<string, unknown> | null;
+            };
             const { executionId } = resolveToolData(toolPayload);
             this.markToolExecutionStart(sessionId, executionId);
             this.syncToolExecutionState(session, sessionId);
@@ -1427,7 +1496,9 @@ class SSESubscriptionManager {
     if (eventType === 'tool_complete' || eventType === 'tool_error') {
       let shouldRefreshRecentHistory = false;
       if (session) {
-        const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
+        const toolPayload = normalizedEvent as {
+          data?: Record<string, unknown> | null;
+        };
         const resolvedToolCompletionData = resolveToolData(toolPayload);
         const { executionId } = resolvedToolCompletionData;
         const normalizedApprovalStatus =
@@ -1474,6 +1545,7 @@ class SSESubscriptionManager {
       this.recentlyEndedSessions.delete(sessionId);
       session.status = 'active';
       session.executionStatus = undefined;
+      session.turnEnded = false;
       session.prewarm = false;
       session.awaitingUserMessage = false;
       session.lastActivity = Date.now();
@@ -1485,6 +1557,7 @@ class SSESubscriptionManager {
         const stoppedAt = Date.now();
         session.status = 'stopped';
         session.messageStreamActive = false;
+        session.turnEnded = true;
         session.hasPendingApproval = false;
         session.pausedAction = null;
         session.awaitingUserMessage = false;
@@ -1512,6 +1585,7 @@ class SSESubscriptionManager {
         session.pausedAction = null;
         session.status = 'stopped';
         session.awaitingUserMessage = false;
+        session.turnEnded = true;
         session.recentStopAt = undefined;
         this.clearToolExecutionState(sessionId);
         if (this.isElectron && !hasSessionSubscription && session.agentId) {
@@ -1544,7 +1618,15 @@ class SSESubscriptionManager {
    * Update sessions from backend SSE event.
    * Reconcile authoritative provider snapshots with explicit local send/stop transitions.
    */
-  private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
+  private getSnapshotScope(): string {
+    const scope = useRemoteScopeStore.getState();
+    return JSON.stringify([scope.enabled, scope.deviceId ?? scope.activeContext?.deviceId ?? null]);
+  }
+
+  private updateSessions(
+    snapshots: ActiveSessionSnapshot[],
+    sourceScope = this.getSnapshotScope()
+  ): void {
     // Debug logging - only log counts to avoid performance overhead with large sets
     debugLog(
       `📊 [SSEManager] updateSessions: ${snapshots.length} snapshots, ${this.localStoppedSessions.size} local stopped`
@@ -1693,6 +1775,7 @@ class SSESubscriptionManager {
 
       const isStopped = normalizedStatus === 'stopped';
       const session: ActiveSession = {
+        sourceScope,
         streamId: snapshot.streamId,
         agentId: snapshot.agentId,
         sessionId: snapshot.sessionId,
@@ -1707,10 +1790,11 @@ class SSESubscriptionManager {
         title: snapshot.title,
         provider: snapshot.provider,
         providerProcessAlive: snapshot.providerProcessAlive,
+        turnEnded: isStopped,
         hasPendingApproval: !isStopped && (snapshot.hasPendingApproval ?? false),
         pausedAction: isStopped ? null : (snapshot.pausedAction ?? null),
         prewarm: snapshot.prewarm ?? false,
-        awaitingUserMessage: !isStopped && (snapshot.awaitingUserMessage ?? false),
+        awaitingUserMessage: snapshot.awaitingUserMessage ?? false,
         recentPreviewFramePath: snapshot.recentPreviewFramePath ?? null,
         previewFramePath: snapshot.previewFramePath ?? null,
         screenshotPath: snapshot.screenshotPath ?? null,
@@ -1733,7 +1817,7 @@ class SSESubscriptionManager {
         session.messageStreamActive = false;
         session.hasPendingApproval = false;
         session.pausedAction = null;
-        session.awaitingUserMessage = false;
+        session.awaitingUserMessage = snapshot.awaitingUserMessage ?? false;
         this.clearToolExecutionState(sessionId);
         hasStopOrEndTransition = true;
       }
@@ -1789,7 +1873,8 @@ class SSESubscriptionManager {
       }
     }
 
-    for (const sessionId of previousSessions.keys()) {
+    for (const [sessionId, previousSession] of previousSessions) {
+      if (previousSession.sourceScope && previousSession.sourceScope !== sourceScope) continue;
       if (this.localPendingTurns.has(sessionId)) continue;
       if (!currentSessionIds.has(sessionId)) {
         debugLog(`🛑 [SSEManager] Removing session absent from active snapshot: ${sessionId}`);
@@ -1866,11 +1951,13 @@ class SSESubscriptionManager {
       }
       session.status = 'active';
       session.executionStatus = undefined;
+      session.turnEnded = false;
       session.prewarm = false;
       session.lastActivity = Date.now();
       this.notifyListeners();
     } else if (lastEvent.type === 'session_finalized') {
       this.localPendingTurns.delete(sessionId);
+      session.turnEnded = true;
       const stoppedAt = Date.now();
       this.localStoppedSessions.set(sessionId, {
         agentId: session.agentId,
@@ -1903,6 +1990,7 @@ class SSESubscriptionManager {
         this.notifyListeners(true);
       }
     } else if (lastEvent.type === 'stopped' || lastEvent.type === 'session_stop') {
+      session.turnEnded = true;
       const stoppedAt = Date.now();
       this.localStoppedSessions.set(sessionId, {
         agentId: session.agentId,
@@ -1936,6 +2024,7 @@ class SSESubscriptionManager {
         this.notifyListeners(true);
       }
     } else if (lastEvent.type === 'session_end' || lastEvent.type === 'ended') {
+      session.turnEnded = true;
       // Session ended (success) - update status and unsubscribe
       let changed = false;
       session.lastActivity = Date.now();
@@ -1997,12 +2086,14 @@ class SSESubscriptionManager {
     this.notifyListeners(true);
   }
 
-  forceReconnectForScopeChange(): void {
-    this.localPendingTurns.clear();
-    this.sessions.clear();
-    this.recentlyEndedSessions.clear();
-    this.localStoppedSessions.clear();
-    this.notifyListeners(true);
+  forceReconnectForScopeChange(preserveSessions = false): void {
+    if (!preserveSessions) {
+      this.localPendingTurns.clear();
+      this.sessions.clear();
+      this.recentlyEndedSessions.clear();
+      this.localStoppedSessions.clear();
+      this.notifyListeners(true);
+    }
     this.forceReconnect();
   }
 
@@ -2103,7 +2194,9 @@ class SSESubscriptionManager {
     const useIdleCallback = typeof window.requestIdleCallback === 'function';
     const schedule = (callback: () => void): number => {
       if (useIdleCallback) {
-        return window.requestIdleCallback(callback, { timeout: 800 }) as unknown as number;
+        return window.requestIdleCallback(callback, {
+          timeout: 800,
+        }) as unknown as number;
       }
       return window.setTimeout(callback, 800);
     };

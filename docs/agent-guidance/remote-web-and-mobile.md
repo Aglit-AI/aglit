@@ -1,5 +1,64 @@
 # Aglit guidance
 
+## Sending-conversation device identity
+
+Task and chat origin links use the verified signing device identity when supplied.
+Otherwise, use `RemoteAccessService.getRegisteredDeviceId()`, the same resolver
+used by device registration. It preserves configured managed-runtime guards and
+the persisted `remoteAccessDeviceId`; a VM hostname hash is only the registration
+fallback. Never duplicate this policy in provenance with environment/hardware
+fallbacks. Employee directory, discovery, task dispatch/control, receipt migration,
+and device metadata use the same resolver. The hardware hash helper is private to
+registration/diagnostics; it is not an exported routing resolver. If resolution
+fails, omit provenance and reject employee operations rather than emit or use a
+hardware identity.
+Preserve the sending session and workspace; never substitute the receiving
+conversation or infer access from a link.
+
+```mermaid
+flowchart LR
+  Registration[Remote device registration] --> Identity[Registered device ID resolver]
+  Provenance[Sending chat or task provenance] --> Signer{Verified signer supplied?}
+  Signer -->|No| Identity
+  Signer -->|Yes| Signed[Verified signing device ID]
+  Identity --> Origin[Source session and workspace link]
+  Signed --> Origin
+```
+
+## Agent settings: permissions and team access
+
+The Agent Settings dialog has separate Permissions and Access tabs. Permissions
+shows the agent's tools and website, folder, and app capabilities. Access opens
+the existing authenticated team access policy: allowed emails, invitations,
+approval requests, delivery status, and email whitelist patterns. The selected
+workspace's team identity takes precedence over the device's employee team.
+The backend policy remains authoritative for access and management rights;
+showing a tab or selecting a team never grants permission.
+
+```mermaid
+flowchart LR
+  Settings[Agent Settings] --> Permissions[Permissions: tools and profiles]
+  Settings --> Access[Access: selected workspace team]
+  Access --> Policy[Authenticated team access API]
+  Policy --> Emails[Allowed emails and invitations]
+  Policy --> Whitelist[Email whitelist]
+```
+
+## Employee switch loading
+
+Employee selection keeps the account shell, selector and new-chat composer mounted
+while bootstrap is `booting` after a previously authorized session. The selected
+desktop area and selector show connection progress; runtime readiness and sending
+remain disabled until the new scope passes authentication. Initial bootstrap and
+login/2FA/error states still gate the shell. Route selection never grants runtime access.
+
+```mermaid
+flowchart LR
+  Ready[Authenticated shell] -->|Select employee| Pending[Retain shell; show selector and stream progress]
+  Pending -->|New scope authenticated| Ready
+  Pending -->|Login, 2FA or access failure| Gate[Replace shell with auth or error gate]
+```
+
 This guide now lives in the [aglit-remote-development skill](../../codex-skills/aglit-remote-development/SKILL.md). Its [maintained reference](../../codex-skills/aglit-remote-development/references/guidance.md) preserves the detailed guidance.
 
 ## Disabling automatic task triggers

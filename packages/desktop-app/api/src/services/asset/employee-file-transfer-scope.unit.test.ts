@@ -8,6 +8,7 @@ import {
   isEmployeeTaskDelegationAuthorized,
   parseEmployeeFileTransferManifest,
 } from '@aglit-ai/types/employee-task-delegation';
+let mockRegisteredDeviceId = 'manager-device';
 const mockTasks = {
   getTaskForExecution: jest.fn(),
   resolveTaskBySessionId: jest.fn(),
@@ -31,7 +32,9 @@ const mockAssignments = [
 ];
 jest.mock('tsyringe', () => ({
   container: {
-    resolve: (type: any) => (type.name === 'FileStorageManager' ? mockStorage : mockTasks),
+    resolve: (type: any) => type.name === 'RemoteAccessService'
+      ? { getRegisteredDeviceId: async () => mockRegisteredDeviceId }
+      : (type.name === 'FileStorageManager' ? mockStorage : mockTasks),
   },
 }));
 jest.mock('../core/file-storage-manager', () => ({
@@ -47,7 +50,7 @@ jest.mock('../chat/session-path-resolver', () => ({
 jest.mock('../workspace/workspace-service', () => ({
   getManagedWorkspaceDeviceAssignments: async () => mockAssignments,
 }));
-jest.mock('../remote/remote-access-service', () => ({ getDeviceId: () => 'manager-device' }));
+jest.mock('../remote/remote-access-service', () => ({ RemoteAccessService: class RemoteAccessService {} }));
 jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({
   resolveWorkspaceScope: async () => ({ workspaceId: 'workspace', workspaceIdSource: 'session' }),
 }));
@@ -83,6 +86,7 @@ const catalog = {
 } as any;
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRegisteredDeviceId = 'manager-device';
   delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
   delete process.env.AGLIT_MANAGED_DEVICE_ID;
   mockTasks.resolveTaskBySessionId.mockResolvedValue(null);
@@ -131,7 +135,7 @@ it('denies an unrelated manager even with matching session names', async () => {
   ).rejects.toThrow('ownership mismatch');
 });
 it('allows teammates through the communication relationship and an exact recipient run', async () => {
-  process.env.AGLIT_MANAGED_DEVICE_ID = 'b-device';
+  mockRegisteredDeviceId = 'b-device';
   const scope = {
     ...delegation,
     sourceDeviceId: 'a-device',
@@ -223,7 +227,7 @@ it('lets an unticketed manager send without manufacturing a task run', async () 
   ).toBeUndefined();
 });
 it('constructs current team return scope without historical parent bindings', async () => {
-  process.env.AGLIT_MANAGED_DEVICE_ID = 'a-device';
+  mockRegisteredDeviceId = 'a-device';
   mockTasks.getTaskForExecution.mockResolvedValue({
     id: 'task-a',
     workspaceId: 'workspace',

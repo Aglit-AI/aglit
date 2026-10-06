@@ -8,6 +8,9 @@ $defs:
       content:
         type: string
         description: The todo item content/description.
+      completionGuidance:
+        type: string
+        description: Required agent guidance for the high-quality mobile image or earlier source execution needed to complete this todo.
       status:
         type: string
         enum:
@@ -60,6 +63,7 @@ $defs:
       - id
       - content
       - status
+      - completionGuidance
     additionalProperties: false
   TodoAddInput:
     type: object
@@ -72,7 +76,7 @@ $defs:
         type: array
         items:
           type: string
-        description: "Array of todo names to add. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained 'and/etc.' outcomes; put acceptance criteria in surrounding task context. Preserve an exact name explicitly supplied by the user."
+        description: "Array of todo names to add. Every todo must be completed with a high-quality, inspected image showing the result or an earlier successful source tool execution ID whose result renders to a mobile notification image. Never use the completion call's own ID or a status receipt. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Preserve an exact name explicitly supplied by the user."
         minItems: 1
     required:
       - action
@@ -80,7 +84,7 @@ $defs:
     additionalProperties: false
   TodoMarkDoneInput:
     type: object
-    description: 'Mark a todo as completed or cancelled. Completion requires a clear completionSummary; scoped evidence is optional. Intermediate steps remain visible for hourly review. Cancellation requires cancelledType + cancelledReason.'
+    description: 'Mark a todo as completed or cancelled. Completion requires a clear completionSummary and evidence that resolves to a notification image. Cancellation requires cancelledType + cancelledReason.'
     properties:
       action:
         type: string
@@ -91,8 +95,8 @@ $defs:
         description: ID of the todo to mark.
       proof:
         type: object
-        description: Optional supporting evidence for hourly review. Match the evidence to the claimed result. Never reference the todo completion execution or a task-status receipt. Image, video, audio, and other scoped session assets are accepted; a notification image is derived automatically when needed.
-        anyOf:
+        description: Required completion evidence. Supply exactly one high-quality inspected image/file reference or an earlier successful source tool execution ID that proves the claimed result and renders to a mobile notification image. Never reference this completion execution, another todo execution, or a task-status receipt. For UI outcomes, use a readable screenshot of the finished UI. Other media derive a notification image automatically.
+        oneOf:
           - required:
               - filePath
           - required:
@@ -117,7 +121,7 @@ $defs:
           toolExecutionId:
             type: string
             minLength: 1
-            description: ID of a successful completed tool execution in this session. Its image or video output is used as proof when available; nonvisual results retain the original audited execution without an image capture. Supply this instead of filePath or assetUri.
+            description: Copy the Tool Execution ID returned by an earlier successful completed source tool in this session. It must precede this completion call; never use this call's own ID, a todo execution, or a task-status receipt. Its image/video output or actual audited result preview becomes the mobile notification image. Supply this instead of a file/image reference.
           mimeType:
             type: string
             minLength: 1
@@ -182,6 +186,7 @@ $defs:
     oneOf:
       - required:
           - completionSummary
+          - proof
       - required:
           - cancelledType
           - cancelledReason
@@ -228,9 +233,12 @@ $defs:
               type: string
             content:
               type: string
+            completionGuidance:
+              type: string
           required:
             - id
             - content
+            - completionGuidance
           additionalProperties: false
         description: Minimal identities of the newly created todo items.
       summary:

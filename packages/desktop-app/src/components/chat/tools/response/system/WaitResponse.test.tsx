@@ -12,16 +12,37 @@ jest.mock('../../../live-stream/ToolLiveStreamPreview', () => ({
 const renderResponse = (element: ReactElement) => renderToStaticMarkup(element);
 
 describe('WaitResponse', () => {
+  it('recovers only the safe backend summary from a compact MCP envelope', () => {
+    const markup = renderResponse(
+      <WaitResponse
+        args={{ action: 'wait' }}
+        result={{
+          content: [
+            {
+              type: 'text',
+              text: 'Wait finished\nThe action has finished and its result is ready.\n\n[SYSTEM HINT] private coordination',
+            },
+          ],
+          structuredContent: { target: { windowId: 'system' } },
+        }}
+      />
+    );
+    expect(markup).toContain('Wait finished');
+    expect(markup).toContain('The action has finished and its result is ready.');
+    expect(markup).not.toContain('private coordination');
+  });
   it('shows backend mailbox presentation without provider instructions', () => {
     const markup = renderResponse(
       <WaitResponse
         args={{ seconds: 1 }}
         result={{ content: [{ type: 'text', text: '[SYSTEM HINT] private coordination' }] }}
-        _meta={{ result: {
-          interruptedByUserMessage: true,
-          statusLabel: 'New message received',
-          statusDetail: 'The wait ended early so the assistant can respond.',
-        } }}
+        _meta={{
+          result: {
+            interruptedByUserMessage: true,
+            statusLabel: 'New message received',
+            statusDetail: 'The wait ended early so the assistant can respond.',
+          },
+        }}
       />
     );
     expect(markup).toContain('New message received');
@@ -34,7 +55,9 @@ describe('WaitResponse', () => {
     const markup = renderResponse(
       <WaitResponse
         args={{ seconds: 1 }}
-        result={'New message received\nThe wait ended early so the assistant can respond.\n\n[SYSTEM HINT] private coordination'}
+        result={
+          'New message received\nThe wait ended early so the assistant can respond.\n\n[SYSTEM HINT] private coordination'
+        }
         _meta={{ displayName: 'System', isExecuting: false }}
       />
     );

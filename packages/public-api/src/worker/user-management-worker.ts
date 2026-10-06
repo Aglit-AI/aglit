@@ -8,7 +8,7 @@
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import { isManagedDeviceViewerAuthorized } from './remote-access/managed-device-viewer-access';
+import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/managed-device-viewer-access';
 import {
   isFixedReviewLoginCode,
   isFixedReviewLoginEmail,
@@ -146,6 +146,7 @@ type Variables = {
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_CHAT_STARS?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
+  TEAM_ACCESS_STATE?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
@@ -948,10 +949,8 @@ const getAppleMobileBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.
 const requiresSandboxInDevelopment = (env: Env): boolean =>
   env.ENVIRONMENT === 'development' && env.APNS_USE_SANDBOX !== 'true';
 
-// =============================================================================
-// PUSH NOTIFICATION HELPERS
-// =============================================================================
-
+// ======================================================================// PUSH NOTIFICATION HELPERS
+// ======================================================================
 // KV key prefixes for push device storage
 const PUSH_DEVICE_PREFIX = 'push-device:'; // {userId}:{deviceId} -> RegisteredPushDevice
 const PUSH_USER_DEVICES_PREFIX = 'push-user-devices:'; // {userId} -> string[] (device IDs)
@@ -2195,9 +2194,10 @@ const listScopedSharedDevicesForMemberships = async (
   return rows.sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
 };
 
-const listManagedRegistryDevicesForUser = (
+const listManagedRegistryDevicesForUser = async (
+  env: import('./team-access-state').TeamAccessEnv,
   authenticatedUser: AuthenticatedContextUser | undefined
-): Array<{
+): Promise<Array<{
   deviceId: string;
   deviceName: string;
   platform?: RegisteredDevicePlatform;
@@ -2216,13 +2216,17 @@ const listManagedRegistryDevicesForUser = (
   lastSeen?: string;
   isHealthy?: boolean;
   managedWorkspaces?: Array<Record<string, unknown>>;
-}> => {
+}>> => {
   const normalizedUserId = authenticatedUser?.id?.trim() || '';
   const normalizedEmail = authenticatedUser?.email?.trim().toLowerCase() || '';
   if (!normalizedUserId && !normalizedEmail) {
     return [];
   }
 
+  const allowedIds = new Set<string>();
+  for (const device of MANAGED_DEVICE_REGISTRY) {
+    if (device.deviceId && await isManagedDeviceViewerAuthorizedWithTeamAccess(env, device.deviceId, normalizedEmail)) allowedIds.add(device.deviceId);
+  }
   return MANAGED_DEVICE_REGISTRY.flatMap(device => {
     const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
     if (!deviceId) {
@@ -2233,7 +2237,7 @@ const listManagedRegistryDevicesForUser = (
           .filter((tag): tag is string => typeof tag === 'string')
           .map(tag => tag.trim().toLowerCase())
       : [];
-    if (!isManagedDeviceViewerAuthorized(deviceId, normalizedEmail)) {
+    if (!allowedIds.has(deviceId)) {
       return [];
     }
 
@@ -3201,10 +3205,8 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   await next();
 };
 
-// =============================================================================
-// USER MANAGEMENT ROUTES
-// =============================================================================
-
+// ======================================================================// USER MANAGEMENT ROUTES
+// ======================================================================
 const USER_WORKER_ROOT_PUBLIC_ROUTES = [
   buildRouteMatcher('GET', /^\/oauth\/microsoft\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
@@ -4387,7 +4389,7 @@ app.post('/create-with-oauth', async c => {
     let usedNativeGoogleLoginIdentityToken = false;
 
     if (requestBody.provider === 'apple') {
-      // ==================== Apple Sign In Flow ====================
+      // ==================== Apple Sign In Flow =============
       provider = 'apple';
       infoLog('🍎 [Hono] Processing Apple Sign In request');
 
@@ -4482,7 +4484,7 @@ app.post('/create-with-oauth', async c => {
         hasRefreshToken: !!refreshToken,
       });
     } else if (requestBody.provider === 'google') {
-      // ==================== Google Sign In Flow ====================
+      // ==================== Google Sign In Flow =============
       provider = 'google';
       const {
         authorizationCode,
@@ -4647,7 +4649,7 @@ app.post('/create-with-oauth', async c => {
         googleUserId: userId,
       });
     } else if (requestBody.provider === 'facebook') {
-      // ==================== Facebook Login Flow ====================
+      // ==================== Facebook Login Flow =============
       provider = 'facebook';
       const { authorizationCode, redirectUri } = requestBody;
       const normalizedRedirectUri = redirectUri?.trim() || null;
@@ -5003,7 +5005,7 @@ app.post('/create-with-oauth', async c => {
       );
     }
 
-    // ==================== Common User Creation/Update Logic ====================
+    // ==================== Common User Creation/Update Logic =============
     const normalizedUserEmail = normalizeEmailAddress(userEmail);
     if (!normalizedUserEmail) {
       return c.json(
@@ -6355,10 +6357,8 @@ app.post('/me/logout', requireAuth, async c => {
   }
 });
 
-// =============================================================================
-// REMOTE ACCESS TUNNEL MANAGEMENT
-// =============================================================================
-
+// ======================================================================// REMOTE ACCESS TUNNEL MANAGEMENT
+// ======================================================================
 const registerRemoteAccess = async (c: any) => {
   const authenticatedUser = c.get('authenticatedUser');
 
@@ -6592,10 +6592,8 @@ app.get('/me/remote-access', requireAuth, async c => {
   }
 });
 
-// =============================================================================
-// MULTI-DEVICE REMOTE ACCESS ENDPOINTS
-// =============================================================================
-
+// ======================================================================// MULTI-DEVICE REMOTE ACCESS ENDPOINTS
+// ======================================================================
 /**
  * POST /me/devices
  * Register or update a user-owned device for remote access.
@@ -6677,7 +6675,7 @@ app.post('/me/devices', requireAuth, async c => {
     const normalizedSpecs =
       normalizeRegisteredDeviceSpecs(body.specs) ||
       normalizeRegisteredDeviceSpecs(existingDevice?.specs);
-    const managedRegistryDevice = listManagedRegistryDevicesForUser(authenticatedUser).find(
+    const managedRegistryDevice = (await listManagedRegistryDevicesForUser(c.env, authenticatedUser)).find(
       device => device.deviceId === deviceId
     );
     const managedWorkspaces = Array.isArray(managedRegistryDevice?.managedWorkspaces)
@@ -6898,7 +6896,7 @@ app.get('/me/devices', requireAuth, async c => {
       );
       return [];
     });
-    const managedDevices = listManagedRegistryDevicesForUser(acting.subject);
+    const managedDevices = (await listManagedRegistryDevicesForUser(c.env, acting.subject));
     const managedLiveRowsList = await Promise.all(
       managedDevices.map(async device => {
         const live = await loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId).catch(error => {
@@ -7141,10 +7139,8 @@ app.get('/me/devices', requireAuth, async c => {
   }
 });
 
-// =============================================================================
-// PUSH NOTIFICATION DEVICE REGISTRATION (KV STORAGE)
-// =============================================================================
-
+// ======================================================================// PUSH NOTIFICATION DEVICE REGISTRATION (KV STORAGE)
+// ======================================================================
 /**
  * POST /me/push/diagnostic
  * Receive diagnostic info from mobile app when push notification registration fails
@@ -7332,7 +7328,7 @@ export const authorizeChatStarScope = async (
   const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
   if (!user?.id) return false;
   const acting = await resolveCurrentDeviceActingContext(c, user);
-  const managed = listManagedRegistryDevicesForUser(acting.subject).find(
+  const managed = (await listManagedRegistryDevicesForUser(c.env, acting.subject)).find(
     device => device.deviceId === choice.deviceId
   );
   if (managed?.managedWorkspaces?.some(

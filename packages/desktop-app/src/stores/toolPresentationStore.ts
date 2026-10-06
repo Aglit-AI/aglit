@@ -1,15 +1,14 @@
 import type { ReactNode } from 'react';
 
-import { create } from 'zustand';
-
 import {
-  createToolPresentation,
-  getToolActionInputSchema,
-  getToolSchema,
   type SessionPausedAction,
   type ToolExecutionRecord,
   type ToolPresentation,
+  createToolPresentation,
+  getToolActionInputSchema,
+  getToolSchema,
 } from '@aglit-ai/types';
+import { create } from 'zustand';
 
 import { doesExecutionMatchPendingApproval } from '../components/chat/shared/toolPresentationModel';
 import {
@@ -210,7 +209,7 @@ export const resolveToolPresentationModel = ({
     persistedActionLabel.toLowerCase() === reason.trim().toLowerCase() &&
     canonicalSchemaActionLabel
       ? canonicalSchemaActionLabel
-      : persistedActionLabel;
+      : (persistedActionLabel ?? canonicalSchemaActionLabel);
   const actionTitle = operationLabel ?? displayName;
 
   return {

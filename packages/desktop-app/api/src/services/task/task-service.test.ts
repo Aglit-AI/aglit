@@ -189,6 +189,95 @@ describe('TaskService email trigger runtime state', () => {
     jest.restoreAllMocks();
   });
 
+  it('reconciles the final completed todo into the dashboard task state', async () => {
+    const sessionId = 'todo-completion-session';
+    const task = await taskService.createTask({
+      chatSessionId: sessionId, name: 'Finish checklist', status: 'active', trigger: [],
+      sequence: createEmailTask().sequence,
+    } as any);
+    const sessionPath = getAgentSessionPath(storageManager, 'root-agent', sessionId, { ensureDirectory: true });
+    const todoPath = path.join(sessionPath, 'todo-list.json');
+    fs.writeFileSync(todoPath, JSON.stringify({ items: [{ id: 'todo-1', type: 'todo', status: 'pending' }] }));
+    expect(await taskService.reconcileChatSessionTaskTodos(sessionId, 'root-agent')).toBeNull();
+    fs.writeFileSync(todoPath, JSON.stringify({ items: [{ id: 'todo-1', type: 'todo', status: 'completed' }] }));
+    expect(await taskService.reconcileChatSessionTaskTodos(sessionId, 'wrong-agent')).toBeNull();
+    expect(await taskService.reconcileChatSessionTaskTodos(sessionId, 'root-agent'))
+      .toMatchObject({ id: task.id, status: 'completed', resolution: 'completed' });
+    expect((await taskService.listTasks()).find(row => row.id === task.id)?.status).toBe('completed');
+    expect(await taskService.reconcileChatSessionTaskTodos(sessionId, 'root-agent')).toBeNull();
+  });
+
+  it('persists chat completion in the managed runtime overlay without a shadow local task', async () => {
+    const taskId = 'managed-chat-completion';
+    const sessionId = 'managed-chat-completion-session';
+    const bundleRoot = path.join(tempRoot, 'managed-chat-completion-workspace');
+    writeBundledWorkspace(bundleRoot, { directory: 'aglit-workspace', workspaceId: 'ws_aglit', taskId });
+    const sourcePath = path.join(bundleRoot, 'aglit-workspace/tasks/tasks.json');
+    const sourceBefore = fs.readFileSync(sourcePath, 'utf8');
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+    await taskService.updateTask(taskId, { chatSessionId: sessionId });
+    await taskService.syncChatSessionTaskMetadata(sessionId, {
+      status: 'completed', resolution: 'completed', resolutionNote: 'Reviewed original evidence.',
+    });
+    expect((await taskService.listTasks()).find(row => row.id === taskId))
+      .toMatchObject({ status: 'completed', resolutionNote: 'Reviewed original evidence.' });
+    expect(await storageManager.get('managed-task-runtime', `runtime:${taskId}`))
+      .toMatchObject({ status: 'completed', resolution: 'completed' });
+    expect(await storageManager.get('tasks', `task:${taskId}`)).toBeFalsy();
+    expect(fs.readFileSync(sourcePath, 'utf8')).toBe(sourceBefore);
+  });
+
+  it.each([false, true])('persists attention lifecycle for managed=%s without losing holds', async managed => {
+    let taskId = 'attention-lifecycle';
+    let sourcePath: string | undefined;
+    let sourceBefore: string | undefined;
+    if (managed) {
+      const bundleRoot = path.join(tempRoot, 'attention-workspace');
+      writeBundledWorkspace(bundleRoot, { directory: 'aglit-workspace', workspaceId: 'ws_aglit', taskId });
+      sourcePath = path.join(bundleRoot, 'aglit-workspace/tasks/tasks.json');
+      sourceBefore = fs.readFileSync(sourcePath, 'utf8');
+      process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+      process.env.AGLIT_MANAGED_DEVICE = '1';
+      process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+      invalidateManagedResourcesSnapshotCache(storageManager);
+    } else {
+      taskId = (await taskService.createTask({ name: 'Review outcome', status: 'active', trigger: [], sequence: createEmailTask().sequence } as any)).id;
+    }
+    const reason = 'Owner: attach working acceptance proof, then mark complete.';
+    await taskService.updateTask(taskId, { status: 'completed', resolution: 'completed', resolutionNote: 'Prior completion' });
+    const reopenedUpdate = await taskService.updateTask(taskId, { attentionReason: ` ${reason} ` });
+    expect(reopenedUpdate).toMatchObject({ status: 'active', attentionReason: reason });
+    expect(reopenedUpdate.resolution).toBeUndefined();
+    expect(reopenedUpdate.resolutionNote).toBeUndefined();
+    const reopened = (await taskService.listTasks()).find(row => row.id === taskId)!;
+    expect(reopened.attentionReason).toBe(reason);
+    expect(reopened.resolution).toBeUndefined();
+    expect(reopened.resolutionNote).toBeUndefined();
+    await taskService.updateTask(taskId, { status: 'paused' });
+    expect(await taskService.updateTask(taskId, { attentionReason: null }))
+      .toMatchObject({ status: 'paused', attentionReason: null });
+    await taskService.updateTask(taskId, { attentionReason: reason });
+    expect((await taskService.listTasks()).find(row => row.id === taskId))
+      .toMatchObject({ status: 'paused', attentionReason: reason });
+    expect(await taskService.updateTask(taskId, { status: 'completed', resolution: 'completed' }))
+      .toMatchObject({ status: 'completed', attentionReason: null });
+    if (managed) {
+      expect(await storageManager.get('managed-task-runtime', `runtime:${taskId}`))
+        .toMatchObject({ status: 'completed', attentionReason: null });
+      expect(await storageManager.get('tasks', `task:${taskId}`)).toBeFalsy();
+      expect(fs.readFileSync(sourcePath!, 'utf8')).toBe(sourceBefore);
+    }
+  });
+
+  it.each([' ', 'x'.repeat(2001), 42])('rejects invalid attention before changing task state', async attentionReason => {
+    const task = await taskService.createTask({ name: 'Validate review gap', status: 'active', trigger: [], sequence: createEmailTask().sequence } as any);
+    await expect(taskService.updateTask(task.id, { status: 'completed', attentionReason } as any)).rejects.toThrow('Invalid task attentionReason');
+    expect((await taskService.listTasks()).find(row => row.id === task.id)?.status).toBe('active');
+  });
+
   it('lets an authenticated employee task allocate its canonical ticket', async () => {
     const taskId = `et-${'a'.repeat(40)}`;
     const task = await taskService.createTask(

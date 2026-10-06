@@ -24,6 +24,21 @@ describe('resolveTaskAdmissionBannerState', () => {
     ).toEqual({ visible: false, title: '' });
   });
 
+  it.each(['interrupted', 'queued'])(
+    'hides a user stop before task polling catches up (%s)',
+    executionStatus => {
+      expect(
+        resolveTaskAdmissionBannerState({
+          ...defaults,
+          executionStatus,
+          taskStatus: 'active',
+          queued: true,
+          userStopped: true,
+        })
+      ).toEqual({ visible: false, title: '' });
+    }
+  );
+
   it('shows interrupted work as paused', () => {
     expect(
       resolveTaskAdmissionBannerState({

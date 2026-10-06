@@ -24,6 +24,7 @@ import {
   UpdateTaskRequest,
 } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
+import { isEmployeePeerCoordinationAction } from '@aglit-ai/types/employee-task-delegation';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { container } from 'tsyringe';
@@ -73,6 +74,7 @@ import { handleTaskApprovalAction } from '../../../../task/task-approval-runtime
 import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
+import { recordProjectProgress } from '../../../../task/canonical-work-progress';
 import {
   getManagedWorkspaceAgent,
   getManagedWorkspaceDeviceAssignments,
@@ -759,6 +761,39 @@ export class TaskTool extends BaseTool {
     }
 
     try {
+      if (action === 'record_project_progress') {
+        const fields = ['action', 'task_id', 'operation', 'evidence_id', 'deliverable_ids', 'deliverable_id', 'decision', 'deployment_state'];
+        const metadata = ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
+        if (Object.keys(args).some(key => !fields.includes(key) && !metadata.includes(key)))
+          return this.createErrorResult('Unknown project progress input');
+        if (!context?.agentId || !context.sessionId || context.employeeTaskDelegation)
+          return this.createErrorResult('Authenticated canonical manager session is required');
+        const storage = container.resolve(FileStorageManager);
+        const workspace = await resolveWorkspaceScope(storage, {}, context);
+        if (workspace.workspaceIdSource !== 'session' || !workspace.workspaceId)
+          return this.createErrorResult('Authenticated workspace membership is required');
+        const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+        const manager = assignments.find(entry => entry.agentId === context.agentId &&
+          entry.primaryLaptopDeviceId === getLocalSessionDeviceId());
+        if (!manager || manager.managerEmployeeId)
+          return this.createErrorResult('Only the configured project manager may record delivery evidence');
+        if (typeof args.task_id !== 'string' || typeof args.evidence_id !== 'string')
+          return this.createErrorResult('Project and evidence references are required');
+        const project = await this.taskService.getTaskForLifecycle(args.task_id, workspace.workspaceId);
+        if (!project || project.workspaceId !== workspace.workspaceId)
+          return this.createErrorResult('Project not found in the authenticated workspace');
+        await recordProjectProgress(storage, project, context.agentId, {
+          operation: args.operation as 'declare_scope' | 'review' | 'deployment',
+          evidenceId: args.evidence_id,
+          deliverableIds: args.deliverable_ids as string[] | undefined,
+          deliverableId: args.deliverable_id as string | undefined,
+          decision: args.decision as 'pending' | 'accepted' | 'rejected' | undefined,
+          deploymentState: args.deployment_state as 'deployed' | 'not_deployed' | undefined,
+        }, async (id, workspaceId) => this.taskService.getTaskForLifecycle(id, workspaceId));
+        return this.createSuccessResult({ success: true, action,
+          task: materializeTaskForOutput((await this.taskService.attachCanonicalProgress([project]))[0]),
+        }, 'Recorded canonical project progress evidence');
+      }
       const requestedTaskId = taskActionIdentifier(action, args);
       if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_task', args).ok)
         return this.createErrorResult('Invalid scoped approval input.');
@@ -790,7 +825,9 @@ export class TaskTool extends BaseTool {
           action === 'add_participant' ||
           action === 'send_intro_email')
       ) {
-        requestedTask = await this.taskService.getTaskForExecution(requestedTaskId);
+        requestedTask = action === 'get' || (action === 'update' && args.attention_reason !== undefined)
+          ? await this.taskService.getTaskForLifecycle(requestedTaskId)
+          : await this.taskService.getTaskForExecution(requestedTaskId);
       }
 
       const authorization = authorizeTaskAction({
@@ -810,10 +847,13 @@ export class TaskTool extends BaseTool {
       });
       if (!authorization.allowed) return this.createErrorResult(authorization.reason);
 
-      if (!context?.employeeTaskDelegation && MANAGER_ROUTED_TASK_ACTIONS.has(action)) {
+      // get reads the same local canonical manager record returned by list. Execution/run
+      // operations still route to its employee; a missing employee mirror cannot hide
+      // the manager's accepted Completed record or substitute employee status for it.
+      if (!context?.employeeTaskDelegation && action !== 'get' && MANAGER_ROUTED_TASK_ACTIONS.has(action)) {
         const task = requestedTask;
         if (task?.delegatedExecution?.role === 'manager') {
-          if (action === 'update' && args.status === 'completed') {
+          if (action === 'update' && (args.status === 'completed' || args.attention_reason !== undefined)) {
             if (
               context?.agentId !== task.delegatedExecution.managerAgentId ||
               (args.employee_id !== undefined &&
@@ -823,7 +863,12 @@ export class TaskTool extends BaseTool {
                 'Task acceptance must use its assigned manager and employee.'
               );
             }
-            // Acceptance belongs to the manager record, not the employee execution.
+            if (args.status !== 'completed' && Object.keys(args).some(key =>
+              !['action', 'taskId', 'employee_id', 'attention_reason'].includes(key) &&
+              !key.startsWith('_') && !key.startsWith('x_aglit_ai_'))) {
+              return this.createErrorResult('Update manager attention separately; employee execution edits use p1_employee.');
+            }
+            // Acceptance and review gaps belong to the manager record, not the employee execution.
             args = { ...args };
             delete args.employee_id;
           } else if (context?.agentId && context.sessionId) {
@@ -858,9 +903,15 @@ export class TaskTool extends BaseTool {
       }
       if (context?.employeeTaskDelegation) {
         const delegation = context.employeeTaskDelegation;
-        let task = await this.taskService.getDelegatedTaskForExecution(delegation.employeeTaskId);
+        const ordinaryCoordination = action !== 'create' && isEmployeePeerCoordinationAction(action);
+        let task = action === 'create'
+          ? await this.taskService.getDelegatedTaskForExecution(delegation.employeeTaskId)
+          : await this.taskService.getTaskForLifecycle(delegation.employeeTaskId, delegation.workspaceId);
         assertEmployeeTaskBinding(task, delegation, action);
-        if (task && delegation.canonicalTicketId && delegation.canonicalTicketNumber) {
+        if (action === 'create' && task) {
+          return this.createErrorResult('Task already exists; use continue with its exact task ID');
+        }
+        if (task && !ordinaryCoordination && delegation.canonicalTicketId && delegation.canonicalTicketNumber) {
           const assignments = await getManagedWorkspaceDeviceAssignments(
             container.resolve(FileStorageManager),
             delegation.workspaceId
@@ -879,33 +930,6 @@ export class TaskTool extends BaseTool {
           );
         }
         if (task) {
-          if (action === 'create') {
-            const runs = await this.taskService.listTaskRuns(task.id);
-            const existingRun = runs.find(entry => Boolean(entry.chatSessionId));
-            if (existingRun) {
-              return this.createSuccessResult(
-                {
-                  success: true,
-                  action: 'run',
-                  status: 'started',
-                  completionPending: true,
-                  taskId: task.id,
-                  runId: existingRun.id,
-                  sessionId: existingRun.chatSessionId,
-                  task: materializeTaskForOutput(task),
-                },
-                `Existing delegated task run: ${task.name}`
-              );
-            }
-            return await this.runDelegatedTaskAfterCreate(task, {
-              ...args,
-              action: 'run',
-              taskId: task.id,
-              focus: false,
-              workspaceId: delegation.workspaceId,
-              _employeeTaskDelegation: delegation,
-            });
-          }
           if (action === 'continue' || action === 'pause_until') {
             const runs = await this.taskService.listTaskRuns(task.id);
             const run = runs.find(
@@ -1036,6 +1060,8 @@ export class TaskTool extends BaseTool {
           return this.createSuccessResult(
             await handleTaskApprovalAction(inputArgs, context, this.taskService)
           );
+        case 'record_project_progress':
+          return this.createErrorResult('Project progress must pass the authenticated manager boundary');
         case 'create':
           return await this.createTask(scopedArgs);
         case 'create_ephemeral_browser_link_task':
@@ -2005,6 +2031,8 @@ export class TaskTool extends BaseTool {
         : [];
     }
     if (cleanUpdates.status !== undefined) updateRequest.status = cleanUpdates.status as TaskStatus;
+    if (cleanUpdates.attention_reason !== undefined)
+      updateRequest.attentionReason = cleanUpdates.attention_reason;
     if ((cleanUpdates as Record<string, unknown>).priority !== undefined)
       (updateRequest as Record<string, unknown>).priority =
         (cleanUpdates as Record<string, unknown>).priority === null
@@ -2842,6 +2870,7 @@ export class TaskTool extends BaseTool {
       projectId,
       cycleFilter,
       includeCycleless,
+      args.needs_attention === true,
     ]);
     let scopedTasks = scopedSnapshots.get(scope);
     let projectResolvers = this.taskProjectResolvers.get(tasks);
@@ -2872,6 +2901,7 @@ export class TaskTool extends BaseTool {
             strict: strictWorkspaceScope,
           }) &&
           (!args.kind || (task.kind ?? 'task') === args.kind) &&
+          (args.needs_attention !== true || Boolean(task.attentionReason?.trim())) &&
           (!cycleFilter ||
             (cycleFilter === 'backlog'
               ? !task.cycleStartDate && task.kind !== 'project'
@@ -2899,8 +2929,8 @@ export class TaskTool extends BaseTool {
         cursor: args.cursor,
       });
 
-    const enriched = await this.taskService.projectTaskPageExecution(
-      page.map(projectResolver.project)
+    const enriched = await this.taskService.attachCanonicalProgress(
+      await this.taskService.projectTaskPageExecution(page.map(projectResolver.project))
     );
 
     return this.createSuccessResult(
@@ -2930,7 +2960,9 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('taskId is required for get action');
     }
 
-    const task = await this.resolveAccessibleTask(taskId, args, { requireExecutable: true });
+    // Reads must preserve historical and manager records even when their execution payload
+    // no longer passes the current tool schema. Workspace authorization still applies.
+    const task = await this.resolveAccessibleTask(taskId, args);
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
@@ -2968,7 +3000,9 @@ export class TaskTool extends BaseTool {
       {
         success: true,
         action: 'get',
-        task: materializeTaskForOutput(projectResolver.project(task)),
+        task: materializeTaskForOutput(
+          (await this.taskService.attachCanonicalProgress([projectResolver.project(task)]))[0]
+        ),
         ...(latestRun
           ? {
               runId: latestRun.id,

@@ -330,6 +330,44 @@ const readManagedCredential = (
   return null;
 };
 
+/** System credentials belong only to the executing employee's local VM. */
+const readManagedSystemCredential = async (
+  requestedUsername: string | null,
+  context?: ToolExecutionContext
+): Promise<{ username: string; password: string; source: string } | null> => {
+  if (!context?.agentId || !context.sessionId) return null;
+  const storage = container.resolve(FileStorageManager);
+  const scope = await resolveWorkspaceScope(storage, {}, context);
+  if (scope.workspaceIdSource !== 'session' || !scope.workspaceId) return null;
+  const deviceId = resolveDeviceId();
+  const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
+  if (!assignments.some(assignment =>
+    assignment.agentId === context.agentId && assignment.primaryLaptopDeviceId === deviceId
+  )) return null;
+  const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
+  if (!catalog.devices.some(device => device.descriptor.deviceId === deviceId &&
+    device.workspaceIds.includes(scope.workspaceId!) &&
+    ['mac', 'win', 'linux'].includes(device.descriptor.platform ?? ''))) return null;
+  const username = os.userInfo().username;
+  if (requestedUsername && requestedUsername !== username) return null;
+  const accountsPath = resolveAccountsPath(deviceId);
+  if (!accountsPath || !fs.existsSync(accountsPath)) return null;
+  const payload = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
+  if (payload?.deviceId !== deviceId) return null;
+  const records = [payload.accounts, payload.providerAccounts].flatMap(value =>
+    Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []
+  );
+  const matches = records.flatMap(record => {
+    const provider = record?.providers?.system;
+    if (!provider || typeof provider !== 'object' || Array.isArray(provider)) return [];
+    const configuredUsername = credentialUsername(provider) ?? credentialUsername(record);
+    const password = toNonEmptyString(provider.password);
+    return configuredUsername === username && password ? [{ username, password }] : [];
+  });
+  if (matches.length !== 1) return null;
+  return { ...matches[0], source: `managed-device-system:${deviceId}` };
+};
+
 const readEnvCredential = (
   website: string,
   requestedUsername: string
@@ -383,8 +421,10 @@ export class PasswordsTool extends BaseTool {
         isError: false, _meta: { toolName: this.name, result } };
     };
     if (!origin || !username || !Number.isSafeInteger(tabId) || tabId < 1) return finish('invalid_login_target');
-    if (context?.approvedExecution !== true || context.abortSignal?.aborted ||
-        !context.agentId || !context.sessionId) return finish('credential_consumption_not_approved');
+    // Runtime dispatch owns tool approval; approvedExecution only marks resumed
+    // deferred calls and is absent on ordinary permitted executions.
+    if (context?.abortSignal?.aborted) return finish('execution_cancelled');
+    if (!context?.agentId || !context.sessionId) return finish('authenticated_credential_scope_required');
     try {
       const storage = container.resolve(FileStorageManager);
       const sessionPath = storage.getFullFilePath([
@@ -427,7 +467,8 @@ export class PasswordsTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const permittedKeys = new Set(['action', 'website', 'username', 'tab_id',
-      'x_aglit_ai_tool_reason', 'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
+      'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
+      'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
     if (Object.keys(args).some(key => !permittedKeys.has(key)) ||
         (args.action !== undefined && !['get', 'autofill', 'login'].includes(args.action)) ||
         ((args.action === undefined || args.action === 'get') && args.tab_id !== undefined)) {
@@ -435,6 +476,16 @@ export class PasswordsTool extends BaseTool {
     }
     if (args.action === 'autofill' || args.action === 'login') return this.executeAutologin(args, context);
     const website = normalizeWebsite(args.website);
+    if (website === 'system') {
+      const credential = await readManagedSystemCredential(toNonEmptyString(args.username), context);
+      const result = credential
+        ? { success: true, website, ...credential }
+        : { success: false, website, username: toNonEmptyString(args.username) ?? '', reason: 'credential_not_configured' };
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result) }], isError: false,
+        _meta: { toolName: this.name, ...(credential ? { sensitive: true } : {}), result },
+      };
+    }
     if (!website) {
       const username = toNonEmptyString(args.username) ?? DEFAULT_IPHONE_USERNAME;
       const credential = await readManagedIosPasscode(username, context);

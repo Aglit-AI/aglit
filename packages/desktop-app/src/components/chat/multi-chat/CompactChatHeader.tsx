@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from 'react';
 
-import { Maximize2, Minimize2, X } from 'lucide-react';
+import { CircleAlert, Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
@@ -9,8 +9,8 @@ import {
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
-import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
+import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
 
@@ -141,39 +141,62 @@ export function CompactChatHeader({
         inverted={showAttention}
       />
       <div className="min-w-0 flex-1 text-left">
-        {showAttention ? (
-          <>
-            <span className="block truncate text-xs font-semibold leading-tight text-white">
-              {ATTENTION_LABELS[attention]}
-            </span>
-            <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight text-neutral-300">
-              {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
-              <span className="truncate">{title}</span>
-            </span>
-          </>
-        ) : isMinimizedBar ? (
-          <span
-            className={`flex min-w-0 items-center gap-1.5 font-semibold text-neutral-950 ${
-              isMini ? 'text-sm leading-tight' : 'text-sm'
-            }`}
-            title={title || undefined}
-          >
-            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
-            <span className="truncate">{title}</span>
-          </span>
-        ) : (
-          <MiniChatSettingsPopover
-            chat={chat}
-            buttonClassName={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-              isMini ? 'text-sm leading-tight' : 'text-sm'
-            }`}
-          >
-            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
-            <span className="truncate" title={title || undefined}>
-              {title}
-            </span>
-          </MiniChatSettingsPopover>
-        )}
+        <div className="flex min-w-0 items-center gap-1.5">
+          {attention === 'approval' || attention === 'input' ? (
+            <CircleAlert
+              className={`h-4 w-4 shrink-0 ${showAttention ? 'text-white' : 'text-amber-600'}`}
+              role="img"
+              aria-label={ATTENTION_LABELS[attention]}
+            />
+          ) : null}
+          <div className="min-w-0 flex-1">
+            {showAttention ? (
+              <>
+                <span className="block truncate text-xs font-semibold leading-tight text-white">
+                  {ATTENTION_LABELS[attention]}
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight text-neutral-300">
+                  {project?.isSelf ? (
+                    <ProjectHeaderIcon project={project} />
+                  ) : taskIcon ? (
+                    <TaskHeaderIcon icon={taskIcon} />
+                  ) : null}
+                  <span className="truncate">{title}</span>
+                </span>
+              </>
+            ) : isMinimizedBar ? (
+              <span
+                className={`flex min-w-0 items-center gap-1.5 font-semibold text-neutral-950 ${
+                  isMini ? 'text-sm leading-tight' : 'text-sm'
+                }`}
+                title={title || undefined}
+              >
+                {project?.isSelf ? (
+                  <ProjectHeaderIcon project={project} />
+                ) : taskIcon ? (
+                  <TaskHeaderIcon icon={taskIcon} />
+                ) : null}
+                <span className="truncate">{title}</span>
+              </span>
+            ) : (
+              <MiniChatSettingsPopover
+                chat={chat}
+                buttonClassName={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                  isMini ? 'text-sm leading-tight' : 'text-sm'
+                }`}
+              >
+                {project?.isSelf ? (
+                  <ProjectHeaderIcon project={project} />
+                ) : taskIcon ? (
+                  <TaskHeaderIcon icon={taskIcon} />
+                ) : null}
+                <span className="truncate" title={title || undefined}>
+                  {title}
+                </span>
+              </MiniChatSettingsPopover>
+            )}
+          </div>
+        </div>
         {hasMetaLabel && !isMinimizedBar ? (
           <span
             className={`flex min-w-0 items-center font-medium ${showAttention ? 'text-neutral-300' : 'text-neutral-500'} ${

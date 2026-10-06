@@ -50,6 +50,7 @@ interface RemoteWorkspaceDeviceSelectorProps {
   workspaceDeviceEmails?: Record<string, string>;
   devicePreviewSrcs?: Record<string, string>;
   deferOpenUntilOptionsReady?: boolean;
+  selectionPending?: boolean;
   onOpenAgentSettings?: (target: {
     agentId: string;
     agentName: string;
@@ -722,6 +723,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
   workspaceDeviceEmails,
   devicePreviewSrcs,
   deferOpenUntilOptionsReady = false,
+  selectionPending = false,
   onOpenAgentSettings,
 }: RemoteWorkspaceDeviceSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -992,7 +994,10 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
   const pendingEmployeeSelectionLabel = pendingEmployeeSelection?.label.trim() || null;
   const visibleEmployeeSelectionLabel = pendingEmployeeSelectionLabel
     ? `Contacting ${pendingEmployeeSelectionLabel}...`
-    : selectedLabel;
+    : selectionPending
+      ? `Contacting ${selectedLabel}...`
+      : selectedLabel;
+  const employeeSelectionLoading = selectionPending || Boolean(pendingEmployeeSelection);
 
   const beginPendingEmployeeSelection = (nextSelection: PendingEmployeeSelection | null): void => {
     if (pendingEmployeeSelectionTimerRef.current !== null) {
@@ -1059,6 +1064,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
 
   useEffect(() => {
     if (
+      selectionPending ||
       !pendingEmployeeSelection ||
       selectedDevice?.deviceId !== pendingEmployeeSelection.deviceId ||
       selectedWorkspace?.id !== pendingEmployeeSelection.workspaceId
@@ -1066,7 +1072,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
       return;
     }
     beginPendingEmployeeSelection(null);
-  }, [pendingEmployeeSelection, selectedDevice?.deviceId, selectedWorkspace?.id]);
+  }, [pendingEmployeeSelection, selectedDevice?.deviceId, selectedWorkspace?.id, selectionPending]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -1147,14 +1153,15 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
             refreshSelectorOptionsInBackground();
           }}
           className={`relative flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden rounded-full border border-neutral-200 bg-white px-4 py-1.5 text-left text-neutral-950 transition-colors duration-200 hover:border-neutral-300 hover:bg-neutral-50 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-            pendingEmployeeSelection ? 'border-neutral-400 shadow-md' : ''
+            employeeSelectionLoading ? 'border-neutral-400 shadow-md' : ''
           }`}
           aria-haspopup="dialog"
           aria-expanded={isOpen}
           aria-label="Select employee"
+          aria-busy={employeeSelectionLoading}
           title={selectedTooltip}
         >
-          {pendingEmployeeSelection ? (
+          {employeeSelectionLoading ? (
             <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-neutral-200">
               <span className="block h-full w-1/2 animate-[employee-selector-progress_1.1s_ease-in-out_infinite] bg-neutral-900" />
             </span>
@@ -1164,7 +1171,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
               Employee
             </span>
             <span className="flex min-w-0 items-center gap-1.5">
-              {selectedDeviceNameLoading || openingSelectorRefresh || pendingEmployeeSelection ? (
+              {selectedDeviceNameLoading || openingSelectorRefresh || employeeSelectionLoading ? (
                 <RefreshCw size={11} className="shrink-0 animate-spin text-neutral-500" />
               ) : null}
               <span className="relative mt-1 block h-4 min-w-0 flex-1 overflow-hidden">

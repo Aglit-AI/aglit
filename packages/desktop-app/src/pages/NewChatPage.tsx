@@ -1,4 +1,3 @@
-import { typedApi } from '@/api/desktop-api';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
 import { RemoteWorkspaceHeader } from '@/components/aglit/RemoteWorkspaceHeader';
@@ -2408,6 +2407,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const shouldShowWorkspaceLoading =
     isRemoteScopedPage && !hasConcreteChatRoute && !effectiveRemoteWorkspaceTaskScopeId;
+  const employeeConnectionPending =
+    isRemoteScopedPage && (shouldShowWorkspaceLoading || !remoteScopedDesktopStreamAuthReady);
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isRemoteScopedPage) {
       return;
@@ -6880,7 +6881,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     agentId,
     desktopStreamStartState,
   ]);
-  const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
+  const canSend =
+    !employeeConnectionPending && (draft.trim().length > 0 || pendingAttachments.length > 0);
   const activeChatSessionId = concreteRouteSessionId;
   const auditMode =
     typeof window !== 'undefined'
@@ -7368,6 +7370,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       workspaceDeviceEmails={workspaceDeviceEmails}
       devicePreviewSrcs={devicePreviewSrcs}
       deferOpenUntilOptionsReady={headerSelectorOptionsPending}
+      selectionPending={employeeConnectionPending}
       onOpenAgentSettings={target => {
         const targetName = target.agentName.trim().toLowerCase();
         const matchingAgent = agents.find(candidate => {
@@ -7559,57 +7562,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     );
   }
 
-  if (shouldShowWorkspaceLoading) {
-    return (
-      <div
-        className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName} ${
-          isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
-        }`}
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
-        <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-        <div
-          className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4 ${
-            isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
-          }`}
-        >
-          {!isRemoteLaunchedDesktopView ? (
-            <RemoteWorkspaceHeader
-              selector={remoteWorkspaceHeaderSelector}
-              chatsOpen={chatsDrawerOpen}
-              chatsPanel={
-                <RecentConversationsPanel
-                  hideHeader={true}
-                  employeeStreams={headerSelectorDevices}
-                  selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
-                  selectedEmployeeWorkspaceId={headerSelectorSelectedWorkspaceId}
-                  onEmployeeSelect={handleRecentEmployeeSelect}
-                  onConversationClick={summary => handleRecentConversationClick(summary)}
-                />
-              }
-              tasksOpen={false}
-              showChatToggle={true}
-              todoCount={queuedPendingCount}
-              chatMode={rightChatPanelOpen ? 'existing' : 'new'}
-              onToggleChats={() => {
-                setChatsDrawerOpen(open => !open);
-              }}
-              onToggleTasks={handleOpenTasksPage}
-              tasksHref={tasksHref}
-              brandHref={newChatHref}
-              onBrandClick={() => handleOpenNewChatPage(false)}
-              onNewChat={handleOpenNewChatPage}
-              newChatHref={newChatHref}
-            />
-          ) : null}
-          <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-1">
-            <RemoteWorkspaceLoadingState />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div
       className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName} ${
@@ -7702,72 +7654,81 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
                 data-stream-count={streamStageStreams.length}
               >
-                <NewChatFocusedStreamStage
-                  primaryStream={participantPrimaryStream}
-                  agentId={focusedEmployeeDesktop?.agentId ?? agentId}
-                  streamControlSessionId={
-                    focusedEmployeeDesktop?.sessionId ??
-                    (isRemoteScopedRoute
-                      ? streamOnlySessionId
-                      : (streamStagePrimaryStream?.sessionId ??
-                        preservedStreamSessionId ??
-                        streamOnlySessionId))
-                  }
-                  primaryConfiguredStream={streamStagePrimaryConfiguredStream}
-                  primaryLaunchState={streamStagePrimaryLaunchState}
-                  primaryLaunchMessage={desktopStreamStartMessage}
-                  chatOpen={rightChatPanelOpen}
-                  attachmentSessionId={attachmentSessionId}
-                  fullscreenLiveStreamId={fullscreenLiveStreamId}
-                  workspaceId={embeddedStreamWorkspaceId}
-                  deviceId={focusedEmployeeDesktop?.deviceId ?? headerSelectorSelectedDeviceId}
-                  employeeName={
-                    focusedEmployeeDesktop?.displayName ??
-                    selectedAssistant?.name ??
-                    selectedAssistantId
-                  }
-                  failureSessionId={
-                    concreteRouteSessionId ??
-                    draftSessionId ??
-                    streamOnlySessionId ??
-                    (attachmentSessionId !== PENDING_NEW_CHAT_SESSION_KEY
-                      ? attachmentSessionId
-                      : null)
-                  }
-                  allStreams={streamStageAvailableStreams}
-                  onToggleFullscreen={handleToggleLiveStreamFullscreen}
-                  onClose={() => {
-                    setParticipantDesktopOpenScope(null);
-                    if (participantDesktopOpen) {
-                      setFocusedLiveStreamId(null);
-                      setFullscreenLiveStreamId(null);
-                    } else {
-                      handleCloseEmbeddedLiveStream();
+                {employeeConnectionPending ? (
+                  <div className="flex h-full min-h-0" role="status" aria-live="polite">
+                    <RemoteWorkspaceLoadingState
+                      title="Connecting to employee"
+                      subtitle="Preparing the desktop stream"
+                    />
+                  </div>
+                ) : (
+                  <NewChatFocusedStreamStage
+                    primaryStream={participantPrimaryStream}
+                    agentId={focusedEmployeeDesktop?.agentId ?? agentId}
+                    streamControlSessionId={
+                      focusedEmployeeDesktop?.sessionId ??
+                      (isRemoteScopedRoute
+                        ? streamOnlySessionId
+                        : (streamStagePrimaryStream?.sessionId ??
+                          preservedStreamSessionId ??
+                          streamOnlySessionId))
                     }
-                  }}
-                  onOpenStream={handleOpenStreamFromStage}
-                  onOpenComputer={handleOpenComputerFromStreamStage}
-                  isDemoComputer={primaryStreamIsDemoComputer}
-                  onAskMillyAboutHiring={handleAskMillyAboutHiring}
-                  onRetry={() => {
-                    if (participantDesktopOpen && participantPrimaryStream?.sessionId) {
-                      requestWebRtcRetryForStream(
-                        getWebRtcLiveStreamKey(
-                          participantPrimaryStream.sessionId,
-                          participantPrimaryStream.streamId
-                        )
-                      );
-                      return;
+                    primaryConfiguredStream={streamStagePrimaryConfiguredStream}
+                    primaryLaunchState={streamStagePrimaryLaunchState}
+                    primaryLaunchMessage={desktopStreamStartMessage}
+                    chatOpen={rightChatPanelOpen}
+                    attachmentSessionId={attachmentSessionId}
+                    fullscreenLiveStreamId={fullscreenLiveStreamId}
+                    workspaceId={embeddedStreamWorkspaceId}
+                    deviceId={focusedEmployeeDesktop?.deviceId ?? headerSelectorSelectedDeviceId}
+                    employeeName={
+                      focusedEmployeeDesktop?.displayName ??
+                      selectedAssistant?.name ??
+                      selectedAssistantId
                     }
-                    if (!streamStagePrimaryConfiguredStream) {
-                      return;
+                    failureSessionId={
+                      concreteRouteSessionId ??
+                      draftSessionId ??
+                      streamOnlySessionId ??
+                      (attachmentSessionId !== PENDING_NEW_CHAT_SESSION_KEY
+                        ? attachmentSessionId
+                        : null)
                     }
-                    void handleConfiguredStreamAction(streamStagePrimaryConfiguredStream, {
-                      focusStream: true,
-                      suppressErrorToast: true,
-                    });
-                  }}
-                />
+                    allStreams={streamStageAvailableStreams}
+                    onToggleFullscreen={handleToggleLiveStreamFullscreen}
+                    onClose={() => {
+                      setParticipantDesktopOpenScope(null);
+                      if (participantDesktopOpen) {
+                        setFocusedLiveStreamId(null);
+                        setFullscreenLiveStreamId(null);
+                      } else {
+                        handleCloseEmbeddedLiveStream();
+                      }
+                    }}
+                    onOpenStream={handleOpenStreamFromStage}
+                    onOpenComputer={handleOpenComputerFromStreamStage}
+                    isDemoComputer={primaryStreamIsDemoComputer}
+                    onAskMillyAboutHiring={handleAskMillyAboutHiring}
+                    onRetry={() => {
+                      if (participantDesktopOpen && participantPrimaryStream?.sessionId) {
+                        requestWebRtcRetryForStream(
+                          getWebRtcLiveStreamKey(
+                            participantPrimaryStream.sessionId,
+                            participantPrimaryStream.streamId
+                          )
+                        );
+                        return;
+                      }
+                      if (!streamStagePrimaryConfiguredStream) {
+                        return;
+                      }
+                      void handleConfiguredStreamAction(streamStagePrimaryConfiguredStream, {
+                        focusStream: true,
+                        suppressErrorToast: true,
+                      });
+                    }}
+                  />
+                )}
                 {participantPrimaryStream ? (
                   <button
                     type="button"
@@ -7837,6 +7798,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       launchingText={launchingText}
                       launchingVoice={launchingVoice}
                       initializingSession={initializingSession}
+                      connectionPending={employeeConnectionPending}
                       activeSessionLaunch={draftSessionRunActive}
                       canSend={canSend}
                       autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen}

@@ -589,7 +589,6 @@ export const useChatInputQueue = (runtime: any) => {
                 clientMessageId,
                 error: lastError,
               });
-              info('Follow-up saved locally. Delivery is still awaiting confirmation.');
               return;
             }
             failQueuedMessage(lastError);

@@ -42,7 +42,7 @@ test('only exact HTTPS origin inputs are accepted', () => {
   assert.equal(engine.exactHttpsOrigin('https://login.example.test'), 'https://login.example.test');
   for (const value of ['http://login.example.test', 'https://user:password@login.example.test', 'https://login.example.test/path', 'https://login.example.test?query', 'https://login.example.test.', 'google']) assert.equal(engine.exactHttpsOrigin(value), null);
 });
-test('actual PasswordsTool rejects unknown fields and denied approval before credential IO, then returns only safe outcome', async () => {
+test('actual PasswordsTool accepts runtime-dispatched calls and returns scoped, cancellable, safe outcomes', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-autologin-test-'));
   const original = { ...process.env };
   let io = 0, calls = 0;
@@ -66,17 +66,24 @@ test('actual PasswordsTool rejects unknown fields and denied approval before cre
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'device-a'; process.env.AGLIT_MANAGED_DEVICE_ACCOUNTS_FILE = path.join(root, 'accounts.json');
     const { PasswordsTool } = load('passwords-tool', deps); const tool = new PasswordsTool();
     const args = { action: 'autofill', website: 'https://login.example.test', username: 'service@example.test', tab_id: 42 };
-    const context = { id: 'execution', agentId: 'agent', sessionId: 'session', approvedExecution: true };
+    const context = { id: 'execution', agentId: 'agent', sessionId: 'session' };
     assert.equal((await tool.execute({ ...args, tabId: 42 }, context)).isError, true); assert.equal(io, 0);
-    assert.equal((await tool.execute(args, { ...context, approvedExecution: false }))._meta.result.reason, 'credential_consumption_not_approved'); assert.equal(io, 0);
-    const result = await tool.execute(args, context); assert.equal(result._meta.result.success, true); assert.equal(calls, 1);
-    assert.equal(JSON.stringify(result).includes('synthetic-secret'), false); assert.equal(JSON.stringify(result).includes('must-not-return'), false);
+    for (const missingContext of [undefined, { id: 'execution' }, { ...context, agentId: undefined }, { ...context, sessionId: undefined }]) {
+      assert.equal((await tool.execute(args, missingContext))._meta.result.reason, 'authenticated_credential_scope_required'); assert.equal(io, 0);
+    }
+    const aborted = new AbortController(); aborted.abort();
+    assert.equal((await tool.execute(args, { ...context, abortSignal: aborted.signal }))._meta.result.reason, 'execution_cancelled'); assert.equal(io, 0); assert.equal(calls, 0);
+    for (const approvedExecution of [undefined, false, true]) {
+      const result = await tool.execute(args, { ...context, approvedExecution }); assert.equal(result._meta.result.success, true);
+      assert.equal(JSON.stringify(result).includes('synthetic-secret'), false); assert.equal(JSON.stringify(result).includes('must-not-return'), false);
+    }
+    assert.equal(calls, 3);
     session.remoteAuth.userEmail = 'bob@example.test'; fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session));
-    assert.equal((await tool.execute(args, context))._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 1);
+    assert.equal((await tool.execute(args, context))._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 3);
     session.remoteAuth.userEmail = 'alice@example.test'; fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session));
-    assert.equal((await tool.execute({ ...args, action: 'login' }, context))._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 1);
+    assert.equal((await tool.execute({ ...args, action: 'login' }, context))._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 3);
     const data = store(); data.accounts['service@example.test'].autofill.allowSubmit = true; fs.writeFileSync(path.join(root, 'accounts.json'), JSON.stringify(data));
-    assert.equal((await tool.execute({ ...args, action: 'login' }, context))._meta.result.submitted, true); assert.equal(calls, 2);
+    assert.equal((await tool.execute({ ...args, action: 'login' }, context))._meta.result.submitted, true); assert.equal(calls, 4);
     process.env.AGLIT_E2E_GOOGLE_EMAIL = 'service@example.test'; process.env.AGLIT_E2E_GOOGLE_PASSWORD = 'legacy-synthetic';
     assert.equal((await tool.execute({ website: 'google', username: 'service@example.test' }))._meta.result.password, 'legacy-synthetic');
   } finally { process.env = original; fs.rmSync(root, { recursive: true, force: true }); }

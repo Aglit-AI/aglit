@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { CODEX_REALTIME_PATH, createRealtimeCallBody } from './realtime-call';
+import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
@@ -560,7 +561,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   if (isRealtimeCall) {
     try {
       requestBody = createRealtimeCallBody(
-        JSON.parse(new TextDecoder().decode(rawRequestBody ?? new ArrayBuffer(0)))
+        JSON.parse(new TextDecoder().decode(rawRequestBody ?? new ArrayBuffer(0))),
+        OPENAI_CODEX_REALTIME_VOICES
       );
     } catch {
       return proxyError(400, 'invalid_voice_offer', 'A valid audio WebRTC offer is required.');

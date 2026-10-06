@@ -3,7 +3,7 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 import registeredDevices from '../../../../../public-api/src/worker/registered-device-catalog.json';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { getDeviceId } from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import {
@@ -60,10 +60,7 @@ export async function listManagedEmployees(
   if (workspace.workspaceIdSource !== 'explicit' && workspace.workspaceIdSource !== 'session') {
     throw new Error('Employee discovery requires an explicit or session company pack');
   }
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   if (assignments.length === 0)
     return { success: true, action: 'list', self: null, employees: [], teammates: [] };
@@ -72,9 +69,9 @@ export async function listManagedEmployees(
   const reports = assignments.filter(entry => entry.managerEmployeeId === self.employeeId);
   const teammates = assignments.filter(
     entry =>
-      Boolean(self.managerEmployeeId) &&
-      entry.managerEmployeeId === self.managerEmployeeId &&
-      entry.employeeId !== self.employeeId
+      entry.employeeId !== self.employeeId &&
+      entry.employeeId !== self.managerEmployeeId &&
+      entry.managerEmployeeId !== self.employeeId
   );
   const directoryAssignments = selectEmployeeDirectoryAssignments(
     assignments,
@@ -232,17 +229,14 @@ export async function getManagedEmployeeComputerLoad(
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, { workspaceId }, context);
   if (!workspace.workspaceId) throw new Error('Employee load requires a company pack');
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const employee = assignments.find(
-    entry => entry.employeeId === employeeId && entry.managerEmployeeId === self.employeeId
+    entry => entry.employeeId === employeeId && entry.employeeId !== self.employeeId
   );
-  if (!employee) throw new Error('The requested employee is not a direct report');
+  if (!employee) throw new Error('The requested employee is not another assigned workspace employee');
   const profile = await getManagedWorkspaceAgent(storage, workspace.workspaceId, employee.agentId);
   if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
   const capacity = await fetchEmployeeCapacity(

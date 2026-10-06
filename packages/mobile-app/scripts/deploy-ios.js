@@ -13,6 +13,7 @@ const os = require('os');
 const path = require('path');
 const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
+const explicitCodeSignKeychain = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
 
 const EXPO_PUBLIC_ENV_MAPPINGS = Object.freeze({
   GOOGLE_LOGIN_WEB_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID',
@@ -62,6 +63,10 @@ const rootEnvFile = envPreset === 'development' ? '.env.development' : '.env.pro
 loadEnvFile(path.join(repoRoot, rootEnvFile));
 loadEnvFile(path.join(repoRoot, '.env.local'), { override: true });
 loadEnvFile(path.join(__dirname, '..', '.env.local'), { override: true });
+// A release-specific signing selection must survive local env loading and the lease child.
+if (explicitCodeSignKeychain) {
+  process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN = explicitCodeSignKeychain;
+}
 
 // Configuration
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
@@ -618,7 +623,14 @@ function reportXcodeFailure(result, label) {
   }
 }
 
-function isRecoverableArchiveSigningFailure(logText) {
+function isRecoverableArchiveSigningFailure(logText, hasDistributionProfiles = false) {
+  // Automatic archive signing may select stale development profiles. Complete
+  // manual App Store profiles can sign at export instead; compilation failures
+  // must never be hidden by this retry.
+  const errors = logText.split('\n').filter(line => /\berror:/.test(line));
+  if (hasDistributionProfiles && errors.length > 0 && errors.every(line =>
+    /error: (?:No Accounts:|Provisioning profile ")/.test(line)
+  )) return true;
   if (/errSecInternalComponent|Command CodeSign failed/i.test(logText)) return true;
   // Successful CodeSign commands also appear before unrelated bundle/compiler failures.
   const failedCommands =
@@ -1074,14 +1086,14 @@ function buildArchive(exportPath, signingConfig) {
     return archivePath;
   }
 
-  if (!isRecoverableArchiveSigningFailure(signedResult.output)) {
+  if (!isRecoverableArchiveSigningFailure(signedResult.output, signingConfig.hasDistributionProfiles)) {
     reportXcodeFailure(signedResult, 'Signed archive');
     throw new Error('Signed iOS archive failed');
   }
 
   reportXcodeFailure(signedResult, 'Signed archive');
   log(
-    'Signed archive failed during CodeSign; retrying with unsigned archive for export-time signing.'
+    'Archive signing failed; retrying with unsigned archive for export-time signing.'
   );
   if (fs.existsSync(archivePath)) {
     fs.renameSync(archivePath, path.join(exportPath, `${SCHEME}-signed-failed-${crypto.randomUUID()}.xcarchive`));

@@ -38,7 +38,10 @@ function createStorageRequestQueue(
   };
 
   return message => {
-    const read = ['get', 'list', 'entries', 'health'].includes(message.operation);
+    const read =
+      ['get', 'list', 'entries', 'health', 'task-discovery'].includes(message.operation) ||
+      (message.operation === 'email-routing' &&
+        ['cursor', 'thread', 'reply', 'plans'].includes(message.action));
     const cursorWrite =
       message.operation === 'task-runtime' && message.action === 'task.advance-next-run';
     const scope = cursorWrite
@@ -179,7 +182,8 @@ try {
   try {
     database = openBetterSqliteDatabase();
   } catch (error) {
-    const fallback = nodeSqliteError instanceof Error ? nodeSqliteError.message : String(nodeSqliteError);
+    const fallback =
+      nodeSqliteError instanceof Error ? nodeSqliteError.message : String(nodeSqliteError);
     const wrapped = error instanceof Error ? error : new Error(String(error));
     wrapped.message = `${wrapped.message} (node:sqlite fallback: ${fallback})`;
     throw wrapped;
@@ -194,7 +198,8 @@ const sqliteBusyWait = new Int32Array(new SharedArrayBuffer(4));
 function runSqliteStartup(sql, attempts = 20) {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return database.exec(sql);
+      // Atomic projection installers roll back their savepoint before a retry.
+      return typeof sql === 'function' ? sql() : database.exec(sql);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!/database is (?:locked|busy)/i.test(message) || attempt >= attempts) throw error;
@@ -229,6 +234,18 @@ runSqliteStartup(`
     legacy_mtime_ms INTEGER NOT NULL,
     migrated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS chat_follow_up_dispatch (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    ready INTEGER NOT NULL DEFAULT 0,
+    available_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS chat_follow_up_dispatch_due
+    ON chat_follow_up_dispatch(available_at, created_at, id);
+  CREATE INDEX IF NOT EXISTS chat_follow_up_dispatch_session
+    ON chat_follow_up_dispatch(session_id, created_at, id);
   CREATE TABLE IF NOT EXISTS task_runtime_runs (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL,
@@ -580,16 +597,51 @@ const finishRuntimeRun = runTransaction(
 
 function executeTaskRuntime(action, payload) {
   const now = Number(payload.now || Date.now());
+  if (action === 'follow-up.prepare') {
+    database.prepare(`INSERT INTO chat_follow_up_dispatch
+      (id, session_id, payload, available_at, created_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO NOTHING`).run(
+        payload.id, payload.sessionId, JSON.stringify(payload.intent), now + 30000, now
+      );
+    return database.prepare('SELECT * FROM chat_follow_up_dispatch WHERE id = ?').get(payload.id);
+  }
+  if (action === 'follow-up.ready') {
+    return database.prepare('UPDATE chat_follow_up_dispatch SET ready = 1, available_at = ? WHERE id = ?')
+      .run(now, payload.id).changes === 1;
+  }
+  if (action === 'follow-up.list') {
+    if (payload.sessionId) {
+      return database.prepare(`SELECT * FROM chat_follow_up_dispatch
+        WHERE session_id = ? ORDER BY created_at, id LIMIT 50`).all(payload.sessionId);
+    }
+    return database.prepare(`SELECT * FROM chat_follow_up_dispatch
+      WHERE available_at <= ? ORDER BY available_at, created_at, id LIMIT ?`)
+      .all(now, Math.max(1, Math.min(50, Number(payload.limit || 50))));
+  }
+  if (action === 'follow-up.defer') {
+    return database.prepare('UPDATE chat_follow_up_dispatch SET available_at = ? WHERE id = ?')
+      .run(now + 30000, payload.id).changes === 1;
+  }
+  if (action === 'follow-up.delete') {
+    return database.prepare('DELETE FROM chat_follow_up_dispatch WHERE id = ?').run(payload.id).changes === 1;
+  }
   if (action === 'task.advance-next-run') {
     if (!['tasks', 'managed-task-runtime'].includes(payload.namespace)) {
       throw new Error('Conditional task cursor write requires a task namespace');
     }
     // Full-record comparison closes races across hydration and every await before this write.
     // Existing revision triggers commit the namespace notification with this single statement.
-    return database.prepare(`
+    return (
+      database
+        .prepare(
+          `
       UPDATE storage_entries SET value = ?, updated_at = ?
       WHERE namespace = ? AND key = ? AND deleted = 0 AND value = ?
-    `).run(payload.value, now, payload.namespace, payload.key, payload.expectedValue).changes === 1;
+    `
+        )
+        .run(payload.value, now, payload.namespace, payload.key, payload.expectedValue).changes ===
+      1
+    );
   }
   if (action === 'lease.acquire') {
     return acquireRuntimeLease(
@@ -1194,11 +1246,13 @@ function executeTaskRuntime(action, payload) {
   }
   if (action === 'run.list-capacity') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 500)));
-    return database.prepare(
-      `SELECT * FROM task_runtime_runs
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_runs
        WHERE state IN ('waiting', 'starting', 'running', 'paused')
        ORDER BY enqueued_at ASC, id ASC LIMIT ?`
-    ).all(limit);
+      )
+      .all(limit);
   }
   if (action === 'run.list-active') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 100)));
@@ -1236,7 +1290,9 @@ function executeTaskRuntime(action, payload) {
     const runIds = Array.isArray(payload.runIds) ? [...new Set(payload.runIds)] : [];
     if (runIds.length > 100) throw new Error('Execution reads are limited to 100 exact runs');
     if (runIds.length === 0) return [];
-    return database.prepare(`
+    return database
+      .prepare(
+        `
       SELECT r.*, e.payload AS pause_payload, e.created_at AS pause_created_at
       FROM task_runtime_runs r
       LEFT JOIN task_runtime_events e ON e.sequence = (
@@ -1245,7 +1301,9 @@ function executeTaskRuntime(action, payload) {
         ORDER BY sequence DESC LIMIT 1
       )
       WHERE r.id IN (${runIds.map(() => '?').join(',')})
-    `).all(...runIds.map(String));
+    `
+      )
+      .all(...runIds.map(String));
   }
   if (action === 'run.get') {
     return database
@@ -1308,12 +1366,18 @@ function executeTaskRuntime(action, payload) {
       .get(String(payload.idempotencyKey));
   }
   if (action === 'event.list-recent') {
-    return database.prepare(
-      `SELECT * FROM task_runtime_events
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_events
        WHERE type = ? AND created_at >= ? AND sequence > ?
        ORDER BY sequence ASC LIMIT ?`
-    ).all(String(payload.type), Number(payload.since), Number(payload.afterSequence ?? 0),
-      Math.min(100, Math.max(1, Number(payload.limit) || 100)));
+      )
+      .all(
+        String(payload.type),
+        Number(payload.since),
+        Number(payload.afterSequence ?? 0),
+        Math.min(100, Math.max(1, Number(payload.limit) || 100))
+      );
   }
   if (action === 'event.get') {
     return database
@@ -1391,9 +1455,15 @@ function executeTaskRuntime(action, payload) {
   throw new Error(`Unsupported task runtime action: ${action}`);
 }
 
+const queryEmailRouting = require('./sqlite-email-routing-index.cjs')(database, runSqliteStartup);
 const queryTaskList = require('./sqlite-task-list-index.cjs')(database);
-const storageRevisions = require('./sqlite-storage-revisions.cjs')(database, change =>
-  parentPort.postMessage({ change }), runSqliteStartup
+const queryTaskDiscovery = runSqliteStartup(() =>
+  require('./sqlite-task-discovery-index.cjs')(database)
+);
+const storageRevisions = require('./sqlite-storage-revisions.cjs')(
+  database,
+  change => parentPort.postMessage({ change }),
+  runSqliteStartup
 );
 
 function execute(message) {
@@ -1407,6 +1477,9 @@ function execute(message) {
     return executeTaskRuntime(message.action, message.payload || {});
   }
   ensureLegacyImported(namespace, legacyPath);
+  if (operation === 'email-routing')
+    return queryEmailRouting(message.action, message.payload || {});
+  if (operation === 'task-discovery') return queryTaskDiscovery(message);
   if (operation === 'get') {
     const row = selectEntry.get(namespace, message.key);
     return !row || row.deleted ? null : row.value;

@@ -9,7 +9,7 @@ $defs:
         type: string
         const: list
         description:
-          Discover your code-owned manager, teammates who share that manager, and direct reports, with last-known
+          Discover your code-owned manager, other authenticated workspace employees, and direct reports, with last-known
           delegated task status. Does not poll remote employees unless include_capacity is explicitly true. Teammates
           can continue existing work; they cannot create tasks for each other.
       include_capacity:
@@ -17,7 +17,7 @@ $defs:
         default: false
         description:
           Fetch a bounded fresh task queue, available provider slots, and CPU/memory/disk snapshot from each
-          code-owned direct report or teammate before allocating or coordinating work. Unreachable or stale capacity is
+          code-owned workspace employee before allocating or coordinating work. Unreachable or stale capacity is
           unknown, never idle. UI roster reads should omit this.
       workspace_id:
         type: string
@@ -95,7 +95,7 @@ $defs:
       teammates:
         type: array
         description:
-          Code-owned siblings who share your manager. Use p1_employee continue with employee_id and task_id to follow
-          up on their existing task chat. Does not authorize creating, running, or accepting their tasks.
+          Other employees assigned to the authenticated workspace, excluding self, manager and direct reports.
+          Use continue with employee_id and an exact task_id for follow-up. Lifecycle control and acceptance remain manager-only.
         items:
           $ref: '#/$defs/TaskEmployeeDirectoryEntry'

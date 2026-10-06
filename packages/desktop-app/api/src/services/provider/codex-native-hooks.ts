@@ -2,11 +2,13 @@ import fs from 'fs';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { CODEX_NATIVE_SEARCH_HOOK_FILENAME } from './adapters/codex-native-search';
+import { createCodexPendingMcpGuard, type CodexPendingMcpGuard } from './codex-pending-mcp-guard';
 
 export interface CodexNativeGuard {
   manifestPath: string;
   command: string;
   matcher: string;
+  stopGuard?: CodexPendingMcpGuard;
 }
 
 export function createCodexNativeGuard(
@@ -29,6 +31,7 @@ export function createCodexNativeGuard(
       PathManager.getShortPath(script) +
       '"',
     matcher: search ? '^Bash$' : '.*',
+    stopGuard: createCodexPendingMcpGuard(home, nodeExecutable),
   };
 }
 
@@ -37,6 +40,13 @@ export function codexNativeGuardManifest(guard: CodexNativeGuard): string {
     JSON.stringify(
       {
         hooks: {
+          ...(guard.stopGuard
+            ? {
+                Stop: [
+                  { hooks: [{ type: 'command', command: guard.stopGuard.command, timeout: 5 }] },
+                ],
+              }
+            : {}),
           PreToolUse: [
             {
               matcher: guard.matcher,

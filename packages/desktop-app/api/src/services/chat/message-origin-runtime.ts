@@ -3,13 +3,16 @@ import path from 'path';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
-import { getDeviceId } from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveSessionPath } from './session-path-resolver';
 import { buildMessageOrigin } from './message-origin';
 
 /** Resolve only the exact caller-owned session; absence never invents an origin. */
-export async function resolveMessageOrigin(context?: ToolExecutionContext) {
+export async function resolveMessageOrigin(
+  context?: ToolExecutionContext,
+  signingDeviceId?: string
+) {
   if (!context?.agentId || !context.sessionId) return undefined;
   try {
     const storage = container.resolve(FileStorageManager);
@@ -28,7 +31,14 @@ export async function resolveMessageOrigin(context?: ToolExecutionContext) {
             .catch(() => null)
         : null;
     return buildMessageOrigin(
-      { agentId: context.agentId, sessionId: context.sessionId, deviceId: getDeviceId() },
+      {
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        // Registration owns routing identity, including its persisted device ID and runtime
+        // guards. Never recreate that policy from environment variables or VM hardware.
+        deviceId:
+          signingDeviceId ?? (await container.resolve(RemoteAccessService).getRegisteredDeviceId()),
+      },
       config,
       task
     );
