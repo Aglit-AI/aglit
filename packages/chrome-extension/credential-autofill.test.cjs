@@ -73,3 +73,85 @@ test('native entry injects only an isolated main-frame function and sanitizes re
   assert.deepEqual(Array.from(calls[0].target.frameIds), [0]);
   ctx.state.actionRecording = {}; assert.equal((await ctx.handleCredentialAutofill(message)).ok, false); assert.equal(calls.length, 1);
 });
+
+// Observed Google reauthentication has no forms: Passwd and Next are unassociated.
+const googleOrigin = new URL('https://' + 'accounts.google.com').origin;
+const googleStep = '<div role="link">alice@example.test</div><input name="Passwd" type="password" autocomplete="current-password"><button type="button">Next</button><button type="button">Try another way</button>';
+function googleFixture(html = googleStep, url = googleOrigin + '/v3/signin/challenge/pwd') {
+  const f = fixture(html, url);
+  let clicks = 0;
+  for (const button of f.win.document.querySelectorAll('button')) {
+    button.addEventListener('click', () => { clicks++; });
+  }
+  f.clicks = () => clicks;
+  f.fill = (submit = false) => f.win.AGLIT_FILL_MANAGED_LOGIN({
+    origin: googleOrigin, username: 'alice@example.test', password: 'synthetic-local-secret', submit,
+  });
+  return f;
+}
+test('Google form-less password step fills and clicks Next only for login', () => {
+  for (const submit of [false, true]) {
+    const f = googleFixture();
+    try {
+      const r = f.fill(submit);
+      assert.deepEqual(JSON.parse(JSON.stringify(r)), { ok: true, filledUsername: false, filledPassword: true, submitted: submit });
+      assert.equal(f.win.document.querySelector('input').value, 'synthetic-local-secret');
+      assert.equal(f.clicks(), submit ? 1 : 0);
+      assert.equal(f.count(), 0);
+      assert.equal(JSON.stringify(r).includes('synthetic-local-secret'), false);
+    } finally { f.close(); }
+  }
+});
+test('Google adapter rejects other origins and routes before password release', () => {
+  for (const url of [
+    'https://accounts.google.com.evil.test/v3/signin/challenge/pwd',
+    'https://child.accounts.google.com/v3/signin/challenge/pwd',
+    'https://accounts.google.com:444/v3/signin/challenge/pwd',
+    'http://accounts.google.com/v3/signin/challenge/pwd',
+    googleOrigin + '/v3/signin/challenge/totp',
+    googleOrigin + '/v3/signin/challenge/pwd/extra',
+  ]) {
+    const f = googleFixture(googleStep, url);
+    try { assert.equal(f.fill(true).ok, false); assert.equal(f.win.document.querySelector('input').value, ''); assert.equal(f.clicks(), 0); }
+    finally { f.close(); }
+  }
+});
+test('Google adapter rejects account mismatch, missing identity and ambiguous fields or controls', () => {
+  for (const html of [
+    googleStep.replace('alice@example.test', 'bob@example.test'),
+    googleStep.replace('<div role="link">alice@example.test</div>', '<p>alice@example.test</p>'),
+    googleStep + '<div role="link">alice@example.test</div>',
+    googleStep + '<input type="password" name="Passwd">',
+    googleStep + '<input type="email">',
+    googleStep + '<button type="button">Next</button>',
+    googleStep.replace('autocomplete="current-password"', 'autocomplete="new-password"'),
+    googleStep.replace('name="Passwd"', 'name="other"'),
+    googleStep.replace('type="password"', 'type="password" readonly'),
+    googleStep.replace('type="password"', 'type="password" hidden'),
+    googleStep.replace('>Next<', ' disabled>Next<'),
+    googleStep.replace('>Next<', ' formtarget="_blank">Next<'),
+    googleStep.replace('>Next<', ' formaction="https://evil.test/">Next<'),
+    '<form method="get">' + googleStep + '</form>',
+    googleStep + normal,
+  ]) {
+    const f = googleFixture(html);
+    try { assert.equal(f.fill(true).ok, false); assert.equal(f.win.document.querySelector('input').value, ''); assert.equal(f.clicks(), 0); }
+    finally { f.close(); }
+  }
+});
+test('Google adapter revalidates account, route and controls after input handlers before submission', () => {
+  for (const mutate of [
+    f => { f.win.document.querySelector('[role=link]').textContent = 'bob@example.test'; },
+    f => { f.win.history.replaceState(null, '', '/v3/signin/challenge/totp'); },
+    f => { f.win.document.querySelector('button').disabled = true; },
+    f => { f.win.document.querySelector('button').remove(); },
+    f => { f.win.document.querySelector('input').autocomplete = 'new-password'; },
+    f => { f.win.document.body.insertAdjacentHTML('beforeend', '<input type="password" name="Passwd">'); },
+  ]) {
+    const f = googleFixture();
+    try {
+      f.win.document.querySelector('input').addEventListener('input', () => mutate(f));
+      assert.equal(f.fill(true).ok, false); assert.equal(f.clicks(), 0);
+    } finally { f.close(); }
+  }
+});

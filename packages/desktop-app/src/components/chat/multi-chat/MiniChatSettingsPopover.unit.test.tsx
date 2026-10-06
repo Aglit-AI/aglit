@@ -101,19 +101,38 @@ describe('chat approval settings', () => {
     await waitFor(() => expect(mockExecute).toHaveBeenCalled());
   });
 
-  it('shows saved frames while activation is pending and closes them after success', async () => {
+  it('keeps past frames closed while a live tab activates and dismisses settings on success', async () => {
+    mockStreams = {
+      session: { tab: { streamId: 'tab', type: 'browser', displayName: 'Live tab', frames: [] } },
+    };
+    mockNavigate.mockImplementation(input => input.onOpening());
+    const view = render(<MiniChatSettingsPopover chat={chat} buttonClassName="" />);
+    fireEvent.click(view.getByRole('button', { name: 'Chat settings' }));
+    fireEvent.click(view.getByRole('button', { name: 'Audit history' }));
+    fireEvent.click(view.getByRole('button', { name: /Live tab/ }));
+    expect(view.getByText('Opening tab or window…')).toBeTruthy();
+    expect(view.queryByRole('dialog', { name: 'Saved frames' })).toBeNull();
+    act(() => mockNavigate.mock.calls[0][0].onFocused());
+    expect(view.queryByRole('dialog', { name: 'Saved frames' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'View all actions' })).toBeNull();
+    expect(view.queryByText('Opening tab or window…')).toBeNull();
+    await waitFor(() => expect(mockExecute).toHaveBeenCalled());
+  });
+
+  it('shows saved frames after target activation is unavailable', async () => {
     mockStreams = {
       session: { tab: { streamId: 'tab', type: 'browser', displayName: 'Saved tab', frames: [] } },
     };
-    mockNavigate.mockImplementation(input => input.onOpenFrames());
+    mockNavigate.mockImplementation(input => input.onOpening());
     const view = render(<MiniChatSettingsPopover chat={chat} buttonClassName="" />);
     fireEvent.click(view.getByRole('button', { name: 'Chat settings' }));
     fireEvent.click(view.getByRole('button', { name: 'Audit history' }));
     fireEvent.click(view.getByRole('button', { name: /Saved tab/ }));
+    expect(view.queryByRole('dialog', { name: 'Saved frames' })).toBeNull();
+    act(() => mockNavigate.mock.calls[0][0].onOpenFrames());
     expect(view.getByRole('dialog', { name: 'Saved frames' }).textContent).toBe('Saved tab');
     expect(view.queryByRole('button', { name: 'View all actions' })).toBeNull();
-    act(() => mockNavigate.mock.calls[0][0].onFocused());
-    expect(view.queryByRole('dialog', { name: 'Saved frames' })).toBeNull();
+    expect(view.queryByText('Opening tab or window…')).toBeNull();
     await waitFor(() => expect(mockExecute).toHaveBeenCalled());
   });
 

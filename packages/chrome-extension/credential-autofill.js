@@ -36,7 +36,51 @@ function fillManagedLogin(payload) {
         const fields = inputs.filter(input => input.form === form);
         return fields.some(isUsername) || fields.some(isPassword);
       });
-    if (candidates.length !== 1) return fail();
+    if (candidates.length === 0) {
+      // Google's observed password reauthentication uses a JS button, not a form.
+      // Support only this exact origin/route and an explicitly selected account;
+      // never infer a destination or submit a form-less widget on another site.
+      const googleOrigin = new URL('https://' + 'accounts.google.com').origin;
+      const googlePage = () => safePage() && expected.origin === googleOrigin &&
+        location.pathname === '/v3/signin/challenge/pwd';
+      if (!googlePage()) return fail();
+      const selectedAccount = () => {
+        const accountLinks = Array.from(document.querySelectorAll('a, [role="link"]'))
+          .filter(visible).filter(link => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(link.textContent.trim()));
+        return accountLinks.length === 1 &&
+          accountLinks[0].textContent.trim().toLowerCase() === payload.username.toLowerCase()
+          ? accountLinks[0] : null;
+      };
+      const passwordFields = inputs.filter(input => input.type === 'password');
+      const nextButtons = () => Array.from(document.querySelectorAll('button'))
+        .filter(button => visible(button) && button.textContent.trim() === 'Next');
+      const accountLink = selectedAccount();
+      const password = passwordFields[0];
+      const next = nextButtons()[0];
+      const safeGoogleStep = () => googlePage() && accountLink && selectedAccount() === accountLink &&
+        Array.from(document.querySelectorAll('input')).filter(visible)
+          .filter(input => input.type === 'password' || isUsername(input)).length === 1 &&
+        passwordFields.length === 1 && password && visible(password) && isPassword(password) &&
+        password.name === 'Passwd' && !password.form && !password.hasAttribute('form') &&
+        !document.querySelector('input[autocomplete="new-password"]') &&
+        !Array.from(document.querySelectorAll('form')).some(visible) &&
+        next && nextButtons().length === 1 && nextButtons()[0] === next &&
+        next.type === 'button' && !next.form &&
+        !['form', 'formaction', 'formtarget'].some(attribute => next.hasAttribute(attribute));
+      if (!safeGoogleStep()) return fail();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!setter) return fail();
+      setter.call(password, payload.password);
+      filledPassword = true;
+      password.dispatchEvent(new Event('input', { bubbles: true }));
+      if (!safeGoogleStep()) return fail();
+      password.dispatchEvent(new Event('change', { bubbles: true }));
+      if (!safeGoogleStep() || !password.checkValidity()) return fail();
+      if (payload.submit) HTMLButtonElement.prototype.click.call(next);
+      return { ok: true, filledUsername, filledPassword, submitted: payload.submit === true };
+    }
+    if (candidates.length !== 1 || inputs.some(input =>
+      (isUsername(input) || isPassword(input)) && input.form !== candidates[0])) return fail();
     const form = candidates[0];
     const fields = inputs.filter(input => input.form === form);
     const usernames = fields.filter(isUsername);

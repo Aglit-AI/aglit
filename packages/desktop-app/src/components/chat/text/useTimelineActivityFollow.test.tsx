@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import { useTimelineActivityFollow } from './useTimelineActivityFollow';
 import { resolveTimelineFollowing } from './timelineScrollPosition';
+import { handleTimelineScrollInput, timelineWheelDeltaPixels } from './timelineScrollInput';
 
 describe('timeline activity follows only the bottom', () => {
   let frames: Map<number, FrameRequestCallback>;
@@ -56,6 +57,55 @@ describe('timeline activity follows only the bottom', () => {
     rerender({ ...options, activity: [...options.activity, { key: 'reply', timestamp: 2 }] });
     flush();
     expect(options.scrollToEnd).toHaveBeenCalledWith('smooth');
+  });
+  it('follows two speak cards after a small upward wheel or touch gesture at the bottom', () => {
+    const { options, rerender } = setup(true);
+    const viewport = { scrollHeight: 1000, scrollTop: 500, clientHeight: 500 };
+    const cancelAnimation = jest.fn();
+    const pauseFollowing = () => { options.atBottomRef.current = false; };
+    // Exercise the input handler, which runs before the scroll-position listener.
+    handleTimelineScrollInput(viewport, -40, cancelAnimation, pauseFollowing);
+    viewport.scrollTop = 460;
+    options.atBottomRef.current = resolveTimelineFollowing(
+      options.atBottomRef.current, 460, 500, 1000, 1000, 500, false
+    );
+    const activity = [...options.activity, { key: 'speak-1', timestamp: 2 }];
+    rerender({ ...options, activity });
+    flush();
+    viewport.scrollTop = 500;
+    handleTimelineScrollInput(viewport, -20, cancelAnimation, pauseFollowing);
+    rerender({ ...options, activity: [...activity, { key: 'speak-2', timestamp: 3 }] });
+    flush();
+    expect(cancelAnimation).toHaveBeenCalledTimes(2);
+    expect(options.scrollToEnd).toHaveBeenCalledTimes(2);
+  });
+  it('pauses before a large upward gesture and preserves reading as speak cards arrive', () => {
+    const { options, rerender } = setup(true);
+    handleTimelineScrollInput(
+      { scrollHeight: 1000, scrollTop: 500, clientHeight: 500 },
+      timelineWheelDeltaPixels(-6, 1, 500),
+      () => { options.scrollFrameRef.current = null; },
+      () => { options.atBottomRef.current = false; }
+    );
+    rerender({
+      ...options,
+      activity: [...options.activity, { key: 'speak-1', timestamp: 2 }, { key: 'speak-2', timestamp: 3 }],
+    });
+    flush();
+    expect(options.scrollToEnd).not.toHaveBeenCalled();
+  });
+  it('keeps following when an upward gesture cannot move a short timeline', () => {
+    const { options, rerender } = setup(true);
+    handleTimelineScrollInput(
+      { scrollHeight: 500, scrollTop: 0, clientHeight: 500 },
+      -120,
+      jest.fn(),
+      () => { options.atBottomRef.current = false; }
+    );
+    rerender({ ...options, activity: [...options.activity, { key: 'speak', timestamp: 2 }] });
+    flush();
+    expect(options.scrollToEnd).toHaveBeenCalledWith('smooth');
+    expect(timelineWheelDeltaPixels(-1, 2, 500)).toBe(-500);
   });
   it('follows tool growth then a speak card after a small upward movement', () => {
     const { options, rerender } = setup(true);

@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import type { Plugin, ProxyOptions, UserConfig } from 'vite';
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
+import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 
 const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
   require('./scripts/dev-user-data') as {
@@ -209,7 +210,7 @@ const loadMonorepoEnv = (mode: string): Record<string, string> => {
 export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // Load env file based on mode
   const monorepoEnv = loadMonorepoEnv(mode);
-  const baseEnv = loadEnv(mode, process.cwd(), '');
+  const baseEnv = loadEnv(mode, __dirname, '');
   const env = { ...baseEnv, ...monorepoEnv, ...process.env };
 
   // Use bundled env vars for production builds. Local dev runtime is served over HTTP,
@@ -252,9 +253,13 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     : env.VITE_PUBLIC_API_BASE_URL ||
       (isBundledBuild ? DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL : localPublicApiTarget);
   const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
-  const desktopPort = isLocalDevBuild
-    ? '5174'
-    : env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
+  const worktreeViteConfig = resolveViteWorktreeConfig(
+    __dirname,
+    'desktop',
+    env,
+    !isLocalDevBuild && isBundledBuild ? 5274 : 5174
+  );
+  const desktopPort = worktreeViteConfig.server.port;
   const localRemoteAccessOrigin =
     command === 'serve'
       ? resolveDevRemoteAccessOrigin(env)
@@ -318,6 +323,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   });
 
   return {
+    ...worktreeViteConfig,
     logLevel: 'warn', // Only show warnings and errors, hide transformation logs
     clearScreen: false, // Don't clear console on rebuild - preserve logs
     plugins: [
@@ -366,7 +372,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     },
     server: {
       host: desktopHost,
-      port: parseInt(desktopPort),
+      port: desktopPort,
       strictPort: true,
       allowedHosts: true,
       open: false, // Prevent auto-opening browser since we use Electron
@@ -635,7 +641,5 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         },
       },
     },
-    // Enable better caching for faster rebuilds
-    cacheDir: 'node_modules/.vite-desktop',
   };
 });

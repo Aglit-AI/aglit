@@ -230,6 +230,54 @@ describe('TaskService email trigger runtime state', () => {
     expect(fs.readFileSync(sourcePath, 'utf8')).toBe(sourceBefore);
   });
 
+  it.each([false, true])('persists attention lifecycle for managed=%s without losing holds', async managed => {
+    let taskId = 'attention-lifecycle';
+    let sourcePath: string | undefined;
+    let sourceBefore: string | undefined;
+    if (managed) {
+      const bundleRoot = path.join(tempRoot, 'attention-workspace');
+      writeBundledWorkspace(bundleRoot, { directory: 'aglit-workspace', workspaceId: 'ws_aglit', taskId });
+      sourcePath = path.join(bundleRoot, 'aglit-workspace/tasks/tasks.json');
+      sourceBefore = fs.readFileSync(sourcePath, 'utf8');
+      process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+      process.env.AGLIT_MANAGED_DEVICE = '1';
+      process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+      invalidateManagedResourcesSnapshotCache(storageManager);
+    } else {
+      taskId = (await taskService.createTask({ name: 'Review outcome', status: 'active', trigger: [], sequence: createEmailTask().sequence } as any)).id;
+    }
+    const reason = 'Owner: attach working acceptance proof, then mark complete.';
+    await taskService.updateTask(taskId, { status: 'completed', resolution: 'completed', resolutionNote: 'Prior completion' });
+    const reopenedUpdate = await taskService.updateTask(taskId, { attentionReason: ` ${reason} ` });
+    expect(reopenedUpdate).toMatchObject({ status: 'active', attentionReason: reason });
+    expect(reopenedUpdate.resolution).toBeUndefined();
+    expect(reopenedUpdate.resolutionNote).toBeUndefined();
+    const reopened = (await taskService.listTasks()).find(row => row.id === taskId)!;
+    expect(reopened.attentionReason).toBe(reason);
+    expect(reopened.resolution).toBeUndefined();
+    expect(reopened.resolutionNote).toBeUndefined();
+    await taskService.updateTask(taskId, { status: 'paused' });
+    expect(await taskService.updateTask(taskId, { attentionReason: null }))
+      .toMatchObject({ status: 'paused', attentionReason: null });
+    await taskService.updateTask(taskId, { attentionReason: reason });
+    expect((await taskService.listTasks()).find(row => row.id === taskId))
+      .toMatchObject({ status: 'paused', attentionReason: reason });
+    expect(await taskService.updateTask(taskId, { status: 'completed', resolution: 'completed' }))
+      .toMatchObject({ status: 'completed', attentionReason: null });
+    if (managed) {
+      expect(await storageManager.get('managed-task-runtime', `runtime:${taskId}`))
+        .toMatchObject({ status: 'completed', attentionReason: null });
+      expect(await storageManager.get('tasks', `task:${taskId}`)).toBeFalsy();
+      expect(fs.readFileSync(sourcePath!, 'utf8')).toBe(sourceBefore);
+    }
+  });
+
+  it.each([' ', 'x'.repeat(2001), 42])('rejects invalid attention before changing task state', async attentionReason => {
+    const task = await taskService.createTask({ name: 'Validate review gap', status: 'active', trigger: [], sequence: createEmailTask().sequence } as any);
+    await expect(taskService.updateTask(task.id, { status: 'completed', attentionReason } as any)).rejects.toThrow('Invalid task attentionReason');
+    expect((await taskService.listTasks()).find(row => row.id === task.id)?.status).toBe('active');
+  });
+
   it('lets an authenticated employee task allocate its canonical ticket', async () => {
     const taskId = `et-${'a'.repeat(40)}`;
     const task = await taskService.createTask(

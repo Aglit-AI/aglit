@@ -309,7 +309,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   ]);
   const hasSuggestedFollowUps = visibleFollowUpSuggestions.length > 0;
   const canQueueCurrentMessage =
-    !todo?.queueing && todo?.queueDisabled !== true && trimmedMessage.length > 0;
+    !todo?.queueing &&
+    todo?.queueDisabled !== true &&
+    trimmedMessage.length > 0 &&
+    pendingAttachments.length === 0;
   const enqueuePendingMessage = todo?.onQueuePendingMessage ?? todo?.onEnqueueClick;
   useEffect(() => {
     const lastHandled = lastHandledTodoDialogRequestRef.current;
@@ -443,6 +446,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
     canEnqueueMessage: shouldShowEnqueueButton,
+    hasPendingAttachments: hasAttachment,
     showSpeakAction: shouldShowSpeakAction,
     keepVoiceAction,
   });

@@ -511,6 +511,7 @@ const isLocalDesktopApiPath = (pathname: string): boolean => {
 const buildDevelopmentProxyUrl = (url: URL, env: Env, isChatPageNavigation = false): URL => {
   const isLocalAppRequest = isLocalAppHost(url.hostname, env);
   const isRemoteSurfacePageRequest =
+    isChatPageNavigation ||
     url.pathname === '/remote-access' ||
     url.pathname.startsWith('/remote-access/') ||
     url.pathname === '/employees' ||

@@ -34,6 +34,7 @@ import {
   useChatStars,
 } from '../hooks/useChatStars';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
+import { useRecentChatFilters } from '../hooks/useRecentChatFilters';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -66,6 +67,7 @@ import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProject
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
+import { AnchoredMenu } from './AnchoredMenu';
 import type { RemoteHeaderDeviceOption } from './aglit/RemoteDeviceSelector';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
@@ -74,13 +76,12 @@ import { resolveToolReason } from './chat/utils/toolReason';
 import {
   DEFAULT_RECENT_CHAT_FILTERS,
   type RecentChatFilters,
+  type RecentChatScope,
   type RecentChatTaskMetadata,
   matchesRecentChatFilters,
+  matchesRecentChatParticipants,
   matchesRecentChatScope,
   matchesRecentChatSearch,
-  persistRecentChatFilters,
-  readRecentChatFilters,
-  recentChatFilterScopeKey,
   recentChatTaskMetadata,
 } from './recentChatFilters';
 import { SecureImage } from './shared/SecureMedia';
@@ -939,7 +940,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const effectiveRemoteWorkspaceId = remoteScopeWorkspaceId || remoteRouteWorkspaceId;
   const effectiveRemoteDeviceId = remoteScopeDeviceId || remoteRouteDeviceId;
-  const employeeScope = React.useMemo(
+  const selectedEmployeeScope = React.useMemo(
     () => ({
       deviceId:
         selectedEmployeeDeviceId?.trim() ||
@@ -961,21 +962,23 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     ]
   );
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
-  const filterScopeKey = recentChatFilterScopeKey(remoteAccountLabel, employeeScope);
-  const [filterState, setFilterState] = React.useState(() => ({
-    scope: filterScopeKey,
-    value: readRecentChatFilters(filterScopeKey),
-  }));
-  const filters =
-    filterState.scope === filterScopeKey
-      ? filterState.value
-      : readRecentChatFilters(filterScopeKey);
-  const updateFilters = (update: Partial<RecentChatFilters>) => {
-    const value = { ...filters, ...update };
-    setFilterState({ scope: filterScopeKey, value });
-    persistRecentChatFilters(filterScopeKey, value);
-  };
+  const { filters, updateFilters } = useRecentChatFilters(remoteAccountLabel);
+  const employeeScope = React.useMemo<RecentChatScope>(
+    () => (filters.employee === 'selected' ? selectedEmployeeScope : {}),
+    [filters.employee, selectedEmployeeScope]
+  );
+  const matchesParticipants = React.useCallback(
+    (summary: P1ChatConversationSummary) =>
+      !isRemoteWorkspaceContext ||
+      matchesRecentChatParticipants(summary, filters.participants, remoteAccountLabel),
+    [isRemoteWorkspaceContext, filters.participants, remoteAccountLabel]
+  );
   const [filtersOpen, setFiltersOpen] = React.useState(false);
+  const filterButtonRef = React.useRef<HTMLButtonElement>(null);
+  const closeFilterMenu = React.useCallback(() => {
+    setFiltersOpen(false);
+    filterButtonRef.current?.focus();
+  }, []);
   const [taskFilterState, setTaskFilterState] = React.useState<{
     scope: string;
     value: Record<string, RecentChatTaskMetadata>;
@@ -1061,7 +1064,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       try {
         const result = await loadRecentConversations(
           limit,
-          agentId?.trim() || undefined,
+          filters.employee === 'selected' ? agentId?.trim() || undefined : undefined,
           normalizedOffset,
           {
             ...(options?.force ? { force: true } : {}),
@@ -1093,6 +1096,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     },
     [
       agentId,
+      filters.employee,
       isRemoteWorkspaceContext,
       isSharedRemoteWorkspaceContext,
       loadRecentConversations,
@@ -1645,6 +1649,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       displaySummaries.filter(entry => {
         if (
           !matchesRecentChatScope(entry.summary, employeeScope) ||
+          !matchesParticipants(entry.summary) ||
           !matchesRecentChatFilters(
             entry.summary,
             entry.isActive,
@@ -1684,6 +1689,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [
       conversations,
       displaySummaries,
+      matchesParticipants,
       includeTaskConversations,
       employeeScope,
       taskFilterMetadata,
@@ -1711,6 +1717,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     for (const summary of entries) {
       if (
         !matchesRecentChatScope(summary, employeeScope) ||
+        !matchesParticipants(summary) ||
         (!includeTaskConversations &&
           isTaskLinkedConversation(summary, conversations[summary.id])) ||
         !matchesRecentChatFilters(
@@ -1733,6 +1740,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return Array.from(unique.values());
   }, [
     displaySummaries,
+    matchesParticipants,
     stars.ready,
     defaultSummaries,
     stars.hydrated,
@@ -2210,6 +2218,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             return false;
           return (
             matchesRecentChatScope(summary, employeeScope) &&
+            matchesParticipants(summary) &&
             (includeTaskConversations ||
               !isTaskLinkedConversation(summary, conversations[summary.id])) &&
             matchesRecentChatFilters(
@@ -2617,8 +2626,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const hasFilters = JSON.stringify(filters) !== JSON.stringify(DEFAULT_RECENT_CHAT_FILTERS);
   const filterButton = (
     <button
+      ref={filterButtonRef}
       type="button"
       aria-label="Filter chats"
+      aria-haspopup="dialog"
       aria-expanded={filtersOpen}
       aria-pressed={hasFilters}
       onClick={() => setFiltersOpen(open => !open)}
@@ -2629,22 +2640,63 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
   const filterControls = (
     <div className="flex-none px-3">
-      {filtersOpen ? (
+      <AnchoredMenu
+        isOpen={filtersOpen}
+        onClose={closeFilterMenu}
+        anchorRef={filterButtonRef}
+        title="Chat filters"
+        hideHeader={false}
+        widthClassName="w-[320px]"
+        bodyClassName="p-3"
+        mobilePresentation="popover"
+      >
         <div
-          role="group"
+          role="dialog"
           aria-label="Chat filters"
-          onKeyDown={event => {
-            if (event.key === 'Escape') setFiltersOpen(false);
-          }}
-          className="mt-2 flex max-h-[45vh] flex-col gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 text-sm"
+          className="flex max-h-[65vh] flex-col gap-3 overflow-y-auto text-sm"
         >
+          <label>
+            Employee{' '}
+            <select
+              autoFocus
+              aria-label="Filter chats by employee"
+              value={filters.employee}
+              onChange={event =>
+                updateFilters({
+                  employee: event.target.value as RecentChatFilters['employee'],
+                })
+              }
+              className="ml-2 h-9 rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="all">All employees</option>
+              <option value="selected">Selected employee</option>
+            </select>
+          </label>
+          <label>
+            Participants{' '}
+            <select
+              aria-label="Filter chats by participants"
+              value={filters.participants}
+              onChange={event =>
+                updateFilters({
+                  participants: event.target.value as RecentChatFilters['participants'],
+                })
+              }
+              className="ml-2 h-9 rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="me">Me</option>
+              <option value="anyone">Anyone</option>
+            </select>
+          </label>
           <label>
             Status{' '}
             <select
               aria-label="Filter chats by status"
               value={filters.status}
               onChange={event =>
-                updateFilters({ status: event.target.value as RecentChatFilters['status'] })
+                updateFilters({
+                  status: event.target.value as RecentChatFilters['status'],
+                })
               }
               className="ml-2 h-9 rounded-lg border border-neutral-200 px-2"
             >
@@ -2723,8 +2775,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           >
             Clear filters
           </button>
+          <button
+            type="button"
+            onClick={closeFilterMenu}
+            className="rounded-lg bg-neutral-950 px-3 py-2 text-sm font-medium text-white"
+          >
+            Done
+          </button>
         </div>
-      ) : null}
+      </AnchoredMenu>
       {hasFilters && !loading && visibleDisplaySummaries.length === 0 && !showSearchResults ? (
         <p role="status" className="mt-2 text-xs text-neutral-500">
           No chats match these filters.
