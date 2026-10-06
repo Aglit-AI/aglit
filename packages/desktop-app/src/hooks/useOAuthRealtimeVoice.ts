@@ -8,6 +8,7 @@ import {
 } from './useVoiceService';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useVoiceServiceStore } from '../stores/voiceServiceStore';
+import { filterVoiceTranscription } from '../../shared/voice-transcription-filter';
 
 // Stop the previous microphone synchronously before opening another chat's call.
 let stopActiveBrowserVoice: (() => void) | null = null;
@@ -88,6 +89,7 @@ export function useOAuthRealtimeVoice(
             // Realtime endpointing is authoritative; partials are display-only.
             break;
           case 'request':
+            if (!nativeBridge && filterVoiceTranscription(event.text).isGibberish) break;
             setTranscription(event.text);
             if (nativeBridge) {
               // Native already persisted and queued this completed turn. Display recognition only.

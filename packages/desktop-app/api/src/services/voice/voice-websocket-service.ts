@@ -3026,6 +3026,11 @@ class VoiceWebSocketService {
         session.isProcessing = false;
         return;
       }
+      const filtered = filterGibberish(transcription);
+      if (filtered.isGibberish && filtered.confidence === 'high') {
+        session.isProcessing = false;
+        return;
+      }
       // Resolve routing through the shared route selector so wake-word listener
       // sessions can still target active chat sessions (e.g. pending approvals).
       const resolvedRoute = this.resolveInvocationRoute(session);
@@ -3740,10 +3745,10 @@ class VoiceWebSocketService {
   public queueSpeech(
     chatSessionId: string,
     text: string,
-    intent: 'speak' | 'reply' | 'approval' | 'progress' = 'progress'
+    intent: 'speak' | 'reply' | 'approval' | 'filler' | 'progress' = 'progress'
   ): Promise<void> {
-    // Only explicit conversation actions may produce audio. Progress, errors,
-    // reasoning and automatic fillers remain visible in the chat UI.
+    // Conversation actions and brief automatic fillers may produce audio.
+    // Ordinary tool progress, errors and reasoning remain visible in chat.
     if (intent === 'progress') return Promise.resolve();
     const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
     if (!voiceSessionId) {
@@ -3886,39 +3891,13 @@ class VoiceWebSocketService {
     }
   }
 
-  private hasAnyAssistantMessage(sessionPath: string): boolean {
-    try {
-      const recentAssistantEntries = readRecentSessionTimelineEntries(sessionPath, {
-        limit: 1,
-        newestFirst: true,
-        predicate: entry =>
-          entry.role === 'assistant' &&
-          typeof entry.content === 'string' &&
-          entry.content.trim().length > 0,
-      });
-      return recentAssistantEntries.length > 0;
-    } catch (error) {
-      voiceLog(`⚠️ [VoiceWS] Failed to check assistant history for filler gating: ${error}`);
-      return false;
-    }
-  }
-
   private async shouldUseVoiceFiller(agentId: string, chatSessionId: string): Promise<boolean> {
     const provider = await this.resolveSessionChatProvider(agentId, chatSessionId);
     if (provider?.includes('gemini')) {
       return false;
     }
-    try {
-      const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-      const sessionPath = storageManager.getFullFilePath(['sessions', chatSessionId], {
-        ensureParent: false,
-      });
-      if (this.hasAnyAssistantMessage(sessionPath)) {
-        return false;
-      }
-    } catch (error) {
-      voiceLog(`⚠️ [VoiceWS] Failed to resolve session path for filler gating: ${error}`);
-    }
+    // Called once before a new invocation starts. Previous-turn assistant
+    // messages must not suppress this turn's short spoken acknowledgement.
     return true;
   }
 
@@ -3949,7 +3928,7 @@ class VoiceWebSocketService {
     session: VoiceSession,
     text: string,
     _language: string,
-    intent: 'approval' | 'progress' = 'progress'
+    intent: 'approval' | 'filler' = 'filler'
   ): Promise<void> {
     const chatSessionId = session.config.sessionId;
 

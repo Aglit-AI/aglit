@@ -143,6 +143,7 @@ import {
   ensureDate,
   forwardEventToAvatarOverlay,
   getConversationHistoryHydrationSignature,
+  hasAssistantThoughtAfterLastUser,
   hasPersistedPendingApproval,
   isAuthErrorMessage,
   isConversationHistoryFullyHydrated,
@@ -330,122 +331,6 @@ const normalizeNonEmptyString = (value: unknown): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-};
-
-const hasAssistantDisplayableContent = (message: {
-  messageType?: string;
-  metadata?: unknown;
-  content?: unknown;
-  tools?: unknown;
-  toolCalls?: unknown;
-  toolExecutions?: unknown;
-}): boolean => {
-  const extractTextFromContent = (content: unknown, depth = 0): string => {
-    if (depth > 3 || content == null) {
-      return '';
-    }
-    if (typeof content === 'string') {
-      return content;
-    }
-    if (Array.isArray(content)) {
-      return content.map(item => extractTextFromContent(item, depth + 1)).join('\n');
-    }
-    if (typeof content === 'object') {
-      const record = content as Record<string, unknown>;
-      if (typeof record.text === 'string') {
-        return record.text;
-      }
-      if (typeof record.value === 'string') {
-        return record.value;
-      }
-      if (typeof record.output_text === 'string') {
-        return record.output_text;
-      }
-      if (typeof record.outputText === 'string') {
-        return record.outputText;
-      }
-      if (typeof record.content === 'string' || Array.isArray(record.content)) {
-        return extractTextFromContent(record.content, depth + 1);
-      }
-      if (Array.isArray(record.parts)) {
-        return extractTextFromContent(record.parts, depth + 1);
-      }
-    }
-    return '';
-  };
-
-  const hasStructuredToolContent = (content: unknown, depth = 0): boolean => {
-    if (depth > 3 || content == null) {
-      return false;
-    }
-    if (Array.isArray(content)) {
-      return content.some(item => hasStructuredToolContent(item, depth + 1));
-    }
-    if (typeof content === 'object') {
-      const record = content as Record<string, unknown>;
-      const contentType = typeof record.type === 'string' ? record.type.trim().toLowerCase() : '';
-      if (contentType.includes('tool') || contentType === 'function_call') {
-        return true;
-      }
-      if (Array.isArray(record.tools) && record.tools.length > 0) {
-        return true;
-      }
-      if (Array.isArray(record.toolCalls) && record.toolCalls.length > 0) {
-        return true;
-      }
-      if (Array.isArray(record.toolExecutions) && record.toolExecutions.length > 0) {
-        return true;
-      }
-      if (typeof record.content === 'string' || Array.isArray(record.content)) {
-        return hasStructuredToolContent(record.content, depth + 1);
-      }
-      if (Array.isArray(record.parts)) {
-        return hasStructuredToolContent(record.parts, depth + 1);
-      }
-    }
-    return false;
-  };
-
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : null;
-  const text = extractTextFromContent(message.content).trim();
-  const hasToolPayload =
-    (Array.isArray(message.tools) && message.tools.length > 0) ||
-    (Array.isArray(message.toolCalls) && message.toolCalls.length > 0) ||
-    (Array.isArray(message.toolExecutions) && message.toolExecutions.length > 0) ||
-    (Array.isArray(metadata?.tools) && metadata.tools.length > 0) ||
-    (Array.isArray(metadata?.toolCalls) && metadata.toolCalls.length > 0) ||
-    (Array.isArray(metadata?.toolExecutions) && metadata.toolExecutions.length > 0) ||
-    hasStructuredToolContent(message.content);
-  const metadataMessageType =
-    typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-  return (
-    text.length > 0 ||
-    hasToolPayload ||
-    message.messageType === 'message' ||
-    metadataMessageType === 'message' ||
-    metadata?.fromRespondToUserTool === true
-  );
-};
-
-const hasAnyAssistantMessage = (
-  messages:
-    | Array<{
-        role?: string;
-        hidden?: boolean;
-        messageType?: string;
-        content?: unknown;
-        metadata?: unknown;
-      }>
-    | null
-    | undefined
-): boolean => {
-  const assistantMessages = Array.isArray(messages)
-    ? messages.filter(message => message?.role === 'assistant')
-    : [];
-  return assistantMessages.some(message => hasAssistantDisplayableContent(message));
 };
 
 const isSketchAttachmentPayload = (
@@ -2517,7 +2402,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     const currentOutput = streamingOutputRef.current;
-    const sessionAlreadyHasAssistantMessage = hasAnyAssistantMessage(
+    const sessionAlreadyHasAssistantMessage = hasAssistantThoughtAfterLastUser(
       currentSession?.messages as
         | Array<{
             role?: string;
@@ -2528,10 +2413,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }>
         | undefined
     );
-    const sessionAlreadyHasToolExecution = (currentSession?.toolExecutions?.length ?? 0) > 0;
+    const latestUserMessage = currentSession?.messages
+      ?.filter(message => message.role === 'user' && message.hidden !== true)
+      .at(-1);
+    const latestUserTimestamp = toTimestamp(latestUserMessage?.timestamp) ?? 0;
+    const sessionAlreadyHasToolExecution = (currentSession?.toolExecutions ?? []).some(
+      execution => (toTimestamp(execution.timestamp) ?? 0) >= latestUserTimestamp
+    );
     const sessionAlreadyHasAssistantThought = Array.isArray(currentSession?.messages)
       ? currentSession.messages.some(message => {
-          if (!message || message.role !== 'assistant') {
+          if (
+            !message ||
+            message.role !== 'assistant' ||
+            message.hidden === true ||
+            (toTimestamp(message.timestamp) ?? 0) < latestUserTimestamp
+          ) {
             return false;
           }
           const metadata =
@@ -2609,6 +2505,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     clearSlowTextFillers,
     currentSession?.id,
+    currentSession?.messages,
+    currentSession?.toolExecutions,
     currentSession?.sessionContext?.providerSettings?.chatProvider,
     effectiveLoading,
     fillerPhrases,
@@ -5217,12 +5115,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionForTimeline.toolExecutions?.length,
     sessionId,
   ]);
+  const fillerUserMessage = sessionForTimeline.messages
+    ?.filter(message => message.role === 'user' && message.hidden !== true)
+    .at(-1);
   useOAuthVoiceTimeline({
     enabled: isVoiceMode,
     ready: isWebSocketConnected,
     scope: `${agentId}:${sessionIdForStreams ?? ''}`,
     messages: sessionForTimeline.messages ?? [],
     tools: sessionForTimeline.toolExecutions ?? [],
+    filler:
+      slowTextFillerText && !hasAssistantThoughtAfterLastUser(sessionForTimeline.messages)
+        ? {
+            id: fillerUserMessage?.id ?? String(toTimestamp(fillerUserMessage?.timestamp) ?? 0),
+            text: slowTextFillerText,
+          }
+        : null,
     approval:
       effectivePendingApproval?.status === 'pending'
         ? {
@@ -5291,7 +5199,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setMessage,
   ]);
   const hasAssistantMessageInTimeline = useMemo(
-    () => hasAnyAssistantMessage(sessionForTimeline.messages),
+    () => hasAssistantThoughtAfterLastUser(sessionForTimeline.messages),
     [sessionForTimeline.messages]
   );
   const hasVisibleChatMessages = useMemo(
