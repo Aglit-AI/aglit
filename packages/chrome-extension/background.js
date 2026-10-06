@@ -1,5 +1,6 @@
 import './native-host-profile.js';
 import './credential-autofill.js';
+import './generated-app-password.js';
 
 const state = {
   attachedTabIds: new Set(), // Per-tab debugger tracking (replaces single attachedTabId)
@@ -4046,6 +4047,7 @@ async function handleStatus() {
       'sendDebuggerCommand',
       'executeScript',
       'credentialAutofill',
+      'googleAppPasswordTransfer',
       'captureScreenshot',
       'reloadExtension',
     ],
@@ -5150,6 +5152,8 @@ async function handleNativeMessageCore(message) {
     switch (message?.type) {
       case 'credentialAutofill':
         return handleCredentialAutofill(message);
+      case 'googleAppPasswordTransfer':
+        return handleGoogleAppPasswordTransfer(message);
       case 'attach':
         return handleAttach(message);
       case 'detach':
@@ -5362,6 +5366,35 @@ async function handleCredentialAutofill(message) {
     return { ok: result?.ok === true, filledUsername: result?.filledUsername === true,
       filledPassword: result?.filledPassword === true, submitted: result?.submitted === true };
   } catch { return { ok: false }; }
+}
+
+async function handleGoogleAppPasswordTransfer(message) {
+  // Only authenticated native messages reach this handler. No debugger fallback,
+  // snapshots, persistence, raw-result forwarding, replay or submission.
+  let value;
+  try {
+    if (!Number.isSafeInteger(message.sourceTabId) || message.sourceTabId < 1 ||
+        !Number.isSafeInteger(message.tabId) || message.tabId < 1 || message.sourceTabId === message.tabId ||
+        typeof message.username !== 'string' || typeof message.senderEmail !== 'string' ||
+        state.actionRecording || [message.sourceTabId, message.tabId].some(id => state.recordingIndicatorTabIds.has(id))) return { ok: false };
+    const source = await chrome.tabs.get(message.sourceTabId);
+    const destination = await chrome.tabs.get(message.tabId);
+    const sourceUrl = new URL(source.url);
+    const accountIndex = /^\/u\/(\d+)\/apppasswords$/.exec(sourceUrl.pathname)?.[1];
+    if (sourceUrl.origin !== 'https://myaccount.google.com' || !accountIndex ||
+        new URL(destination.url).origin !== 'https://mail.google.com') return { ok: false };
+    const payload = { username: message.username, senderEmail: message.senderEmail, accountIndex };
+    const run = async (tabId, func, args) => {
+      const results = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, world: 'ISOLATED', func, args: [args] });
+      return results?.length === 1 && results[0].frameId === 0 ? results[0].result : null;
+    };
+    if ((await run(message.tabId, globalThis.AGLIT_FILL_GOOGLE_SEND_AS, { ...payload, validateOnly: true }))?.ok !== true) return { ok: false };
+    value = await run(message.sourceTabId, globalThis.AGLIT_READ_GOOGLE_APP_PASSWORD, { username: message.username });
+    if (typeof value !== 'string' || !/^[a-z]{16}$/.test(value)) return { ok: false };
+    const result = await run(message.tabId, globalThis.AGLIT_FILL_GOOGLE_SEND_AS, { ...payload, value });
+    return { ok: result?.ok === true, filledPassword: result?.ok === true, submitted: false };
+  } catch { return { ok: false }; }
+  finally { value = undefined; }
 }
 
 // Auto-connect on startup
