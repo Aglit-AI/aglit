@@ -8,7 +8,8 @@ import {
 } from '../../../../devices/registered-device-service';
 import { resolveWorkspaceScope } from './workspace-scope';
 import { ChromeExtensionService } from '../../../../core/browser/chrome-extension-service';
-import { autologinScope, exactHttpsOrigin, selectAutologinCredential } from './managed-autologin';
+import { BrowserService } from '../../../../core/browser/browser-automation-service';
+import { allowsGoogleAppPasswordTransfer, autologinScope, exactHttpsOrigin, selectAutologinCredential } from './managed-autologin';
 import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
@@ -462,18 +463,68 @@ export class PasswordsTool extends BaseTool {
     }
   }
 
+  private async executeGeneratedTransfer(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const username = toNonEmptyString(args.username) ?? '';
+    const senderEmail = toNonEmptyString(args.sender_email) ?? '';
+    const result = { success: false, action: 'transfer_google_app_password', website: 'https://mail.google.com',
+      username, sender_email: senderEmail,
+      ...(Number.isSafeInteger(args.tab_id) && args.tab_id > 0 ? { tab_id: args.tab_id } : {}),
+      ...(Number.isSafeInteger(args.source_tab_id) && args.source_tab_id > 0 ? { source_tab_id: args.source_tab_id } : {}),
+      filled_password: false, submitted: false, reason: '' };
+    const finish = (reason: string) => {
+      result.reason = reason;
+      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: false,
+        _meta: { toolName: this.name, result } };
+    };
+    if (args.website !== result.website || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username) ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail) ||
+        ![args.tab_id, args.source_tab_id].every(id => Number.isSafeInteger(id) && id > 0) ||
+        args.tab_id === args.source_tab_id) return finish('invalid_transfer_target');
+    if (!context?.agentId || !context.sessionId) return finish('authenticated_credential_scope_required');
+    try {
+      const storage = container.resolve(FileStorageManager);
+      const sessionPath = storage.getFullFilePath([
+        'agents', context.agentId, 'sessions', context.sessionId, 'session-config.json',
+      ], { ensureParent: false });
+      const scope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
+      const accountsPath = resolveAccountsPath(resolveDeviceId());
+      if (!scope || !accountsPath) return finish('authenticated_credential_scope_required');
+      const browser = container.resolve<BrowserService>('BrowserService');
+      const authorize = async () => {
+        if (context.abortSignal?.aborted) return false;
+        const currentScope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
+        if (!currentScope || currentScope.userEmail !== scope.userEmail || currentScope.workspaceId !== scope.workspaceId) return false;
+        const accounts = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
+        // Both provider origins must be explicitly permitted for this account;
+        // saved login authority alone does not grant a cross-origin handoff.
+        if (!allowsGoogleAppPasswordTransfer(accounts, resolveDeviceId(), currentScope, username)) return false;
+        return await browser.hasOwnedExtensionTarget(context.agentId!, context.sessionId!, args.source_tab_id) &&
+          await browser.hasOwnedExtensionTarget(context.agentId!, context.sessionId!, args.tab_id);
+      };
+      if (!(await authorize())) return finish('credential_transfer_policy_denied');
+      const outcome = await container.resolve(ChromeExtensionService).transferGoogleAppPassword({
+        sourceTabId: args.source_tab_id, tabId: args.tab_id, username, senderEmail,
+      }, authorize);
+      result.success = outcome.success === true;
+      result.filled_password = outcome.filledPassword === true;
+      return finish(result.success ? 'credential_transferred_without_submission' : 'credential_transfer_unavailable_or_unsafe');
+    } catch { return finish('local_credential_transfer_unavailable'); }
+  }
+
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const permittedKeys = new Set(['action', 'website', 'username', 'tab_id',
+    const permittedKeys = new Set(['action', 'website', 'username', 'tab_id', 'source_tab_id', 'sender_email',
       'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
       'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
     if (Object.keys(args).some(key => !permittedKeys.has(key)) ||
-        (args.action !== undefined && !['get', 'autofill', 'login'].includes(args.action)) ||
+        (args.action !== undefined && !['get', 'autofill', 'login', 'transfer_google_app_password'].includes(args.action)) ||
+        (args.action !== 'transfer_google_app_password' && (args.source_tab_id !== undefined || args.sender_email !== undefined)) ||
         ((args.action === undefined || args.action === 'get') && args.tab_id !== undefined)) {
       return this.createErrorResult('Invalid password tool input');
     }
+    if (args.action === 'transfer_google_app_password') return this.executeGeneratedTransfer(args, context);
     if (args.action === 'autofill' || args.action === 'login') return this.executeAutologin(args, context);
     const website = normalizeWebsite(args.website);
     if (website === 'system') {

@@ -13,6 +13,68 @@ function load(name, dependencies = {}) {
   return exports;
 }
 const engine = load('managed-autologin');
+test('generated transfer requires both exact origins and persisted user/workspace/device policy', () => {
+  const data = { deviceId: 'device-a', accounts: { 'service@example.test': { autofill: {
+    enabled: true, userEmails: ['alice@example.test'], workspaceIds: ['workspace-a'],
+    origins: ['https://myaccount.google.com', 'https://mail.google.com'], expiresAt: '2099-01-01',
+  } } } };
+  const userScope = { userEmail: 'alice@example.test', workspaceId: 'workspace-a' };
+  const check = (payload = data, device = 'device-a', scoped = userScope) =>
+    engine.allowsGoogleAppPasswordTransfer(payload, device, scoped, 'service@example.test');
+  assert.equal(check(), true); assert.equal(check(data, 'device-b'), false);
+  assert.equal(check(data, 'device-a', { ...userScope, userEmail: 'bob@example.test' }), false);
+  assert.equal(check(data, 'device-a', { ...userScope, workspaceId: 'workspace-b' }), false);
+  for (const change of [{ enabled: false }, { expiresAt: '2000-01-01' },
+    { origins: ['https://accounts.google.com'] }, { origins: ['https://myaccount.google.com', 'https://mail.google.com.evil.test'] }]) {
+    const copy = JSON.parse(JSON.stringify(data)); Object.assign(copy.accounts['service@example.test'].autofill, change);
+    assert.equal(check(copy), false);
+  }
+  data.accounts.duplicate = { ...data.accounts['service@example.test'], email: 'service@example.test' };
+  assert.equal(check(), false);
+});
+
+test('actual generated transfer adapter rejects missing scope/ownership and rechecks queued authority', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-generated-transfer-'));
+  const original = { ...process.env };
+  let calls = 0, owned = true, queuedMutation;
+  const session = { workspaceId: 'workspace-a', remoteAuth: { authMode: 'user', userEmail: 'alice@example.test' } };
+  const data = { deviceId: 'device-a', accounts: { 'service@example.test': { autofill: {
+    enabled: true, userEmails: ['alice@example.test'], workspaceIds: ['workspace-a'],
+    origins: ['https://myaccount.google.com', 'https://mail.google.com'], expiresAt: '2099-01-01',
+  } } } };
+  class Storage { getFullFilePath() { return path.join(root, 'session.json'); } }
+  class Bridge { async transferGoogleAppPassword(options, authorize) {
+    calls++; if (queuedMutation) queuedMutation();
+    return { success: await authorize(), filledPassword: await authorize(), value: 'must-not-return' };
+  } }
+  class Base { get name() { return 'p1_passwords'; } createErrorResult(text) { return { isError: true, content: [{ type: 'text', text }] }; } }
+  const deps = { tsyringe: { container: { resolve: Type => Type === 'BrowserService' ? { hasOwnedExtensionTarget: async () => owned } : new Type() } },
+    '@aglit-ai/types/device-registration': {}, '../../../../core/file-storage-manager': { FileStorageManager: Storage },
+    '../../../../core/browser/chrome-extension-service': { ChromeExtensionService: Bridge },
+    '../../../../workspace/workspace-service': {}, '../../../../devices/registered-device-service': {}, './workspace-scope': {},
+    '../../../../../../../../public-api/src/worker/registered-device-catalog.json': {}, '../../../../../utils/path-manager': {},
+    '../../base-tool': { BaseTool: Base }, './managed-autologin': engine };
+  const save = () => { fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session)); fs.writeFileSync(path.join(root, 'accounts.json'), JSON.stringify(data)); };
+  try {
+    save(); process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'device-a'; process.env.AGLIT_MANAGED_DEVICE_ACCOUNTS_FILE = path.join(root, 'accounts.json');
+    const tool = new (load('passwords-tool', deps).PasswordsTool)();
+    const args = { action: 'transfer_google_app_password', website: 'https://mail.google.com', username: 'service@example.test',
+      sender_email: 'team@example.test', tab_id: 20, source_tab_id: 10 };
+    const context = { agentId: 'agent', sessionId: 'session' };
+    assert.equal((await tool.execute({ ...args, selector: '#secret' }, context)).isError, true);
+    assert.equal((await tool.execute({ ...args, action: 'autofill' }, context)).isError, true);
+    assert.equal((await tool.execute(args))._meta.result.success, false);
+    assert.equal((await tool.execute({ ...args, source_tab_id: 20 }, context))._meta.result.success, false);
+    owned = false; assert.equal((await tool.execute(args, context))._meta.result.success, false); assert.equal(calls, 0);
+    owned = true;
+    const success = await tool.execute(args, context);
+    assert.equal(success._meta.result.success, true); assert.equal(success._meta.result.submitted, false);
+    assert.equal(JSON.stringify(success).includes('must-not-return'), false);
+    queuedMutation = () => { session.remoteAuth.userEmail = 'bob@example.test'; save(); };
+    assert.equal((await tool.execute(args, context))._meta.result.success, false);
+    assert.equal((await tool.execute(args, context))._meta.result.success, false); assert.equal(calls, 2);
+  } finally { process.env = original; fs.rmSync(root, { recursive: true, force: true }); }
+});
 const policy = { enabled: true, userEmails: ['alice@example.test'], workspaceIds: ['workspace-a'], origins: ['https://login.example.test'], allowSubmit: false, expiresAt: '2099-01-01T00:00:00Z' };
 const store = () => ({ deviceId: 'device-a', accounts: { 'service@example.test': { autofill: { ...policy }, providers: { 'https://login.example.test': { password: 'synthetic-secret' } } } } });
 const scope = { userEmail: 'alice@example.test', workspaceId: 'workspace-a' };
@@ -93,9 +155,42 @@ test('generated password contract rejects misspelled routing and missing login t
   const root = path.resolve(__dirname, '../../../../../../../../..');
   const schema = yaml.parse(fs.readFileSync(path.join(root, 'packages/types/schema/tool-schemas/passwords/p1_passwords.yaml'), 'utf8')).p1_passwords;
   const validate = new Ajv({ strict: false }).compile(schema.inputSchema);
+  const transfer = { action: 'transfer_google_app_password', website: 'https://mail.google.com', username: 'alice@example.test',
+    tab_id: 20, source_tab_id: 10, sender_email: 'team@example.test' };
+  assert.equal(validate(transfer), true);
+  for (const change of [{ source_tab_id: undefined }, { sender_email: undefined }, { sender_email: 'invalid' },
+    { website: 'https://mail.google.com.evil.test' }, { action: 'login' }, { source_tab_id: '10' }])
+    assert.equal(validate({ ...transfer, ...change }), false);
   assert.equal(validate({ action: 'autofill', website: 'https://login.example.test', username: 'alice', tab_id: 42 }), true);
   for (const args of [{ action: 'login', website: 'https://login.example.test', username: 'alice' }, { action: 'login', website: 'https://login.example.test', username: 'alice', tabId: 42 }, { action: 'login', website: 'https://login.example.test', username: 'alice', tab_id: '42' }]) assert.equal(validate(args), false);
 });
+test('real two-tab bridge rechecks authority in a stable queue and strips native response data', async () => {
+  const servicePath = path.resolve(__dirname, '../../../../core/browser/chrome-extension-service.ts');
+  const ast = ts.createSourceFile(servicePath, fs.readFileSync(servicePath, 'utf8'), ts.ScriptTarget.Latest, true);
+  const methods = [];
+  function visit(node) { if (ts.isMethodDeclaration(node) && ['transferGoogleAppPassword', 'isSafeNativeMessageRetry'].includes(node.name.getText(ast))) methods.push(node.getText(ast)); ts.forEachChild(node, visit); }
+  visit(ast);
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule('exports.Bridge = class {' + methods.join('\n') + '};', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText, { exports });
+  const bridge = new exports.Bridge(), order = [];
+  let sent = 0, allowed = true;
+  bridge.ensureAvailable = async () => true;
+  bridge.runSerializedTabOperation = async (tab, _action, work) => { order.push(tab); return work(); };
+  bridge.sendNativeMessage = async payload => {
+    sent++; assert.equal(Object.keys(payload).includes('value'), false);
+    return { ok: true, filledPassword: true, submitted: true, value: 'must-not-return' };
+  };
+  const options = { sourceTabId: 20, tabId: 10, username: 'service@example.test', senderEmail: 'team@example.test' };
+  const result = await bridge.transferGoogleAppPassword(options, async () => allowed);
+  assert.equal(result.success, true); assert.deepEqual(order, [10, 20]); assert.equal(sent, 1);
+  assert.equal(JSON.stringify(result).includes('must-not-return'), false); assert.equal(result.submitted, undefined);
+  bridge.runSerializedTabOperation = async (_tab, _action, work) => { allowed = false; return work(); };
+  assert.equal((await bridge.transferGoogleAppPassword(options, async () => allowed)).success, false); assert.equal(sent, 1);
+  assert.equal(bridge.isSafeNativeMessageRetry({ type: 'googleAppPasswordTransfer' }), false);
+});
+
 test('real bridge method rechecks authority in the tab queue and never replays credentials', async () => {
   const servicePath = path.resolve(__dirname, '../../../../core/browser/chrome-extension-service.ts');
   const ast = ts.createSourceFile(servicePath, fs.readFileSync(servicePath, 'utf8'), ts.ScriptTarget.Latest, true);
