@@ -1,5 +1,5 @@
 import { type SessionPausedAction, createToolPresentation } from '@aglit-ai/types';
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
 import { useToolApprovalUI } from './useToolApprovalUI';
 
@@ -40,6 +40,69 @@ const buildOptions = (approval: SessionPausedAction | null) => ({
 });
 
 describe('useToolApprovalUI', () => {
+  beforeEach(() => sessionStorage.clear());
+
+  it('keeps a dismissed approval closed after the chat reconnects and remounts', () => {
+    const first = renderHook(() => useToolApprovalUI(buildOptions(pendingApproval)));
+    act(() => {
+      first.result.current.dismissApproval();
+      first.result.current.clearStickyApproval();
+    });
+    first.unmount();
+    const second = renderHook(() => useToolApprovalUI(buildOptions({ ...pendingApproval })));
+    expect(second.result.current.shouldShowApprovalDialog).toBe(false);
+    expect(second.result.current.effectivePendingApproval?.id).toBe(pendingApproval.id);
+    act(() => {
+      second.result.current.clearDismissedApproval();
+      second.result.current.setShowAvatarApprovalDialog(true);
+    });
+    expect(second.result.current.shouldShowApprovalDialog).toBe(true);
+  });
+
+  it('keeps a dismissed approval closed while deciding and after a refresh replay', () => {
+    const { result, rerender } = renderHook(
+      ({ approval, approvingToolId }) =>
+        useToolApprovalUI({ ...buildOptions(approval), approvingToolId }),
+      {
+        initialProps: {
+          approval: pendingApproval as SessionPausedAction | null,
+          approvingToolId: null as string | null,
+        },
+      }
+    );
+    expect(result.current.shouldShowApprovalDialog).toBe(true);
+    act(() => {
+      result.current.dismissApproval();
+      result.current.clearStickyApproval();
+    });
+    rerender({ approval: pendingApproval, approvingToolId: pendingApproval.id });
+    expect(result.current.shouldShowApprovalDialog).toBe(false);
+    rerender({ approval: null, approvingToolId: pendingApproval.id });
+    rerender({ approval: { ...pendingApproval }, approvingToolId: null });
+    expect(result.current.shouldShowApprovalDialog).toBe(false);
+    expect(result.current.effectivePendingApproval?.id).toBe(pendingApproval.id);
+    act(() => {
+      result.current.clearDismissedApproval();
+      result.current.setShowAvatarApprovalDialog(true);
+    });
+    expect(result.current.shouldShowApprovalDialog).toBe(true);
+  });
+
+  it('opens a new approval after a dismissed request disappears', () => {
+    const { result, rerender } = renderHook(
+      ({ approval }) => useToolApprovalUI(buildOptions(approval)),
+      { initialProps: { approval: pendingApproval as SessionPausedAction | null } }
+    );
+    act(() => {
+      result.current.dismissApproval();
+      result.current.clearStickyApproval();
+    });
+    rerender({ approval: null });
+    rerender({ approval: { ...pendingApproval, id: 'new-approval' } });
+    expect(result.current.shouldShowApprovalDialog).toBe(true);
+    expect(result.current.effectivePendingApproval?.id).toBe('new-approval');
+  });
+
   it('does not retain an approval after authoritative pending state clears', () => {
     const { result, rerender } = renderHook(
       ({ approval }) => useToolApprovalUI(buildOptions(approval)),

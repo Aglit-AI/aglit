@@ -3449,12 +3449,32 @@ export class ChatHistoryService {
       pausedAction = null;
     }
 
+    if (hasApprovalCandidate && !sessionWasFinalized) {
+      await this.pausedToolService.rehydratePendingApprovalsForSession(sessionId);
+    }
+    const pendingApprovals = sessionWasFinalized
+      ? []
+      : this.pausedToolService
+          .getSessionPendingApprovals(sessionId)
+          .filter(
+            approval =>
+              approval.agentId === agentId &&
+              !resolvedApprovalTargetIds.has(approval.id) &&
+              !supersededPendingApprovalIds.has(approval.id)
+          );
+    if (
+      isNativeApprovalPausedAction(pausedAction) &&
+      !pendingApprovals.some(approval => approval.id === pausedAction.id)
+    ) {
+      pendingApprovals.push(pausedAction);
+    }
+
     if (allToolExecutions.length > 0) {
-      const activePendingApprovalId = pausedAction?.id ?? null;
+      const activePendingApprovalIds = new Set(pendingApprovals.map(approval => approval.id));
       const normalizeHistoricalApprovalState = (
         execution: ToolExecutionRecord
       ): ToolExecutionRecord => {
-        const isActivePendingApproval = activePendingApprovalId === execution.id;
+        const isActivePendingApproval = activePendingApprovalIds.has(execution.id);
         if (isActivePendingApproval) {
           return execution;
         }
@@ -3797,6 +3817,7 @@ ${toolsList}
       messages,
       toolExecutions,
       pausedAction,
+      pendingApprovals,
       sessionContext,
       liveStreamSnapshots:
         Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,

@@ -3,6 +3,7 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import type { ApprovalOwnerScope } from '../../../api/sessionRequestScope';
 import {
   approvePendingToolRequest,
   rejectPendingToolRequest,
@@ -20,6 +21,7 @@ type ExecuteToolResult = {
 };
 
 type UseToolApprovalsParams = {
+  approvalOwnerScope?: ApprovalOwnerScope;
   biometricToolApprovalEnabled: boolean;
   pendingToolApproval: SessionPausedAction | null;
   setPendingToolApproval: Dispatch<SetStateAction<SessionPausedAction | null>>;
@@ -60,6 +62,7 @@ const isWindowsPlatform = (): boolean => {
 };
 
 export const useToolApprovals = ({
+  approvalOwnerScope,
   biometricToolApprovalEnabled,
   pendingToolApproval,
   setPendingToolApproval,
@@ -80,6 +83,11 @@ export const useToolApprovals = ({
   onApproveSuccess,
   updateToolExecutionRecord,
 }: UseToolApprovalsParams) => {
+  const resolveApprovalOwnerScope = useCallback(
+    (targetSessionId: string | null) =>
+      targetSessionId === currentSessionId ? approvalOwnerScope : undefined,
+    [approvalOwnerScope, currentSessionId]
+  );
   const resolveApprovalSessionId = useCallback(
     (approval: SessionPausedAction | null | undefined): string | null => {
       const candidates = [
@@ -104,12 +112,14 @@ export const useToolApprovals = ({
       approvalSessionId
         ? resolveSessionActionAgentId(
             approvalSessionId,
-            useSessionConversationStore.getState().getConversation(approvalSessionId),
+            useSessionConversationStore
+              .getState()
+              .getConversation(approvalSessionId, resolveApprovalOwnerScope(approvalSessionId)),
             currentSessionId ? { id: currentSessionId, agentId: currentSessionAgentId } : null,
             approval.agentId
           )
         : approval.agentId,
-    [currentSessionAgentId, currentSessionId]
+    [currentSessionAgentId, currentSessionId, resolveApprovalOwnerScope]
   );
 
   const updateLocalApprovalExecution = useCallback(
@@ -246,6 +256,9 @@ export const useToolApprovals = ({
           toolExecutionId,
           agentId: resolveApprovalAgentId(approval, approvalSessionId) ?? approval.agentId,
           sessionId: approvalSessionId ?? undefined,
+          ...(resolveApprovalOwnerScope(approvalSessionId)
+            ? { ownerScope: resolveApprovalOwnerScope(approvalSessionId) }
+            : {}),
           ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
         })) as ExecuteToolResult;
 
@@ -323,6 +336,7 @@ export const useToolApprovals = ({
       info,
       onApproveSuccess,
       resolveApprovalAgentId,
+      resolveApprovalOwnerScope,
       updateLocalApprovalExecution,
     ]
   );
@@ -365,6 +379,9 @@ export const useToolApprovals = ({
           toolExecutionId,
           agentId: resolveApprovalAgentId(approval, approvalSessionId) ?? approval.agentId,
           sessionId: approvalSessionId ?? undefined,
+          ...(resolveApprovalOwnerScope(approvalSessionId)
+            ? { ownerScope: resolveApprovalOwnerScope(approvalSessionId) }
+            : {}),
           reason: reason?.trim() || 'Rejected by user',
         })) as ExecuteToolResult;
 
@@ -408,6 +425,7 @@ export const useToolApprovals = ({
     [
       pendingToolApproval,
       resolveApprovalAgentId,
+      resolveApprovalOwnerScope,
       handleApproveTool,
       biometricToolApprovalEnabled,
       setPendingToolApproval,

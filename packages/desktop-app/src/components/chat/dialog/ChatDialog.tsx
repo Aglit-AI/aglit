@@ -3173,6 +3173,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedMessageStartRef,
   });
   const { handleApproveTool, handleRejectTool, acknowledgeApprovalResolution } = useToolApprovals({
+    approvalOwnerScope:
+      effectiveRemoteDeviceId && sharedWorkspaceId && currentSession?.agentId
+        ? {
+            deviceId: effectiveRemoteDeviceId,
+            workspaceId: sharedWorkspaceId,
+            agentId: currentSession.agentId,
+          }
+        : undefined,
     biometricToolApprovalEnabled,
     pendingToolApproval,
     setPendingToolApproval,
@@ -6558,7 +6566,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onClearPendingApproval: () => {
         setPendingToolApproval(null);
         clearStickyApproval();
-        clearDismissedApproval();
+        // Keep the user's dismissal if a stale pending record replays on reconnect.
       },
       onApprovalResolved: (toolExecutionId, options) => {
         acknowledgeApprovalResolution(toolExecutionId, {
@@ -8188,6 +8196,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {deleteDialog}
         {!hideOverlayDialogs ? (
           <ChatToolApprovalDialog
+            pendingApprovals={currentSession?.pendingApprovals ?? []}
+            ownerScope={
+              effectiveRemoteDeviceId && sharedWorkspaceId && currentSession?.agentId
+                ? {
+                    deviceId: effectiveRemoteDeviceId,
+                    workspaceId: sharedWorkspaceId,
+                    agentId: currentSession.agentId,
+                  }
+                : undefined
+            }
+            taskId={linkedTaskId}
+            ticketId={persistedTaskMetadata?.ticketLabel}
+            taskTitle={persistedTaskTitle}
             pendingApproval={effectivePendingApproval}
             shouldShow={shouldShowApprovalDialog}
             approvalExecution={approvalMockExecution}

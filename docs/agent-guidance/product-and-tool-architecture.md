@@ -53,3 +53,57 @@ Native iPhone/Android notification taps parse the same employee chat links into
 explicit device/session targets. Employee links may omit workspace scope; the
 notification payload supplies it at the native handoff. Legacy workspace and
 session links remain supported.
+
+## Approval wait and recovery
+
+Tool-call approval keeps the original MCP request outstanding until the native
+decision resolves. Closing the popup only records a bounded, tab-scoped dismissal
+for that session and approval; refresh, reconnect, and dialog remount retain it.
+Opening approval details explicitly clears that preference. A new approval still
+opens normally.
+
+Remote decisions use the exact device, workspace, agent, and session of the chat.
+An existing route chat can resolve its owner from its scoped hydrated transcript
+without a dock descriptor; an unscoped transcript lookup never selects an owner.
+The backend still authorizes the decision and consumes the existing approval once.
+
+The authenticated chat response includes all unresolved native `pendingApprovals`.
+Grouped approval dialogs reuse tool previews and one tab per request, with the
+canonical task ticket and title in smaller header text. Recent chats and Tasks
+provide the same warning-icon entry point. Collection reads respect the selected
+user and exact saved chat owners; display filters grant no access. Approve all
+captures the displayed requests once and submits each native decision independently.
+Successful decisions clear individually; failed requests remain available to retry.
+Requests arriving afterward need a new user decision. Closing grouped dialogs
+retains dismissal for every displayed request and never reopens them on completion.
+
+Agents keep native pending approval calls outstanding. When a needed tool is not
+approved and progress requires a user answer, use `request_clarification` once to
+explain the blocked step and ask how to proceed. Honor rejection reasons, continue
+independent work, and never turn that answer into a bypass of native approval.
+
+After an approved tool finishes, persist the terminal result before recovering an
+inactive provider through the existing continuation queue in the original chat.
+An active provider receives its outstanding request normally. Failed persistence
+does not recover from stale approval history. Existing user-stop, finalization,
+and continuation admission checks remain authoritative.
+
+```mermaid
+sequenceDiagram
+    participant UI as Scoped chat UI
+    participant MCP as Outstanding tool call
+    participant Gate as Native approval
+    participant Store as Session history
+    participant Queue as Original chat continuation
+    MCP->>Gate: Wait for exact approval
+    UI->>UI: Close popup; retain dismissal
+    UI->>Gate: User approves exact scoped request
+    Gate-->>MCP: Resolved decision
+    MCP->>MCP: Execute once
+    MCP->>Store: Persist terminal result
+    alt Provider active
+        MCP-->>MCP: Return outstanding tool result
+    else Provider inactive and persistence succeeded
+        MCP->>Queue: Recover original chat with completed result
+    end
+```

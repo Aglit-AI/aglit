@@ -1512,6 +1512,11 @@ components:
         pausedAction:
           type: object
           nullable: true
+        pendingApprovals:
+          type: array
+          description: Unresolved native tool approvals in this authorized conversation.
+          items:
+            type: object
         sessionContext:
           type: object
           additionalProperties: true
@@ -2186,10 +2191,10 @@ components:
       additionalProperties: false
       required: [taskId, workspaceId, revision, capturedAt, basis, itemIds]
       properties:
-        taskId: {type: string, minLength: 1}
-        workspaceId: {type: string, minLength: 1}
-        revision: {type: string, minLength: 1}
-        capturedAt: {type: string, format: date-time}
+        taskId: { type: string, minLength: 1 }
+        workspaceId: { type: string, minLength: 1 }
+        revision: { type: string, minLength: 1 }
+        capturedAt: { type: string, format: date-time }
         basis:
           type: string
           enum: [original_acceptance_todos, accepted_canonical_deliverables]
@@ -2197,34 +2202,35 @@ components:
           type: array
           maxItems: 1000
           uniqueItems: true
-          items: {type: string, minLength: 1}
-        sessionId: {type: string}
-        agentId: {type: string}
-        scopeEvidenceId: {type: string}
-        capturedByAgentId: {type: string}
+          items: { type: string, minLength: 1 }
+        sessionId: { type: string }
+        agentId: { type: string }
+        scopeEvidenceId: { type: string }
+        capturedByAgentId: { type: string }
     CanonicalDeliveryReview:
       type: object
       additionalProperties: false
       required: [taskId, workspaceId, acceptedByAgentId, acceptedAt, evidenceId, decision]
       properties:
-        taskId: {type: string, minLength: 1}
-        workspaceId: {type: string, minLength: 1}
-        acceptedByAgentId: {type: string, minLength: 1}
-        acceptedAt: {type: string, format: date-time}
-        evidenceId: {type: string, minLength: 1}
+        taskId: { type: string, minLength: 1 }
+        workspaceId: { type: string, minLength: 1 }
+        acceptedByAgentId: { type: string, minLength: 1 }
+        acceptedAt: { type: string, format: date-time }
+        evidenceId: { type: string, minLength: 1 }
         decision:
           type: string
           enum: [pending, accepted, rejected]
-        deployedAt: {type: string, format: date-time}
-        deploymentRecordedAt: {type: string, format: date-time}
-        deploymentEvidenceId: {type: string, minLength: 1}
+        deployedAt: { type: string, format: date-time }
+        deploymentRecordedAt: { type: string, format: date-time }
+        deploymentEvidenceId: { type: string, minLength: 1 }
         deploymentState:
           type: string
           enum: [deployed, not_deployed]
     ProgressMeasure:
       type: object
       additionalProperties: false
-      required: [percentageComplete, completed, total, basis, reason, asOf, sourceAsOf, scopeRevision]
+      required:
+        [percentageComplete, completed, total, basis, reason, asOf, sourceAsOf, scopeRevision]
       properties:
         percentageComplete:
           type: [number, 'null']
@@ -2239,7 +2245,14 @@ components:
           minimum: 0
         basis:
           type: string
-          enum: [original_acceptance_todos, accepted_canonical_deliverables, implementation, review, deployment]
+          enum:
+            [
+              original_acceptance_todos,
+              accepted_canonical_deliverables,
+              implementation,
+              review,
+              deployment,
+            ]
         reason:
           type: [string, 'null']
           description: Machine-readable explanation when percentageComplete is unavailable.
@@ -2257,7 +2270,20 @@ components:
     WorkProgress:
       type: object
       additionalProperties: false
-      required: [percentageComplete, completed, total, basis, reason, asOf, sourceAsOf, scopeRevision, implementation, review, deployment]
+      required:
+        [
+          percentageComplete,
+          completed,
+          total,
+          basis,
+          reason,
+          asOf,
+          sourceAsOf,
+          scopeRevision,
+          implementation,
+          review,
+          deployment,
+        ]
       properties:
         percentageComplete:
           type: [number, 'null']
@@ -2272,7 +2298,14 @@ components:
           minimum: 0
         basis:
           type: string
-          enum: [original_acceptance_todos, accepted_canonical_deliverables, implementation, review, deployment]
+          enum:
+            [
+              original_acceptance_todos,
+              accepted_canonical_deliverables,
+              implementation,
+              review,
+              deployment,
+            ]
         reason:
           type: [string, 'null']
           description: Machine-readable explanation when percentageComplete is unavailable.
