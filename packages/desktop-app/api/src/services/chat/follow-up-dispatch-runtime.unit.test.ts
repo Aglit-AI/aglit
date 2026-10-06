@@ -2,6 +2,7 @@
 import { container } from 'tsyringe';
 import { getFollowUpDispatcher } from './follow-up-dispatch-runtime';
 import { readSessionConfig } from './chat-history-service';
+import { clearCompletedSessionTerminalState } from './session-lifecycle-state-service';
 import {
   invokeSession,
   isCurrentManagedGenerationProcess,
@@ -18,6 +19,9 @@ jest.mock('./pending-user-message-service', () => ({
 jest.mock('./chat-history-service', () => ({ readSessionConfig: jest.fn() }));
 jest.mock('./session-config-utils', () => ({
   writeSessionConfigFile: jest.fn(),
+}));
+jest.mock('./session-lifecycle-state-service', () => ({
+  clearCompletedSessionTerminalState: jest.fn(async () => true),
 }));
 jest.mock('../task/task-scheduler-service', () => ({
   TaskSchedulerService: class {},
@@ -95,6 +99,26 @@ describe('follow-up runtime dispatch boundaries', () => {
     await getFollowUpDispatcher().dispatch(record(100));
     expect(resume).not.toHaveBeenCalled();
     expect(invokeSession).not.toHaveBeenCalled();
+    expect(clearCompletedSessionTerminalState).not.toHaveBeenCalled();
+  });
+
+  it('clears the previous completed turn before launching the hidden queued continuation', async () => {
+    jest.mocked(readSessionConfig).mockReturnValue({ terminalReason: 'completed' });
+    await getFollowUpDispatcher().dispatch(record(100));
+    expect(clearCompletedSessionTerminalState).toHaveBeenCalledWith(
+      'session',
+      'agent',
+      '/owned/session'
+    );
+    expect(
+      jest.mocked(clearCompletedSessionTerminalState).mock.invocationCallOrder[0]
+    ).toBeLessThan(jest.mocked(invokeSession).mock.invocationCallOrder[0]);
+    expect(invokeSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        suppressUserMessageLog: true,
+        recordUserMessage: false,
+      })
+    );
   });
 
   it('does not resume a task or launch through an unpromoted runtime generation', async () => {
@@ -103,5 +127,6 @@ describe('follow-up runtime dispatch boundaries', () => {
     expect(resume).not.toHaveBeenCalled();
     expect(invokeSession).not.toHaveBeenCalled();
     expect(storage.taskRuntime).not.toHaveBeenCalledWith('follow-up.delete', expect.anything());
+    expect(clearCompletedSessionTerminalState).not.toHaveBeenCalled();
   });
 });

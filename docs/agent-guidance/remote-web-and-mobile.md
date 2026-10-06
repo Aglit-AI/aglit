@@ -9,6 +9,13 @@ This restores run controls after refresh even when the page's global activity
 stream belongs to another employee. A reconnect for the same locally stopped
 invocation does not resume it; a replacement invocation can resume the chat.
 
+An admitted queued follow-up clears the preceding turn's durable `completed`
+marker before launching its unlogged native continuation. That launch is not
+classified as an explicit logged user follow-up by the provider request handler.
+The reset reads current config inside the write queue and preserves `stopped`,
+`cancelled`, and Stop audit records. Otherwise a healthy resumed provider is
+projected as ended and refresh restores incorrect run controls.
+
 Global activity snapshots carry their selected employee scope. An absent chat
 from a different device is retained, while account/workspace invalidation still
 clears all activity. Live provider ownership takes precedence over stale completed
