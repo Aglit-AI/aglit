@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import type { PendingApprovalItem } from '../../utils/pendingApprovalGroups';
 import { PendingToolApprovalsDialog } from './PendingToolApprovalsDialog';
+import { rememberApprovalDialogDismissals } from './dialog/useToolApprovalUI';
 
 jest.mock('../../utils/chatApprovalRequests', () => ({
   approvePendingToolRequest: jest.fn(),
@@ -98,6 +99,8 @@ describe('grouped native approvals', () => {
       />
     );
     fireEvent.click(screen.getByText('Approve all'));
+    expect(rememberApprovalDialogDismissals).toHaveBeenCalledWith('chat', ['first']);
+    expect(rememberApprovalDialogDismissals).toHaveBeenCalledWith('chat', ['second']);
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent('1 request could not be resolved')
     );
@@ -121,6 +124,7 @@ describe('grouped native approvals', () => {
       />
     );
     fireEvent.click(screen.getByText('Approve'));
+    expect(rememberApprovalDialogDismissals).toHaveBeenCalledWith('chat', ['first']);
     fireEvent.click(screen.getByText('Close'));
     expect(close).toHaveBeenCalledTimes(1);
     finish({ success: true });

@@ -71,6 +71,8 @@ export function usePendingApprovalGroups(
         if (response.success === false || !conversation) throw new Error('Chat unavailable');
         const rows = pendingApprovalItems(conversation, {
           ...target,
+          deviceId: target.deviceId || conversation.sessionContext?.deviceId || undefined,
+          workspaceId: target.workspaceId || conversation.sessionContext?.workspaceId || undefined,
           title: target.title || conversation.title,
           ticketId:
             target.ticketId || ticketLabelFromSession(conversation.sessionContext) || undefined,
