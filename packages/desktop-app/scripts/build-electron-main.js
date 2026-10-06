@@ -212,6 +212,10 @@ async function build() {
       path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-task-list-index.cjs')
     );
     fs.copyFileSync(
+      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-task-discovery-index.cjs'),
+      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-task-discovery-index.cjs')
+    );
+    fs.copyFileSync(
       path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-email-routing-index.cjs'),
       path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-email-routing-index.cjs')
     );

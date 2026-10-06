@@ -23,6 +23,7 @@ const supervisorRuntimeFiles = [
   // FileStorageManager starts this worker separately from the bundled controller.
   'api/src/services/core/sqlite-storage-worker.cjs',
   'api/src/services/core/sqlite-task-list-index.cjs',
+  'api/src/services/core/sqlite-task-discovery-index.cjs',
   'api/src/services/core/sqlite-storage-revisions.cjs',
 ];
 const publisherRuntimeFiles = [
