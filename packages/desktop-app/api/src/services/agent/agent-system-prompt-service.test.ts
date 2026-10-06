@@ -4,6 +4,16 @@ import { buildSystemPromptWithAssets } from './agent-system-prompt-service';
 import { BASE_SYSTEM_PROMPT, ROOT_AGENT_ID } from './system/root-agent';
 
 describe('agent system prompt tool approval guidance', () => {
+  it('injects the session workspace ticket prefix without a stream context or template macro', () => {
+    const agent = { id: 'custom-agent', name: 'Custom Agent', systemPrompt: 'Keep my objective.', toolIds: [] } as any;
+    const aglit = buildSystemPromptWithAssets(agent, { workspaceTaskPrefix: 'AGLI' });
+    const demo = buildSystemPromptWithAssets(agent, { workspaceTaskPrefix: 'DEMO' });
+    expect(aglit).toContain('Workspace task prefix: AGLI.');
+    expect(demo).toContain('Workspace task prefix: DEMO.');
+    expect(demo).not.toContain('Workspace task prefix: AGLI.');
+    expect(demo).toContain('Keep my objective.');
+    expect(buildSystemPromptWithAssets(agent)).not.toContain('Workspace task prefix:');
+  });
 
   it('instructs agents not to use execute_tools while batching is disabled', () => {
     const prompt = buildSystemPromptWithAssets({

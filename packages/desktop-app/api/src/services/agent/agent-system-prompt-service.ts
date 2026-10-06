@@ -17,6 +17,7 @@ import {
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { resolveUserGivenName } from './user-display-name';
+import { formatWorkspaceTaskReferenceGuidance } from './workspace-task-reference-guidance';
 
 function resolvePromptAgentDisplayName(
   agent: Pick<AgentConfig, 'id' | 'name'>
@@ -615,6 +616,8 @@ export interface WorkspaceStreamsPromptInfo {
  * Options for building system prompt
  */
 export interface BuildSystemPromptOptions {
+  /** Prefix resolved from this session's workspace/team configuration, never user message text. */
+  workspaceTaskPrefix?: string | null;
   memories?: string | null;
   currentTodos?: SessionTodoItem[] | null;
   openApps?: OpenAppInfo[] | null;
@@ -958,6 +961,7 @@ export function buildSystemPromptWithAssets(
   let delegationAgents: DelegationAgent[] | null | undefined;
   let similarSessions: SimilarSession[] | null | undefined;
   let workspaceStreams: WorkspaceStreamsPromptInfo | null | undefined;
+  let workspaceTaskPrefix: string | null | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
@@ -975,6 +979,7 @@ export function buildSystemPromptWithAssets(
     delegationAgents = memoriesOrOptions.delegationAgents;
     similarSessions = memoriesOrOptions.similarSessions;
     workspaceStreams = memoriesOrOptions.workspaceStreams;
+    workspaceTaskPrefix = memoriesOrOptions.workspaceTaskPrefix;
   }
 
   let basePrompt = agent.systemPrompt?.trim();
@@ -1175,6 +1180,11 @@ export function buildSystemPromptWithAssets(
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
+  }
+
+  const taskReferenceGuidance = formatWorkspaceTaskReferenceGuidance(workspaceTaskPrefix);
+  if (taskReferenceGuidance) {
+    parts.push(taskReferenceGuidance);
   }
 
   if (agentRiskInstructions) {
