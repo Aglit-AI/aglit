@@ -968,6 +968,10 @@ developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
 fast_mode = true
+# Aglit MCP must block until approval resolves. Code-mode exec yields a live cell
+# to the model after 30 seconds, allowing it to finalize while approval is pending.
+# Keep only our MCP namespace direct; native tools and skills retain their routing.
+code_mode.direct_only_tool_namespaces = ["mcp__${serverName.replace(/[^a-zA-Z0-9_]/g, '_')}"]
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
 hooks = true
