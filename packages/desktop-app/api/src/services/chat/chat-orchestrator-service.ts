@@ -7041,27 +7041,32 @@ export class ChatOrchestratorService {
               input: commandSpec.codexNativeInput,
               mailbox: container.resolve(PendingUserMessageService),
               onTurnCompleted: async () => {
-                const config = readSessionConfig(sessionPath);
-                const runId = typeof config?.taskRunId === 'string' ? config.taskRunId : null;
+                const initialConfig = readSessionConfig(sessionPath);
+                const runId = typeof initialConfig?.taskRunId === 'string' ? initialConfig.taskRunId : null;
                 const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
+                const { PausedToolService } = await import('../agent/paused-tool-service');
+                // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
+                const config = readSessionConfig(sessionPath);
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>
                   value.agentId === agentId && value.sessionId === sessionId && value.pid === handle.pid);
                 // Inspect approvals directly: inspection failures must fail closed. The recovery
                 // sweep's best-effort helper is deliberately not sufficient for a new input turn.
-                const { PausedToolService } = await import('../agent/paused-tool-service');
                 const pendingApproval = container.resolve(PausedToolService)
                   .listPendingApprovalSessionIds().includes(sessionId);
                 if (!canQueuePendingTodoFollowUp({
                   userStopped: wasSessionUserCancelled(sessionId) ||
                     isSessionPersistentlyTerminal(sessionId, agentId, sessionPath),
-                  released: isSessionProviderExplicitlyReleased(sessionId),
+                  released: !entry || isSessionProviderExplicitlyReleased(sessionId),
                   paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
-                    (run !== null && (run.sessionId !== sessionId || run.state !== 'running')),
+                    (runId !== null && (!run || run.sessionId !== sessionId || run.state !== 'running' ||
+                      (run.providerPid !== null && run.providerPid !== handle.pid) ||
+                      (run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))) ||
+                    config?.taskRunId !== initialConfig?.taskRunId,
                   awaitingInput: entry?.awaitingUserMessage === true ||
                     wasSessionClarificationRequested(sessionId),
                   pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
                   pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
-                  subInvocation: request.isSubInvocation === true || request.prewarm === true,
+                  subInvocation: request.isSubInvocation === true || entry?.prewarm === true,
                 })) return;
                 queuePendingTodoFollowUp({ agentId, sessionId, sessionPath,
                   mailbox: container.resolve(PendingUserMessageService),
@@ -7263,7 +7268,7 @@ export class ChatOrchestratorService {
         hasSafeHandoff,
         userCancelled,
         hasUnresolvedTodos,
-      }) && !(code === 0 && hasUnresolvedTodos && commandSpec.codexNativeInput);
+      });
       const hasProviderQuotaFailure =
         request.provider === 'codex' &&
         hasRecentCodexQuotaFailure(sessionId, sessionPath || exitEntry?.[1]?.sessionPath);
