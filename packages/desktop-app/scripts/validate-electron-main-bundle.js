@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { rootSkillRuntimeResources } = require('./utils/root-skill-runtime-resources.cjs');
 
 function loadAsarModule() {
   const candidates = ['@electron/asar', 'asar'];
@@ -88,16 +89,18 @@ function parseSource(source, label) {
 }
 
 function validateMainRuntimeResources(mainPath) {
-  const resourcePath = path.join(path.dirname(mainPath), 'skills/agent-configuration/SKILL.md');
-  let resource;
-  try {
-    resource = fs.readFileSync(resourcePath);
-  } catch (error) {
-    throw new Error(
-      `Electron main runtime resource unavailable at ${resourcePath}: ${error.message}`
-    );
+  for (const relativePath of rootSkillRuntimeResources) {
+    const resourcePath = path.join(path.dirname(mainPath), relativePath);
+    let resource;
+    try {
+      resource = fs.readFileSync(resourcePath);
+    } catch (error) {
+      throw new Error(
+        `Electron main runtime resource unavailable at ${resourcePath}: ${error.message}`
+      );
+    }
+    assertNonEmpty(resource, `Electron main runtime resource ${resourcePath}`);
   }
-  assertNonEmpty(resource, `Electron main runtime resource ${resourcePath}`);
 }
 
 function validateMainFile(mainPath) {

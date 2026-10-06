@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { execSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
+const { rootSkillRuntimeResources } = require('./utils/root-skill-runtime-resources.cjs');
 
 const packageDir = path.resolve(__dirname, '..');
 const electronDir = path.join(packageDir, 'electron');
@@ -73,12 +74,13 @@ const externalModules = [
 
 function stageMainRuntimeResources(outputDir) {
   // root-workspace is inlined by esbuild, so its __dirname becomes the directory
-  // containing main.js. Keep its eagerly loaded instruction resource there.
-  const relativePath = 'skills/agent-configuration/SKILL.md';
-  const source = path.resolve(packageDir, '..', 'root-workspace', relativePath);
-  const target = path.join(outputDir, relativePath);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(source, target);
+  // containing main.js. Keep all published instruction resources there.
+  for (const relativePath of rootSkillRuntimeResources) {
+    const source = path.resolve(packageDir, '..', 'root-workspace', relativePath);
+    const target = path.join(outputDir, relativePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(source, target);
+  }
 }
 
 async function build() {
