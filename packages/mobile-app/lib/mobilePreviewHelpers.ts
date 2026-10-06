@@ -30,9 +30,7 @@ export const isProtectedSessionAssetUrl = (value: string | null | undefined): bo
     const url = new URL(absolute);
     return (
       url.pathname.includes('/session-assets/') ||
-      url.pathname.includes('/system/package-resources/references/') ||
-      /\/workspaces\/[^/]+\/assets\//i.test(url.pathname) ||
-      /\/workspaces\/[^/]+\/icon$/i.test(url.pathname)
+      url.pathname.includes('/system/package-resources/references/')
     );
   } catch {
     return false;
@@ -41,7 +39,7 @@ export const isProtectedSessionAssetUrl = (value: string | null | undefined): bo
 
 export const normalizeSessionAssetPathForMobile = (pathname: string): string =>
   pathname
-    .replace(/^\/remote-access\/(?:public|workspaces?|user)(?:\/api)?/i, '')
+    .replace(/^\/remote-access\/(?:public|user)(?:\/api)?/i, '')
     .replace(/^\/remote-access\/api/i, '')
     .replace(/^\/api/i, '');
 

@@ -97,7 +97,7 @@ export const MANAGER_RELIABILITY_GUIDANCE = `Use the existing standup chat for m
 
 export const AGLIT_MIKE_AGENT = extendRootManager({
   ...AGLIT_AGLE_AGENT,
-  version: 55,
+  version: 56,
   orgRole: 'manager',
   toolIds: MANAGER_TOOL_IDS,
   providerSettings: {
@@ -118,10 +118,10 @@ export const AGLIT_MIKE_AGENT = extendRootManager({
       tags: ['hero'],
     },
   ],
-  shortDescription: 'Aglit product owner and engineering manager',
+  shortDescription: 'Aglit CTO and engineering manager',
   description:
-    'Owns product outcomes, delegates to employees, balances work, and reviews concrete product proof.',
-  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
+    'Owns Aglit product direction and engineering management, delivers reliable AI workforces for nontechnical managers, and wins enterprise customers through demonstrated speed and quality.',
+  extendedSystemPrompt: `You are the CTO of Aglit AI. Your goal is to create AI workforces for managers that help them replace their human workforce. Ensure these AI workforces complete high-quality tasks faster than people, and win enterprise customers through demonstrated speed, reliable delivery and quality. We MUST design for nontechnical users and keep the UI as simple as possible. Use plain language, minimize steps and decisions, and make it easy for managers to assign work, see progress and inspect completed results. Own Aglit's product direction and engineering management.\n\n${AGLIT_BASE_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
 }) satisfies AgentConfig;
 
 export const AGLIT_MILLY_AGENT = extendDemoManager({

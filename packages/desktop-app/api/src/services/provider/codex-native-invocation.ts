@@ -46,6 +46,9 @@ export class CodexNativeConversation {
   private stopped = false;
   private retryNotificationCount = 0;
   private pendingMcpCalls = new Set<string>();
+  private completedTurns = new Set<string>();
+  private completingTurn = false;
+  private pendingTurnCompletion = false;
   private poll: NodeJS.Timeout | null = null;
 
   constructor(
@@ -58,6 +61,7 @@ export class CodexNativeConversation {
       write: (message: RpcMessage) => void;
       emit: (event: Record<string, unknown>) => void;
       finish: (failed: boolean) => void;
+      onTurnCompleted?: () => Promise<void>;
     }
   ) {}
 
@@ -209,7 +213,7 @@ export class CodexNativeConversation {
   }
 
   async deliverFollowUps(): Promise<void> {
-    if (this.stopped || !this.threadId || this.sending) return;
+    if (this.stopped || !this.threadId || this.sending || this.completingTurn) return;
     this.sending = true;
     try {
       for (const entry of this.options.mailbox.peekNativeUserEntries(this.options.sessionId)) {
@@ -239,6 +243,7 @@ export class CodexNativeConversation {
       this.fail(error);
     } finally {
       this.sending = false;
+      if (this.pendingTurnCompletion) void this.completeTurn();
     }
   }
 
@@ -270,15 +275,13 @@ export class CodexNativeConversation {
         this.turnId = params.turn.id;
         this.finalMessage = null;
         this.options.emit({ type: 'turn.started' });
-      } else if (
-        message.method === 'item/started' &&
-        params.item?.type === 'mcpToolCall' &&
-        this.options.guard?.stopGuard
-      ) {
+      } else if (message.method === 'item/started' && params.item?.type === 'mcpToolCall') {
         if (typeof params.item.id !== 'string')
           throw new Error('Native pending MCP call has no identity');
         this.pendingMcpCalls.add(params.item.id);
-        writeCodexPendingMcpCalls(this.options.guard.stopGuard.statePath, this.pendingMcpCalls);
+        if (this.options.guard?.stopGuard) {
+          writeCodexPendingMcpCalls(this.options.guard.stopGuard.statePath, this.pendingMcpCalls);
+        }
       } else if (message.method === 'item/completed') {
         const item = params.item;
         this.confirmUserItem(item);
@@ -294,8 +297,8 @@ export class CodexNativeConversation {
               },
             });
         } else if (item?.type === 'mcpToolCall') {
+          this.pendingMcpCalls.delete(item.id);
           if (this.options.guard?.stopGuard) {
-            this.pendingMcpCalls.delete(item.id);
             writeCodexPendingMcpCalls(this.options.guard.stopGuard.statePath, this.pendingMcpCalls);
           }
           this.options.emit({
@@ -305,6 +308,7 @@ export class CodexNativeConversation {
               type: 'mcp_tool_call',
             },
           });
+          if (this.pendingTurnCompletion) void this.completeTurn();
         } else if (item?.type === 'commandExecution') {
           this.options.emit({
             type: 'item.completed',
@@ -356,37 +360,19 @@ export class CodexNativeConversation {
             cached_input_tokens: last.cachedInputTokens,
           };
       } else if (message.method === 'turn/completed') {
+        const completedTurnId = params.turn.id;
+        if (typeof completedTurnId !== 'string' || this.completedTurns.has(completedTurnId)) return;
+        if (completedTurnId !== this.turnId) return;
+        this.completedTurns.add(completedTurnId);
+        if (this.completedTurns.size > 512)
+          this.completedTurns.delete(this.completedTurns.values().next().value!);
         this.turnId = null;
-        if (params.turn.status === 'failed' || params.turn.status === 'interrupted') {
+        if (params.turn.status !== 'completed') {
           this.fail(new Error(params.turn.error?.message ?? 'Codex native turn interrupted'));
           return;
         }
-        if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
-          void this.deliverFollowUps();
-          return;
-        }
-        if (this.finalMessage) {
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              type: 'agent_message',
-              text: this.finalMessage,
-              phase: 'final_answer',
-            },
-          });
-          this.options.emit({
-            type: 'response_item',
-            payload: {
-              type: 'message',
-              role: 'assistant',
-              phase: 'final_answer',
-              content: [{ type: 'output_text', text: this.finalMessage }],
-            },
-          });
-        }
-        this.options.emit({ type: 'turn.completed', usage: this.usage });
-        this.stop();
-        this.options.finish(false);
+        this.pendingTurnCompletion = true;
+        void this.completeTurn();
       } else if (message.method === 'error') {
         if (params.willRetry) {
           // Use the ordinary persisted chat path, without final-answer phase. Raw
@@ -403,6 +389,59 @@ export class CodexNativeConversation {
           this.fail(new Error(params.error?.message ?? 'Codex native error'));
         }
       }
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  private async completeTurn(): Promise<void> {
+    if (
+      this.stopped ||
+      this.sending ||
+      this.completingTurn ||
+      this.pendingMcpCalls.size ||
+      !this.pendingTurnCompletion
+    )
+      return;
+    this.pendingTurnCompletion = false;
+    try {
+      if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
+        await this.deliverFollowUps();
+        return;
+      }
+      this.completingTurn = true;
+      try {
+        await this.options.onTurnCompleted?.();
+      } finally {
+        this.completingTurn = false;
+      }
+      if (this.stopped) return;
+      if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
+        await this.deliverFollowUps();
+        return;
+      }
+      if (this.finalMessage) {
+        this.options.emit({
+          type: 'item.completed',
+          item: {
+            type: 'agent_message',
+            text: this.finalMessage,
+            phase: 'final_answer',
+          },
+        });
+        this.options.emit({
+          type: 'response_item',
+          payload: {
+            type: 'message',
+            role: 'assistant',
+            phase: 'final_answer',
+            content: [{ type: 'output_text', text: this.finalMessage }],
+          },
+        });
+      }
+      this.options.emit({ type: 'turn.completed', usage: this.usage });
+      this.stop();
+      this.options.finish(false);
     } catch (error) {
       this.fail(error);
     }
@@ -444,6 +483,7 @@ export const spawnCodexNativeInvocation = (options: {
   displayCommand: string;
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
+  onTurnCompleted?: () => Promise<void>;
 }): ProviderInvocationHandle => {
   const stdout = new EventEmitter();
   const stderr = new EventEmitter();
@@ -516,6 +556,7 @@ export const spawnCodexNativeInvocation = (options: {
     guard: options.guard,
     input: options.input,
     mailbox: options.mailbox,
+    onTurnCompleted: options.onTurnCompleted,
     write: message => {
       if (nativeStdin.destroyed) throw new Error('Codex native stdin is closed');
       nativeStdin.write(JSON.stringify(message) + '\n');

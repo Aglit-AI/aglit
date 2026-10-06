@@ -37,6 +37,9 @@ const { UserOAuthRouter } = require('./user-oauth-router') as typeof import('./u
 const { createDesktopPublicApiClient } =
   require('../utils/public-api-client') as typeof import('../utils/public-api-client');
 
+// OAuth checks do not need the chat orchestrator or its runtime dependencies.
+jest.mock('../services/chat/chat-history-service', () => ({ ChatHistoryService: jest.fn() }));
+
 jest.mock('../utils/public-api-client', () => ({
   createDesktopPublicApiClient: jest.fn(),
   normalizePublicApiRefreshProvider: (provider?: string | null) => {
@@ -335,6 +338,70 @@ describe('UserOAuthRouter.getGoogleAccessTokenForScopes', () => {
   });
 });
 
+describe('UserOAuthRouter Google mailbox status', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    global.fetch = originalFetch;
+  });
+
+  it('reads an OAuth session persisted after this router cached an empty mailbox', async () => {
+    let persisted = OAuthStorageHelper.createEmptyStorage();
+    const storageManager = {
+      get: jest.fn().mockImplementation(async () => persisted),
+      put: jest.fn(),
+    } as any;
+    const router = new UserOAuthRouter(storageManager);
+    await (router as any).ensureUnifiedStorageLoaded();
+    const scopes = ['https://www.googleapis.com/auth/gmail.send'];
+    persisted = OAuthStorageHelper.addSession(persisted, {
+      sessionId: 'new-mailbox-connection',
+      user: {
+        id: 'google-mailbox',
+        userId: 'mailbox',
+        email: 'mailbox@example.com',
+        firstName: 'Mailbox',
+        lastName: '',
+        provider: 'google',
+        providerId: 'mailbox',
+      },
+      tokens: {
+        accessToken: 'test-mailbox-token',
+        tokenType: 'Bearer',
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        scopes,
+      },
+      session: {
+        createdAt: '2026-01-01T00:00:00.000Z',
+        lastActivity: '2026-01-01T00:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        isActive: true,
+      },
+    });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ scope: scopes.join(' ') }),
+    }) as any;
+    const res = { json: jest.fn(), status: jest.fn().mockReturnThis() };
+
+    await (router as any).getGoogleMailboxStatus(
+      {
+        query: { email: 'mailbox@example.com', scopes: scopes.join(' ') },
+      },
+      res
+    );
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connected: true,
+        ready: true,
+        email: 'mailbox@example.com',
+        missingScopes: [],
+      })
+    );
+    expect(storageManager.put).not.toHaveBeenCalled();
+  });
+});
+
 describe('UserOAuthRouter Google auth defaults', () => {
   const originalServerPort = process.env.SERVER_PORT;
   const originalSupervisorMainPort = process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT;
@@ -547,38 +614,37 @@ describe('UserOAuthRouter Google mailbox status', () => {
   });
 
   it('returns ready mailbox status when the Google session has monitored mailbox scopes', async () => {
-    const router = new UserOAuthRouter({} as any);
-    (router as any).unifiedStorage = OAuthStorageHelper.addSession(
-      OAuthStorageHelper.createEmptyStorage(),
-      {
-        sessionId: 'google-session-1',
-        user: {
-          id: 'google_123',
-          userId: 'user-123',
-          email: 'allen@aglit.ai',
-          firstName: 'Demo',
-          lastName: 'Aglit',
-          provider: 'google',
-          providerId: '123',
-        },
-        tokens: {
-          accessToken: 'token-123',
-          refreshToken: 'refresh-token',
-          tokenType: 'Bearer',
-          expiresAt: '2099-04-19T00:00:00.000Z',
-          scopes: [
-            'https://www.googleapis.com/auth/gmail.readonly',
-            'https://www.googleapis.com/auth/gmail.send',
-          ],
-        },
-        session: {
-          createdAt: '2026-04-19T00:00:00.000Z',
-          lastActivity: '2026-04-19T08:00:00.000Z',
-          expiresAt: '2099-04-20T00:00:00.000Z',
-          isActive: true,
-        },
-      }
-    );
+    const persisted = OAuthStorageHelper.addSession(OAuthStorageHelper.createEmptyStorage(), {
+      sessionId: 'google-session-1',
+      user: {
+        id: 'google_123',
+        userId: 'user-123',
+        email: 'allen@aglit.ai',
+        firstName: 'Demo',
+        lastName: 'Aglit',
+        provider: 'google',
+        providerId: '123',
+      },
+      tokens: {
+        accessToken: 'token-123',
+        refreshToken: 'refresh-token',
+        tokenType: 'Bearer',
+        expiresAt: '2099-04-19T00:00:00.000Z',
+        scopes: [
+          'https://www.googleapis.com/auth/gmail.readonly',
+          'https://www.googleapis.com/auth/gmail.send',
+        ],
+      },
+      session: {
+        createdAt: '2026-04-19T00:00:00.000Z',
+        lastActivity: '2026-04-19T08:00:00.000Z',
+        expiresAt: '2099-04-20T00:00:00.000Z',
+        isActive: true,
+      },
+    });
+    const router = new UserOAuthRouter({
+      get: jest.fn().mockResolvedValue(persisted),
+    } as any);
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({

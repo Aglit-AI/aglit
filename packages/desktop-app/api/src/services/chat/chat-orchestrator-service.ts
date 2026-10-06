@@ -162,6 +162,7 @@ import {
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
+import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp } from './pending-todo-follow-up';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
   sessionIds?: readonly string[];
@@ -7039,6 +7040,39 @@ export class ChatOrchestratorService {
               sessionId,
               input: commandSpec.codexNativeInput,
               mailbox: container.resolve(PendingUserMessageService),
+              onTurnCompleted: async () => {
+                const initialConfig = readSessionConfig(sessionPath);
+                const runId = typeof initialConfig?.taskRunId === 'string' ? initialConfig.taskRunId : null;
+                const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
+                const { PausedToolService } = await import('../agent/paused-tool-service');
+                // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
+                const config = readSessionConfig(sessionPath);
+                const entry = Array.from(activeProviderInvocations.values()).find(value =>
+                  value.agentId === agentId && value.sessionId === sessionId && value.pid === handle.pid);
+                // Inspect approvals directly: inspection failures must fail closed. The recovery
+                // sweep's best-effort helper is deliberately not sufficient for a new input turn.
+                const pendingApproval = container.resolve(PausedToolService)
+                  .listPendingApprovalSessionIds().includes(sessionId);
+                if (!canQueuePendingTodoFollowUp({
+                  userStopped: wasSessionUserCancelled(sessionId) ||
+                    isSessionPersistentlyTerminal(sessionId, agentId, sessionPath),
+                  released: !entry || isSessionProviderExplicitlyReleased(sessionId),
+                  paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
+                    (runId !== null && (!run || run.sessionId !== sessionId || run.state !== 'running' ||
+                      (run.providerPid !== null && run.providerPid !== handle.pid) ||
+                      (run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))) ||
+                    config?.taskRunId !== initialConfig?.taskRunId,
+                  awaitingInput: entry?.awaitingUserMessage === true ||
+                    wasSessionClarificationRequested(sessionId),
+                  pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
+                  pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
+                  subInvocation: request.isSubInvocation === true || entry?.prewarm === true,
+                })) return;
+                queuePendingTodoFollowUp({ agentId, sessionId, sessionPath,
+                  mailbox: container.resolve(PendingUserMessageService),
+                  emit: event => emitEventToSession(sessionId, event),
+                });
+              },
             },
           }
         : {}),

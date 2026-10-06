@@ -971,7 +971,7 @@ function getEmailReplyMailboxForInbound(
     if (!matchesInboundEmailTrigger(inbound, trigger)) {
       continue;
     }
-    const mailbox = emailRelayService.resolveMailboxIdentity(trigger, inbound);
+    const mailbox = emailRelayService.resolveReplyMailboxIdentity(trigger, inbound);
     return mailbox === 'default' ? null : mailbox;
   }
   return null;
@@ -5206,9 +5206,9 @@ export class TaskSchedulerService {
         continue;
       }
       for (const trigger of getEmailTriggers(task.trigger)) {
-        const mailboxIdentity = this.emailRelayService.resolveMailboxIdentity(trigger);
-        if (mailboxIdentity !== 'default') {
-          return mailboxIdentity;
+        const replyIdentity = this.emailRelayService.resolveReplyMailboxIdentity(trigger);
+        if (replyIdentity !== 'default') {
+          return replyIdentity;
         }
       }
     }
@@ -5415,7 +5415,8 @@ export class TaskSchedulerService {
 
       for (const trigger of getEmailTriggers(task.trigger)) {
         const mailboxIdentity = this.emailRelayService.resolveMailboxIdentity(trigger);
-        const replyMailboxEmail = mailboxIdentity === 'default' ? null : mailboxIdentity;
+        const replyIdentity = this.emailRelayService.resolveReplyMailboxIdentity(trigger);
+        const replyMailboxEmail = replyIdentity === 'default' ? null : replyIdentity;
         const consumedMessageIds =
           mailboxIdentity !== 'default'
             ? await this.taskService.getConsumedEmailMessageIds(mailboxIdentity)

@@ -2213,7 +2213,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         message ??
           (canPromptForRemoteLogin
             ? null
-            : 'Unable to resolve a remote workspace for this account.')
+            : 'Unable to resolve remote access for this account.')
       );
     };
 
@@ -2249,7 +2249,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setError(
           deviceWorkspaceResult === 'no-devices'
             ? 'No remote devices are available for this account.'
-            : 'No remote workspaces are available for this account.'
+            : 'No remote access is available for this account.'
         );
         setIsInitializing(false);
         return;
@@ -2324,7 +2324,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           setError(
             deviceWorkspaceResult === 'no-devices'
               ? 'No remote devices are available for this account.'
-              : 'No remote workspaces are available for this account.'
+              : 'No remote access is available for this account.'
           );
           setIsInitializing(false);
           return;
@@ -2374,7 +2374,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
-      setError('No remote workspaces are available for this local desktop device.');
+      setError('No remote access is available for this local desktop device.');
       setShowLoginDialog(false);
       setShowTwoFactorPage(false);
       setIsAuthenticated(false);
@@ -3077,7 +3077,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setError(
         typeof payload?.message === 'string'
           ? payload.message
-          : 'Unable to validate remote workspace access.'
+          : 'Unable to validate remote access.'
       );
     } catch (authError) {
       if (!isCurrentAuthCheck()) return;

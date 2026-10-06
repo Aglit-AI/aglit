@@ -197,7 +197,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
               </li>
             ))}
           </ul>
-          {policy.canManage && (
+          {(policy.canViewMembers ?? policy.canManage) && (
             <>
               <h3 className="font-semibold">Allowed emails and invitations</h3>
               <ul aria-label="Allowed emails and invitations" className="space-y-2">
@@ -213,7 +213,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                           {member.role === 'team_admin' ? 'Team admin' : 'Member'} · {member.status}
                         </span>
                       </div>
-                      {member.status !== 'revoked' && (
+                      {policy.canManage && member.status !== 'revoked' && (
                         <button
                           type="button"
                           disabled={busy}
@@ -233,19 +233,25 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                     {member.deliveryError && (
                       <p className="mt-1 break-words text-amber-800">{member.deliveryError}</p>
                     )}
-                    {member.delivery === 'failed' && member.status === 'pending' && (
-                      <button
-                        type="button"
-                        className="mt-2 font-medium text-neutral-900 underline underline-offset-4 disabled:opacity-40"
-                        disabled={busy}
-                        onClick={() => void mutate('retry_invitation', member.email)}
-                      >
-                        Retry invitation
-                      </button>
-                    )}
+                    {policy.canManage &&
+                      member.delivery === 'failed' &&
+                      member.status === 'pending' && (
+                        <button
+                          type="button"
+                          className="mt-2 font-medium text-neutral-900 underline underline-offset-4 disabled:opacity-40"
+                          disabled={busy}
+                          onClick={() => void mutate('retry_invitation', member.email)}
+                        >
+                          Retry invitation
+                        </button>
+                      )}
                   </li>
                 ))}
               </ul>
+            </>
+          )}
+          {policy.canManage && (
+            <>
               <div>
                 <h3 className="font-semibold">Email whitelist</h3>
                 <p className="mt-1 text-neutral-500">

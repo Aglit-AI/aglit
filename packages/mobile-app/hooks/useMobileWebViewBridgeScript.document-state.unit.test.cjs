@@ -5,7 +5,7 @@ const test = require('node:test');
 const ts = require('typescript');
 const path = require('node:path');
 
-function report({ selector = true, mainDebug = null, diagnostics = null } = {}) {
+function report({ selector = true, mainDebug = null, diagnostics = null, route = null } = {}) {
   const module = { exports: {} };
   const source = fs.readFileSync(path.join(__dirname, 'useMobileWebViewBridgeScript.ts'), 'utf8');
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
@@ -16,7 +16,7 @@ function report({ selector = true, mainDebug = null, diagnostics = null } = {}) 
       : name === '@aglit-ai/types' ? { MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE: 'route', REMOTE_ROUTE_CHANGED_EVENT: 'route' }
       : { inferSigningAlgorithm: () => null },
   });
-  const posted = [], timers = [];
+  const posted = [], timers = [], listeners = {};
   const document = {
     readyState: 'complete', title: 'Aglit', visibilityState: 'visible',
     documentElement: { style: { setProperty() {} } }, body: { style: {}, innerText: 'Select employee' },
@@ -26,7 +26,7 @@ function report({ selector = true, mainDebug = null, diagnostics = null } = {}) 
   const schedule = (fn, delay) => { timers.push({ fn, delay }); return timers.length; };
   const window = {
     location: { href: 'https://app.aglit.ai/', hostname: 'app.aglit.ai', origin: 'https://app.aglit.ai/' },
-    addEventListener() {}, dispatchEvent() {},
+    addEventListener(name, listener) { listeners[name] = listener; }, dispatchEvent() {},
     ReactNativeWebView: { postMessage: value => posted.push(JSON.parse(value)) },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     setTimeout: schedule, setInterval: () => 1, clearTimeout() {},
@@ -41,6 +41,10 @@ function report({ selector = true, mainDebug = null, diagnostics = null } = {}) 
     CustomEvent: function () {}, URL, URLSearchParams, performance: { now: () => 0 },
   });
   timers.filter(timer => timer.delay === 250).forEach(timer => timer.fn());
+  if (route) {
+    listeners.route({ detail: { route } });
+    return posted.filter(message => message.type === 'route');
+  }
   return posted.filter(message => message.type === 'webViewDocumentState');
 }
 
@@ -62,4 +66,9 @@ test('missing selector and main remain unready', () => {
   const states = report({ selector: false });
   assert.ok(states.length);
   assert.ok(states.every(state => !state.hasMainDebug && !state.hasEmployeeSelector));
+});
+test('employee route bridge delivers device and chat identity without legacy workspace fields', () => {
+  const route = { deviceId: 'device', view: 'chat', sessionId: 'chat', mode: 'voice',
+    agentId: 'employee', sessionInitAgentId: null };
+  assert.deepEqual(report({ route: { ...route, workspaceId: 'obsolete' } }), [{ type: 'route', route }]);
 });

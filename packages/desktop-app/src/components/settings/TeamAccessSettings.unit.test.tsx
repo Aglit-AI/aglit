@@ -17,6 +17,7 @@ const policy = {
   managerEmail: 'manager@example.com',
   canManage: true,
   canApprove: true,
+  canViewMembers: true,
   invitationRequests: [],
   members: [{ email: 'member@example.com', role: 'member', status: 'active' }],
   patterns: [
@@ -58,6 +59,9 @@ describe('TeamAccessSettings', () => {
       ...policy,
       canManage: false,
       canApprove: false,
+      canViewMembers: false,
+      members: [],
+      patterns: [],
     });
     render(<TeamAccessSettings teamId="team-1" />);
     const request = await screen.findByRole('button', {
@@ -80,5 +84,23 @@ describe('TeamAccessSettings', () => {
       })
     );
     expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Allowed emails and invitations' })).toBeNull();
+    expect(screen.queryByText('member@example.com')).toBeNull();
+  });
+
+  it('shows a non-Demo member the roster without admin actions', async () => {
+    invoke.mockResolvedValue({
+      ...policy,
+      canManage: false,
+      canApprove: false,
+      canViewMembers: true,
+      patterns: [],
+    });
+    render(<TeamAccessSettings teamId="team-1" />);
+    await screen.findByRole('list', { name: 'Allowed emails and invitations' });
+    expect(screen.getByText('member@example.com')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Request invitation' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add pattern' })).toBeNull();
   });
 });

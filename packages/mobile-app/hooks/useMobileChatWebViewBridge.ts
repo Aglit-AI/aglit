@@ -145,15 +145,9 @@ export function useMobileChatWebViewBridge(props: any) {
         mountedChatTarget,
         runtime.activeRemoteDeviceIdRef?.current
       );
-      const workspaceId =
-        typeof mountedChatTarget?.workspaceId === 'string' &&
-        mountedChatTarget.workspaceId.trim().length > 0
-          ? mountedChatTarget.workspaceId.trim()
-          : null;
       setNotificationChatTarget((previous: any) =>
         reconcileNotificationChatTargetForSession(previous, {
           deviceId,
-          workspaceId,
           sessionId,
           agentId,
         })
@@ -374,7 +368,6 @@ export function useMobileChatWebViewBridge(props: any) {
           hasRemoteSessionToken: parsed.hasRemoteSessionToken,
           hasSigningBridge: parsed.hasSigningBridge,
           hasEncryptionKeys: parsed.hasEncryptionKeys,
-          workspaceId: parsed.workspaceId ?? null,
         });
         return;
       }
@@ -451,11 +444,7 @@ export function useMobileChatWebViewBridge(props: any) {
             parsed.mainDebug && typeof parsed.mainDebug === 'object'
               ? (parsed.mainDebug as {
                   sourceMarker?: unknown;
-                  selectedWorkspaceId?: unknown;
-                  workspaceReferenceAgentCount?: unknown;
                   remoteScopedAgentReady?: unknown;
-                  isResolvingRoutedWorkspace?: unknown;
-                  shouldShowWorkspaceLoading?: unknown;
                 })
               : null;
           const streamDebug =
@@ -506,15 +495,8 @@ export function useMobileChatWebViewBridge(props: any) {
                 streamDebug.primaryStreamId ?? 'none'
               } cfg=${visibleConfiguredStreamIds.join(',') || 'none'}`
             : 'streams=none';
-          const workspaceSummary = mainDebug
-            ? `workspace=${mainDebug.selectedWorkspaceId ?? 'n/a'} refs=${
-                mainDebug.workspaceReferenceAgentCount ?? 'n/a'
-              } ready=${mainDebug.remoteScopedAgentReady ? 1 : 0} resolving=${
-                mainDebug.isResolvingRoutedWorkspace ? 1 : 0
-              } loading=${mainDebug.shouldShowWorkspaceLoading ? 1 : 0}`
-            : 'workspace=none';
           setWebViewDebugLabel(
-            `Loaded ${route}\n${videoSummary}\n${playerSummary}\n${stepSummary}\n${streamSummary}\n${workspaceSummary}`
+            `Loaded ${route}\n${videoSummary}\n${playerSummary}\n${stepSummary}\n${streamSummary}`
           );
         }
         console.log('[webViewDocumentState]', {
@@ -1398,7 +1380,6 @@ export function useMobileChatWebViewBridge(props: any) {
               reason,
               hasMountedChatTarget: Boolean(mountedChatTarget),
               surface: mountedChatTarget?.surface ?? 'chat',
-              workspaceId: mountedChatTarget?.workspaceId ?? null,
               sessionId: mountedChatTarget?.sessionId ?? null,
             });
           }
@@ -1625,13 +1606,6 @@ export function useMobileChatWebViewBridge(props: any) {
           typeof payload.deviceId === 'string' && payload.deviceId.trim().length > 0
             ? payload.deviceId.trim()
             : resolveTargetDeviceId(mountedChatTarget, runtime.activeRemoteDeviceIdRef?.current);
-        const notificationWorkspaceId =
-          typeof payload.workspaceId === 'string' && payload.workspaceId.trim().length > 0
-            ? payload.workspaceId.trim()
-            : typeof mountedChatTarget?.workspaceId === 'string' &&
-                mountedChatTarget.workspaceId.trim().length > 0
-              ? mountedChatTarget.workspaceId.trim()
-              : null;
         const notificationDeepLink =
           typeof payload.deepLink === 'string' && payload.deepLink.trim().length > 0
             ? payload.deepLink.trim()
@@ -1647,7 +1621,6 @@ export function useMobileChatWebViewBridge(props: any) {
               status: payload.status,
               thumbnailUrl: absoluteThumbnailUrl ?? null,
               deviceId: notificationDeviceId,
-              workspaceId: notificationWorkspaceId,
               deepLink: notificationDeepLink,
             },
             attachments,
