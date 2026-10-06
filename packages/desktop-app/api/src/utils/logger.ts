@@ -11,6 +11,8 @@
  *   - debug: All logs including debug
  */
 
+import { formatLoggingArgs } from './logging-context';
+
 type LogLevel = 'error' | 'warn' | 'info' | 'debug';
 
 const LOG_LEVEL_PRIORITY: Record<LogLevel, number> = {
@@ -37,7 +39,7 @@ function shouldLog(level: LogLevel): boolean {
  * Log an error message (always shown)
  */
 export function error(...args: any[]): void {
-  console.error(...args);
+  console.error(...formatLoggingArgs(args));
 }
 
 /**
@@ -45,7 +47,7 @@ export function error(...args: any[]): void {
  */
 export function warn(...args: any[]): void {
   if (shouldLog('warn')) {
-    console.warn(...args);
+    console.warn(...formatLoggingArgs(args));
   }
 }
 
@@ -54,7 +56,7 @@ export function warn(...args: any[]): void {
  */
 export function info(...args: any[]): void {
   if (shouldLog('info')) {
-    console.log(...args);
+    console.log(...formatLoggingArgs(args));
   }
 }
 
@@ -63,7 +65,7 @@ export function info(...args: any[]): void {
  */
 export function debug(...args: any[]): void {
   if (shouldLog('debug')) {
-    console.log(...args);
+    console.log(...formatLoggingArgs(args));
   }
 }
 

@@ -50,14 +50,22 @@ const { sanitizeConversationUserMessages } = require('./chatDialogStateText');
 describe('createChatStreamEventOwnerId', () => {
   it('uses the runtime UUID implementation when available', () => {
     expect(
-      createChatStreamEventOwnerId({ randomUUID: () => 'runtime-uuid' }, () => 1, () => 0.5)
+      createChatStreamEventOwnerId(
+        { randomUUID: () => 'runtime-uuid' },
+        () => 1,
+        () => 0.5
+      )
     ).toBe('runtime-uuid');
   });
 
   it('creates a stable-shape fallback when randomUUID is unavailable', () => {
-    expect(createChatStreamEventOwnerId({}, () => 123, () => 0.5)).toBe(
-      'chat-stream-3f-i'
-    );
+    expect(
+      createChatStreamEventOwnerId(
+        {},
+        () => 123,
+        () => 0.5
+      )
+    ).toBe('chat-stream-3f-i');
   });
 });
 
@@ -640,13 +648,41 @@ describe('getUnprocessedSessionEventStartIndex', () => {
 });
 
 describe('assistant text detection', () => {
-  it('suppresses filler when any assistant message exists in visible history', () => {
+  it('ignores hidden assistant output after the latest user', () => {
+    expect(
+      hasAssistantThoughtAfterLastUser([
+        { role: 'user', content: 'help' },
+        { role: 'assistant', content: 'hidden prewarm', hidden: true },
+      ])
+    ).toBe(false);
+  });
+
+  it('keeps the current turn boundary across hidden user context', () => {
+    expect(
+      hasAssistantThoughtAfterLastUser([
+        { role: 'user', content: 'help' },
+        { role: 'assistant', content: 'Working on it', messageType: 'thought' },
+        { role: 'user', content: 'system context', hidden: true },
+      ])
+    ).toBe(true);
+  });
+
+  it('does not treat an empty assistant chunk as a response', () => {
+    expect(
+      hasAssistantThoughtAfterLastUser([
+        { role: 'user', content: 'help' },
+        { role: 'assistant', content: '' },
+      ])
+    ).toBe(false);
+  });
+
+  it('allows filler for a new turn after an earlier assistant reply', () => {
     const messages = [
       { role: 'assistant', content: 'Earlier response', messageType: 'message' },
       { role: 'user', content: 'hello again' },
     ];
     expect(hasAnyAssistantMessage(messages)).toBe(true);
-    expect(hasAssistantThoughtAfterLastUser(messages)).toBe(true);
+    expect(hasAssistantThoughtAfterLastUser(messages)).toBe(false);
   });
 
   it('treats a final assistant message after the last user as enough to suppress filler', () => {

@@ -435,6 +435,7 @@ export interface SessionConversation {
   messages: SessionMessage[]; // Chronological conversation messages
   toolExecutions: ToolExecutionRecord[]; // Tool execution history
   pausedAction?: SessionPausedAction | null; // Currently paused action awaiting approval (if any)
+  pendingApprovals?: SessionPausedAction[]; // All unresolved native tool approvals in this chat
   recordings?: SessionRecording[]; // Video recordings from browser/desktop sessions
   sessionContext: SessionContext;
   /** @deprecated Use sessionContext instead */

@@ -522,10 +522,14 @@ export class PausedToolService {
     }
   }
 
-  private persistToolUseApprovalResolution(entry: PendingApprovalEntry, requireRecord = false): void {
+  private persistToolUseApprovalResolution(
+    entry: PendingApprovalEntry,
+    requireRecord = false
+  ): void {
     const sessionPath = this.resolveSessionPath(entry);
     if (!sessionPath) {
-      if (requireRecord) throw new Error('Manager decision requires the original approval execution record.');
+      if (requireRecord)
+        throw new Error('Manager decision requires the original approval execution record.');
       return;
     }
     const toolUseDir = path.join(sessionPath, 'tool-use');
@@ -536,29 +540,33 @@ export class PausedToolService {
         .find(fileName => fileName.endsWith(`_${entry.id}.json`));
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
-        if (requireRecord) throw new Error('Manager decision requires the original approval execution record.');
+        if (requireRecord)
+          throw new Error('Manager decision requires the original approval execution record.');
         return;
       }
       throw error;
     }
     if (!matchingFileName) {
-      if (requireRecord) throw new Error('Manager decision requires the original approval execution record.');
+      if (requireRecord)
+        throw new Error('Manager decision requires the original approval execution record.');
       return;
     }
     const toolUseFilePath = path.join(toolUseDir, matchingFileName);
 
     const raw = fs.readFileSync(toolUseFilePath, 'utf8');
     const parsed = JSON.parse(raw) as Record<string, any>;
-    if (requireRecord && (
-      parsed.metadata?.id !== entry.id ||
-      parsed.metadata?.agentId !== entry.agentId ||
-      parsed.metadata?.sessionId !== entry.sessionId ||
-      parsed.metadata?.status !== 'pending' ||
-      (parsed.metadata?.approvalStatus != null && parsed.metadata.approvalStatus !== 'pending') ||
-      (parsed.response?.status != null && parsed.response.status !== 'pending_approval') ||
-      parsed.metadata?.completedAt != null ||
-      parsed.request?.toolName !== entry.toolName
-    )) throw new Error('The original approval execution is resolved or has mismatched ownership.');
+    if (
+      requireRecord &&
+      (parsed.metadata?.id !== entry.id ||
+        parsed.metadata?.agentId !== entry.agentId ||
+        parsed.metadata?.sessionId !== entry.sessionId ||
+        parsed.metadata?.status !== 'pending' ||
+        (parsed.metadata?.approvalStatus != null && parsed.metadata.approvalStatus !== 'pending') ||
+        (parsed.response?.status != null && parsed.response.status !== 'pending_approval') ||
+        parsed.metadata?.completedAt != null ||
+        parsed.request?.toolName !== entry.toolName)
+    )
+      throw new Error('The original approval execution is resolved or has mismatched ownership.');
     const resolvedAt = entry.resolvedAt ?? new Date().toISOString();
     const metadata =
       parsed.metadata && typeof parsed.metadata === 'object'
@@ -1470,7 +1478,9 @@ export class PausedToolService {
     if (!userDataPath) {
       return [];
     }
-    const toolUseDirs = [path.join(resolveSessionPath(this.storageManager, { sessionId }), 'tool-use')];
+    const toolUseDirs = [
+      path.join(resolveSessionPath(this.storageManager, { sessionId }), 'tool-use'),
+    ];
     const restored: PendingApprovalEntry[] = [];
     try {
       for (const toolUseDir of toolUseDirs) {
@@ -1594,6 +1604,13 @@ export class PausedToolService {
       });
     }
     return filtered;
+  }
+
+  getSessionPendingApprovals(sessionId: string | undefined): SessionPausedAction[] {
+    return this.listPendingApprovalsForSession(sessionId)
+      .filter(entry => entry.pausedType !== 'manual')
+      .sort((left, right) => Date.parse(left.requestedAt) - Date.parse(right.requestedAt))
+      .map(entry => this.toSessionPausedAction(entry));
   }
 
   getSessionPausedAction(sessionId: string | undefined): SessionPausedAction | null {

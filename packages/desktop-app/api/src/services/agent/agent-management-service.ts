@@ -80,6 +80,7 @@ import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-r
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { buildGeneratedToolInputError } from '../tool/tool-input-error';
 import {
   normalizeCustomBrowserToolInput,
   validateGeneratedToolInput,
@@ -4225,6 +4226,7 @@ export class AgentManagementService {
     }
     const executeStart = Date.now();
     let toolExecutionIdForNonStreaming: string | null = null;
+    let pendingToolExecutionIdFromApproval: string | null = null;
     let toolStartTimeMs = 0;
     let emitToolEventFn:
       | ((
@@ -4630,13 +4632,7 @@ export class AgentManagementService {
           jsonrpc: '2.0',
           id: req.body.id || null,
           error: {
-            code: -32602,
-            message: `Invalid arguments for ${stableId}`,
-            data: {
-              action: generatedInputValidation.action,
-              issues: generatedInputValidation.issues,
-              unknownFields: generatedInputValidation.unknownFields,
-            },
+            ...buildGeneratedToolInputError(generatedInputValidation),
           },
         };
         res.status(400).json(errorResponse);
@@ -5034,7 +5030,6 @@ export class AgentManagementService {
       }
 
       if (consumerMode) sessionAutoApprove = false;
-      let pendingToolExecutionIdFromApproval: string | null = null;
       let pendingToolStartEmitted = false;
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
       const userInitiated = args.__userInitiated === true;
@@ -6109,6 +6104,7 @@ export class AgentManagementService {
         // continuation. Approval owners can outlive the provider process that requested the tool;
         // resuming from an event that raced this write reconstructs the stale PENDING_EXECUTION
         // state and makes a completed approval appear permanently stuck.
+        let approvalResultPersisted = false;
         if (sessionPath && persistToolExecution) {
           const logStart = Date.now();
           await this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
@@ -6116,9 +6112,13 @@ export class AgentManagementService {
             hiddenFromConversation: hideToolExecutionFromConversation,
             displayName: toolDisplayName,
             metadata: toolMetadataForLogs,
-          }).catch(error => {
-            console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
-          });
+          })
+            .then(() => {
+              approvalResultPersisted = true;
+            })
+            .catch(error => {
+              console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+            });
           const logMs = Date.now() - logStart;
           if (logMs > 250) {
             console.log(
@@ -6194,7 +6194,8 @@ export class AgentManagementService {
         }
 
         if (
-          shouldAutoResumeAfterDirectToolExecution &&
+          (shouldAutoResumeAfterDirectToolExecution ||
+            (pendingToolExecutionIdFromApproval && approvalResultPersisted)) &&
           requestSessionId &&
           sessionPath &&
           !this.isSessionProviderActive(requestSessionId)
@@ -6210,6 +6211,7 @@ export class AgentManagementService {
       };
 
       const runDeferredErrorHandling = async (deferredError: unknown): Promise<void> => {
+        let approvalResultPersisted = false;
         console.error('Execute tool error (deferred):', deferredError);
         const deferredErrorMessage =
           deferredError instanceof Error ? deferredError.message : 'Failed to execute tool';
@@ -6276,16 +6278,21 @@ export class AgentManagementService {
             hiddenFromConversation: hideToolExecutionFromConversation,
             displayName: toolDisplayName,
             metadata: toolMetadataForLogs,
-          }).catch(logError => {
-            console.warn(
-              '⚠️ [AgentManagementService] Failed to log errored tool execution:',
-              logError
-            );
-          });
+          })
+            .then(() => {
+              approvalResultPersisted = true;
+            })
+            .catch(logError => {
+              console.warn(
+                '⚠️ [AgentManagementService] Failed to log errored tool execution:',
+                logError
+              );
+            });
         }
 
         if (
-          shouldAutoResumeAfterDirectToolExecution &&
+          (shouldAutoResumeAfterDirectToolExecution ||
+            (pendingToolExecutionIdFromApproval && approvalResultPersisted)) &&
           requestSessionId &&
           sessionPath &&
           !this.isSessionProviderActive(requestSessionId)
@@ -6427,6 +6434,11 @@ export class AgentManagementService {
           agentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
+          taskId: cachedSessionConfig?.taskId,
+          userId:
+            typeof (req as any).remoteUser?.id === 'string'
+              ? (req as any).remoteUser.id
+              : undefined,
           isRemoteSession: Boolean((req as any).remoteSession),
           publicApiAccessToken: requestScopedModelProxyToken ?? requestScopedUserToken,
           provider: resolvedChatProvider,
@@ -6740,15 +6752,24 @@ export class AgentManagementService {
         sessionPath,
         willLog: !!sessionPath && persistToolExecution,
       });
+      let approvalResultPersisted = false;
       if (sessionPath && persistToolExecution) {
         const logStart = Date.now();
-        void this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
-          toolExecutionId,
-          hiddenFromConversation: hideToolExecutionFromConversation,
-          displayName: toolDisplayName,
-          metadata: toolMetadataForLogs,
-        })
+        const toolLogPromise = this.logToolExecution(
+          agentId,
+          toolName,
+          args,
+          mcpResult,
+          sessionPath,
+          {
+            toolExecutionId,
+            hiddenFromConversation: hideToolExecutionFromConversation,
+            displayName: toolDisplayName,
+            metadata: toolMetadataForLogs,
+          }
+        )
           .then(() => {
+            approvalResultPersisted = true;
             const logMs = Date.now() - logStart;
             if (logMs > 250) {
               console.log(
@@ -6759,6 +6780,10 @@ export class AgentManagementService {
           .catch(error => {
             console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
           });
+        if (pendingToolExecutionIdFromApproval) {
+          // Recovery must reconstruct the completed call, never its old approval record.
+          await toolLogPromise;
+        }
       } else if (persistToolExecution) {
         console.warn(
           '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
@@ -6789,6 +6814,25 @@ export class AgentManagementService {
       };
 
       res.json(response);
+      if (
+        pendingToolExecutionIdFromApproval &&
+        approvalResultPersisted &&
+        requestSessionId &&
+        sessionPath &&
+        !this.isSessionProviderActive(requestSessionId)
+      ) {
+        // The MCP waiter can outlive the provider that requested approval. Its response
+        // no longer wakes that provider; recover the original chat through the shared queue.
+        await this.resumeAfterDeferredToolCompletion({
+          agentId,
+          sessionId: requestSessionId,
+          sessionPath,
+          toolName,
+          toolResult: mcpResult,
+        }).catch(error => {
+          console.warn('[AgentManagementService] Failed to recover approved tool owner:', error);
+        });
+      }
     } catch (error: any) {
       console.error('Execute tool error:', error);
 
@@ -6890,6 +6934,7 @@ export class AgentManagementService {
         });
       }
 
+      let approvalErrorPersisted = false;
       if (persistToolExecutionForNonStreaming && sessionPath && toolExecutionIdForNonStreaming) {
         const errorResult = {
           isError: true,
@@ -6916,12 +6961,16 @@ export class AgentManagementService {
                 : null
             ) ?? toolDisplayNameForError,
           ...(toolMetadataForErrorLog ? { metadata: toolMetadataForErrorLog } : {}),
-        }).catch(logError => {
-          console.warn(
-            '⚠️ [AgentManagementService] Failed to log errored tool execution:',
-            logError
-          );
-        });
+        })
+          .then(() => {
+            approvalErrorPersisted = true;
+          })
+          .catch(logError => {
+            console.warn(
+              '⚠️ [AgentManagementService] Failed to log errored tool execution:',
+              logError
+            );
+          });
       }
 
       const errorResponse = {
@@ -6933,6 +6982,26 @@ export class AgentManagementService {
         },
       };
       res.status(500).json(errorResponse);
+      if (
+        pendingToolExecutionIdFromApproval &&
+        approvalErrorPersisted &&
+        requestSessionId &&
+        sessionPath &&
+        !this.isSessionProviderActive(requestSessionId)
+      ) {
+        await this.resumeAfterDeferredToolCompletion({
+          agentId,
+          sessionId: requestSessionId,
+          sessionPath,
+          toolName,
+          toolResult: { isError: true, content: [{ type: 'text', text: errorMessage }] },
+        }).catch(recoveryError => {
+          console.warn(
+            '[AgentManagementService] Failed to recover approved tool owner:',
+            recoveryError
+          );
+        });
+      }
     }
   }
 
@@ -10940,6 +11009,7 @@ export class AgentManagementService {
           approvedExecution: true,
           agentId,
           sessionId,
+          taskId: sessionPath ? readSessionConfig(sessionPath)?.taskId : undefined,
           isRemoteSession: entry.isRemoteSession === true,
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: approvedExecutionToolContext,

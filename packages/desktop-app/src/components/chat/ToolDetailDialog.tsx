@@ -2,7 +2,7 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
-import { memo, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, memo, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import {
@@ -40,6 +40,9 @@ import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { readableToolSummary } from './tool-previews/readable-tool-summary';
 
 interface ToolDetailDialogProps {
+  approvalNavigation?: ReactNode;
+  approvalContext?: ReactNode;
+  onApproveAll?: () => void;
   /** Tool execution record - required for completed tools, derived from pending approval for approvals */
   execution: ToolExecutionRecord | null;
   /** Pending approval action - when provided, shows approve/reject buttons */
@@ -121,6 +124,9 @@ NODE`;
  * Supports both completed tool executions and pending approval states.
  */
 function ToolDetailDialogComponent({
+  approvalNavigation,
+  approvalContext,
+  onApproveAll,
   execution: rawExecution,
   pendingApproval,
   onClose,
@@ -689,7 +695,7 @@ function ToolDetailDialogComponent({
       }
     : undefined;
   const headerTitle = (
-    <span className="inline-flex items-center gap-2">
+    <span className="inline-flex flex-col items-start gap-1 min-w-0">
       {headerToolExecution ? (
         <ToolPillDisplay
           tool={headerToolExecution}
@@ -698,6 +704,11 @@ function ToolDetailDialogComponent({
           maxLabelLength={96}
           presentationOverride={dialogHeaderPresentation}
         />
+      ) : null}
+      {approvalContext ? (
+        <span className="text-[10px] font-normal text-neutral-500 break-words">
+          {approvalContext}
+        </span>
       ) : null}
     </span>
   );
@@ -762,7 +773,7 @@ function ToolDetailDialogComponent({
             onClose={onClose}
             title={headerTitle}
             description={headerDescription}
-            headerExtra={batchHeaderTabs}
+            headerExtra={approvalNavigation ?? batchHeaderTabs}
             widthClassName={isApprovalMode ? 'w-[min(92vw,40rem)]' : 'w-[min(92vw,56rem)]'}
             className="flex max-h-[82vh] select-text flex-col bg-white text-neutral-950"
             bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden px-3 pb-3 pt-2"
@@ -771,6 +782,16 @@ function ToolDetailDialogComponent({
             footer={
               isApprovalMode && onApprove && onReject ? (
                 <div className="flex items-center justify-end gap-2">
+                  {onApproveAll ? (
+                    <button
+                      type="button"
+                      className={`${approvalButtonBase} ${primaryFooterButtonClass}`}
+                      onClick={onApproveAll}
+                      disabled={isApproving || isRejecting}
+                    >
+                      Approve all
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className={`${approvalButtonBase} ${secondaryFooterButtonClass}`}

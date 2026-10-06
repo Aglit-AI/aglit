@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   parseEmployeeTaskRequest,
   employeeTeamPublicKeys,
+  selectEmployeeTeamAssignments,
   employeeDelegationValidationMessage,
   parseEmployeeCapacityRequest,
   parseEmployeeTaskDiscoveryRequest,
@@ -119,8 +120,11 @@ export async function authenticateEmployeeRequest(
       );
     }
     const workspace = workspaces.workspaces.find(entry => entry.workspaceId === scope.workspaceId);
-    const assignments =
-      workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [];
+    const assignments = selectEmployeeTeamAssignments(
+      workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [],
+      workspace && 'employeeTeams' in workspace ? (workspace.employeeTeams ?? []) : [],
+      actualSourceDeviceId
+    );
     const trustedPublicKeys = employeeTeamPublicKeys(assignments);
     const signed = await verifyThirdPartyDeviceRequest({
       request,

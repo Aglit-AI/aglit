@@ -15,6 +15,12 @@ const mockGetChat = jest.fn(async () => ({
     sessionContext: { workspaceId: 'workspace-new', titleSource: 'explicit' },
   },
 }));
+const mockExecuteTool = jest.fn(async (_options?: unknown) => ({ success: true, data: { task: {
+  id: 'task-existing', ticketId: 'AGLI-2712', workspaceId: 'workspace-new',
+  chatTarget: { sessionId: 'session-new', deviceId: 'device-new',
+    workspaceId: 'workspace-new', agentId: 'employee-agent' },
+} } }));
+jest.mock('../hooks/useToolsAPI', () => ({ executeTool: (options: unknown) => mockExecuteTool(options) }));
 jest.mock('../api/runtime-api', () => ({
   getRuntimeAPI: () => ({ getChat: mockGetChat }),
 }));
@@ -43,6 +49,7 @@ describe('employee chat Markdown link click', () => {
 
   beforeEach(() => {
     mockGetChat.mockClear();
+    mockExecuteTool.mockClear();
     useToastStore.setState({ toasts: [] });
     useWebChatDockStore.setState({ accountScopeKey: 'authenticated-user', chats: [] });
     window.history.replaceState(null, '', '/employees/device-old/chats/session-old');
@@ -100,7 +107,8 @@ describe('employee chat Markdown link click', () => {
     expect(handled).toEqual([true, true]);
     expect(mockGetChat).toHaveBeenCalledTimes(1);
     expect(mockGetChat).toHaveBeenCalledWith('session-new', null,
-      { includeMessages: false, includeToolExecutions: false }, 'workspace-new', 'device-new');
+      { includeMessages: false, includeToolExecutions: false }, 'workspace-new', 'device-new',
+      { revalidateAuthorization: true });
   });
 
   it('reveals the currently open pane without fetching or executing a task', () => {
@@ -116,6 +124,36 @@ describe('employee chat Markdown link click', () => {
     expect(navigateEmployeeChatLink('/employees/device-old/chats/session-old', event)).toBe(true);
     expect(drawer.scrollIntoView).toHaveBeenCalledTimes(1);
     expect(mockGetChat).not.toHaveBeenCalled();
+    expect(useWebChatDockStore.getState().chats).toHaveLength(0);
+  });
+
+  it.each(['task-existing', 'AGLI-2712'])(
+    'resolves %s to the original chat through an exact task read', async identifier => {
+      mockGetChat.mockRejectedValueOnce(Object.assign(new Error('Not found'), { status: 404 }));
+      const event = new MouseEvent('click', { cancelable: true });
+      expect(navigateEmployeeChatLink(`/employees/device-new/chats/${identifier}?workspaceId=workspace-new`, event)).toBe(true);
+      await waitFor(() => expect(useWebChatDockStore.getState().chats).toHaveLength(1));
+      expect(useWebChatDockStore.getState().chats[0].sessionId).toBe('session-new');
+      expect(mockExecuteTool).toHaveBeenCalledWith(expect.objectContaining({
+        toolName: 'p1_task', args: { action: 'get', taskId: identifier },
+        workspaceId: 'workspace-new', deviceId: 'device-new', persistExecution: false,
+      }));
+      expect(window.location.pathname).toBe('/employees/device-old/chats/session-old');
+    }
+  );
+
+  it('does not fall back to task lookup after access denial', async () => {
+    mockGetChat.mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+    navigateEmployeeChatLink(`${chatPath}?workspaceId=workspace-new`, new MouseEvent('click', { cancelable: true }));
+    await waitFor(() => expect(useToastStore.getState().toasts[0]?.message).toBe('Denied'));
+    expect(mockExecuteTool).not.toHaveBeenCalled();
+    expect(useWebChatDockStore.getState().chats).toHaveLength(0);
+  });
+
+  it('rejects a taskId query that conflicts with the linked session', async () => {
+    mockGetChat.mockRejectedValueOnce(Object.assign(new Error('Not found'), { status: 404 }));
+    navigateEmployeeChatLink('/employees/device-new/chats/another-session?workspaceId=workspace-new&taskId=task-existing', new MouseEvent('click', { cancelable: true }));
+    await waitFor(() => expect(useToastStore.getState().toasts[0]?.message).toBe('No matching existing task chat is available.'));
     expect(useWebChatDockStore.getState().chats).toHaveLength(0);
   });
 

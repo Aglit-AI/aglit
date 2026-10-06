@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -752,8 +753,7 @@ export class TaskTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (Object.keys(args).some(key => /workspace/i.test(key)))
-      return this.createErrorResult('Workspace selection is only available during team setup.');
+    args = omitRetiredWorkspaceSelectors(args);
     const inputArgs = args as TaskToolArgs;
     const { action } = inputArgs;
 
@@ -3458,9 +3458,7 @@ export class TaskTool extends BaseTool {
           );
         }
         if (!isTeamTaskDependency(task, blockingTask, args._employeeTaskDelegation.workspaceId)) {
-          return this.createErrorResult(
-            'Pause dependencies must belong to the authenticated team'
-          );
+          return this.createErrorResult('Pause dependencies must belong to the authenticated team');
         }
       }
       if (pauseCondition.type === 'task_completed') {

@@ -37,7 +37,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { URL } from 'url';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
-import { runWithSessionId } from '../utils/logging-context';
+import { runWithLoggingContext } from '../utils/logging-context';
 import { sanitizeToolResponseForStorage } from '../utils/sanitize-tool-response';
 import { shouldDisableMcpDescriptorApprovalForTool } from '../utils/mcp-descriptor-approval';
 import { PathManager } from '../utils/path-manager';
@@ -1335,7 +1335,7 @@ function setupMCPHandlers(server: Server) {
   });
 
   server.setRequestHandler(asMcpRequestSchema(CallToolRequestSchema), async (request: any) => {
-    return runWithSessionId(mcpSessionId, async () => {
+    return runWithLoggingContext({ sessionId: mcpSessionId, agentId }, async () => {
       try {
         const aliasName = request.params.name;
         const resolvedName = resolveOriginalToolName(aliasName);

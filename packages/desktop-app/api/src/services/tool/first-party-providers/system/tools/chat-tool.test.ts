@@ -89,6 +89,8 @@ const mockSessionTodoService = {
   checkCanFinalize: jest.fn().mockResolvedValue({ canFinalize: true }),
 };
 const mockTaskService = {
+  getTaskForLifecycle: jest.fn().mockResolvedValue(null),
+  resolveTaskByTicketId: jest.fn().mockResolvedValue(null),
   getTaskForExecution: jest.fn().mockResolvedValue(null),
   resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
   ensureTaskForChatSession: jest.fn(async (params: any) => ({
@@ -171,6 +173,13 @@ jest.mock('../../../../task/task-email-relay-service', () => ({
 }));
 jest.mock('../../../../task/task-scheduler-service', () => ({
   TaskSchedulerService: class TaskSchedulerService {},
+}));
+jest.mock('../../../../task/task-service', () => ({
+  TaskService: class TaskService {},
+}));
+jest.mock('../../../../agent/system/root-agent', () => ({ ROOT_AGENT_ID: 'root-agent' }));
+jest.mock('../../../../workspace/workspace-service', () => ({
+  WorkspaceService: class WorkspaceService {},
 }));
 jest.mock('../../../../voice/voice-stt-service', () => ({
   writeWavFile: jest.fn(),
@@ -527,6 +536,54 @@ describe('ChatTool', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('task chat selectors', () => {
+    beforeEach(() => {
+      jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue(null);
+      jest.spyOn(chatTool, 'resolveNewChatWorkspaceId').mockResolvedValue('workspace');
+      jest.spyOn(chatTool, 'resolveTaskService').mockReturnValue({
+        getTaskForLifecycle: jest.fn(async (id: string) => id === 'task' ? {
+          id: 'task', workspaceId: 'workspace', chatSessionId: 'original-session',
+          sequence: { tool: { config: { agentId: 'test-agent' } } },
+        } : null),
+        resolveTaskByTicketId: jest.fn(async () => null),
+      });
+      jest.spyOn(chatTool, 'assertSessionExists').mockReturnValue(TEST_SESSION_PATH);
+    });
+
+    it('routes get by task_id to the bound session and owner', async () => {
+      const result = await chatTool.execute({ action: 'get', task_id: 'task' });
+      expect(result.isError).toBe(false);
+      expect(mockChatHistoryTool.execute).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'get', task_id: 'task', session_id: 'original-session', agent_id: 'test-agent',
+      }), undefined);
+      expect(mockSessionManager.createSession).not.toHaveBeenCalled();
+    });
+
+    it('normalizes a task UUID in session_id before message dispatch', async () => {
+      const send = jest.spyOn(chatTool, 'sendMessage').mockResolvedValue({ isError: false, content: [] });
+      await chatTool.execute({ action: 'send_message', session_id: 'task', message: 'Follow up' });
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({
+        session_id: 'original-session', agent_id: 'test-agent', message: 'Follow up',
+      }), undefined);
+      expect(mockSessionManager.createSession).not.toHaveBeenCalled();
+    });
+
+    it('rejects a missing bound session before any dispatch', async () => {
+      jest.spyOn(chatTool, 'assertSessionExists').mockImplementation(() => { throw new Error('Missing bound chat'); });
+      const send = jest.spyOn(chatTool, 'sendMessage');
+      const result = await chatTool.execute({ action: 'send_message', task_id: 'task', message: 'Follow up' });
+      expect(result.isError).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+      expect(mockSessionManager.createSession).not.toHaveBeenCalled();
+    });
+
+    it('rejects conflicting task and session selectors before history actions', async () => {
+      const result = await chatTool.execute({ action: 'get', task_id: 'task', session_id: 'another-chat' });
+      expect(result.isError).toBe(true);
+      expect(mockChatHistoryTool.execute).not.toHaveBeenCalled();
+    });
   });
 
   it('derives delegated task titles from the embedded user request', () => {

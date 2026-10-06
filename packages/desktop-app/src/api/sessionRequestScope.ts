@@ -2,15 +2,28 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
 type Binding = { deviceId?: string | null; workspaceId?: string | null; agentId?: string | null };
+export type ApprovalOwnerScope = { deviceId: string; workspaceId: string; agentId: string };
 
 /** The persisted open-chat descriptor outlives the evictable transcript cache. */
-export const readSessionRequestBinding = (sessionId: string): Binding | null => {
-  const matches = useWebChatDockStore.getState().chats.filter(chat => chat.sessionId === sessionId);
+export const readSessionRequestBinding = (
+  sessionId: string,
+  scope?: ApprovalOwnerScope
+): Binding | null => {
+  const matches = useWebChatDockStore
+    .getState()
+    .chats.filter(
+      chat =>
+        chat.sessionId === sessionId &&
+        (!scope ||
+          (chat.deviceId === scope.deviceId &&
+            chat.workspaceId === scope.workspaceId &&
+            chat.agentId === scope.agentId))
+    );
   if (matches.length > 1)
     throw new Error('Explicit chat scope required for colliding session IDs.');
   const saved = matches[0];
   if (saved?.deviceId) return saved;
-  const conversation = useSessionConversationStore.getState().getConversation(sessionId);
+  const conversation = useSessionConversationStore.getState().getConversation(sessionId, scope);
   const context = conversation?.sessionContext as Record<string, unknown> | undefined;
   const deviceId = context?.deviceId;
   if (typeof deviceId === 'string' && deviceId.trim()) {

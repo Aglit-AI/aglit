@@ -9,6 +9,24 @@ This restores run controls after refresh even when the page's global activity
 stream belongs to another employee. A reconnect for the same locally stopped
 invocation does not resume it; a replacement invocation can resume the chat.
 
+An admitted queued follow-up clears the preceding turn's durable `completed`
+marker before launching its unlogged native continuation. That launch is not
+classified as an explicit logged user follow-up by the provider request handler.
+The reset reads current config inside the write queue and preserves `stopped`,
+`cancelled`, and Stop audit records. Otherwise a healthy resumed provider is
+projected as ended and refresh restores incorrect run controls.
+
+Approval rejection messages remain visible in history but do not supply automatic
+chat titles or the first-request title preview. Filter `tool_rejection_reason`
+metadata in both full and lightweight history; treat legacy `Rejected by user`
+text as a generic title so it cannot displace the conversation objective.
+
+Automatic naming establishes a title once. Resuming a chat, handling follow-ups,
+or attaching its existing task preserves an established title, including agent
+and legacy titles. Only placeholders can be replaced automatically; explicit
+user rename remains available. Make the preservation decision inside the session
+config write queue and propagate the applied title to task metadata and events.
+
 Global activity snapshots carry their selected employee scope. An absent chat
 from a different device is retained, while account/workspace invalidation still
 clears all activity. Live provider ownership takes precedence over stale completed

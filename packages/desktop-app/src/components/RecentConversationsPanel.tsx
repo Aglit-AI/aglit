@@ -66,10 +66,11 @@ import {
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
-import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
 import { AnchoredMenu } from './AnchoredMenu';
+import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './aglit/RemoteDeviceSelector';
 import { stripPastedTags } from './chat/PastedContentInput';
+import { PendingApprovalsButton } from './chat/PendingApprovalsButton';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
 import { ChatStarButton } from './chat/shared/ChatStarButton';
 import { resolveToolReason } from './chat/utils/toolReason';
@@ -2962,6 +2963,33 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           )}
         </div>
         {filterButton}
+        <PendingApprovalsButton
+          identity={JSON.stringify([
+            recentConversationsIdentityKey,
+            filters.participants,
+            employeeScope,
+          ])}
+          targets={displaySummaries
+            .filter(
+              entry =>
+                (entry.summary.hasPendingApproval || entry.activeEntry?.hasPendingApproval) &&
+                matchesRecentChatScope(entry.summary, employeeScope) &&
+                matchesParticipants(entry.summary)
+            )
+            .map(({ summary }) => ({
+              sessionId: summary.id,
+              agentId: summary.agentId,
+              deviceId: summary.sessionContext?.deviceId as string | undefined,
+              workspaceId: summary.sessionContext?.workspaceId as string | undefined,
+              title: summary.title,
+              taskId: resolveSessionTaskId(summary) || undefined,
+              ticketId: ticketLabelFromSession(summary.sessionContext) || undefined,
+            }))}
+          matchesUser={conversation =>
+            !isRemoteWorkspaceContext ||
+            matchesRecentChatParticipants(conversation, filters.participants, remoteAccountLabel)
+          }
+        />
       </div>
 
       {filterControls}

@@ -31,7 +31,9 @@ import {
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
 } from '../components/aglit/aglitWorkspaceModel';
+import { PendingApprovalsButton } from '../components/chat/PendingApprovalsButton';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
+import { matchesRecentChatParticipants } from '../components/recentChatFilters';
 import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
@@ -2580,22 +2582,21 @@ export const TasksPage = React.memo(function TasksPage() {
     () => deriveWorkspaceTaskIdPrefix(selectedWorkspace),
     [selectedWorkspace]
   );
-  const remoteScopedAgentReady =
-    !isRemoteScopedPage || Boolean(taskDeviceId && taskAgentId && selectedWorkspaceTaskScopeId);
+  const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(taskDeviceId && taskAgentId);
   const shouldLoadTasks = remoteScopedAgentReady && employeeDirectory.tasksReady;
   const taskEmployeeScopes = React.useMemo(
     () =>
-      isRemoteScopedPage && selectedWorkspaceTaskScopeId
+      isRemoteScopedPage
         ? [
             {
               deviceId: employeeDirectory.sourceScope.deviceId,
-              workspaceId: selectedWorkspaceTaskScopeId,
+              workspaceId: selectedWorkspaceTaskScopeId || '',
               agentId: employeeDirectory.sourceScope.agentId,
               agentName: employeeDirectory.sourceEmployee?.name || primaryAgentName,
             },
             ...employeeDirectory.employees.map(employee => ({
               deviceId: employee.deviceId,
-              workspaceId: selectedWorkspaceTaskScopeId,
+              workspaceId: selectedWorkspaceTaskScopeId || '',
               agentId: employee.agentId,
               agentName: employee.name,
             })),
@@ -2621,13 +2622,13 @@ export const TasksPage = React.memo(function TasksPage() {
     dateField: 'activity',
   });
   const projectScopes = React.useMemo(() => {
-    if (!isRemoteScopedPage || !selectedWorkspaceTaskScopeId || !taskDeviceId || !taskAgentId) {
+    if (!isRemoteScopedPage || !taskDeviceId || !taskAgentId) {
       return taskEmployeeScopes;
     }
     return [
       {
         deviceId: taskDeviceId,
-        workspaceId: selectedWorkspaceTaskScopeId,
+        workspaceId: selectedWorkspaceTaskScopeId || '',
         agentId: taskAgentId,
       },
       ...(taskEmployeeScopes ?? []),
@@ -3728,6 +3729,31 @@ export const TasksPage = React.memo(function TasksPage() {
               >
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
+              <PendingApprovalsButton
+                identity={JSON.stringify([
+                  currentUserEmail,
+                  selectedWorkspaceTaskScopeId,
+                  taskEmployeeScopes,
+                ])}
+                targets={authoritativeTaskChatEntries
+                  .filter(
+                    ({ summary }) =>
+                      summary.hasPendingApproval ||
+                      useSessionStreamingStore.getState().activeSessions[summary.id]
+                        ?.hasPendingApproval
+                  )
+                  .map(({ summary }) => ({
+                    sessionId: summary.id,
+                    agentId: summary.agentId,
+                    deviceId: summary.sessionContext?.deviceId as string | undefined,
+                    workspaceId: summary.sessionContext?.workspaceId as string | undefined,
+                    title: summary.title,
+                    taskId: getSummaryTaskId(summary),
+                  }))}
+                matchesUser={conversation =>
+                  matchesRecentChatParticipants(conversation, 'me', currentUserEmail)
+                }
+              />
               {mobileTaskSearchOpen ? (
                 <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:hidden">
                   <Search className="h-4 w-4 shrink-0 text-neutral-500" aria-hidden="true" />
