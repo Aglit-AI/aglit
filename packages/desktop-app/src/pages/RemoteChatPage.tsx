@@ -78,6 +78,7 @@ import {
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { INITIAL_LATEST_TOOL_EXECUTION_LIMIT } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
+import { useChatRouteTarget } from '../hooks/useChatRouteTarget';
 import { useChatViewedUpdate } from '../hooks/useChatViewedUpdate';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -103,6 +104,8 @@ import {
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
+import { readChatRouteSession } from '../utils/chatRouteSessionRead';
+import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { publishRemoteChatSessionId } from '../utils/publishRemoteChatSessionId';
@@ -1199,7 +1202,65 @@ interface RemoteChatPageProps {
   onRequestStreamSelect?: () => void;
 }
 
-export function RemoteChatPage({
+export function RemoteChatPage(props: RemoteChatPageProps = {}) {
+  const route = useRemoteRouteStore();
+  const scope = useRemoteScopeStore();
+  const matchedRoute =
+    typeof window === 'undefined' ? null : matchRemoteRoute(window.location.pathname);
+  const identifier = matchedRoute?.page === 'chat' ? matchedRoute.sessionId : null;
+  const workspaceId = scope.activeContext?.workspaceId;
+  const deviceId = route.deviceId || scope.activeContext?.deviceId || scope.deviceId;
+  const agentId = scope.activeContext?.resolvedAgentId;
+  const key = JSON.stringify([identifier, workspaceId, deviceId, agentId, scope.cacheEpoch]);
+  const resolveTarget = useCallback(async () => {
+    if (!identifier || !workspaceId || !deviceId || !agentId) return null;
+    return resolveChatRouteTarget(
+      identifier,
+      { workspaceId, deviceId, agentId },
+      {
+        readSession: (sessionId, targetScope) =>
+          readChatRouteSession(getRuntimeAPI(), sessionId, targetScope),
+        findTasks: async (search, targetScope) => {
+          const result = await executeTool({
+            toolName: 'p1_task',
+            args: { action: 'list', search, strict_workspace_scope: true, limit: 100 },
+            ...targetScope,
+            persistExecution: false,
+            x_aglit_ai_tool_reason: 'UI: Resolve task chat',
+            x_aglit_ai_risk_score: 10,
+          });
+          if (!result.success) throw new Error('Chat unavailable');
+          return result.data?.tasks ?? [];
+        },
+      }
+    );
+  }, [identifier, workspaceId, deviceId, agentId]);
+  const applyTarget = useCallback(
+    (target: import('../utils/chatRouteTarget').ChatRouteTarget) => {
+      if (target.sessionId !== identifier || target.deviceId !== deviceId) {
+        route.replaceRoute({ ...target, view: 'chat', sessionInitAgentId: target.agentId });
+      }
+    },
+    [identifier, deviceId, route.replaceRoute]
+  );
+  const resolution = useChatRouteTarget(
+    key,
+    Boolean(
+      identifier && !props.embeddedPanel && scope.authReady && workspaceId && deviceId && agentId
+    ),
+    resolveTarget,
+    applyTarget
+  );
+
+  if (identifier && !props.embeddedPanel) {
+    if (resolution === 'loading') return <div role="status">Loading chat…</div>;
+    if (resolution === 'unavailable')
+      return <div role="alert">Chat unavailable. Check the link and your workspace access.</div>;
+  }
+  return <ResolvedRemoteChatPage {...props} />;
+}
+
+function ResolvedRemoteChatPage({
   initialSurface,
   initialSessionContext = null,
   publicStreamSessionIdOverride = null,
