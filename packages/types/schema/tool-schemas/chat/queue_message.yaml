@@ -4,8 +4,10 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - session_id
       - message
+    anyOf:
+      - required: [session_id]
+      - required: [task_id]
     properties:
       action:
         type: string
@@ -18,9 +20,13 @@ $defs:
       agent_id:
         type: string
         description: Canonical agent id owning an existing session on this device, not an employee id. Defaults to the current agent; this action does not route to another device or create a chat.
+      task_id:
+        type: string
+        minLength: 1
+        description: Existing task UUID or full public ticket ID. Resolves its bound chat in the caller workspace; never creates or runs a task.
       session_id:
         type: string
-        description: Existing session id owned by the specified agent on this device. Unknown or mismatched targets are rejected before queueing or creating any records.
+        description: Existing session ID or task UUID/full public ticket ID.
       message:
         type: string
         description: Message to queue.
