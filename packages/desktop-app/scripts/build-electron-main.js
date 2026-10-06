@@ -73,12 +73,10 @@ const externalModules = [
 
 function stageMainRuntimeResources(outputDir) {
   // root-workspace is inlined by esbuild, so its __dirname becomes the directory
-  // containing main.js. Keep its eagerly loaded instruction resource there.
-  const relativePath = 'skills/agent-configuration/SKILL.md';
-  const source = path.resolve(packageDir, '..', 'root-workspace', relativePath);
-  const target = path.join(outputDir, relativePath);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(source, target);
+  // containing main.js. Keep all its eagerly loaded instruction resources there.
+  const source = path.resolve(packageDir, '..', 'root-workspace', 'skills');
+  const target = path.join(outputDir, 'skills');
+  fs.cpSync(source, target, { recursive: true });
 }
 
 async function build() {

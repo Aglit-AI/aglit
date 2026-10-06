@@ -3446,14 +3446,11 @@ export class TaskService {
   /**
    * Resolve an authenticated employee task by its immutable, preallocated identity.
    *
-   * Delegated `et-…` tasks are runtime-local replicas and can never come from a bundled or
+   * Employee tasks are runtime-local records and can never come from a bundled or
    * managed workspace definition. Keeping this lookup exact prevents an unrelated malformed or
    * slow managed task snapshot from blocking create, replay recovery, or lifecycle admission.
    */
   async getDelegatedTaskForExecution(taskId: string): Promise<Task | null> {
-    if (!/^et-[a-f0-9]{40}$/.test(taskId)) {
-      return null;
-    }
     const local = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
     if (!local || isTaskExpired(local)) {
       return null;
@@ -3478,7 +3475,6 @@ export class TaskService {
     workspaceId: string | undefined,
     forExecution: boolean
   ): Promise<Task | null | undefined> {
-    if (!/^et-[a-f0-9]{40}$/.test(taskId)) return undefined;
     const stored = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
     if (workspaceId && stored && stored.workspaceId !== workspaceId) return null;
     if (!stored) return undefined;
@@ -3695,7 +3691,7 @@ export class TaskService {
     const id = trustedIdentity?.taskId ?? randomUUID();
     if (
       trustedIdentity &&
-      (!/^et-[a-f0-9]{40}$/.test(id) ||
+      (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(id) ||
         (await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(id))) !== null)
     ) {
       throw new Error('Delegated task identity is invalid or already exists');
