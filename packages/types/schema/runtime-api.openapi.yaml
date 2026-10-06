@@ -618,6 +618,10 @@ components:
         primaryLaptopDeviceId:
           type: string
           minLength: 1
+        primaryLaptopPublicKey:
+          type: string
+          minLength: 1
+          description: Trusted RSA SPKI PEM public key enrolled by the workspace owner for this laptop. Installed workspace metadata stores the team key roster on each device; request-supplied keys never grant access. Missing or removed keys deny employee authentication.
         additionalDeviceIds:
           type: array
           uniqueItems: true

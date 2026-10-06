@@ -2,6 +2,7 @@ import type { R2Bucket } from '@cloudflare/workers-types';
 import { createHash } from 'node:crypto';
 import {
   parseEmployeeTaskRequest,
+  employeeTeamPublicKeys,
   employeeDelegationValidationMessage,
   parseEmployeeCapacityRequest,
   parseEmployeeTaskDiscoveryRequest,
@@ -16,11 +17,7 @@ import {
   type EmployeeCapacityScope,
   type EmployeeTaskContinuationScope,
 } from '@aglit-ai/types/employee-task-delegation';
-import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import workspaces from '../generated-enterprise-workspaces.json';
-import devices from '../registered-device-catalog.json';
-import managed from '../managed-device-registry.json';
-import { normalizeManagedDeviceRegistry } from '../managed-device-registry-types';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
@@ -121,37 +118,28 @@ export async function authenticateEmployeeRequest(
         { status: 400 }
       );
     }
+    const workspace = workspaces.workspaces.find(entry => entry.workspaceId === scope.workspaceId);
+    const assignments =
+      workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [];
+    const trustedPublicKeys = employeeTeamPublicKeys(assignments);
     const signed = await verifyThirdPartyDeviceRequest({
       request,
       bodySha256: createHash('sha256').update(rawBody).digest('hex'),
       expectedPath: url.pathname,
       expectedSignatureVersion: file ? 'asset-v1' : 'v1',
+      trustedPublicKeys,
       env: {},
     });
     if (!signed.ok) return deny(signed.status, signed.code);
     if (signed.deviceId !== actualSourceDeviceId)
       return deny(403, 'Employee signing source mismatch');
-    const registry = normalizeManagedDeviceRegistry(managed);
-    const source = registry.find(entry => entry.deviceId === actualSourceDeviceId);
-    const target = registry.find(entry => entry.deviceId === targetDeviceId);
-    const owner = target?.remoteAccess?.ownerUserId || target?.remoteAccess?.registeredByUserId;
-    if (
-      !target?.deviceIdentity?.publicKey ||
-      source?.remoteAccess?.enabled === false ||
-      target.remoteAccess?.enabled === false ||
-      owner !== 'google_100000000000000000001' ||
-      signed.ownerUserId !== owner
-    )
-      return deny(403, 'Employee device ownership denied');
-    const workspace = workspaces.workspaces.find(entry => entry.workspaceId === scope.workspaceId);
-    const assignments =
-      workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [];
-    const catalog = normalizeRegisteredDeviceCatalog(devices);
+    if (!trustedPublicKeys.has(targetDeviceId))
+      return deny(403, 'Employee destination key is not enrolled');
     const relationship = resolveEmployeeDelegationAssignments(scope, assignments);
     const peer = continuation ? null : resolveEmployeePeerAssignments(scope, assignments);
     const managerAuthorized =
       Boolean(relationship) &&
-      isEmployeeTaskDelegationAuthorized(scope, assignments, catalog) &&
+      isEmployeeTaskDelegationAuthorized(scope, assignments, undefined) &&
       targetAgentId ===
         (direction === 'to_manager'
           ? relationship!.manager.agentId
@@ -161,10 +149,10 @@ export async function authenticateEmployeeRequest(
       !managerAuthorized &&
       direction === 'to_employee' &&
       Boolean(peer) &&
-      isEmployeePeerCoordinationAuthorized(scope, assignments, catalog, peerAction) &&
+      isEmployeePeerCoordinationAuthorized(scope, assignments, undefined, peerAction) &&
       targetAgentId === peer!.recipient.agentId;
     const discoveryAuthorized =
-      discovery && isEmployeeTaskDiscoveryAuthorized(scope, assignments, catalog);
+      discovery && isEmployeeTaskDiscoveryAuthorized(scope, assignments, undefined);
     if (discovery ? !discoveryAuthorized : !managerAuthorized && !peerAuthorized) {
       return deny(403, 'Manager employee relationship denied');
     }
