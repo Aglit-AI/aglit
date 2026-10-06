@@ -12,3 +12,8 @@ Content height changes and programmatic animations preserve that intent.
 Queued scrolls recheck it so a reader can pause immediately. Retained reading
 positions still restore when reopening a pane, and paginated history preserves
 its existing anchor.
+
+A pending activity scroll survives subsequent tool refreshes with the same keys
+before the next animation frame. Updates share one queued frame and use the
+latest scroll callback. Session changes, history loading and unmounting cancel
+the queue; reader intent and pending history restoration are rechecked at execution.
