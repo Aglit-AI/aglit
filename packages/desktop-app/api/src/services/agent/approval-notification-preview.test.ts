@@ -74,18 +74,20 @@ describe('production tool preview capture', () => {
     const patchContent = sourcePatch
       ? fs.readFileSync(sourcePatch, 'utf8').split('\n').slice(0, 15).join('\n')
       : 'diff --git a/original.ts b/original.ts\n+const auditedPatch = true;';
-    const patch = execution('p1_file', { action: 'view', path: sourcePatch || 'review.patch' }, {
-      content: patchContent,
-    });
+    const patch = execution(
+      'p1_file',
+      { action: 'view', path: sourcePatch || 'review.patch' },
+      {
+        content: patchContent,
+      }
+    );
     const patchPage = await createToolPreviewCapturePage(browser, {
       execution: patch,
       phase: 'response',
     });
     try {
       const preview = patchPage.locator('#tool-preview-capture');
-      expect(await preview.innerText()).toContain(
-        sourcePatch ? 'hasAuditedBody' : 'auditedPatch'
-      );
+      expect(await preview.innerText()).toContain(sourcePatch ? 'hasAuditedBody' : 'auditedPatch');
       await preview.screenshot({ path: path.join(directory, 'patch-rendered.png') });
       const metadata = await sharp(path.join(directory, 'patch-rendered.png')).metadata();
       expect(metadata.width).toBe(780);
@@ -95,16 +97,26 @@ describe('production tool preview capture', () => {
     }
     const terminal = execution(
       'p1_terminal',
-      { action: 'type' },
+      { action: 'type', text: 'pnpm test' },
       { output: '\u001b[32mPASS focused regression\u001b[0m' }
     );
+    terminal.result = '**Input Sent to Terminal**\n\nSession: internal-session';
+    terminal.metadata = {
+      result: { output: '> pnpm test\nPASS \u001b[32mfocused\u001b[0m regression' },
+    };
     const terminalPage = await createToolPreviewCapturePage(browser, {
       execution: terminal,
       phase: 'response',
     });
     try {
       expect(await terminalPage.locator('#tool-preview-capture').innerText()).toContain(
-        'PASS focused regression'
+        'PASS \u001b[32mfocused\u001b[0m regression'
+      );
+      expect(await terminalPage.locator('#tool-preview-capture').innerText()).not.toContain(
+        'Input Sent to Terminal'
+      );
+      expect(await terminalPage.locator('#tool-preview-capture').innerText()).not.toContain(
+        'internal-session'
       );
     } finally {
       await terminalPage.context().close();

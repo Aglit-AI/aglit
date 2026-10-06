@@ -7,6 +7,16 @@ import { resolveDesktopDistDir } from '../../utils/dist-path-resolver';
 import { getNonImagePreviewLines } from '../tool/first-party-providers/terminal/terminal-proof-image-service';
 
 const normalizeText = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+export function isAuditedToolPreviewBodyVisible(auditedBody: string, visibleBody: string): boolean {
+  const normalize = (value: string) =>
+    value
+      .replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim();
+  const expected = normalize(auditedBody).slice(0, 48);
+  return expected.length > 0 && normalize(visibleBody).includes(expected);
+}
+
 export type ToolPreviewCaptureInput = {
   execution: ToolExecutionRecord;
   phase: 'request' | 'response';
@@ -174,11 +184,8 @@ export async function createToolPreviewCapturePage(
         (typeof resultText === 'string'
           ? resultText.replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '').trim()
           : '');
-      const visibleBody = (await preview.innerText()).replace(/\s+/gu, ' ').trim();
-      if (
-        !auditedBody ||
-        !visibleBody.includes(auditedBody.replace(/\s+/gu, ' ').trim().slice(0, 48))
-      ) {
+      const visibleBody = await preview.innerText();
+      if (!isAuditedToolPreviewBodyVisible(auditedBody, visibleBody)) {
         throw new Error('Audited result is not visible in the tool preview');
       }
     }
