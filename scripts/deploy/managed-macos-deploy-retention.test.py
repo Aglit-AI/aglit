@@ -3,13 +3,16 @@ import ast
 import base64
 import importlib.util
 import io
+import json
 import os
+import plistlib
 import re
 import shlex
 import subprocess
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location(
     "retention", Path(__file__).with_name("managed-macos-deploy-retention.py")
@@ -105,6 +108,114 @@ class RetentionTest(unittest.TestCase):
         result = self.run_prune(apply=False)
         self.assertTrue(self.old.exists())
         self.assertEqual(result[-1]["action"], "would-remove")
+
+    def install_fixture_schedule(self, run=None):
+        source = Path(__file__).with_name("managed-macos-deploy-retention.py").read_bytes()
+        run = run or mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+        installed = retention.install_schedule(
+            self.root, source, launch_agents=self.root.parent / "LaunchAgents", run=run)
+        return installed, run
+
+    def test_recurring_job_runs_guarded_collector_outside_generations(self):
+        installed, run = self.install_fixture_schedule()
+        document = plistlib.loads(Path(installed["plist"]).read_bytes())
+        self.assertEqual(document["StartInterval"], 900)
+        self.assertTrue(document["RunAtLoad"])
+        self.assertEqual(Path(installed["collector"]).read_bytes(),
+                         Path(__file__).with_name("managed-macos-deploy-retention.py").read_bytes())
+        self.assertFalse(Path(installed["collector"]).is_relative_to(self.root / "generations"))
+        argv = document["ProgramArguments"]
+        with mock.patch("sys.argv", argv[1:]), mock.patch.object(
+                retention.subprocess, "run",
+                return_value=subprocess.CompletedProcess([], 0, "", "")), mock.patch.object(
+                retention, "session_homes", return_value=[self.history.parents[1]]):
+            retention.main()
+        self.assertFalse(self.old.exists())
+        self.assertTrue(self.active.exists())
+        self.assertEqual(self.history.read_text(), "preserve native resume history\n")
+        journal = json.loads((self.root / "retention/last-run.json").read_text())
+        self.assertEqual(journal["status"], "succeeded")
+        self.assertEqual(run.call_args_list[-1].args[0][1], "bootstrap")
+
+    def test_later_tick_collects_previously_recent_and_live_generation(self):
+        self.install_fixture_schedule()
+        os.utime(self.old, (9500, 9500))
+        os.utime(self.active, (9600, 9600))
+        # This is the former one-shot cleanup outcome.
+        retention.scheduled_collection(self.root, lambda: self.run_prune(
+            now=10000, get_references=lambda: str(self.old) + "/provider"))
+        self.assertTrue(self.old.exists())
+        # No deployment happens between ticks; time and the live reference change.
+        retention.scheduled_collection(self.root, lambda: self.run_prune(now=20000))
+        self.assertFalse(self.old.exists())
+        self.assertTrue(self.active.exists())
+        self.assertEqual(self.history.read_text(), "preserve native resume history\n")
+
+    def test_failed_tick_preserves_bundles_and_next_tick_recovers(self):
+        self.install_fixture_schedule()
+        def unavailable():
+            raise RuntimeError("Incomplete inventory")
+        with self.assertRaisesRegex(RuntimeError, "Incomplete inventory"):
+            retention.scheduled_collection(self.root, lambda: self.run_prune(
+                get_references=unavailable))
+        journal = json.loads((self.root / "retention/last-run.json").read_text())
+        self.assertEqual(journal["status"], "failed")
+        self.assertTrue(self.old.exists())
+        retention.scheduled_collection(self.root, lambda: self.run_prune())
+        self.assertFalse(self.old.exists())
+        self.assertEqual(json.loads((self.root / "retention/last-run.json").read_text())["status"],
+                         "succeeded")
+
+    def test_schedule_rejects_symlink_storage_and_invalid_source(self):
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        (self.root / "retention").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError, "symlink"):
+            self.install_fixture_schedule()
+        self.assertEqual(list(outside.iterdir()), [])
+        (self.root / "retention").unlink()
+        with self.assertRaises(SyntaxError):
+            retention.install_schedule(self.root, b"invalid python !",
+                                       launch_agents=Path(self.temp.name) / "LaunchAgents")
+        self.assertFalse((self.root / "retention").exists())
+
+    def test_schedule_permission_failure_does_not_bootstrap_a_replacement(self):
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", "Permission denied"))
+        with self.assertRaisesRegex(RuntimeError, "Permission denied"):
+            self.install_fixture_schedule(run=run)
+        self.assertEqual(run.call_count, 1)
+        self.assertFalse((self.root / "retention/collector.py").exists())
+
+    def test_schedule_installs_when_launchd_service_is_absent(self):
+        run = mock.Mock(side_effect=[
+            subprocess.CompletedProcess([], 3, "", "Boot-out failed: 3: No such process"),
+            subprocess.CompletedProcess([], 0, "", "")])
+        installed, _ = self.install_fixture_schedule(run=run)
+        self.assertTrue(Path(installed["plist"]).exists())
+        self.assertEqual(run.call_count, 2)
+
+    def test_embedded_source_install_cli_is_supported_without_file_global(self):
+        with mock.patch("sys.argv", ["collector", "--deploy-root", str(self.root),
+                                    "--install-schedule-source-base64",
+                                    base64.b64encode(b"print('collector')").decode()]), mock.patch.object(
+                retention, "install_schedule", return_value={"installed": True}) as install:
+            with contextlib.redirect_stdout(io.StringIO()):
+                retention.main()
+        install.assert_called_once_with(self.root, b"print('collector')", keep=1)
+
+    def test_failed_schedule_update_restores_previous_collector_and_job(self):
+        installed, _ = self.install_fixture_schedule()
+        collector, plist = Path(installed["collector"]), Path(installed["plist"])
+        previous = (collector.read_bytes(), plist.read_bytes())
+        run = mock.Mock(side_effect=[
+            subprocess.CompletedProcess([], 0, "", ""),
+            subprocess.CalledProcessError(5, "bootstrap"),
+            subprocess.CompletedProcess([], 0, "", "")])
+        with self.assertRaises(subprocess.CalledProcessError):
+            retention.install_schedule(self.root, b"print('replacement')", keep=2,
+                                       launch_agents=plist.parent, run=run)
+        self.assertEqual((collector.read_bytes(), plist.read_bytes()), previous)
+        self.assertEqual(run.call_count, 3)
 
     def test_chrome_mcp_open_file_and_cwd_references_protect_old_bundle(self):
         for refs in (str(self.old) + "/Aglit AI.app/bridge.js", "n" + str(self.old) + "/cwd"):
@@ -430,6 +541,17 @@ class RetentionTest(unittest.TestCase):
                              tart_shell=lambda *a, **k: captured.append(a[1]))
                 exec(compile(ast.Module(body=[function], type_ignores=[]), '<scheduler>', 'exec'), scope)
                 scope[function.name]('unused-vm')
+                subprocess.run(['/bin/bash', '-n'], input=captured[0], text=True, check=True)
+                installer = next(line for line in captured[0].splitlines()
+                                 if line.startswith('python3 -c '))
+                arguments = shlex.split(installer)
+                compile(arguments[2], '<installer-wrapper>', 'exec')
+                with mock.patch('sys.argv', ['collector'] + arguments[3:]), mock.patch.object(
+                        retention, 'install_schedule', return_value={'installed': True}) as install:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        retention.main()
+                install.assert_called_once_with(self.root, helper, keep=max(
+                    1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1'))))
                 outer = next(line for line in captured[0].splitlines() if line.startswith('nohup '))
                 command = shlex.split(outer)[3]
                 shell = base64.b64decode(shlex.split(command)[2]).decode()
