@@ -179,7 +179,46 @@ def contains_release_artifacts(candidate, max_entries=1000000):
     return False
 
 
-def record_current(root, slug, app_path):
+def immutable_generation_id(root, app_path):
+    try:
+        relative = app_path.relative_to(root / "generations")
+    except ValueError:
+        return None
+    if (len(relative.parts) == 2 and GENERATION.fullmatch(relative.parts[0])
+            and relative.parts[1] == "Aglit AI.app"):
+        return relative.parts[0]
+    return None
+
+
+def validate_rollback_payload(root, rollback, app_path, retired_ids):
+    if not rollback.is_file() or rollback.is_symlink():
+        raise RuntimeError("Independent verified rollback marker is missing or invalid")
+    payload = Path(rollback.read_text().strip())
+    generation_id = immutable_generation_id(root, payload)
+    archive = payload / "Contents/Resources/app.asar"
+    if (not generation_id or payload == app_path or generation_id in retired_ids
+            or payload.resolve() != payload or archive.resolve() != archive
+            or not archive.is_file() or archive.stat().st_size == 0):
+        raise RuntimeError("Independent verified rollback payload is missing or invalid")
+
+
+def verified_cleanup(promotion_status, expected_active_id, app_path):
+    supervisor = (promotion_status or {}).get("supervisor") or {}
+    active = (supervisor.get("generations") or {}).get(expected_active_id) or {}
+    cleanup = active.get("deployCleanup") or {}
+    retired = cleanup.get("generationIds")
+    verified = cleanup.get("verifiedGenerationIds")
+    if (not expected_active_id or supervisor.get("activeGenerationId") != expected_active_id
+            or active.get("status") != "ready" or active.get("appPath") != str(app_path)
+            or cleanup.get("status") != "complete"
+            or not isinstance(retired, list) or not isinstance(verified, list)
+            or any(not isinstance(value, str) for value in retired + verified)
+            or not set(retired).issubset(verified)):
+        raise RuntimeError("Exact active generation cleanup receipt is incomplete or mismatched")
+    return set(retired)
+
+
+def record_current(root, slug, app_path, *, promotion_status=None, expected_active_id=None):
     """Called only after verified promotion; preserve the prior immutable restart payload."""
     root = Path(root).absolute()
     if root.resolve() != root or root.is_symlink():
@@ -188,8 +227,12 @@ def record_current(root, slug, app_path):
         raise ValueError("Invalid deployment marker slug")
     app_path = Path(app_path)
     archive = app_path / "Contents/Resources/app.asar"
-    if not app_path.is_absolute() or not archive.is_file() or archive.stat().st_size == 0:
+    if (not app_path.is_absolute() or app_path.resolve() != app_path
+            or archive.resolve() != archive or not archive.is_file() or archive.stat().st_size == 0):
         raise RuntimeError("Verified restart payload archive is missing or empty")
+    retired_ids = None
+    if promotion_status is not None or expected_active_id is not None:
+        retired_ids = verified_cleanup(promotion_status, expected_active_id, app_path)
     current = root / "current"
     if current.is_symlink() or current.resolve() != current:
         raise RuntimeError("Current marker directory must not contain symlink ancestors")
@@ -204,28 +247,34 @@ def record_current(root, slug, app_path):
     rollback = rollback_directory / (slug + ".app-path")
     if marker.is_symlink() or rollback.is_symlink():
         raise RuntimeError("Deployment markers must not be symlinks")
+    # Revalidate the independent payload on retry, including after current's atomic
+    # replacement committed but its caller lost the result. Never rewrite rollback
+    # to an already-deleted serving generation.
+    if retired_ids is not None and rollback.exists():
+        validate_rollback_payload(root, rollback, app_path, retired_ids)
     if marker.exists():
         previous = Path(marker.read_text().strip())
+        if previous == app_path and retired_ids:
+            validate_rollback_payload(root, rollback, app_path, retired_ids)
         if previous != app_path:
             # Canonical paths may have been replaced in place. Only an immutable
             # generation can be an independent rollback payload.
-            try:
-                relative = previous.relative_to(root / "generations")
-            except ValueError:
-                relative = None
-            if (relative is not None and len(relative.parts) == 2
-                    and GENERATION.fullmatch(relative.parts[0])
-                    and relative.parts[1] == "Aglit AI.app"):
+            previous_id = immutable_generation_id(root, previous)
+            if retired_ids is not None and not previous_id and not previous.exists():
+                raise RuntimeError("Prior current marker is not a verified retired generation")
+            if previous_id:
                 old_archive = previous / "Contents/Resources/app.asar"
+                if retired_ids is not None and previous_id in retired_ids and previous.parent.exists():
+                    raise RuntimeError("Prior retired generation directory still exists")
                 if (previous.resolve() != previous or not old_archive.is_file()
                         or old_archive.stat().st_size == 0):
-                    raise RuntimeError("Prior verified rollback payload is missing or empty")
-                temporary = rollback.with_suffix(".tmp")
-                temporary.write_text(str(previous) + "\n")
-                os.replace(temporary, rollback)
-    temporary = marker.with_suffix(".tmp")
-    temporary.write_text(str(app_path) + "\n")
-    os.replace(temporary, marker)
+                    if (retired_ids is None or previous_id not in retired_ids
+                            or previous.parent.exists() or previous.parent.is_symlink()):
+                        raise RuntimeError("Prior verified rollback payload is missing or empty")
+                    validate_rollback_payload(root, rollback, app_path, retired_ids)
+                else:
+                    atomic_write(rollback, (str(previous) + "\n").encode())
+    atomic_write(marker, (str(app_path) + "\n").encode())
 
 
 def current_references(root):
@@ -447,6 +496,8 @@ def main():
     parser.add_argument("--deploy-root", default="/Applications/.aglit-deploys")
     parser.add_argument("--record-current-app", help="Record an already verified promotion without pruning")
     parser.add_argument("--slug", help="Guest marker slug for --record-current-app")
+    parser.add_argument("--promotion-status-base64", help="Verified supervisor status for marker reconciliation")
+    parser.add_argument("--expected-active-id", help="Exact requested generation for marker reconciliation")
     parser.add_argument("--apply", action="store_true", help="Delete eligible bundles; default is dry run")
     parser.add_argument("--keep", type=int, default=1)
     parser.add_argument("--min-age-seconds", type=int, default=3600)
@@ -463,6 +514,10 @@ def main():
         help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
     )
     args = parser.parse_args()
+    if args.promotion_status_base64 or args.expected_active_id:
+        if (not args.record_current_app or not args.promotion_status_base64
+                or not args.expected_active_id):
+            parser.error("Promotion receipt and expected ID require --record-current-app and each other")
     # flock is crash-safe and separate from the scheduler's coalescing lock.
     root = Path(args.deploy_root).absolute()
     if root.resolve() != root or root.is_symlink():
@@ -489,7 +544,10 @@ def main():
         if args.record_current_app:
             if not args.slug or args.apply or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts:
                 parser.error("--record-current-app requires --slug and cannot prune")
-            record_current(root, args.slug, args.record_current_app)
+            status = (json.loads(base64.b64decode(args.promotion_status_base64, validate=True))
+                      if args.promotion_status_base64 else None)
+            record_current(root, args.slug, args.record_current_app,
+                           promotion_status=status, expected_active_id=args.expected_active_id)
             return
         source_audit = None
         if args.demo_source_audit_base64:
