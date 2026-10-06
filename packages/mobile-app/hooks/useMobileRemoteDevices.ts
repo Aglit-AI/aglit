@@ -13,7 +13,6 @@ import {
 } from '../remote-access/deviceSessionSelection';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
-import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 
 const LIST_REMOTE_DEVICES_ROUTE = '/users/me/devices' satisfies PublicApiRoutePath;
 
@@ -125,64 +124,6 @@ const normalizeAgentEmailBoxes = (value: unknown): RemoteDesktopDevice['agentEma
   return boxes.length > 0 ? boxes : undefined;
 };
 
-const normalizeManagedWorkspaces = (value: unknown): RemoteDesktopDevice['managedWorkspaces'] => {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-  const workspaces: NonNullable<RemoteDesktopDevice['managedWorkspaces']> = [];
-  for (const entry of value) {
-    if (!entry || typeof entry !== 'object') {
-      continue;
-    }
-    const record = entry as Record<string, unknown>;
-    const workspaceId = normalizeString(record.workspaceId);
-    if (!workspaceId) {
-      continue;
-    }
-    workspaces.push({
-      workspaceId,
-      ...(normalizeString(record.slug) ? { slug: normalizeString(record.slug) } : {}),
-      ...(normalizeString(record.companyId)
-        ? { companyId: normalizeString(record.companyId) }
-        : {}),
-      ...(normalizeString(record.companyName)
-        ? { companyName: normalizeString(record.companyName) }
-        : {}),
-      ...(normalizeString(record.companyLogoUrl)
-        ? { companyLogoUrl: normalizeString(record.companyLogoUrl) }
-        : {}),
-      ...(normalizeString(record.primaryAssistantAgentId)
-        ? { primaryAssistantAgentId: normalizeString(record.primaryAssistantAgentId) }
-        : {}),
-      ...(normalizeString(record.primaryAssistantName)
-        ? { primaryAssistantName: normalizeString(record.primaryAssistantName) }
-        : {}),
-      ...(normalizeString(record.primaryAssistantShortDescription)
-        ? {
-            primaryAssistantShortDescription: normalizeString(
-              record.primaryAssistantShortDescription
-            ),
-          }
-        : {}),
-      ...(Array.isArray(record.primaryAssistantExamplePhrases)
-        ? {
-            primaryAssistantExamplePhrases: record.primaryAssistantExamplePhrases.filter(
-              (phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0
-            ),
-          }
-        : {}),
-      ...(Array.isArray(record.remoteAccessAllowedEmailPatterns)
-        ? {
-            remoteAccessAllowedEmailPatterns: record.remoteAccessAllowedEmailPatterns.filter(
-              (pattern): pattern is string =>
-                typeof pattern === 'string' && pattern.trim().length > 0
-            ),
-          }
-        : {}),
-    });
-  }
-  return workspaces.length > 0 ? workspaces : undefined;
-};
 
 const normalizeRemoteDesktopDevice = (
   device: PublicApiRemoteDesktopDevice | RemoteDesktopDevice | null | undefined
@@ -209,9 +150,6 @@ const normalizeRemoteDesktopDevice = (
     lastDesktopFrameUpdatedAt: normalizeString(
       (device as { lastDesktopFrameUpdatedAt?: unknown } | null | undefined)
         ?.lastDesktopFrameUpdatedAt
-    ),
-    managedWorkspaces: normalizeManagedWorkspaces(
-      (device as { managedWorkspaces?: unknown } | null | undefined)?.managedWorkspaces
     ),
     platform,
     enabled: device?.enabled !== false,
@@ -392,22 +330,6 @@ export function useMobileRemoteDevices(props: any) {
         latestActiveDeviceIsAvailable && latestActiveDeviceId !== existingActive
           ? latestActiveDeviceId
           : nextActiveDeviceId;
-
-      const resolvedActiveDevice = resolvedNextActiveDeviceId
-        ? (devices.find(device => device.deviceId === resolvedNextActiveDeviceId) ?? null)
-        : null;
-      const firstManagedWorkspaceId =
-        resolvedActiveDevice?.managedWorkspaces?.[0]?.workspaceId?.trim();
-      const currentWorkspaceId =
-        useMobileRemoteSelectionStore.getState().selectedWorkspaceId?.trim() || '';
-      if (
-        firstManagedWorkspaceId &&
-        (!currentWorkspaceId ||
-          currentWorkspaceId === DEFAULT_CHAT_LANDING_AGLIT_ID ||
-          currentWorkspaceId === 'default')
-      ) {
-        useMobileRemoteSelectionStore.getState().setSelectedWorkspaceId(firstManagedWorkspaceId);
-      }
 
       if (resolvedNextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
         applyRemoteSessionForDevice(resolvedNextActiveDeviceId, null, { reloadWebView: false });

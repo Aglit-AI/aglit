@@ -1,4 +1,5 @@
 /** @jest-environment node */
+/// <reference types="jest" />
 import { createSecureMobileVoiceOutboxStorage } from './secureMobileVoiceOutboxStorage';
 import type { MobileVoiceTurn } from './mobileVoiceOutbox';
 describe('secure native Voice persistence', () => {
@@ -7,7 +8,7 @@ describe('secure native Voice persistence', () => {
   const hash = async (value: string) => value.replace(/-/g, '_');
   const turn: MobileVoiceTurn = {
     accountId: 'account-a',
-    scope: { deviceId: 'device', workspaceId: 'workspace', agentId: 'employee', sessionId: 'chat' },
+    scope: { deviceId: 'device', agentId: 'employee', sessionId: 'chat' },
     clientMessageId: 'turn-1',
     text: '🙂日本語'.repeat(400),
     createdAt: 123,
@@ -40,6 +41,11 @@ describe('secure native Voice persistence', () => {
     const storage = createSecureMobileVoiceOutboxStorage(store, hash);
     await expect(storage.save(turn)).rejects.toThrow('disk');
     expect(await storage.list(turn.accountId)).toEqual([]);
+  });
+  it('restores legacy accepted speech while discarding obsolete workspace routing', async () => {
+    const storage = createSecureMobileVoiceOutboxStorage(store, hash);
+    await storage.save({ ...turn, scope: { ...turn.scope, workspaceId: 'obsolete' } } as MobileVoiceTurn);
+    expect(await createSecureMobileVoiceOutboxStorage(store, hash).list(turn.accountId)).toEqual([turn]);
   });
   it('rejects an incomplete committed payload instead of losing the request', async () => {
     const storage = createSecureMobileVoiceOutboxStorage(store, hash);

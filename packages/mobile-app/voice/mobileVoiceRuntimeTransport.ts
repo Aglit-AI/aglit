@@ -111,7 +111,6 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
         {
           agentId: scope.agentId,
           deviceId: scope.deviceId,
-          ...(scope.workspaceId ? { workspaceId: scope.workspaceId } : {}),
           includeMessages: true,
           includeToolExecutions: true,
           includeFullToolData: false,
@@ -171,7 +170,6 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
         {
           agentId: scope.agentId,
           deviceId: scope.deviceId,
-          ...(scope.workspaceId ? { workspaceId: scope.workspaceId } : {}),
         }
       );
       const { response, data } = await bounded(signal, boundedSignal =>

@@ -27,7 +27,6 @@ const scope = {
   agentId: 'employee',
   sessionId: 'chat',
   deviceId: 'device',
-  workspaceId: 'workspace',
 };
 const turn = {
   accountId: 'account-a',
@@ -87,13 +86,13 @@ describe('native scoped runtime authorization', () => {
     expect(options.headers.Signature).toBe('existing-signing-key');
     expect(options.headers['Content-Type']).toBeUndefined();
     expect(prepareEncryptedRemoteSessionRequest).not.toHaveBeenCalled();
+    expect(urls.mock.calls[0][3]).not.toHaveProperty('workspaceId');
     expect(urls).toHaveBeenCalledWith(
       scope,
       RuntimeApiEndpoint.GET_CHAT,
       { sessionId: 'chat' },
       expect.objectContaining({
         deviceId: 'device',
-        workspaceId: 'workspace',
         includeFullToolData: false,
         messageLimit: 100,
       })
@@ -118,6 +117,7 @@ describe('native scoped runtime authorization', () => {
     expect(request.context).toMatchObject({ agentId: 'employee', sessionId: 'chat' });
     expect(prepareEncryptedRemoteSessionRequest).toHaveBeenCalled();
     expect(prepareSignedRemoteSessionRequest).not.toHaveBeenCalled();
+    expect(urls.mock.calls[0][3]).not.toHaveProperty('workspaceId');
   });
   it('rejects missing native keys before any unsigned request', async () => {
     provider.signing = null;
