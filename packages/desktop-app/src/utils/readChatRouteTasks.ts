@@ -9,7 +9,6 @@ export async function readChatRouteTasks(
   const result = await executeTool({
     toolName: 'p1_task',
     args: { action: 'get', taskId: identifier },
-    workspaceId: scope.workspaceId,
     deviceId: scope.deviceId,
     ...(scope.agentId ? { agentId: scope.agentId } : {}),
     persistExecution: false,
