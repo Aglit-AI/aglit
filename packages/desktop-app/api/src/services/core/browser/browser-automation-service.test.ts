@@ -55,6 +55,86 @@ const createService = (): PrivateBrowserAutomationService => {
   return service;
 };
 
+describe('BrowserAutomationService recorded tab restoration', () => {
+  const savedTarget = {
+    agentId: 'agent-1',
+    sessionId: 'session-1',
+    windowId: '7',
+    browserType: 'chrome',
+    tabId: 101,
+    browserWindowId: 7,
+  };
+
+  const setup = (otherAgent = 'agent-1', otherWindow = 7) => {
+    const service = createService();
+    service.readExtensionOwnership = jest.fn().mockReturnValue([savedTarget]);
+    service.trackExtensionSession(
+      'session-2',
+      otherAgent,
+      String(otherWindow),
+      'chrome',
+      undefined,
+      101,
+      otherWindow
+    );
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([{ id: 101, windowId: 7 }]),
+    };
+    return service;
+  };
+
+  it('restores a recorded tab after another session of the same agent uses it', async () => {
+    const service = setup();
+    await expect(
+      service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101, '7')
+    ).resolves.toBe(true);
+    expect(service.getExtensionSession('session-1').tabId).toBe(101);
+    expect(service.getExtensionSession('session-2').tabId).toBe(101);
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-1');
+  });
+
+  it('does not adopt another session tab without its own persisted record', async () => {
+    const service = setup();
+    service.readExtensionOwnership.mockReturnValue([]);
+    await expect(service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101)).resolves.toBe(
+      false
+    );
+    expect(service.chromeExtensionService.listTabs).not.toHaveBeenCalled();
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-2');
+  });
+
+  it.each([
+    ['agent-2', 7],
+    ['agent-1', 8],
+  ])('rejects a conflicting agent or window (%s, %s)', async (agent, window) => {
+    const service = setup(agent, window);
+    await expect(service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101)).rejects.toThrow(
+      'belongs to another session'
+    );
+    expect(service.chromeExtensionService.listTabs).not.toHaveBeenCalled();
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-2');
+  });
+
+  it('does not substitute another live tab when the recorded target has closed', async () => {
+    const service = setup();
+    service.chromeExtensionService.listTabs.mockResolvedValue([{ id: 202, windowId: 7 }]);
+    await expect(service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101)).rejects.toThrow(
+      'no longer present'
+    );
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-2');
+  });
+
+  it('does not restore across conflicting browser profile policies', async () => {
+    const service = setup();
+    service.getExtensionSession('session-2').browserProfileId = 'restricted-profile';
+    await expect(service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101)).rejects.toThrow(
+      'belongs to another session'
+    );
+    expect(service.chromeExtensionService.listTabs).not.toHaveBeenCalled();
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-2');
+  });
+});
+
 describe('BrowserAutomationService live stream presentation', () => {
   afterEach(() => {
     jest.restoreAllMocks();
