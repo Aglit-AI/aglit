@@ -28,6 +28,11 @@ import { pipeline } from 'stream';
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
 import { protectUpgradeSocket } from './upgrade-socket-lifecycle';
 import { isRetiredGenerationProfile } from './generation-profile-retention';
+import {
+  assertGenerationPathDeleted,
+  assertGenerationPortClosed,
+  waitForVerifiedGenerationRetirement,
+} from './verified-generation-retirement';
 import { isGenerationElectronHelperCommand } from './runtime-generation-electron-helper';
 import { isMcpHttpHealthReady } from '../../standalone/mcp-http-discovery';
 import { waitForManagedChromeExtensionReadiness } from './managed-chrome-extension-readiness';
@@ -75,6 +80,16 @@ type RuntimeGeneration = {
   preparedAt?: number;
   drainingSince?: number;
   stoppedAt?: number;
+  /** Keep ownership through failed deletion, including supervisor restart. */
+  retirementPending?: boolean;
+  retirementVerifiedAt?: number;
+  deployCleanup?: {
+    status: 'pending' | 'complete';
+    generationIds: string[];
+    verifiedGenerationIds: string[];
+    completedAt?: number;
+    error?: string;
+  };
   lastHealth?: RuntimeHealth;
   lastError?: string;
   /**
@@ -202,7 +217,12 @@ export type SupervisorOptions = {
     close(): Promise<void>;
     suspend?(): Promise<void>;
     resume?(): Promise<void>;
-    getStatus(): { fingerprint: string; pid?: number; alive: boolean; ready?: boolean } | null;
+    getStatus(): {
+      fingerprint: string;
+      pid?: number;
+      alive: boolean;
+      ready?: boolean;
+    } | null;
   };
 };
 
@@ -774,7 +794,12 @@ const readProcessList = async (): Promise<
           '-Command',
           '$ErrorActionPreference="Stop"; @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine) | ConvertTo-Json -Compress',
         ],
-        { encoding: 'utf8', windowsHide: true, timeout: 10000, maxBuffer: 16 * 1024 * 1024 },
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 10000,
+          maxBuffer: 16 * 1024 * 1024,
+        },
         (error, output) => {
           if (error) {
             reject(
@@ -1276,7 +1301,12 @@ const fetchJsonResult = async <T>(
   url: string,
   timeoutMs = HEALTH_TIMEOUT_MS,
   headers: Record<string, string> = {}
-): Promise<{ ok: boolean; status: number | null; data: T | null; error?: string }> => {
+): Promise<{
+  ok: boolean;
+  status: number | null;
+  data: T | null;
+  error?: string;
+}> => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   timeout.unref?.();
@@ -1483,7 +1513,9 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
       // `ditto` flags. Fall back to ordinary bundle-aware ditto when clone-copy is
       // unavailable (for example, across filesystems).
       try {
-        await runProcess(cpPath, ['-cR', sourcePath, tempPath], { timeoutMs: 300_000 });
+        await runProcess(cpPath, ['-cR', sourcePath, tempPath], {
+          timeoutMs: 300_000,
+        });
       } catch (error) {
         console.warn(
           `[DeploySupervisor] APFS clone-copy failed for ${sourcePath}; falling back to ditto: ${
@@ -1491,7 +1523,9 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
           }`
         );
         await removePathRecursive(tempPath).catch(() => undefined);
-        await runProcess('/usr/bin/ditto', [sourcePath, tempPath], { timeoutMs: 300_000 });
+        await runProcess('/usr/bin/ditto', [sourcePath, tempPath], {
+          timeoutMs: 300_000,
+        });
       }
       if (sourcePath.endsWith('.app')) {
         const requiredBundleEntries = [
@@ -1524,17 +1558,23 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
         const diskFs: typeof fs = process.versions.electron ? require('original-fs') : fs;
         const sourceArchive = path.join(sourcePath, 'Contents', 'Resources', 'app.asar');
         const destArchive = path.join(tempPath, 'Contents', 'Resources', 'app.asar');
-        const sourceArchiveStat = diskFs.statSync(sourceArchive, { throwIfNoEntry: false });
+        const sourceArchiveStat = diskFs.statSync(sourceArchive, {
+          throwIfNoEntry: false,
+        });
         const archiveMissing = (): boolean => {
           if (!sourceArchiveStat?.isFile() || sourceArchiveStat.size === 0) {
             return false;
           }
-          const destArchiveStat = diskFs.statSync(destArchive, { throwIfNoEntry: false });
+          const destArchiveStat = diskFs.statSync(destArchive, {
+            throwIfNoEntry: false,
+          });
           return !destArchiveStat?.isFile() || destArchiveStat.size === 0;
         };
         if (incompleteClone || archiveMissing()) {
           await removePathRecursive(tempPath);
-          await runProcess('/usr/bin/ditto', [sourcePath, tempPath], { timeoutMs: 300_000 });
+          await runProcess('/usr/bin/ditto', [sourcePath, tempPath], {
+            timeoutMs: 300_000,
+          });
         }
         if (archiveMissing()) {
           throw new Error(
@@ -1563,7 +1603,9 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
         { timeoutMs: 1_800_000, successExitCodes: [0, 1, 2, 3, 4, 5, 6, 7] }
       );
     } else {
-      await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
+      await runProcess(cpPath, ['-R', sourcePath, tempPath], {
+        timeoutMs: 300_000,
+      });
     }
     await fs.promises.rename(tempPath, destinationPath);
   } catch (error) {
@@ -1828,7 +1870,9 @@ export const shouldInstallManagedAppViaCanonicalPath = (
 const clonePublicState = (state: SupervisorState): SupervisorState => ({
   revision: state.revision,
   activeGenerationId: state.activeGenerationId,
-  lastPromotedGeneration: state.lastPromotedGeneration ? { ...state.lastPromotedGeneration } : undefined,
+  lastPromotedGeneration: state.lastPromotedGeneration
+    ? { ...state.lastPromotedGeneration }
+    : undefined,
   updatedAt: state.updatedAt,
   sessionPins: { ...state.sessionPins },
   generations: Object.fromEntries(
@@ -1836,6 +1880,13 @@ const clonePublicState = (state: SupervisorState): SupervisorState => ({
       id,
       {
         ...generation,
+        deployCleanup: generation.deployCleanup
+          ? {
+              ...generation.deployCleanup,
+              generationIds: [...generation.deployCleanup.generationIds],
+              verifiedGenerationIds: [...generation.deployCleanup.verifiedGenerationIds],
+            }
+          : undefined,
         lastHealth: generation.lastHealth ? { ...generation.lastHealth } : undefined,
         desktopCaptureReady: !!generation.desktopCaptureReady,
       },
@@ -1874,7 +1925,10 @@ const readBuildInfoRecordForAppPath = (appPath: string): AppBuildInfoRecord | nu
       ]
     : [resolveRuntimeRootForAppPath(appPath)];
   const candidates = runtimeRoots.flatMap(runtimeRoot => [
-    { buildInfoPath: path.join(runtimeRoot, 'build-info.json'), artifactRoot: runtimeRoot },
+    {
+      buildInfoPath: path.join(runtimeRoot, 'build-info.json'),
+      artifactRoot: runtimeRoot,
+    },
     {
       buildInfoPath: path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'build-info.json'),
       artifactRoot: path.join(runtimeRoot, 'dist-electron', 'desktop-app'),
@@ -2032,8 +2086,11 @@ export class RuntimeGenerationSupervisor {
   private tunnelStartupPromise: Promise<void> | null = null;
   private tunnelMonitorTimer: NodeJS.Timeout | null = null;
   private tunnelMonitorInFlight = false;
-  private cloudflarePublicAliasFailures: { count: number; firstAt: number; lastAt: number } | null =
-    null;
+  private cloudflarePublicAliasFailures: {
+    count: number;
+    firstAt: number;
+    lastAt: number;
+  } | null = null;
   private reapTimer: NodeJS.Timeout | null = null;
   private activeHealthMonitorTimer: NodeJS.Timeout | null = null;
   private activeHealthMonitorInFlight = false;
@@ -2074,6 +2131,20 @@ export class RuntimeGenerationSupervisor {
   private latestQueuedStateRevision = 0;
   private latestCommittedStateRevision = 0;
   private readonly inFlightVolatileInputKeys = new Set<string>();
+  private generationConnections = new Map<string, number>();
+
+  private trackGenerationConnection(id: string): () => void {
+    this.generationConnections ??= new Map();
+    this.generationConnections.set(id, (this.generationConnections.get(id) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const remaining = (this.generationConnections.get(id) ?? 1) - 1;
+      if (remaining > 0) this.generationConnections.set(id, remaining);
+      else this.generationConnections.delete(id);
+    };
+  }
   private readonly latestQueuedVolatileInputs = new Map<
     string,
     {
@@ -2730,7 +2801,9 @@ export class RuntimeGenerationSupervisor {
         if (!selected || selected.id !== selectedGenerationId) {
           throw new Error('Standby did not load the selected generation');
         }
-        const health = await standby.checkGenerationHealth(selected, { recoveryMode: 'none' });
+        const health = await standby.checkGenerationHealth(selected, {
+          recoveryMode: 'none',
+        });
         if (!health.ok) {
           throw new Error('Standby could not verify the selected generation health');
         }
@@ -2858,8 +2931,11 @@ export class RuntimeGenerationSupervisor {
             typeof stored.activeGenerationId === 'string' ? stored.activeGenerationId : null,
           generations:
             stored.generations && typeof stored.generations === 'object' ? stored.generations : {},
-          lastPromotedGeneration: stored.lastPromotedGeneration ??
-            (stored.activeGenerationId ? stored.generations?.[stored.activeGenerationId] : undefined),
+          lastPromotedGeneration:
+            stored.lastPromotedGeneration ??
+            (stored.activeGenerationId
+              ? stored.generations?.[stored.activeGenerationId]
+              : undefined),
           sessionPins:
             stored.sessionPins && typeof stored.sessionPins === 'object' ? stored.sessionPins : {},
           updatedAt: typeof stored.updatedAt === 'number' ? stored.updatedAt : now(),
@@ -2909,7 +2985,8 @@ export class RuntimeGenerationSupervisor {
           typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId : null,
         generations:
           parsed.generations && typeof parsed.generations === 'object' ? parsed.generations : {},
-        lastPromotedGeneration: parsed.lastPromotedGeneration ??
+        lastPromotedGeneration:
+          parsed.lastPromotedGeneration ??
           (parsed.activeGenerationId ? parsed.generations?.[parsed.activeGenerationId] : undefined),
         sessionPins:
           parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
@@ -2935,7 +3012,9 @@ export class RuntimeGenerationSupervisor {
       // no longer contains separate plaintext supervisor state.
       if (fs.existsSync(this.statePath)) {
         try {
-          await this.storageManager.put('deploy', 'runtime-generations', { ...this.state });
+          await this.storageManager.put('deploy', 'runtime-generations', {
+            ...this.state,
+          });
           try {
             fs.unlinkSync(this.statePath);
             console.log(
@@ -3027,7 +3106,9 @@ export class RuntimeGenerationSupervisor {
     // Persist via the unified FileStorageManager (db: 'deploy', key: 'runtime-generations').
     // Legacy direct plaintext runtime-generations.json is fallback-only.
     const stateSnapshot = clonePublicState(this.state);
-    void this.enqueueStateSnapshot(stateSnapshot);
+    void this.enqueueStateSnapshot(stateSnapshot).catch(error => {
+      console.error('[DeploySupervisor] Failed to persist runtime state:', error);
+    });
   }
 
   private async persistStateDurably(): Promise<void> {
@@ -3077,6 +3158,7 @@ export class RuntimeGenerationSupervisor {
         this.latestCommittedStateRevision = stateSnapshot.revision;
       } catch (fsErr) {
         console.error('[DeploySupervisor] Even legacy fallback write failed:', fsErr);
+        throw fsErr;
       }
     }
   }
@@ -3098,7 +3180,11 @@ export class RuntimeGenerationSupervisor {
       // Failed readiness and graceful termination can leave Electron alive. Keep its canonical
       // ownership record until the reaper confirms exit; dropping it here strands local dev
       // processes because the production orphan sweep deliberately excludes dev applications.
-      if (isPidAlive(generation.pid) || isPidAlive(this.children.get(generation.id)?.pid)) {
+      if (
+        generation.retirementPending ||
+        isPidAlive(generation.pid) ||
+        isPidAlive(this.children.get(generation.id)?.pid)
+      ) {
         continue;
       }
       delete this.state.generations[generation.id];
@@ -3397,8 +3483,12 @@ export class RuntimeGenerationSupervisor {
     });
     const generationLogs = getGenerationLogPaths(id);
     fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
-    const stdoutLog = fs.createWriteStream(generationLogs.stdoutPath, { flags: 'a' });
-    const stderrLog = fs.createWriteStream(generationLogs.stderrPath, { flags: 'a' });
+    const stdoutLog = fs.createWriteStream(generationLogs.stdoutPath, {
+      flags: 'a',
+    });
+    const stderrLog = fs.createWriteStream(generationLogs.stderrPath, {
+      flags: 'a',
+    });
     const logHeader = `[${new Date().toISOString()}] generation=${id} pid=${child.pid ?? 'unknown'} appPath=${appPath} mainPort=${ports.mainPort} remotePort=${ports.remotePort}\n`;
     stdoutLog.write(logHeader);
     stderrLog.write(logHeader);
@@ -3755,7 +3845,11 @@ export class RuntimeGenerationSupervisor {
     const previous = this.activeHealthFailures.get(failedGeneration.id);
     const next =
       previous && currentTime - previous.firstAt <= ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS
-        ? { count: previous.count + 1, firstAt: previous.firstAt, lastAt: currentTime }
+        ? {
+            count: previous.count + 1,
+            firstAt: previous.firstAt,
+            lastAt: currentTime,
+          }
         : { count: 1, firstAt: currentTime, lastAt: currentTime };
     this.activeHealthFailures.set(failedGeneration.id, next);
 
@@ -4023,7 +4117,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       path.basename(requestedAppPath)
     );
     await fs.promises.mkdir(backupRoot, { recursive: true });
-    await fs.promises.mkdir(path.dirname(immutableGenerationPath), { recursive: true });
+    await fs.promises.mkdir(path.dirname(immutableGenerationPath), {
+      recursive: true,
+    });
     await removePathRecursive(incomingPath);
     await removePathRecursive(backupPath);
     try {
@@ -4475,11 +4571,30 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (previous && previous.id !== id && previous.status !== 'stopped') {
       previous.status = 'draining';
       previous.drainingSince = now();
+      previous.retirementPending = true;
+      previous.retirementVerifiedAt = undefined;
       previous.requiresReplacementWebRtcPeer =
         (previous.connectedWebRtcPeerSessionIds?.length ?? 0) > 0;
     }
     next.status = 'ready';
     next.promotedAt = now();
+    next.retirementPending = false;
+    next.deployCleanup = {
+      status: 'pending',
+      verifiedGenerationIds: Object.values(this.state.generations)
+        .filter(generation => generation.id !== id && Boolean(generation.retirementVerifiedAt))
+        .map(generation => generation.id),
+      generationIds: Object.values(this.state.generations)
+        .filter(
+          generation =>
+            generation.id !== id && ['draining', 'stopped', 'failed'].includes(generation.status)
+        )
+        .map(generation => generation.id),
+    };
+    for (const retiredId of next.deployCleanup.generationIds) {
+      const retired = this.state.generations[retiredId];
+      if (!retired.retirementVerifiedAt) retired.retirementPending = true;
+    }
     this.state.lastPromotedGeneration = { ...next };
     const previousIdForTracking = this.state.activeGenerationId;
     this.state.activeGenerationId = id;
@@ -4962,7 +5077,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       );
       const pending = new Map<
         number,
-        { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }
+        {
+          resolve: (value: Record<string, unknown>) => void;
+          reject: (error: Error) => void;
+        }
       >();
       let stdoutBuffer = '';
       let stderr = '';
@@ -5327,7 +5445,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           ? this.tunnelProcess.pid
           : null;
       const keepPid = currentPid ?? Math.max(...directConnectorPids);
-      const terminated = await terminateStaleSupervisorCloudflareConnectors({ keepPid });
+      const terminated = await terminateStaleSupervisorCloudflareConnectors({
+        keepPid,
+      });
       console.warn(
         `[DeploySupervisor] Found ${directConnectorPids.length} supervisor Cloudflare connectors during tunnel repair; kept ${keepPid} and terminated ${terminated} stale connector(s)`
       );
@@ -5344,7 +5464,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
       if (existingConnectorPids.length > 1) {
         const keepPid = Math.max(...existingConnectorPids);
-        const terminated = await terminateStaleSupervisorCloudflareConnectors({ keepPid });
+        const terminated = await terminateStaleSupervisorCloudflareConnectors({
+          keepPid,
+        });
         this.cloudflarePublicAliasFailures = null;
         console.warn(
           `[DeploySupervisor] Found ${existingConnectorPids.length} supervisor Cloudflare connectors; kept ${keepPid} and terminated ${terminated} stale connector(s)`
@@ -5376,7 +5498,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (existingPids.length > 0) {
         const keepPid = Math.max(...existingPids);
         this.adoptedTunnelPid = keepPid;
-        await terminateStaleSupervisorCloudflareConnectors({ keepPid, connectorToken });
+        await terminateStaleSupervisorCloudflareConnectors({
+          keepPid,
+          connectorToken,
+        });
         console.log(`[DeploySupervisor] Adopted persistent Cloudflare connector ${keepPid}`);
         return;
       }
@@ -5574,7 +5699,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return true;
     }
     try {
-      const health = await this.checkGenerationHealth(generation, { includePublicAlias: false });
+      const health = await this.checkGenerationHealth(generation, {
+        includePublicAlias: false,
+      });
       return isRemoteAccessHealthAvailable(health);
     } catch (error) {
       generation.lastHealth = {
@@ -5916,6 +6043,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             pinnedMcpSdkConfigVersion: 1,
             stableSdkHttpPublicationVersion: 2,
             retiredGenerationProfileRetentionVersion: 1,
+            verifiedGenerationRetirementVersion: 1,
             managedChromeExtensionReadinessVersion: 2,
             // Version 2 includes native Windows archive staging outside Electron's ASAR layer.
             activeWorkCutoverContinuityVersion: 2,
@@ -5956,7 +6084,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         required.some(key => typeof body[key] !== 'string' || !body[key].trim()) ||
         !['desktop', 'app', 'browser'].includes(String(body.streamType))
       ) {
-        jsonResponse(res, 400, { success: false, error: 'Invalid publisher orchestration' });
+        jsonResponse(res, 400, {
+          success: false,
+          error: 'Invalid publisher orchestration',
+        });
         return;
       }
       const requestedDeviceId = String(body.deviceId).trim();
@@ -6032,7 +6163,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         ...(body.forceRestart === true ? { forceRestart: true } : {}),
         ...(typeof body.publicApiBaseUrl === 'string' &&
         /^https?:\/\//i.test(body.publicApiBaseUrl.trim())
-          ? { publicApiBaseUrl: body.publicApiBaseUrl.trim().replace(/\/+$/, '') }
+          ? {
+              publicApiBaseUrl: body.publicApiBaseUrl.trim().replace(/\/+$/, ''),
+            }
           : {}),
       };
       void this.options.persistentPublisherLifecycle.orchestrate(orchestration).catch(error => {
@@ -6061,10 +6194,56 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         ((prepareOnly || body.phase !== undefined) && !body.generationId) ||
         (prepareOnly && !body.appPath)
       ) {
-        jsonResponse(res, 400, { success: false, error: 'invalid_generation_lifecycle_request' });
+        jsonResponse(res, 400, {
+          success: false,
+          error: 'invalid_generation_lifecycle_request',
+        });
         return;
       }
       const activatePrepared = body.phase === 'activate';
+      const retryGeneration =
+        typeof body.generationId === 'string'
+          ? this.state.generations[body.generationId.trim()]
+          : undefined;
+      if (
+        !prepareOnly &&
+        retryGeneration?.deployCleanup &&
+        this.state.activeGenerationId === retryGeneration.id
+      ) {
+        if (this.promotionInFlightGenerationId) {
+          jsonResponse(res, 409, {
+            success: false,
+            error: 'generation_promotion_in_progress',
+          });
+          return;
+        }
+        // Retry the exact active generation after an ambiguous response or failed drain/deletion.
+        // Its staged path may have been consumed; do not spawn or mutate the app again.
+        this.promotionInFlightGenerationId = retryGeneration.id;
+        try {
+          await this.completeDeploymentCleanup(retryGeneration);
+          jsonResponse(res, 200, {
+            success: true,
+            requestedGenerationId: retryGeneration.id,
+            activeGenerationId: this.state.activeGenerationId,
+            activeGeneration: retryGeneration,
+            generation: retryGeneration,
+            deployCleanup: retryGeneration.deployCleanup,
+          });
+        } catch (error) {
+          jsonResponse(res, 409, {
+            success: false,
+            error: 'generation_cleanup_incomplete',
+            requestedGenerationId: retryGeneration.id,
+            activeGenerationId: this.state.activeGenerationId,
+            deployCleanup: retryGeneration.deployCleanup,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        } finally {
+          this.promotionInFlightGenerationId = null;
+        }
+        return;
+      }
       const preparedGeneration = activatePrepared
         ? this.state.generations[String(body.generationId).trim()]
         : undefined;
@@ -6076,7 +6255,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           (body.appPath &&
             path.resolve(String(body.appPath)) !== path.resolve(preparedGeneration.appPath)))
       ) {
-        jsonResponse(res, 409, { success: false, error: 'generation_not_prepared' });
+        jsonResponse(res, 409, {
+          success: false,
+          error: 'generation_not_prepared',
+        });
         return;
       }
       const activeForPreparation = this.getActiveGeneration();
@@ -6084,7 +6266,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         prepareOnly &&
         (!activeForPreparation || !this.isGenerationRoutable(activeForPreparation))
       ) {
-        jsonResponse(res, 409, { success: false, error: 'prepare_requires_active_generation' });
+        jsonResponse(res, 409, {
+          success: false,
+          error: 'prepare_requires_active_generation',
+        });
         return;
       }
       const appPath =
@@ -6097,7 +6282,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           ? body.generationId.trim()
           : `gen-${Date.now().toString(36)}`;
       if (prepareOnly && this.state.generations[generationId]) {
-        jsonResponse(res, 409, { success: false, error: 'generation_already_exists' });
+        jsonResponse(res, 409, {
+          success: false,
+          error: 'generation_already_exists',
+        });
         return;
       }
       const nativeArtifactProvenance = verifyNativeArtifactProvenance(appPath);
@@ -6144,6 +6332,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       let generation: RuntimeGeneration | null = null;
       let preparedApp: PreparedGenerationApp | null = null;
       let persistentPublisherSuspended = false;
+      let cleanupStarted = false;
       const previousActiveRecoverySuppressionUntil = this.suppressActiveHealthRecoveryUntil;
       this.suppressActiveHealthRecoveryUntil = Math.max(
         this.suppressActiveHealthRecoveryUntil,
@@ -6165,12 +6354,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           if (publisherRelease && this.options.persistentPublisherLifecycle) {
             await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
           }
+          cleanupStarted = true;
+          await this.completeDeploymentCleanup(generation);
           jsonResponse(res, 200, {
             success: true,
             requestedGenerationId: promotionOutcome.requestedGenerationId,
             activeGenerationId: promotionOutcome.activeGenerationId,
             activeGeneration: promotionOutcome.activeGeneration,
             generation: promotionOutcome.requestedGeneration,
+            deployCleanup: generation.deployCleanup,
           });
           return;
         }
@@ -6286,14 +6478,30 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           await this.options.persistentPublisherLifecycle?.resume?.();
           persistentPublisherSuspended = false;
         }
+        cleanupStarted = true;
+        await this.completeDeploymentCleanup(generation);
         jsonResponse(res, 200, {
           success: true,
           requestedGenerationId: promotionOutcome.requestedGenerationId,
           activeGenerationId: promotionOutcome.activeGenerationId,
           activeGeneration: promotionOutcome.activeGeneration,
           generation: promotionOutcome.requestedGeneration,
+          deployCleanup: generation.deployCleanup,
         });
       } catch (error) {
+        if (cleanupStarted) {
+          // Promotion and its health checks succeeded. A drain/deletion failure is a failed
+          // deployment, not a failed runtime: keep serving new work and preserve live old work.
+          jsonResponse(res, 409, {
+            success: false,
+            error: 'generation_cleanup_incomplete',
+            requestedGenerationId: generation?.id,
+            activeGenerationId: this.state.activeGenerationId,
+            deployCleanup: generation?.deployCleanup,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          return;
+        }
         const failedGeneration = generation ? this.failGeneration(generation.id, error) : null;
         // Fail the promotion request closed before doing potentially slow filesystem cleanup.
         // Removing an immutable app bundle can take minutes under VM I/O pressure. Keeping the
@@ -6344,7 +6552,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             : '';
       if (generationId && this.state.generations[generationId]) {
         this.markDesktopCaptureReady(generationId);
-        jsonResponse(res, 200, { success: true, generation: this.state.generations[generationId] });
+        jsonResponse(res, 200, {
+          success: true,
+          generation: this.state.generations[generationId],
+        });
       } else {
         jsonResponse(res, 404, {
           success: false,
@@ -6370,7 +6581,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         this.markWebRtcPeerState(generationId, sessionId, connectionState);
         jsonResponse(res, 200, { success: true });
       } else {
-        jsonResponse(res, 400, { success: false, error: 'Invalid WebRTC peer state report' });
+        jsonResponse(res, 400, {
+          success: false,
+          error: 'Invalid WebRTC peer state report',
+        });
       }
       return;
     }
@@ -6402,21 +6616,33 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         this.state.activeGenerationId
       );
       await this.promoteGeneration(generation.id);
-      jsonResponse(res, 200, { success: true, generation: this.state.generations[generation.id] });
+      jsonResponse(res, 200, {
+        success: true,
+        generation: this.state.generations[generation.id],
+      });
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/reap`) {
       const body = await readRequestBody(req);
       await this.reapDrainedGenerations(body.force === true);
-      jsonResponse(res, 200, { success: true, supervisor: clonePublicState(this.state) });
+      jsonResponse(res, 200, {
+        success: true,
+        supervisor: clonePublicState(this.state),
+      });
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/restart-supervisor`) {
       await this.handoffPackagedController();
-      jsonResponse(res, 200, { success: true, supervisor: clonePublicState(this.state) });
+      jsonResponse(res, 200, {
+        success: true,
+        supervisor: clonePublicState(this.state),
+      });
       return;
     }
-    jsonResponse(res, 404, { success: false, error: 'Unknown supervisor control route' });
+    jsonResponse(res, 404, {
+      success: false,
+      error: 'Unknown supervisor control route',
+    });
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -6517,6 +6743,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     res: http.ServerResponse,
     generation: RuntimeGeneration
   ): void {
+    const releaseConnection = this.trackGenerationConnection(generation.id);
+    res.once('finish', releaseConnection);
+    res.once('close', releaseConnection);
     const proxyStartedAt = now();
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '', req.headers.accept);
@@ -6668,6 +6897,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       socket.destroy?.();
       return;
     }
+    const releaseConnection = this.trackGenerationConnection(generation.id);
+    socket.once('close', releaseConnection);
     const targetPort =
       req.socket.localPort === this.options.stableMainPort
         ? generation.mainPort
@@ -6764,7 +6995,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
     const retainedGenerationIds = new Set(
       Object.values(this.state.generations)
-        .filter(generation => generation.status !== 'stopped' && generation.status !== 'failed')
+        .filter(
+          generation =>
+            generation.retirementPending ||
+            (generation.status !== 'stopped' && generation.status !== 'failed')
+        )
         .map(generation => generation.id)
     );
     const cutoff = currentTime - ORPHAN_GENERATION_PROFILE_MIN_AGE_MS;
@@ -6865,6 +7100,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (generation.id === activeId) {
         continue;
       }
+      if (generation.retirementVerifiedAt) continue;
       const isDraining = generation.status === 'draining';
       const alreadyTerminal = generation.status === 'stopped' || generation.status === 'failed';
       const child = this.children.get(generation.id);
@@ -6937,6 +7173,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (liveProviderSessionCount !== null && liveProviderSessionCount > 0) {
         continue;
       }
+      if (!force && (this.generationConnections?.get(generation.id) ?? 0) > 0) continue;
       if (shouldRetainGenerationForWebRtcReplacement(generation, force)) {
         continue;
       }
@@ -6975,7 +7212,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           invocationDirectory: PathManager.getActiveProviderInvocationsDir(),
         });
         const electronExited = await terminateGenerationAppRoot(generationRootPid);
-        if (!electronExited && !force) {
+        if (!electronExited) {
           continue;
         }
         // Windows can leave Chromium renderers alive after their Electron root exits.
@@ -6985,8 +7222,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           await reapRetiredGenerationElectronHelpers(generation.id);
         // Local generations share an Electron executable; path-wide helper cleanup
         // would also match the active generation and stable publisher.
-        if (!generation.developmentEntryPath)
+        if (!generation.developmentEntryPath && generation.appPath !== activeGeneration?.appPath)
           await reapRetiredGenerationHelpers(generation.appPath);
+        await this.verifyAndDeleteRetiredGeneration(generation);
         this.children.delete(generation.id);
         generation.status = 'stopped';
         generation.stoppedAt = now();
@@ -7015,6 +7253,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             delete this.state.sessionPins[key];
           }
         }
+        generation.retirementVerifiedAt = now();
+        generation.retirementPending = false;
+        const cleanup = this.getActiveGeneration()?.deployCleanup;
+        if (
+          cleanup?.generationIds.includes(generation.id) &&
+          !cleanup.verifiedGenerationIds.includes(generation.id)
+        ) {
+          cleanup.verifiedGenerationIds.push(generation.id);
+        }
         console.log(
           `[DeploySupervisor] Stopped retired generation ${generation.id} after the swap grace.`
         );
@@ -7023,6 +7270,87 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
     }
     this.persistState();
+  }
+
+  private async verifyAndDeleteRetiredGeneration(generation: RuntimeGeneration): Promise<void> {
+    if (this.state.activeGenerationId === generation.id || isPidAlive(generation.pid)) {
+      throw new Error(`Generation ${generation.id} is still serving`);
+    }
+    await assertGenerationPortClosed(generation.mainPort);
+    await assertGenerationPortClosed(generation.remotePort);
+    if (generation.developmentEntryPath) return; // Isolated local build removal follows below.
+    const generationsRoot = path.join(resolveDeployRootForAppPath(this.appPath), 'generations');
+    const generationRoot = path.join(generationsRoot, safeGenerationLogName(generation.id));
+    const relativeApp = path.relative(generationRoot, path.resolve(generation.appPath));
+    const ownsBundle = Boolean(
+      relativeApp && !relativeApp.startsWith('..') && !path.isAbsolute(relativeApp)
+    );
+    const profile = path.join(
+      PathManager.getUserDataPath(),
+      'deploy',
+      'electron-profiles',
+      safeGenerationLogName(generation.id)
+    );
+    // The canonical installation belongs to the stable controller, not to a disposable generation.
+    // Immutable generation directories must have no process references, including orphan helpers
+    // and the persistent publisher. Never delete bytes beneath a retained process.
+    const inventory = await parseProcessList();
+    const references = inventory.filter(
+      entry =>
+        isGenerationElectronHelperCommand(entry.command, profile) ||
+        (ownsBundle &&
+          entry.command.replace(/\\/g, '/').includes(generationRoot.replace(/\\/g, '/')))
+    );
+    if (references.length > 0) {
+      throw new Error(
+        `Generation ${generation.id} still has process references: ${references.map(entry => entry.pid).join(', ')}`
+      );
+    }
+    if (this.state.activeGenerationId === generation.id)
+      throw new Error('Retirement target became active');
+    await removePathRecursive(profile);
+    await assertGenerationPathDeleted(profile);
+    if (ownsBundle) {
+      await removePathRecursive(generationRoot);
+      await assertGenerationPathDeleted(generationRoot);
+    }
+  }
+
+  private async completeDeploymentCleanup(generation: RuntimeGeneration): Promise<void> {
+    const cleanup = generation.deployCleanup;
+    if (!cleanup) throw new Error('Deployment cleanup receipt unavailable');
+    cleanup.status = 'pending';
+    cleanup.completedAt = undefined;
+    const assertActive = (): void => {
+      if (
+        this.isClosing ||
+        this.state.activeGenerationId !== generation.id ||
+        generation.status !== 'ready'
+      ) {
+        throw new Error(`Generation ${generation.id} is no longer active`);
+      }
+    };
+    try {
+      await waitForVerifiedGenerationRetirement({
+        assertActive,
+        reap: () => this.reapDrainedGenerations(),
+        pending: () =>
+          cleanup.generationIds.filter(id => !cleanup.verifiedGenerationIds.includes(id)),
+        timeoutMs: 120_000,
+      });
+      await this.verifyActiveGenerationRouting(generation.id, ROUTED_VERIFY_TIMEOUT_MS);
+      assertActive();
+      cleanup.status = 'complete';
+      cleanup.completedAt = now();
+      cleanup.error = undefined;
+      await this.persistStateDurably();
+    } catch (error) {
+      cleanup.status = 'pending';
+      cleanup.completedAt = undefined;
+      cleanup.error = error instanceof Error ? error.message : String(error);
+      await this.persistStateDurably();
+      throw error;
+    }
   }
 }
 

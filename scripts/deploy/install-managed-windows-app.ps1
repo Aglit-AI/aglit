@@ -1184,7 +1184,7 @@ try {
         if ($observed.success -eq $true -and $acceptedActiveGeneration -and
             $observed.supervisor.process.buildInfo.supervisorFingerprint -ceq $Fingerprint -and
             [IO.Path]::GetFullPath([string]$observed.supervisor.process.appPath) -ieq [IO.Path]::GetFullPath($ControllerExe) -and
-            $active.status -eq 'ready' -and
+            $active.status -eq 'ready' -and $active.deployCleanup.status -eq 'complete' -and
             ([string]::IsNullOrWhiteSpace($PublisherFingerprint) -or ($observed.supervisor.persistentPublisher.fingerprint -ceq $PublisherFingerprint -and $observed.supervisor.persistentPublisher.alive -eq $true))) {
           $canary = Invoke-RestMethod -Uri ("http://127.0.0.1:49118/__aglit/deploy/canary/" + $observedActiveGenerationId + '/health') -Headers $currentHeaders -TimeoutSec 15
           # Status may retain the first failed startup probe. Test live health rather
@@ -1311,7 +1311,7 @@ try {
     # native ownership drains; never kill a process or force-reap to pass this gate.
     $recoveryId = 'idle-probe-recovery-' + [Guid]::NewGuid().ToString('N')
     $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $Headers -ContentType 'application/json' -Body (@{appPath=$active.appPath;generationId=$recoveryId} | ConvertTo-Json -Compress) -TimeoutSec 300
-    if ($promotion.success -ne $true -or $promotion.activeGenerationId -cne $recoveryId) {
+    if ($promotion.success -ne $true -or $promotion.activeGenerationId -cne $recoveryId -or $promotion.deployCleanup.status -ne 'complete') {
       throw 'Windows idle-probe recovery did not confirm exact replacement promotion.'
     }
     $deadline = (Get-Date).AddSeconds(90)
@@ -1323,7 +1323,7 @@ try {
         throw 'Windows idle-probe recovery changed controller ownership.'
       }
       $otherLive = @($fresh.supervisor.generations.PSObject.Properties | Where-Object { $_.Name -cne $recoveryId -and $_.Value.status -notin @('stopped','failed') })
-      if ($otherLive.Count -eq 0) {
+      if ($otherLive.Count -eq 0 -and $fresh.supervisor.generations.($recoveryId).deployCleanup.status -eq 'complete') {
         # Re-prove all safety conditions from the replacement's authoritative
         # drain endpoint. A busy/unknown result still aborts the controller swap.
         Assert-ManagedWindowsColdRefreshIdle -Status $fresh -Expected $fresh -Headers $Headers
@@ -3562,7 +3562,9 @@ const path = require('path');
       $sdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$sdkConfig.token }
       $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $sdkHeaders -ContentType 'application/json' -Body (@{appPath=$candidateExe;generationId=$generationId} | ConvertTo-Json -Compress) -TimeoutSec 600
       $after = Get-ManagedWindowsSupervisorStatus -Headers $sdkHeaders
-      if ($promotion.success -ne $true -or $after.supervisor.activeGenerationId -ne $generationId -or
+      if ($promotion.success -ne $true -or $promotion.deployCleanup.status -ne 'complete' -or
+          $after.supervisor.generations.($generationId).deployCleanup.status -ne 'complete' -or
+          $after.supervisor.activeGenerationId -ne $generationId -or
           $after.supervisor.process.pid -ne $supervisorStatus.supervisor.process.pid) {
         throw 'Windows promotion did not retain the stable supervisor and activate the exact candidate.'
       }
@@ -3577,7 +3579,7 @@ const path = require('path');
         $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $cleanupRollbackAppPaths -ObservedBefore $cleanupObservedBefore
         Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
       } catch {
-        Write-Warning ("Managed Windows deployment cleanup deferred: " + $_.Exception.Message)
+        throw ("Managed Windows deployment cleanup incomplete; serving runtime preserved: " + $_.Exception.Message)
       }
       Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
       'managed-install-result-written'
@@ -4199,7 +4201,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $rollbackPaths -ObservedBefore $cleanupObservedBefore
       Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
     } catch {
-      Write-Warning ("Managed Windows deployment cleanup deferred: " + $_.Exception.Message)
+      throw ("Managed Windows deployment cleanup incomplete; serving runtime preserved: " + $_.Exception.Message)
     }
   }
 
