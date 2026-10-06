@@ -59,6 +59,9 @@ import { stripPastedTags } from '../../utils/text-utils';
 import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import {
   getLocalSessionDeviceId,
+  ensureSessionConfigFile,
+  isGenericSessionTitle,
+  patchSessionConfigFile,
   parseSessionConfigPayload,
   repairSessionConfigFileSync,
   writeSessionConfigFile,
@@ -5345,12 +5348,6 @@ ${toolsList}
       if (taskTitle) {
         return { title: taskTitle, source: 'first_message' };
       }
-    }
-
-    for (const message of messages) {
-      if (message.role !== 'user' || message.metadata?.source === 'tool_rejection_reason') {
-        continue;
-      }
       const inferredTitle = this.buildTitleFromUserMessage(message.content);
       if (inferredTitle) {
         return { title: inferredTitle, source: 'first_message' };
@@ -5383,32 +5380,7 @@ ${toolsList}
   }
 
   private isGenericConversationTitle(title?: string | null): boolean {
-    const normalized = title?.trim() ?? '';
-    if (!normalized) {
-      return true;
-    }
-    const lower = normalized.toLowerCase();
-    if (
-      lower === 'session' ||
-      lower === 'untitled' ||
-      lower === 'untitled task' ||
-      lower === 'untitled chat' ||
-      lower === 'chat' ||
-      lower === 'new chat' ||
-      lower === 'chat session task' ||
-      lower === 'active session' ||
-      lower === 'rejected by user' ||
-      lower.startsWith('chat with ') ||
-      /^(?:continue\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i.test(
-        normalized
-      )
-    ) {
-      return true;
-    }
-    return (
-      /^session\s+[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i.test(normalized) ||
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized)
-    );
+    return isGenericSessionTitle(title);
   }
 
   private extractTaskTitleFromMessage(content: string | null | undefined): string | null {
@@ -5691,7 +5663,7 @@ ${toolsList}
           if (entry.role === 'user') {
             if (entryHidden && !canProjectHiddenTaskLaunch(entry)) continue;
             const canUseForTitle = entry.metadata?.source !== 'tool_rejection_reason';
-            if (!taskTitle && canUseForTitle) {
+            if (!taskTitle && !firstUserMessage && canUseForTitle) {
               taskTitle = this.extractTaskTitleFromMessage(entry.content);
             }
             if (entryHidden) {
@@ -7058,36 +7030,30 @@ export async function updateSessionTitle(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch {
-      config = {};
-    }
-
-    const existingTitle =
-      typeof config.title === 'string' ? stripPastedTags(config.title).trim() : '';
-    if (config.titleSource === 'user' && existingTitle) {
-      return existingTitle;
-    }
-    if (
-      existingTitle &&
-      isContinuationSessionTitle(trimmedTitle) &&
-      !isContinuationSessionTitle(existingTitle)
-    ) {
-      return existingTitle;
-    }
-
-    const now = new Date().toISOString();
-    config.title = trimmedTitle;
-    config.titleSource = 'agent';
-    config.updatedAt = now;
-    if (!config.createdAt) config.createdAt = now;
-
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await writeSessionConfigFile(configPath, config);
-    return trimmedTitle;
+    // Establish an initial title, then preserve it across resumed provider turns.
+    // Read the decision under the config queue so a concurrent rename wins.
+    await ensureSessionConfigFile(configPath, {}, () => ({}));
+    let appliedTitle = trimmedTitle;
+    await patchSessionConfigFile(configPath, current => {
+      const existingTitle =
+        typeof current.title === 'string' ? stripPastedTags(current.title).trim() : '';
+      if (
+        existingTitle &&
+        (current.titleSource === 'user' || !isGenericSessionTitle(existingTitle))
+      ) {
+        appliedTitle = existingTitle;
+        return null;
+      }
+      const now = new Date().toISOString();
+      return {
+        title: trimmedTitle,
+        titleSource: 'agent',
+        updatedAt: now,
+        ...(!current.createdAt ? { createdAt: now } : {}),
+      };
+    });
+    return appliedTitle;
   } catch (error) {
     console.warn('[SessionConfig] Failed to update session title:', error);
     return null;
