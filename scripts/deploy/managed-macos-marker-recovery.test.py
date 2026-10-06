@@ -96,6 +96,20 @@ class MarkerRecoveryTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'failed verification'):
                 retention.validate_rollback_payload(self.root, self.markers[1], self.app, {'old'})
 
+    def test_fresh_status_uses_configured_local_authenticated_transport(self):
+        import io
+        home = self.root / 'fixture-home'
+        config = home / 'Library/Application Support/Aglit AI/ipc/sdk-token.json'
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({'sdkToken': 'fixture-only'}))
+        response = io.BytesIO(json.dumps(self.status).encode())
+        with mock.patch.object(retention.Path, 'home', return_value=home), mock.patch.object(
+                retention.urllib.request, 'urlopen', return_value=response) as open_request:
+            self.assertEqual(retention.read_supervisor_status(49118), self.status)
+        request = open_request.call_args.args[0]
+        self.assertEqual(request.full_url, 'http://127.0.0.1' + chr(58) + '49118/__aglit/deploy/status')
+        self.assertEqual(request.get_header('X-aglit-sdk-authorization'), 'fixture-only')
+
 
 if __name__ == '__main__':
     unittest.main()
