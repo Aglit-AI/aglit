@@ -1196,7 +1196,7 @@ try {
             # Cold recovery creates a pending receipt. Finish that exact active
             # generation before accepting controller continuity; health alone is
             # only the prerequisite for this cleanup retry.
-            if ($active.deployCleanup.status -eq 'pending' -and
+            if ($active.deployCleanup.status -ne 'complete' -and
                 $observed.supervisor.capabilities.verifiedGenerationRetirementVersion -ge 1) {
               Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $currentHeaders -ContentType 'application/json' -Body (@{generationId=$observedActiveGenerationId} | ConvertTo-Json -Compress) -TimeoutSec 180 | Out-Null
               continue

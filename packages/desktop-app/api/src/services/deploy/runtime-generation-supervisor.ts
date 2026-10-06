@@ -6205,11 +6205,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         typeof body.generationId === 'string'
           ? this.state.generations[body.generationId.trim()]
           : undefined;
-      if (
-        !prepareOnly &&
-        retryGeneration?.deployCleanup &&
-        this.state.activeGenerationId === retryGeneration.id
-      ) {
+      if (!prepareOnly && retryGeneration && this.state.activeGenerationId === retryGeneration.id) {
         if (this.promotionInFlightGenerationId) {
           jsonResponse(res, 409, {
             success: false,
@@ -6221,6 +6217,26 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         // Its staged path may have been consumed; do not spawn or mutate the app again.
         this.promotionInFlightGenerationId = retryGeneration.id;
         try {
+          if (!retryGeneration.deployCleanup) {
+            // A preserved legacy active runtime has no receipt. Record all prior
+            // owners before verifying cleanup; never respawn the active ID.
+            const retired = Object.values(this.state.generations).filter(
+              generation =>
+                generation.id !== retryGeneration.id &&
+                ['draining', 'stopped', 'failed'].includes(generation.status)
+            );
+            retryGeneration.deployCleanup = {
+              status: 'pending',
+              generationIds: retired.map(generation => generation.id),
+              verifiedGenerationIds: retired
+                .filter(generation => generation.retirementVerifiedAt)
+                .map(generation => generation.id),
+            };
+            for (const generation of retired) {
+              if (!generation.retirementVerifiedAt) generation.retirementPending = true;
+            }
+            await this.persistStateDurably();
+          }
           await this.completeDeploymentCleanup(retryGeneration);
           jsonResponse(res, 200, {
             success: true,

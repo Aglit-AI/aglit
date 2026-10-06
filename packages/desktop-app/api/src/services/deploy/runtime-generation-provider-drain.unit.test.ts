@@ -830,67 +830,71 @@ describe('deployment cleanup completion', () => {
     }
   });
 
-  it('returns failure then success through the actual local control handler without respawning', async () => {
-    const { supervisor, next } = fixture();
-    supervisor.reapDrainedGenerations = jest
-      .fn()
-      .mockRejectedValueOnce(new Error('cleanup denied'))
-      .mockImplementation(async () => {
-        next.deployCleanup.verifiedGenerationIds.push('old');
+  it.each([true, false])(
+    'returns failure then success through the actual local control handler without respawning (existing receipt: %s)',
+    async existingReceipt => {
+      const { supervisor, next } = fixture();
+      if (!existingReceipt) delete (next as any).deployCleanup;
+      supervisor.reapDrainedGenerations = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('cleanup denied'))
+        .mockImplementation(async () => {
+          next.deployCleanup.verifiedGenerationIds.push('old');
+        });
+      supervisor.spawnGeneration = jest.fn();
+      const server = http.createServer((req, res) => {
+        void supervisor.handleControlRequest(req, res);
       });
-    supervisor.spawnGeneration = jest.fn();
-    const server = http.createServer((req, res) => {
-      void supervisor.handleControlRequest(req, res);
-    });
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as import('net').AddressInfo).port;
-    const send = async () => {
-      return new Promise<{ status: number; body: any }>((resolve, reject) => {
-        const req = http.request(
-          {
-            host: '127.0.0.1',
-            port,
-            method: 'POST',
-            path: '/__aglit/deploy/promote',
-            headers: { 'content-type': 'application/json' },
-          },
-          res => {
-            let body = '';
-            res.on('data', chunk => {
-              body += chunk;
-            });
-            res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(body) }));
-          }
-        );
-        req.on('error', reject);
-        req.end(
-          JSON.stringify({
-            generationId: 'next',
-            appPath: '/consumed/stage.app',
-            phase: 'activate',
-          })
-        );
-      });
-    };
-    try {
-      const failed = await send();
-      expect(failed.status).toBe(409);
-      expect(failed.body).toMatchObject({
-        success: false,
-        activeGenerationId: 'next',
-        error: 'generation_cleanup_incomplete',
-      });
-      const succeeded = await send();
-      expect(succeeded.status).toBe(200);
-      expect(succeeded.body).toMatchObject({
-        success: true,
-        deployCleanup: { status: 'complete' },
-      });
-      expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
-    } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const port = (server.address() as import('net').AddressInfo).port;
+      const send = async () => {
+        return new Promise<{ status: number; body: any }>((resolve, reject) => {
+          const req = http.request(
+            {
+              host: '127.0.0.1',
+              port,
+              method: 'POST',
+              path: '/__aglit/deploy/promote',
+              headers: { 'content-type': 'application/json' },
+            },
+            res => {
+              let body = '';
+              res.on('data', chunk => {
+                body += chunk;
+              });
+              res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(body) }));
+            }
+          );
+          req.on('error', reject);
+          req.end(
+            JSON.stringify({
+              generationId: 'next',
+              appPath: '/consumed/stage.app',
+              phase: 'activate',
+            })
+          );
+        });
+      };
+      try {
+        const failed = await send();
+        expect(failed.status).toBe(409);
+        expect(failed.body).toMatchObject({
+          success: false,
+          activeGenerationId: 'next',
+          error: 'generation_cleanup_incomplete',
+        });
+        const succeeded = await send();
+        expect(succeeded.status).toBe(200);
+        expect(succeeded.body).toMatchObject({
+          success: true,
+          deployCleanup: { status: 'complete' },
+        });
+        expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
+      } finally {
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
     }
-  });
+  );
 
   it('preserves a real proxied response while new requests use the promoted pointer', async () => {
     const { supervisor } = fixture();
