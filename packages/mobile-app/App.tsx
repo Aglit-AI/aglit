@@ -51,7 +51,6 @@ import {
   APP_VERSION,
   CLIENT_INSTANCE_STORAGE_KEY,
   CSRF_TOKEN_STORAGE_KEY,
-  DEFAULT_CHAT_LANDING_AGLIT_ID,
   DESKTOP_BODY_FONT_FAMILY,
   DESKTOP_TITLE_FONT_FAMILY,
   ENCRYPTION_KEYS_STORAGE_KEY,
@@ -82,6 +81,7 @@ import { useLoginPageState } from './hooks/pages/useLoginPageState';
 import { useAnywhereAccessRuntimeState } from './hooks/useAnywhereAccessRuntimeState';
 import { useMobileChatWebViewBridge } from './hooks/useMobileChatWebViewBridge';
 import { useMobileOAuthRealtimeVoice } from './hooks/useMobileOAuthRealtimeVoice';
+import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
 import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
 import { buildMobileWebViewBridgeScript } from './hooks/useMobileWebViewBridgeScript';
 import { usePushNotifications } from './hooks/usePushNotifications';
@@ -106,7 +106,6 @@ import type { RemoteSessionRecord } from './remote-access/deviceSessionSelection
 import { buildMobilePublicAuthHeaders } from './remote-access/mobilePublicAuthHeaders';
 import {
   isMobileWebLoginUrl,
-  shouldRequireNativeLoginAfterRemoteRepair,
   shouldShowNativeLoginScreen,
 } from './remote-access/publicAuthRepairFallback';
 import {
@@ -167,18 +166,7 @@ function pickStoredDeviceId(
   return null;
 }
 
-function normalizeMobileWebWorkspaceId(workspaceId: string | null | undefined): string | null {
-  const trimmed = typeof workspaceId === 'string' ? workspaceId.trim() : '';
-  if (!trimmed) {
-    return null;
-  }
-  if (trimmed === DEFAULT_CHAT_LANDING_AGLIT_ID || trimmed === 'default') {
-    return null;
-  }
-  return trimmed;
-}
-
-type ScopedMobileChatTarget = ActiveChatTarget & { deviceId: string; workspaceId: string };
+type ScopedMobileChatTarget = ActiveChatTarget & { deviceId: string };
 
 function normalizeDurableMobileChatSessionId(value: string | null | undefined): string | undefined {
   const normalized = value?.trim();
@@ -198,7 +186,6 @@ function persistScopedMobileChatTarget(target: ScopedMobileChatTarget): void {
     JSON.stringify({
       agentId: target.agentId.trim(),
       deviceId: target.deviceId.trim(),
-      workspaceId: target.workspaceId.trim(),
       sessionId,
     })
   ).catch(() => {});
@@ -210,15 +197,13 @@ function parseScopedMobileChatUrl(url: string): ScopedMobileChatTarget | null {
     return null;
   }
   const deviceId = target.deviceId?.trim();
-  const workspaceId = target.workspaceId?.trim();
-  if (!deviceId || !workspaceId) {
+  if (!deviceId) {
     return null;
   }
   return {
     agentId: target.agentId?.trim() || '',
     title: 'Chat',
     deviceId,
-    workspaceId,
     surface: 'chat',
     mode: target.mode,
     ...(target.type === 'session'
@@ -284,7 +269,6 @@ function haveSameOrigin(left: string, right: string): boolean {
 
 async function requestRemoteAuthenticate(
   targetDeviceId: string | null,
-  targetWorkspaceId: string | null,
   options: {
     headers?: Record<string, string>;
     body?: unknown;
@@ -298,7 +282,6 @@ async function requestRemoteAuthenticate(
       {
         query: {
           ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
-          ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
         },
       }
     ),
@@ -408,10 +391,6 @@ function AppContent(): React.JSX.Element {
   const remoteSessionByDeviceRef = useRef<Record<string, RemoteSessionRecord>>({});
   const activeRemoteDeviceId = useMobileRemoteSelectionStore(state => state.selectedDeviceId);
   const setActiveRemoteDeviceId = useMobileRemoteSelectionStore(state => state.setSelectedDeviceId);
-  const selectedWorkspaceId = useMobileRemoteSelectionStore(state => state.selectedWorkspaceId);
-  const setSelectedWorkspaceId = useMobileRemoteSelectionStore(
-    state => state.setSelectedWorkspaceId
-  );
   const setRemoteSelection = useMobileRemoteSelectionStore(state => state.setSelection);
   const activeRemoteDeviceIdRef = useRef<string | null>(null);
   const lastAppliedScopedChatRouteRef = useRef<string | null>(null);
@@ -437,7 +416,6 @@ function AppContent(): React.JSX.Element {
   const pendingGoogleBrowserOAuthStateRef = useRef<PendingGoogleBrowserOAuthState | null>(null);
   const pendingFacebookBrowserOAuthStateRef = useRef<PendingFacebookBrowserOAuthState | null>(null);
   const pendingXOAuthRequestRef = useRef<PendingXOAuthRequest | null>(null);
-  const hasUserSelectedWorkspaceRef = useRef(false);
 
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);
   const [hasSession, setHasSession] = useState(false);
@@ -480,7 +458,6 @@ function AppContent(): React.JSX.Element {
   } | null>(null);
   const scopedChatTargetRef = useRef<ActiveChatTarget | null>(null);
   const handledNotificationResponsesRef = useRef<Map<string, number>>(new Map());
-  const coldRemoteSessionRepairKeyRef = useRef<string | null>(null);
   const handleMobileWebViewRenderReady = useCallback(
     (ready: boolean, target?: { sessionId?: string | null }) => {
       setIsMobileWebViewRenderReady(ready);
@@ -534,13 +511,11 @@ function AppContent(): React.JSX.Element {
       );
       const routeKey = [
         target.deviceId,
-        target.workspaceId,
         target.agentId,
         target.sessionId ?? '',
       ].join('|');
       const isAlreadySelected =
-        activeRemoteDeviceIdRef.current === target.deviceId &&
-        selectedWorkspaceId === target.workspaceId;
+        activeRemoteDeviceIdRef.current === target.deviceId;
       if (
         isAlreadySelected &&
         lastAppliedScopedChatRouteRef.current === routeKey &&
@@ -551,7 +526,6 @@ function AppContent(): React.JSX.Element {
       lastAppliedScopedChatRouteRef.current = routeKey;
       activeRemoteDeviceIdRef.current = target.deviceId;
       setActiveRemoteDeviceId(target.deviceId);
-      setSelectedWorkspaceId(target.workspaceId);
       scopedChatTargetRef.current = target;
       setScopedChatTarget(target);
       setLaunchScopedChatTarget(target);
@@ -603,7 +577,6 @@ function AppContent(): React.JSX.Element {
         const repaired = await bootstrapOrRepairAnywhereAccessSession('missing_session');
         console.log('[DeepLink] Anywhere Access scoped route repair result', {
           deviceId: target.deviceId,
-          workspaceId: target.workspaceId,
           repaired,
         });
         if (!repaired) {
@@ -648,9 +621,7 @@ function AppContent(): React.JSX.Element {
     remoteSessionTokenRef,
     hasSession,
     remoteAuthBootstrapReady,
-    selectedWorkspaceId,
     setActiveRemoteDeviceId,
-    setSelectedWorkspaceId,
   ]);
 
   useEffect(() => {
@@ -757,9 +728,8 @@ function AppContent(): React.JSX.Element {
     activeRemoteDeviceIdRef,
     remoteSessionByDevice
   );
-  const selectedMobileWebChatWorkspaceId = normalizeMobileWebWorkspaceId(selectedWorkspaceId);
-  const mobileWebChatWorkspaceId = selectedMobileWebChatWorkspaceId;
-  const mobileWebRouteAgentId = selectedMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID;
+  // The authenticated shared shell resolves the selected device's primary agent.
+  const mobileWebRouteAgentId = '';
   // A partial restore can retain remote keys and session ids while public auth
   // still needs a native sign-in. Keep that recovered remote state, but never
   // mount the authenticated WebView until public auth is ready. Otherwise the
@@ -790,14 +760,12 @@ function AppContent(): React.JSX.Element {
       agentId: mobileWebRouteAgentId,
       title: 'Chat',
       deviceId: mobileWebChatDeviceId,
-      workspaceId: mobileWebChatWorkspaceId ?? undefined,
       surface: 'chat',
     };
   }, [
     hasSession,
     initialLinkHydrationReady,
     mobileWebChatDeviceId,
-    mobileWebChatWorkspaceId,
     mobileWebRouteAgentId,
   ]);
 
@@ -842,7 +810,6 @@ function AppContent(): React.JSX.Element {
     closeChatModal: noop,
     setInfoModal: noop,
     setChatLandingDraft: noop,
-    hasUserSelectedWorkspaceRef,
     setAgentsPage: noop,
     setAuthError,
     setHasSession,
@@ -871,7 +838,6 @@ function AppContent(): React.JSX.Element {
     setRemoteSessionByDevice,
     activeRemoteDeviceIdRef,
     setActiveRemoteDeviceId,
-    setSelectedWorkspaceId,
     webViewAuthVersionRef,
     webViewUserEmailRef,
     setWebViewReloadKey,
@@ -1067,52 +1033,25 @@ function AppContent(): React.JSX.Element {
     !remoteDevicesLoading &&
     !remoteDevicesError;
 
-  const inferredManagedWorkspace = useMemo(() => {
-    if (!mobileWebChatDeviceId) {
-      return null;
-    }
-    const activeDevice = remoteDevices.find(device => device.deviceId === mobileWebChatDeviceId);
-    const workspaces = activeDevice?.managedWorkspaces ?? [];
-    const selectedId = selectedMobileWebChatWorkspaceId?.trim();
-    if (selectedId) {
-      return workspaces.find(workspace => workspace.workspaceId?.trim() === selectedId) ?? null;
-    }
-    return workspaces[0] ?? null;
-  }, [mobileWebChatDeviceId, remoteDevices, selectedMobileWebChatWorkspaceId]);
-  const inferredManagedWorkspaceId = inferredManagedWorkspace?.workspaceId?.trim() || null;
-  const effectiveMobileWebChatWorkspaceId =
-    selectedMobileWebChatWorkspaceId ?? inferredManagedWorkspaceId;
-  const isWaitingForManagedWorkspaceSelection =
-    hasSession &&
-    Boolean(mobileWebChatDeviceId) &&
-    !selectedMobileWebChatWorkspaceId &&
-    !effectiveMobileWebChatWorkspaceId &&
-    remoteDevicesLoading;
-  const effectiveMobileWebRouteAgentId =
-    inferredManagedWorkspace?.primaryAssistantAgentId?.trim() ||
-    (effectiveMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID);
+  const effectiveMobileWebRouteAgentId = mobileWebRouteAgentId;
   const effectiveMobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
     if (
       !hasSession ||
       !initialLinkHydrationReady ||
-      !mobileWebChatDeviceId ||
-      isWaitingForManagedWorkspaceSelection
+      !mobileWebChatDeviceId
     ) {
       return null;
     }
     if (
       matchesNotificationChatScope(
         notificationChatTarget,
-        mobileWebChatDeviceId,
-        effectiveMobileWebChatWorkspaceId
+        mobileWebChatDeviceId
       )
     ) {
       return notificationChatTarget;
     }
     if (
-      scopedChatTarget?.deviceId?.trim() === mobileWebChatDeviceId &&
-      normalizeMobileWebWorkspaceId(scopedChatTarget.workspaceId) ===
-        effectiveMobileWebChatWorkspaceId
+      scopedChatTarget?.deviceId?.trim() === mobileWebChatDeviceId
     ) {
       return scopedChatTarget;
     }
@@ -1120,15 +1059,12 @@ function AppContent(): React.JSX.Element {
       agentId: effectiveMobileWebRouteAgentId,
       title: 'Chat',
       deviceId: mobileWebChatDeviceId,
-      workspaceId: effectiveMobileWebChatWorkspaceId ?? undefined,
       surface: 'chat',
     };
   }, [
-    effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
     hasSession,
     initialLinkHydrationReady,
-    isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
     notificationChatTarget,
     scopedChatTarget,
@@ -1138,7 +1074,6 @@ function AppContent(): React.JSX.Element {
   const notificationLaunchRouteKey = notificationChatTarget
     ? [
         notificationChatTarget.deviceId,
-        notificationChatTarget.workspaceId,
         notificationChatTarget.agentId,
         notificationChatTarget.sessionId,
         notificationChatTarget.mode,
@@ -1149,7 +1084,6 @@ function AppContent(): React.JSX.Element {
   const scopedLaunchRouteKey = launchScopedChatTarget
     ? [
         launchScopedChatTarget.deviceId,
-        launchScopedChatTarget.workspaceId,
         launchScopedChatTarget.agentId,
         launchScopedChatTarget.sessionId,
         launchScopedChatTarget.mode,
@@ -1172,20 +1106,18 @@ function AppContent(): React.JSX.Element {
     }
     if (
       !initialLinkHydrationReady ||
-      !mobileWebChatDeviceId ||
-      isWaitingForManagedWorkspaceSelection
+      !mobileWebChatDeviceId
     ) {
       return cachedSource?.source ?? null;
     }
     // External links may arrive before native selection catches up. Keep the
-    // existing WebView until the requested device and workspace are selected.
+    // existing WebView until the requested device is selected.
     const pendingLaunchTarget = notificationChatTarget ?? launchScopedChatTarget;
     if (
       pendingLaunchTarget &&
       !matchesNotificationChatScope(
         pendingLaunchTarget,
-        mobileWebChatDeviceId,
-        effectiveMobileWebChatWorkspaceId
+        mobileWebChatDeviceId
       ) &&
       (!cachedSource || cachedSource.launchRevision !== externalLaunchRevision)
     ) {
@@ -1193,13 +1125,10 @@ function AppContent(): React.JSX.Element {
     }
     const launchTarget = matchesNotificationChatScope(
       notificationChatTarget,
-      mobileWebChatDeviceId,
-      effectiveMobileWebChatWorkspaceId
+      mobileWebChatDeviceId
     )
       ? notificationChatTarget
-      : launchScopedChatTarget?.deviceId?.trim() === mobileWebChatDeviceId &&
-          normalizeMobileWebWorkspaceId(launchScopedChatTarget.workspaceId) ===
-            effectiveMobileWebChatWorkspaceId
+      : launchScopedChatTarget?.deviceId?.trim() === mobileWebChatDeviceId
         ? launchScopedChatTarget
         : null;
     const routeTarget = resolveMobileWebViewReloadTarget({
@@ -1211,11 +1140,9 @@ function AppContent(): React.JSX.Element {
       currentTarget: scopedChatTargetRef.current,
       launchTarget,
       deviceId: mobileWebChatDeviceId,
-      workspaceId: effectiveMobileWebChatWorkspaceId,
     });
     const uri = buildMobileRemoteChatUrl(routeTarget?.agentId ?? effectiveMobileWebRouteAgentId, {
       deviceId: mobileWebChatDeviceId,
-      workspaceId: effectiveMobileWebChatWorkspaceId,
       sessionId: routeTarget?.sessionId,
       mode: routeTarget?.mode,
       audit: routeTarget?.audit,
@@ -1248,12 +1175,10 @@ function AppContent(): React.JSX.Element {
   }, [
     buildAuthHeaders,
     externalLaunchRevision,
-    effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
     hasNoAccessibleEmployees,
     hasSession,
     initialLinkHydrationReady,
-    isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
     notificationLaunchRouteKey,
     scopedLaunchRouteKey,
@@ -1270,14 +1195,13 @@ function AppContent(): React.JSX.Element {
     }
   }, [mobileWebChatSource?.uri]);
   const mobileWebChatStableTargetKey = useMemo(() => {
-    if (!hasSession || !mobileWebChatDeviceId || isWaitingForManagedWorkspaceSelection) {
+    if (!hasSession || !mobileWebChatDeviceId) {
       return null;
     }
     return buildMobileRemoteChatUrl(
       effectiveMobileWebChatTarget?.agentId ?? effectiveMobileWebRouteAgentId,
       {
         deviceId: mobileWebChatDeviceId,
-        workspaceId: effectiveMobileWebChatWorkspaceId,
         sessionId: effectiveMobileWebChatTarget?.sessionId,
         mode: effectiveMobileWebChatTarget?.mode,
         audit: effectiveMobileWebChatTarget?.audit,
@@ -1285,11 +1209,9 @@ function AppContent(): React.JSX.Element {
       }
     );
   }, [
-    effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
     effectiveMobileWebChatTarget,
     hasSession,
-    isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
   ]);
   const mobileWebRemoteSession = mobileWebChatDeviceId
@@ -1346,7 +1268,6 @@ function AppContent(): React.JSX.Element {
         return false;
       }
 
-      const workspaceId = effectiveMobileWebChatWorkspaceId;
       const existingSession = remoteSessionByDeviceRef.current[deviceId];
       const existingSigningKeys = signingKeysRef.current;
       let existingEncryptionKeys = encryptionKeysRef.current;
@@ -1421,12 +1342,11 @@ function AppContent(): React.JSX.Element {
       try {
         console.log('[mobile-web-shell] Repairing remote session auth', {
           deviceId,
-          workspaceId,
           reason,
           hadExistingSession: Boolean(existingSession?.sessionId && existingSession?.sessionToken),
           reusingKeys: canReuseKeys,
         });
-        let response = await requestRemoteAuthenticate(deviceId, workspaceId, {
+        let response = await requestRemoteAuthenticate(deviceId, {
           headers,
           body,
           credentials: 'include',
@@ -1440,7 +1360,7 @@ function AppContent(): React.JSX.Element {
               error,
             });
           });
-          response = await requestRemoteAuthenticate(deviceId, workspaceId, {
+          response = await requestRemoteAuthenticate(deviceId, {
             headers: {
               ...headers,
               ...buildAuthHeaders(),
@@ -1460,7 +1380,6 @@ function AppContent(): React.JSX.Element {
         ) {
           console.warn('[mobile-web-shell] Remote session repair failed', {
             deviceId,
-            workspaceId,
             status: response.status,
             payloadCode: payload?.code,
             payloadReason: payload?.reason,
@@ -1487,7 +1406,6 @@ function AppContent(): React.JSX.Element {
         ) {
           console.warn('[mobile-web-shell] Remote session repair produced incomplete local keys', {
             deviceId,
-            workspaceId,
             reason,
           });
           return false;
@@ -1532,7 +1450,6 @@ function AppContent(): React.JSX.Element {
         });
         console.log('[mobile-web-shell] Remote session repair succeeded', {
           deviceId,
-          workspaceId,
           reason,
           sessionId: session.sessionId,
         });
@@ -1540,7 +1457,6 @@ function AppContent(): React.JSX.Element {
       } catch (error) {
         console.warn('[mobile-web-shell] Remote session repair threw', {
           deviceId,
-          workspaceId,
           reason,
           error,
         });
@@ -1556,11 +1472,9 @@ function AppContent(): React.JSX.Element {
       derivedAesKeyRef,
       encryptionKeysRef,
       mobileWebChatDeviceId,
-      effectiveMobileWebChatWorkspaceId,
       persistRemoteSessionMap,
       refreshAccessTokenSafely,
       remoteSessionByDeviceRef,
-      selectedWorkspaceId,
       signingKeysRef,
     ]
   );
@@ -1572,46 +1486,8 @@ function AppContent(): React.JSX.Element {
     });
   }, [repairMobileWebRemoteSessionAuth, setAnywhereAccessDialogBindings]);
 
-  useEffect(() => {
-    if (!hasSession || !remoteAuthBootstrapReady || !mobileWebChatDeviceId) {
-      return;
-    }
-
-    const repairKey = [
-      mobileWebChatDeviceId,
-      effectiveMobileWebChatWorkspaceId ?? '',
-      publicSessionIdRef.current ?? '',
-    ].join('|');
-    if (coldRemoteSessionRepairKeyRef.current === repairKey) {
-      return;
-    }
-    coldRemoteSessionRepairKeyRef.current = repairKey;
-
-    void repairMobileWebRemoteSessionAuth('cold_restore').then(repaired => {
-      console.log('[mobile-web-shell] Cold remote session repair result', {
-        deviceId: mobileWebChatDeviceId,
-        workspaceId: effectiveMobileWebChatWorkspaceId,
-        repaired,
-      });
-      if (!repaired && coldRemoteSessionRepairKeyRef.current === repairKey) {
-        coldRemoteSessionRepairKeyRef.current = null;
-        if (shouldRequireNativeLoginAfterRemoteRepair(repaired, isPublicLoginRequired)) {
-          console.warn(
-            '[mobile-web-shell] Existing remote session could not be repaired; returning to native sign-in'
-          );
-          setAuthError('Please sign in again.');
-          setHasSession(false);
-        }
-      }
-    });
-  }, [
-    effectiveMobileWebChatWorkspaceId,
-    hasSession,
-    isPublicLoginRequired,
-    mobileWebChatDeviceId,
-    remoteAuthBootstrapReady,
-    repairMobileWebRemoteSessionAuth,
-  ]);
+  // The shared web shell owns device authentication during bootstrap.
+  // Native session repair remains available on demand for Voice and reconnects.
 
   useEffect(() => {
     if (Platform.OS === 'web') {
@@ -1719,8 +1595,6 @@ function AppContent(): React.JSX.Element {
         typeof notificationData.agentId === 'string' ? notificationData.agentId.trim() : '';
       const notificationSessionId =
         typeof notificationData.sessionId === 'string' ? notificationData.sessionId.trim() : '';
-      const notificationWorkspaceId =
-        typeof notificationData.workspaceId === 'string' ? notificationData.workspaceId.trim() : '';
       const notificationDeviceId =
         (typeof notificationData.deviceId === 'string' ? notificationData.deviceId.trim() : '') ||
         activeRemoteDeviceIdRef.current?.trim() ||
@@ -1732,9 +1606,6 @@ function AppContent(): React.JSX.Element {
         }
         activeRemoteDeviceIdRef.current = notificationDeviceId;
         setActiveRemoteDeviceId(notificationDeviceId);
-        if (notificationWorkspaceId) {
-          setSelectedWorkspaceId(notificationWorkspaceId);
-        }
 
         let remoteSession = remoteSessionByDeviceRef.current[notificationDeviceId];
         let signingKeys = signingKeysRef.current;
@@ -1874,7 +1745,6 @@ function AppContent(): React.JSX.Element {
             {
               query: {
                 deviceId: notificationDeviceId,
-                ...(notificationWorkspaceId ? { workspaceId: notificationWorkspaceId } : {}),
               },
             }
           );
@@ -1948,18 +1818,8 @@ function AppContent(): React.JSX.Element {
         });
         return false;
       }
-      const targetWorkspaceId = target.workspaceId?.trim() || notificationWorkspaceId;
-      if (!targetWorkspaceId) {
-        console.warn('[Notifications] Cannot open session notification without a workspace', {
-          deviceId: targetDeviceId,
-          sessionId: target.sessionId,
-        });
-        return false;
-      }
-
       activeRemoteDeviceIdRef.current = targetDeviceId;
       setActiveRemoteDeviceId(targetDeviceId);
-      setSelectedWorkspaceId(targetWorkspaceId);
 
       const session = remoteSessionByDeviceRef.current[targetDeviceId];
       const hasRemoteMaterial = Boolean(
@@ -1984,7 +1844,6 @@ function AppContent(): React.JSX.Element {
         agentId: target.agentId,
         title: 'Session',
         deviceId: targetDeviceId,
-        workspaceId: targetWorkspaceId,
         sessionId: target.sessionId,
         mode: target.mode,
         audit: target.audit === true,
@@ -2057,9 +1916,7 @@ function AppContent(): React.JSX.Element {
     deriveAESKey,
     encryptionKeysRef,
     remoteSessionByDeviceRef,
-    selectedWorkspaceId,
     setActiveRemoteDeviceId,
-    setSelectedWorkspaceId,
     signingKeysRef,
   ]);
 
@@ -2080,14 +1937,12 @@ function AppContent(): React.JSX.Element {
       const currentSelection = useMobileRemoteSelectionStore.getState();
       const employeeScopeChanged = isMobileEmployeeRouteTargetChange(route, {
         deviceId: currentSelection.selectedDeviceId,
-        workspaceId: normalizeMobileWebWorkspaceId(currentSelection.selectedWorkspaceId),
       });
       const previousScopedTarget = scopedChatTargetRef.current;
       const agentId = resolveMobileEmployeeRouteAgentId(route, previousScopedTarget);
       const durableRouteSessionId = normalizeDurableMobileChatSessionId(route.sessionId);
       const sameEmployeeScope =
-        previousScopedTarget?.deviceId === route.deviceId &&
-        normalizeMobileWebWorkspaceId(previousScopedTarget.workspaceId) === route.workspaceId;
+        previousScopedTarget?.deviceId === route.deviceId;
       // Keep a previous session only for computer/terminal proof surfaces. New-chat
       // and chat landings without a session id must not inherit the last chat.
       const preservedSessionId =
@@ -2099,7 +1954,6 @@ function AppContent(): React.JSX.Element {
         agentId,
         title: 'Chat',
         deviceId: route.deviceId,
-        workspaceId: route.workspaceId,
         ...(preservedSessionId ? { sessionId: preservedSessionId } : {}),
         mode: route.mode,
         surface: 'chat',
@@ -2112,8 +1966,7 @@ function AppContent(): React.JSX.Element {
       setNotificationChatTarget(previous => {
         if (
           previous &&
-          previous.deviceId.trim() === route.deviceId &&
-          normalizeMobileWebWorkspaceId(previous.workspaceId) === route.workspaceId
+          previous.deviceId.trim() === route.deviceId
         ) {
           return previous;
         }
@@ -2122,9 +1975,8 @@ function AppContent(): React.JSX.Element {
       if (!employeeScopeChanged) {
         return;
       }
-      const previousDeviceId = activeRemoteDeviceIdRef.current;
       activeRemoteDeviceIdRef.current = route.deviceId;
-      setRemoteSelection({ deviceId: route.deviceId, workspaceId: route.workspaceId });
+      setRemoteSelection({ deviceId: route.deviceId });
       void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, route.deviceId).catch(
         () => {}
       );
@@ -2139,9 +1991,6 @@ function AppContent(): React.JSX.Element {
             }
           : null;
       applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, { reloadWebView: false });
-      if (previousDeviceId !== route.deviceId) {
-        coldRemoteSessionRepairKeyRef.current = null;
-      }
     },
     [applyRemoteSessionForDevice, setRemoteSelection]
   );
@@ -2166,7 +2015,6 @@ function AppContent(): React.JSX.Element {
     // Native authenticated identity only; no account or key supplied by the WebView is trusted.
     accountId: hasSession && userEmail ? userEmail.trim().toLowerCase() : null,
     deviceId: activeRemoteDeviceId,
-    workspaceId: selectedMobileWebChatWorkspaceId,
     webViewRef: chatWebViewRef,
     requestMicrophonePermission,
     apiBaseUrl: API_BASE_URL,
@@ -2201,15 +2049,7 @@ function AppContent(): React.JSX.Element {
         },
       };
     },
-    runtimeUrl: (scope, endpoint, _params, query) => {
-      const client = createRuntimeApiClient({
-        baseUrl: resolveRemoteRuntimeBaseUrlForDevice(scope.deviceId),
-        context: 'remote',
-      });
-      return endpoint === RuntimeApiEndpoint.GET_CHAT
-        ? client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: scope.sessionId }, query)
-        : client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, query);
-    },
+    runtimeUrl: createMobileVoiceRuntimeUrl(resolveRemoteRuntimeBaseUrlForDevice),
     refreshAccessTokenSafely: async () => {
       await refreshAccessTokenSafely();
     },
@@ -2311,7 +2151,6 @@ function AppContent(): React.JSX.Element {
           responseKey: pendingReply.responseKey ?? null,
           sessionId: targetSessionId,
           agentId: target.agentId,
-          workspaceId: target.workspaceId ?? null,
           message: pendingReply.message.trim(),
           createdAt: Date.now(),
         })};

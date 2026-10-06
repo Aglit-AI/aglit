@@ -9,7 +9,6 @@ type NativeVoiceSessionInput = {
   agentId: string;
   sessionId: string;
   title?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
   source: string;
   requireActive?: boolean;
@@ -64,7 +63,6 @@ export function useMobileNativeVoiceSession(options: MobileNativeVoiceSessionOpt
           agentId: input.agentId,
           sessionId: input.sessionId,
           title: input.title ?? null,
-          workspaceId: input.workspaceId ?? null,
           deviceId: input.deviceId ?? null,
         });
         logAppEvent?.('mobile_voice_native_session_started', {

@@ -34,7 +34,11 @@ const console = new Console({
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const { reconcileLegacyLocalRouting } = require('./local-routing-env');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
-const { isWebAppViteDepPath, isDesktopViteDepPath } = require('./local-vite-dependency-routing');
+const { prepareLocalWorkerConfig } = require('./local-worker-config');
+const {
+  resolveViteCacheSurface,
+  resolveChatDocumentShellPath,
+} = require('./local-vite-worktree-routing');
 const { proxyNamespacedViteHmr } = require('./local-vite-hmr-proxy');
 const { bindHttpProxyLifecycle, bindUpgradeProxyLifecycle } = require('./local-proxy-lifecycle');
 const { probeListener, noteWorkerProbe } = require('../../../../scripts/dev/listener-health');
@@ -597,9 +601,11 @@ const LOCAL_APP_VITE_PREFIXES = [
   '/@react-refresh',
   '/@vite-plugin-checker-runtime',
   '/@fs',
+  '/@id',
   '/src',
   '/shared',
   '/node_modules',
+  '/.cache/vite',
   '/assets',
 ];
 const LOCAL_APP_VITE_HMR_PATH = '/__vite_hmr_app';
@@ -801,6 +807,20 @@ function isKnownLocalDesktopViteImporter(urlLike) {
   return localDesktopViteImporters.has(urlLike);
 }
 
+function isWebAppViteDepPath(pathname) {
+  return (
+    normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-web-app/') ||
+    ['app', 'web'].includes(resolveViteCacheSurface(pathname))
+  );
+}
+
+function isDesktopViteDepPath(pathname) {
+  return (
+    normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-desktop/') ||
+    resolveViteCacheSurface(pathname) === 'desktop'
+  );
+}
+
 function isRemoteSurfaceReferrer(referrer) {
   if (typeof referrer !== 'string' || referrer.trim().length === 0) {
     return false;
@@ -949,12 +969,8 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
     return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
 
-  if (
-    String(method || 'GET').toUpperCase() === 'GET' &&
-    isDocumentNavigation &&
-    /^\/chats(?:\/[^/]+)?\/?$/.test(normalizedPathname)
-  ) {
-    return appViteTarget();
+  if (resolveChatDocumentShellPath(rawUrl, headers, method)) {
+    return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
 
   if (
@@ -1444,6 +1460,12 @@ function resolveWorkerConfigPath(worker) {
   const configPath = path.join(cwd, worker.config);
   let source = fs.readFileSync(configPath, 'utf8');
   let changed = false;
+
+  const localSource = prepareLocalWorkerConfig(source, isolateLocalKv);
+  if (localSource !== source) {
+    source = localSource;
+    changed = true;
+  }
 
   if (!isProdMode && worker.name === 'public-api') {
     const assetsDir = resolveRemoteAccessAssetsDir();
@@ -2095,7 +2117,9 @@ function startLocalSubdomainHostProxy() {
       upstreamHeaders['pragma'] = 'no-cache';
     }
 
-    const upstreamPath = resolveLocalProxyRequestPath(req.url);
+    const upstreamPath =
+      (isLocalAppProxyHost && resolveChatDocumentShellPath(req.url, req.headers, req.method)) ||
+      resolveLocalProxyRequestPath(req.url);
     if (
       typeof req.url === 'string' &&
       (req.url.startsWith('/remote-access/src/') ||
@@ -2216,10 +2240,27 @@ function startLocalSubdomainHostProxy() {
   const server =
     tlsCerts != null
       ? http2.createSecureServer(
-          { cert: tlsCerts.cert, key: tlsCerts.key, allowHTTP1: true },
+          {
+            cert: tlsCerts.cert,
+            key: tlsCerts.key,
+            allowHTTP1: true,
+            maxSessionMemory: 64,
+            // Vite's module graph can fan out to hundreds of requests. Let the
+            // browser queue them instead of exhausting HTTP/2 session memory.
+            settings: { maxConcurrentStreams: 32 },
+          },
           requestListener
         )
       : http.createServer(requestListener);
+
+  server.on('sessionError', error => {
+    console.warn('[subdomain-host-proxy] HTTP/2 session failed:', error.code);
+  });
+  server.on('stream', stream => {
+    stream.on('error', error => {
+      console.warn('[subdomain-host-proxy] HTTP/2 stream failed:', error.code, stream.rstCode);
+    });
+  });
 
   server.on('upgrade', (req, socket, head) => {
     const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;

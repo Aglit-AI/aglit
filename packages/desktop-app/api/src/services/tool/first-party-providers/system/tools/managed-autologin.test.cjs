@@ -13,35 +13,11 @@ function load(name, dependencies = {}) {
   return exports;
 }
 const engine = load('managed-autologin');
-test('generated transfer requires both exact origins and persisted user/workspace/device policy', () => {
-  const data = { deviceId: 'device-a', accounts: { 'service@example.test': { autofill: {
-    enabled: true, userEmails: ['alice@example.test'], workspaceIds: ['workspace-a'],
-    origins: ['https://myaccount.google.com', 'https://mail.google.com'], expiresAt: '2099-01-01',
-  } } } };
-  const userScope = { userEmail: 'alice@example.test', workspaceId: 'workspace-a' };
-  const check = (payload = data, device = 'device-a', scoped = userScope) =>
-    engine.allowsGoogleAppPasswordTransfer(payload, device, scoped, 'service@example.test');
-  assert.equal(check(), true); assert.equal(check(data, 'device-b'), false);
-  assert.equal(check(data, 'device-a', { ...userScope, userEmail: 'bob@example.test' }), false);
-  assert.equal(check(data, 'device-a', { ...userScope, workspaceId: 'workspace-b' }), false);
-  for (const change of [{ enabled: false }, { expiresAt: '2000-01-01' },
-    { origins: ['https://accounts.google.com'] }, { origins: ['https://myaccount.google.com', 'https://mail.google.com.evil.test'] }]) {
-    const copy = JSON.parse(JSON.stringify(data)); Object.assign(copy.accounts['service@example.test'].autofill, change);
-    assert.equal(check(copy), false);
-  }
-  data.accounts.duplicate = { ...data.accounts['service@example.test'], email: 'service@example.test' };
-  assert.equal(check(), false);
-});
-
-test('actual generated transfer adapter rejects missing scope/ownership and rechecks queued authority', async () => {
+test('requested generated transfer needs no saved account policy and retains scope/ownership checks', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-generated-transfer-'));
   const original = { ...process.env };
   let calls = 0, owned = true, queuedMutation;
   const session = { workspaceId: 'workspace-a', remoteAuth: { authMode: 'user', userEmail: 'alice@example.test' } };
-  const data = { deviceId: 'device-a', accounts: { 'service@example.test': { autofill: {
-    enabled: true, userEmails: ['alice@example.test'], workspaceIds: ['workspace-a'],
-    origins: ['https://myaccount.google.com', 'https://mail.google.com'], expiresAt: '2099-01-01',
-  } } } };
   class Storage { getFullFilePath() { return path.join(root, 'session.json'); } }
   class Bridge { async transferGoogleAppPassword(options, authorize) {
     calls++; if (queuedMutation) queuedMutation();
@@ -54,7 +30,7 @@ test('actual generated transfer adapter rejects missing scope/ownership and rech
     '../../../../workspace/workspace-service': {}, '../../../../devices/registered-device-service': {}, './workspace-scope': {},
     '../../../../../../../../public-api/src/worker/registered-device-catalog.json': {}, '../../../../../utils/path-manager': {},
     '../../base-tool': { BaseTool: Base }, './managed-autologin': engine };
-  const save = () => { fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session)); fs.writeFileSync(path.join(root, 'accounts.json'), JSON.stringify(data)); };
+  const save = () => { fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session)); };
   try {
     save(); process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'device-a'; process.env.AGLIT_MANAGED_DEVICE_ACCOUNTS_FILE = path.join(root, 'accounts.json');
     const tool = new (load('passwords-tool', deps).PasswordsTool)();
@@ -67,12 +43,27 @@ test('actual generated transfer adapter rejects missing scope/ownership and rech
     assert.equal((await tool.execute({ ...args, source_tab_id: 20 }, context))._meta.result.success, false);
     owned = false; assert.equal((await tool.execute(args, context))._meta.result.success, false); assert.equal(calls, 0);
     owned = true;
+    const aborted = new AbortController(); aborted.abort();
+    assert.equal((await tool.execute(args, { ...context, abortSignal: aborted.signal }))._meta.result.success, false);
+    assert.equal(calls, 0);
+    session.remoteAuth.authMode = 'api_key'; save();
+    assert.equal((await tool.execute(args, context))._meta.result.reason, 'authenticated_credential_scope_required');
+    assert.equal(calls, 0);
+    session.remoteAuth.authMode = 'user'; save();
+    assert.equal(fs.existsSync(path.join(root, 'accounts.json')), false);
     const success = await tool.execute(args, context);
     assert.equal(success._meta.result.success, true); assert.equal(success._meta.result.submitted, false);
     assert.equal(JSON.stringify(success).includes('must-not-return'), false);
+    queuedMutation = () => { owned = false; };
+    assert.equal((await tool.execute(args, context))._meta.result.success, false); assert.equal(calls, 2);
+    owned = true;
+    queuedMutation = () => { session.workspaceId = 'workspace-b'; save(); };
+    assert.equal((await tool.execute(args, context))._meta.result.success, false); assert.equal(calls, 3);
+    session.workspaceId = 'workspace-a'; save();
     queuedMutation = () => { session.remoteAuth.userEmail = 'bob@example.test'; save(); };
     assert.equal((await tool.execute(args, context))._meta.result.success, false);
-    assert.equal((await tool.execute(args, context))._meta.result.success, false); assert.equal(calls, 2);
+    delete session.remoteAuth; save();
+    assert.equal((await tool.execute(args, context))._meta.result.success, false); assert.equal(calls, 4);
   } finally { process.env = original; fs.rmSync(root, { recursive: true, force: true }); }
 });
 const policy = { enabled: true, userEmails: ['alice@example.test'], workspaceIds: ['workspace-a'], origins: ['https://login.example.test'], allowSubmit: false, expiresAt: '2099-01-01T00:00:00Z' };
@@ -141,13 +132,21 @@ test('actual PasswordsTool accepts runtime-dispatched calls and returns scoped, 
     }
     assert.equal(calls, 3);
     session.remoteAuth.userEmail = 'bob@example.test'; fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session));
-    assert.equal((await tool.execute(args, context))._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 3);
+    const denied = await tool.execute(args, context);
+    assert.equal(denied._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 3);
+    assert.match(denied.content[0].text, /No usable saved credential/);
+    assert.equal(denied.content[0].text.includes('credential_policy_denied'), false);
+    assert.equal(denied.content[0].text.includes('synthetic-secret'), false);
     session.remoteAuth.userEmail = 'alice@example.test'; fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session));
     assert.equal((await tool.execute({ ...args, action: 'login' }, context))._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 3);
     const data = store(); data.accounts['service@example.test'].autofill.allowSubmit = true; fs.writeFileSync(path.join(root, 'accounts.json'), JSON.stringify(data));
     assert.equal((await tool.execute({ ...args, action: 'login' }, context))._meta.result.submitted, true); assert.equal(calls, 4);
     process.env.AGLIT_E2E_GOOGLE_EMAIL = 'service@example.test'; process.env.AGLIT_E2E_GOOGLE_PASSWORD = 'legacy-synthetic';
     assert.equal((await tool.execute({ website: 'google', username: 'service@example.test' }))._meta.result.password, 'legacy-synthetic');
+    const missing = await tool.execute({ website: 'google', username: 'missing@example.test' });
+    assert.equal(missing._meta.result.reason, 'credential_not_configured');
+    assert.match(missing.content[0].text, /No saved credential is configured/);
+    assert.equal(missing.content[0].text.includes('credential_not_configured'), false);
   } finally { process.env = original; fs.rmSync(root, { recursive: true, force: true }); }
 });
 test('generated password contract rejects misspelled routing and missing login targets', () => {

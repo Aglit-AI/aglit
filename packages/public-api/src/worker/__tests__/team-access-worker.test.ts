@@ -10,10 +10,20 @@ jest.mock('../gmail-send-service', () => ({
   GmailSendUncertainError: class extends Error {},
 }));
 jest.mock('../remote-access/worker-app', () => ({
-  createInvitationBootstrapRuntime: jest.fn(() => {
+  createInvitationBootstrapRuntime: jest.fn((c: any, team: any, member: any) => {
     let persisted: any = null;
     return {
       authorizeTarget: async () => undefined,
+      deliverEmail: async () => {
+        await sendGmailRawMessage(
+          c.env,
+          buildTeamWelcomeEmail(team, member, c.env.ENVIRONMENT).raw,
+          {
+            fromEmail: team.managerEmail,
+          }
+        );
+        return { delivery: 'sent' };
+      },
       preparePersistedChat: async (scope: any, reservation: any) => {
         persisted = {
           ...scope,
@@ -94,6 +104,49 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 describe('team invitation HTTP boundary', () => {
+  it('limits roster privacy to Demo teams while keeping member invitations subject to admin review', async () => {
+    const squad = TEAM_ACCESS_CATALOG.find(entry => entry.teamId === 'aglit-squad')!;
+    expect(team.isDemo).toBe(true);
+    expect(squad.isDemo).toBe(false);
+    for (const target of [team, squad]) {
+      const route = `/teams/${target.teamId}/access`;
+      await request(route, target.initialAdmins[0], {
+        action: 'invite',
+        value: 'member@example.net',
+      });
+      await request(`/teams/${target.teamId}/accept`, 'member@example.net', null);
+      const admin = (await (await request(route, target.initialAdmins[0])).json()) as any;
+      expect(admin.canViewMembers).toBe(true);
+      expect(admin.members).toHaveLength(2);
+      jest.clearAllMocks();
+      const view = (await (await request(route, 'member@example.net')).json()) as any;
+      expect(view.canViewMembers).toBe(!target.isDemo);
+      expect(view.members).toEqual(
+        target.isDemo
+          ? []
+          : admin.members.map(({ email, role, status }: any) => ({ email, role, status }))
+      );
+      expect(view.patterns).toEqual([]);
+      const requested = await request(route, 'member@example.net', {
+        action: 'invite',
+        value: 'requested@example.net',
+        reason: 'Customer collaboration',
+      });
+      expect(requested.status).toBe(200);
+      const pending = (await requested.json()) as any;
+      expect(pending.invitationRequests[0].status).toBe('pending');
+      expect(sendGmailRawMessage).not.toHaveBeenCalled();
+      expect(
+        (
+          await request(route, 'member@example.net', {
+            action: 'approve_invite',
+            value: 'requested@example.net',
+            requestId: pending.invitationRequests[0].id,
+          })
+        ).status
+      ).toBe(403);
+    }
+  });
   it.each([
     ['development', 'https://console.aglit.app'],
     ['production', 'https://console.aglit.ai'],

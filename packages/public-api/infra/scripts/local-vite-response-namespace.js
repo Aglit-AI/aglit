@@ -2,7 +2,7 @@
 
 const REMOTE_VITE_NAMESPACE = '/remote-access';
 const VITE_ROOT_PATH_PATTERN =
-  /(["'`])\/(?!remote-access\/)(@vite(?:\/|\b)|@react-refresh\b|@vite-plugin-checker-runtime\b|@fs\/|@id\/|src\/|shared\/|node_modules\/|api\/src\/|\.cache\/vite\/desktop\/deps\/)/g;
+  /(["'`])\/(?!remote-access\/)(@vite(?:\/|\b)|@react-refresh\b|@vite-plugin-checker-runtime\b|@fs\/|@id\/|src\/|shared\/|node_modules\/|\.cache\/vite\/desktop\/deps\/|api\/src\/)/g;
 
 function namespaceDesktopViteResponse(body) {
   if (typeof body !== 'string' || body.length === 0) {

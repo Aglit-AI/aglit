@@ -9,7 +9,7 @@ import {
 import { resolveWorkspaceScope } from './workspace-scope';
 import { ChromeExtensionService } from '../../../../core/browser/chrome-extension-service';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
-import { allowsGoogleAppPasswordTransfer, autologinScope, exactHttpsOrigin, selectAutologinCredential } from './managed-autologin';
+import { autologinScope, exactHttpsOrigin, selectAutologinCredential } from './managed-autologin';
 import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
@@ -23,6 +23,28 @@ import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_IPHONE_USERNAME = 'iphone';
+
+/** Keep policy diagnostics in audited metadata, with an actionable visible result. */
+const passwordResultText = (result: Record<string, unknown>): string => {
+  if (result.success === true) return JSON.stringify(result);
+  switch (result.reason) {
+    case 'credential_not_configured':
+      return 'No saved credential is configured for this account. Save a credential for this account or sign in manually.';
+    case 'credential_policy_denied':
+      return 'No usable saved credential is available for this account in this workspace. Sign in manually to continue.';
+    case 'authenticated_credential_scope_required':
+      return 'Sign in to Aglit and select the account’s workspace before using saved credentials.';
+    case 'credential_transfer_policy_denied':
+      return 'App-password transfer is not configured for this account and these browser tabs. Configure the account’s transfer access before retrying.';
+    case 'execution_cancelled':
+      return 'Password action cancelled. No credential was used.';
+    case 'invalid_login_target':
+    case 'invalid_transfer_target':
+      return 'Choose the account’s HTTPS sign-in page and its exact browser tab before retrying.';
+    default:
+      return 'The password action could not finish. Check the sign-in page and retry, or sign in manually.';
+  }
+};
 
 type CredentialRecord = {
   email?: unknown;
@@ -418,7 +440,7 @@ export class PasswordsTool extends BaseTool {
     };
     const finish = (reason: string) => {
       result.reason = reason;
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+      return { content: [{ type: 'text' as const, text: passwordResultText(result) }],
         isError: false, _meta: { toolName: this.name, result } };
     };
     if (!origin || !username || !Number.isSafeInteger(tabId) || tabId < 1) return finish('invalid_login_target');
@@ -473,7 +495,7 @@ export class PasswordsTool extends BaseTool {
       filled_password: false, submitted: false, reason: '' };
     const finish = (reason: string) => {
       result.reason = reason;
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: false,
+      return { content: [{ type: 'text' as const, text: passwordResultText(result) }], isError: false,
         _meta: { toolName: this.name, result } };
     };
     if (args.website !== result.website || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username) ||
@@ -487,21 +509,18 @@ export class PasswordsTool extends BaseTool {
         'agents', context.agentId, 'sessions', context.sessionId, 'session-config.json',
       ], { ensureParent: false });
       const scope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
-      const accountsPath = resolveAccountsPath(resolveDeviceId());
-      if (!scope || !accountsPath) return finish('authenticated_credential_scope_required');
+      if (!scope) return finish('authenticated_credential_scope_required');
       const browser = container.resolve<BrowserService>('BrowserService');
       const authorize = async () => {
         if (context.abortSignal?.aborted) return false;
         const currentScope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
         if (!currentScope || currentScope.userEmail !== scope.userEmail || currentScope.workspaceId !== scope.workspaceId) return false;
-        const accounts = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
-        // Both provider origins must be explicitly permitted for this account;
-        // saved login authority alone does not grant a cross-origin handoff.
-        if (!allowsGoogleAppPasswordTransfer(accounts, resolveDeviceId(), currentScope, username)) return false;
+        // Runtime dispatch owns approval for this explicitly requested action.
+        // Generated values stay in the browser and do not consume saved credentials.
         return await browser.hasOwnedExtensionTarget(context.agentId!, context.sessionId!, args.source_tab_id) &&
           await browser.hasOwnedExtensionTarget(context.agentId!, context.sessionId!, args.tab_id);
       };
-      if (!(await authorize())) return finish('credential_transfer_policy_denied');
+      if (!(await authorize())) return finish('credential_transfer_scope_or_target_denied');
       const outcome = await container.resolve(ChromeExtensionService).transferGoogleAppPassword({
         sourceTabId: args.source_tab_id, tabId: args.tab_id, username, senderEmail,
       }, authorize);
@@ -533,7 +552,7 @@ export class PasswordsTool extends BaseTool {
         ? { success: true, website, ...credential }
         : { success: false, website, username: toNonEmptyString(args.username) ?? '', reason: 'credential_not_configured' };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }], isError: false,
+        content: [{ type: 'text', text: passwordResultText(result) }], isError: false,
         _meta: { toolName: this.name, ...(credential ? { sensitive: true } : {}), result },
       };
     }
@@ -555,7 +574,7 @@ export class PasswordsTool extends BaseTool {
             reason: 'credential_not_configured',
           };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: passwordResultText(result) }],
         isError: false,
         _meta: {
           toolName: this.name,
@@ -582,7 +601,7 @@ export class PasswordsTool extends BaseTool {
         reason: 'credential_not_configured',
       };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: passwordResultText(result) }],
         isError: false,
         _meta: { toolName: this.name, result },
       };

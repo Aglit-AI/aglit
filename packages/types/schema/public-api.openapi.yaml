@@ -2644,6 +2644,9 @@ components:
       properties:
         canManage: { type: boolean }
         canApprove: { type: boolean }
+        canViewMembers:
+          type: boolean
+          description: Team members may view the roster except on Demo teams, where only accepted team admins may view it.
         invitationRequests:
           type: array
           maxItems: 250

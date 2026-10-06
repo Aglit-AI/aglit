@@ -11,7 +11,6 @@ import {
 
 const scope: MobileVoiceScope = {
   deviceId: 'authorized-device',
-  workspaceId: null,
   agentId: 'employee',
   sessionId: 'chat',
 };

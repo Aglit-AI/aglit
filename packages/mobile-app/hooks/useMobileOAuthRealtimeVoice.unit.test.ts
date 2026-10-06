@@ -51,7 +51,6 @@ describe('native OAuth Voice shell boundary', () => {
   const options = () => ({
     accountId: 'native-account',
     deviceId: 'native-device',
-    workspaceId: 'native-workspace',
     webViewRef: { current: { injectJavaScript: inject } },
     requestMicrophonePermission: permission,
     apiBaseUrl: 'https://example.invalid',
@@ -78,7 +77,7 @@ describe('native OAuth Voice shell boundary', () => {
       return { accept: jest.fn(), resume: jest.fn(), suspend: jest.fn(), close: jest.fn() };
     });
   });
-  it('uses native device/workspace and ignores caller-supplied account, keys and workspace', async () => {
+  it('uses native device identity without workspace and ignores caller-supplied account and keys', async () => {
     const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
     await act(async () => {
       await result.current.handleNativeRealtimeVoiceMessage({
@@ -98,7 +97,6 @@ describe('native OAuth Voice shell boundary', () => {
       agentId: 'employee',
       sessionId: 'chat',
       deviceId: 'native-device',
-      workspaceId: 'native-workspace',
     });
     expect(resolve).toHaveBeenCalledWith(start.mock.calls[0][0]);
     await act(async () => {
@@ -133,7 +131,6 @@ describe('native OAuth Voice shell boundary', () => {
       agentId: 'employee',
       sessionId: 'chat',
       deviceId: 'native-device',
-      workspaceId: 'native-workspace',
     });
     unmount();
   });
@@ -164,7 +161,6 @@ describe('native OAuth Voice shell boundary', () => {
     expect(repair).toHaveBeenCalledWith(
       {
         deviceId: 'native-device',
-        workspaceId: 'native-workspace',
         agentId: 'employee',
         sessionId: 'chat',
       },
@@ -243,7 +239,7 @@ describe('native OAuth Voice shell boundary', () => {
     expect(start).not.toHaveBeenCalled();
     unmount();
   });
-  it.each(['accountId', 'deviceId', 'workspaceId'] as const)(
+  it.each(['accountId', 'deviceId'] as const)(
     'cancels pending repair when native %s changes',
     async field => {
       let finishRepair!: (ready: boolean) => void;
@@ -409,7 +405,6 @@ describe('native OAuth Voice shell boundary', () => {
       createdAt: 1,
       scope: {
         deviceId: 'native-device',
-        workspaceId: 'native-workspace',
         agentId: 'employee',
         sessionId,
       },
@@ -455,7 +450,6 @@ describe('native OAuth Voice shell boundary', () => {
       createdAt: 1,
       scope: {
         deviceId: 'native-device',
-        workspaceId: 'native-workspace',
         agentId: 'employee',
         sessionId: 'chat',
       },
