@@ -14,6 +14,30 @@ const render = (result: unknown, extra = {}) =>
   );
 
 describe('EmployeeActionPreview', () => {
+  it('prefers employee run evidence over the manager task projection', () => {
+    const html = render(
+      { action: 'get', task: { name: 'Route pause', status: 'active' } },
+      {
+        metadata: {
+          employeeTask: {
+            employee: {
+              result: {
+                action: 'get',
+                task: {
+                  name: 'Route pause',
+                  status: 'paused',
+                  latestRunExecution: { state: 'paused', reason: 'Dependency pause' },
+                },
+              },
+            },
+          },
+        },
+      }
+    );
+    expect(html).toContain('Dependency pause');
+    expect(html).toContain('paused');
+    expect(html).not.toContain('active');
+  });
   it('uses the backend employee identity and audited approval display name', () => {
     expect(
       render({

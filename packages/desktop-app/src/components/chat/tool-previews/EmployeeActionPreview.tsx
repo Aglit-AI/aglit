@@ -85,7 +85,11 @@ export function EmployeeActionPreview({
   isError?: boolean;
   response: boolean;
 }) {
-  const data = readEmployeeActionResult(result) ?? readEmployeeActionResult(metadata);
+  const employeeResult = record(record(record(metadata)?.employeeTask)?.employee)?.result;
+  const data =
+    readEmployeeActionResult(employeeResult) ??
+    readEmployeeActionResult(result) ??
+    readEmployeeActionResult(metadata);
   const failed = isError || data?.success === false;
   const rows: Array<{ title: string; detail?: string | null }> = [];
   const action = text(args.action) ?? text(data?.action);
