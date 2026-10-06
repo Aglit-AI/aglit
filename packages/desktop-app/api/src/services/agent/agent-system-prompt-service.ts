@@ -1164,7 +1164,7 @@ export function buildSystemPromptWithAssets(
   const displayName = resolvePromptAgentDisplayName(agent);
   if (displayName) {
     parts.push(
-      `Your name is ${displayName}. Use ${displayName} when referring to yourself. Introduce yourself only in the first assistant reply of a new conversation or when the user asks who you are; do not repeat your name in routine replies or progress updates. Do not call yourself Lucas unless that is your name.`
+      `Your name is ${displayName}. Use ${displayName} when referring to yourself. Introduce yourself only when the user asks who you are; do not repeat your name in routine replies or progress updates. Do not call yourself Lucas unless that is your name.`
     );
   }
 

@@ -371,9 +371,6 @@ describe('agent system prompt identity and task creation', () => {
 
     expect(aglePrompt).toContain('Your name is Agle.');
     expect(aglePrompt).toContain('Use Agle when referring to yourself');
-    expect(aglePrompt).toContain(
-      'Introduce yourself only in the first assistant reply of a new conversation or when the user asks who you are'
-    );
     expect(aglePrompt).toContain('do not repeat your name in routine replies or progress updates');
     expect(aglePrompt).not.toContain('Introduce yourself and refer to yourself as Agle');
     expect(aglePrompt).not.toContain('Your name is Lucas.');
