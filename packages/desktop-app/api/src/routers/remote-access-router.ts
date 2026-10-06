@@ -1013,6 +1013,10 @@ const createSurfaceApiRouter = (): Router => {
     '/invitation-conversations',
     invitationConversationHandler({
       localDeviceId: getLocalSessionDeviceId,
+      sendInvitation: async (input, deps) => {
+        const { sendInvitationEmail } = await import('../services/chat/invitation-email-sender');
+        return sendInvitationEmail(input, deps.storage);
+      },
       dependencies: () => ({
         storage: container.resolve<FileStorageManager>('StorageManager'),
         tasks: container.resolve(TaskService),

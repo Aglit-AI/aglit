@@ -10,6 +10,7 @@ export type TeamDefinition = {
   companyId: string;
   managerName: string;
   managerEmail: string;
+  managerMailboxEmail?: string;
   deviceIds: string[];
   initialAdmins: string[];
   initialPatterns: { id: string; pattern: string; grandfathered: true; deviceIds: string[] }[];
@@ -44,6 +45,7 @@ export const TEAM_ACCESS_CATALOG: TeamDefinition[] = workspaces.workspaces.flatM
       teamName: team.name,
       companyId: workspace.companyId,
       managerName,
+      managerMailboxEmail: manager && buildManagedDeviceAgentEmailBoxes(manager)?.[0]?.actualEmail,
       managerEmail:
         (manager && buildManagedDeviceAgentEmailBoxes(manager)?.[0]?.emailAlias) ||
         `${managerName.toLowerCase()}@aglit.ai`,

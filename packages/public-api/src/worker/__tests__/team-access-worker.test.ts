@@ -10,10 +10,20 @@ jest.mock('../gmail-send-service', () => ({
   GmailSendUncertainError: class extends Error {},
 }));
 jest.mock('../remote-access/worker-app', () => ({
-  createInvitationBootstrapRuntime: jest.fn(() => {
+  createInvitationBootstrapRuntime: jest.fn((c: any, team: any, member: any) => {
     let persisted: any = null;
     return {
       authorizeTarget: async () => undefined,
+      deliverEmail: async () => {
+        await sendGmailRawMessage(
+          c.env,
+          buildTeamWelcomeEmail(team, member, c.env.ENVIRONMENT).raw,
+          {
+            fromEmail: team.managerEmail,
+          }
+        );
+        return { delivery: 'sent' };
+      },
       preparePersistedChat: async (scope: any, reservation: any) => {
         persisted = {
           ...scope,
