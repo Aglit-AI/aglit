@@ -1884,6 +1884,25 @@ export class ChromeExtensionService {
     } catch { return { success: false }; }
   }
 
+  /** Approved provider-specific secret handoff. The native response is metadata
+   * only; the generated value never crosses into the tool runtime or model. */
+  async transferGoogleAppPassword(options: {
+    sourceTabId: number; tabId: number; username: string; senderEmail: string;
+  }, authorize: () => Promise<boolean>): Promise<{ success: boolean; filledPassword: boolean }> {
+    try {
+      if (options.sourceTabId === options.tabId ||
+          ![options.sourceTabId, options.tabId].every(id => Number.isSafeInteger(id) && id > 0) ||
+          !(await this.ensureAvailable())) return { success: false, filledPassword: false };
+      const ids = [options.sourceTabId, options.tabId].sort((a, b) => a - b);
+      const response = await this.runSerializedTabOperation(ids[0], 'googleAppPasswordTransfer', () =>
+        this.runSerializedTabOperation(ids[1], 'googleAppPasswordTransfer', async () => {
+          if (!(await authorize())) return { ok: false };
+          return this.sendNativeMessage({ type: 'googleAppPasswordTransfer', ...options }, 10000);
+        }));
+      return { success: response?.ok === true, filledPassword: response?.filledPassword === true };
+    } catch { return { success: false, filledPassword: false }; }
+  }
+
   /** Execute JavaScript in the active Chrome tab via the extension. */
   async executeJavaScript(
     code: string,

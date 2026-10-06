@@ -24,6 +24,27 @@ export function autologinScope(config: unknown): AutologinScope | null {
   return { userEmail: remoteAuth.userEmail.trim().toLowerCase(), workspaceId: workspaceId.trim() };
 }
 
+/** A generated value does not borrow the stored login secret. Require the same
+ * persisted account policy, including both exact provider origins, instead. */
+export function allowsGoogleAppPasswordTransfer(payload: unknown, deviceId: string,
+  scope: AutologinScope, username: string, now = Date.now()): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  const store = payload as Record<string, any>;
+  if (store.deviceId !== deviceId || !store.accounts || typeof store.accounts !== 'object') return false;
+  return Object.entries(store.accounts).filter(([key, raw]) => {
+    if (!raw || typeof raw !== 'object') return false;
+    const account = raw as Record<string, any>;
+    const login = account.email ?? account.username ?? key;
+    const policy = account.autofill;
+    return typeof login === 'string' && login.toLowerCase() === username.toLowerCase() &&
+      policy?.enabled === true && Array.isArray(policy.userEmails) && policy.userEmails.includes(scope.userEmail) &&
+      Array.isArray(policy.workspaceIds) && policy.workspaceIds.includes(scope.workspaceId) &&
+      Array.isArray(policy.origins) && ['https://myaccount.google.com', 'https://mail.google.com']
+        .every(origin => policy.origins.includes(origin)) &&
+      Number.isFinite(Date.parse(policy.expiresAt)) && Date.parse(policy.expiresAt) > now;
+  }).length === 1;
+}
+
 /** Policies live alongside the existing managed account, provisioned by its owner.
  * Legacy unscoped records and environment credentials never authorize autofill. */
 export function selectAutologinCredential(
