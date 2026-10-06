@@ -658,6 +658,7 @@ function getRemotePrefixedViteAssetPath(pathname) {
     }
     if (
       pathMatchesPrefix(nestedPath, LOCAL_APP_VITE_PREFIXES) ||
+      isDesktopViteDepPath(nestedPath) ||
       isRemoteSurfaceRootAssetPath(nestedPath)
     ) {
       return nestedPath;

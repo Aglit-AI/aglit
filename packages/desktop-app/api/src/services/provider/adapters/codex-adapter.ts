@@ -882,6 +882,10 @@ wire_api = "responses"
 env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
 requires_openai_auth = false
 supports_websockets = false
+# Bound inactive response streams, not tool execution or the whole agent turn.
+# Each retry is surfaced by the native conversation as persisted chat progress.
+stream_idle_timeout_ms = 180000
+stream_max_retries = 2
 http_headers = { ${attributionHeaderConfig} }
 
 `;

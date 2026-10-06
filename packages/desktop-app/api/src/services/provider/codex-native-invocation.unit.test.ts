@@ -65,6 +65,38 @@ describe('native user-message delivery', () => {
     return { store, conversation, requests, events, finish, message };
   };
 
+  it('publishes sanitized retry progress without finishing and still accepts a later response', async () => {
+    const { conversation, events, finish } = setup();
+    await conversation.start();
+    conversation.receive({
+      method: 'error',
+      params: { willRetry: true, error: { message: 'stream disconnected private-request-secret' } },
+    });
+    conversation.receive({
+      method: 'error',
+      params: { willRetry: true, error: { message: 'retry again' } },
+    });
+    const progress = events.filter(event => event.type === 'item.completed');
+    expect(progress).toHaveLength(2);
+    expect(progress[0].item.type).toBe('agent_message');
+    expect(progress[0].item.phase).toBeUndefined();
+    expect(progress[1].item.id).not.toBe(progress[0].item.id);
+    expect(JSON.stringify(events)).not.toContain('private-request-secret');
+    expect(finish).not.toHaveBeenCalled();
+    conversation.receive({
+      method: 'item/completed',
+      params: { item: { id: 'reply', type: 'agentMessage', text: 'Work resumed', phase: 'commentary' } },
+    });
+    expect(events.some(event => event.item?.text === 'Work resumed')).toBe(true);
+    conversation.receive({
+      method: 'error',
+      params: { willRetry: false, error: { message: 'stream retries exhausted' } },
+    });
+    expect(finish).toHaveBeenCalledWith(true);
+    expect(events.some(event => event.type === 'turn.failed')).toBe(true);
+    expect(events.some(event => event.type === 'turn.completed')).toBe(false);
+  });
+
   it.each([undefined, '', '  Role: Agle\nTask: preserve canonical task and history\n'])(
     'passes complete regenerated developer instructions to the existing thread (%s)',
     async role => {
