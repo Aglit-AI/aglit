@@ -3713,16 +3713,25 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
         timeout=900,
     )
 
-def record_guest_current_generation(vm_name, slug, app_path):
-    # Promotion and handoff verification have completed before this call. Use the
-    # retention helper's lock to atomically retain the previous known-good payload.
+def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, expected_active_id):
+    # Read back the exact serving generation after handoff; the retention helper
+    # reconciles a retired current marker only with this complete cleanup receipt.
+    status = supervisor_status(vm_name, supervisor_port)
+    supervisor = (status or {}).get('supervisor') or {}
+    active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
+    if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
+            or active.get('status') != 'ready' or active.get('appPath') != app_path
+            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
+        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+    encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
     command = (
         "import base64; exec(compile(base64.b64decode("
         + repr(managed_macos_retention_script_b64)
         + "), '<managed-macos-deploy-retention>', 'exec'))"
     )
     tart_shell(vm_name,
-               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)}",
+               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)}",
                timeout=20)
 
 def reclaim_guest_generations_for_space(vm_name):
@@ -7143,7 +7152,9 @@ done''',
                         'supervised promotion is live from an immutable generation; '
                         'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
-                record_guest_current_generation(vm_name, slug, generation_app_path)
+                record_guest_current_generation(
+                    vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
+                )
                 install_guest_managed_launch_agent(
                     vm_name,
                     generation_app_path,
@@ -7234,7 +7245,9 @@ done''',
                         vm_name,
                         requested_generation_id,
                     )
-                    record_guest_current_generation(vm_name, slug, generation_app_path)
+                    record_guest_current_generation(
+                        vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
                                                     canonical_replaced=supervised_canonical_replaced)
                     elapsed_ms = int((time.time() - started_at) * 1000)
@@ -7271,6 +7284,9 @@ done''',
                     stage_app,
                     requested_generation_id,
                 ):
+                    record_guest_current_generation(
+                        vm_name, slug, target_app, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
@@ -8785,16 +8801,25 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
         timeout=900,
     )
 
-def record_guest_current_generation(vm_name, slug, app_path):
-    # Promotion and handoff verification have completed before this call. Use the
-    # retention helper's lock to atomically retain the previous known-good payload.
+def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, expected_active_id):
+    # Read back the exact serving generation after handoff; the retention helper
+    # reconciles a retired current marker only with this complete cleanup receipt.
+    status = supervisor_status(vm_name, supervisor_port)
+    supervisor = (status or {}).get('supervisor') or {}
+    active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
+    if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
+            or active.get('status') != 'ready' or active.get('appPath') != app_path
+            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
+        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+    encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
     command = (
         "import base64; exec(compile(base64.b64decode("
         + repr(managed_macos_retention_script_b64)
         + "), '<managed-macos-deploy-retention>', 'exec'))"
     )
     tart_shell(vm_name,
-               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)}",
+               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)}",
                timeout=20)
 
 def reclaim_guest_generations_for_space(vm_name):
@@ -12241,7 +12266,9 @@ done''',
                         'supervised promotion is live from an immutable generation; '
                         'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
-                record_guest_current_generation(vm_name, slug, generation_app_path)
+                record_guest_current_generation(
+                    vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
+                )
                 install_guest_managed_launch_agent(
                     vm_name,
                     generation_app_path,
@@ -12332,7 +12359,9 @@ done''',
                         vm_name,
                         requested_generation_id,
                     )
-                    record_guest_current_generation(vm_name, slug, generation_app_path)
+                    record_guest_current_generation(
+                        vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
                                                     canonical_replaced=supervised_canonical_replaced)
                     elapsed_ms = int((time.time() - started_at) * 1000)
@@ -12369,6 +12398,9 @@ done''',
                     stage_app,
                     requested_generation_id,
                 ):
+                    record_guest_current_generation(
+                        vm_name, slug, target_app, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
