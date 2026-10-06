@@ -2,14 +2,19 @@
 """Collect unused app bundles, never session data or live executable dependencies."""
 
 import argparse
+import base64
+import contextlib
 import fcntl
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import time
 
 
@@ -347,6 +352,96 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
     return results
 
 
+def atomic_write(path, content):
+    if path.is_symlink() or path.parent.resolve() != path.parent:
+        raise RuntimeError("Retention files must not contain symlink ancestors")
+    temporary = path.with_name(path.name + "." + str(os.getpid()) + ".tmp")
+    try:
+        with temporary.open("xb") as output:
+            os.chmod(temporary, 0o600)
+            output.write(content)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def install_schedule(root, source, *, keep=1, interval=900, launch_agents=None,
+                     python_executable=None, run=subprocess.run):
+    """Persist the guarded collector independently of disposable app generations."""
+    root = Path(root).absolute()
+    if keep < 1 or interval < 60 or root.resolve() != root:
+        raise ValueError("Invalid retention schedule")
+    current_references(root)
+    compile(source, "<retention-collector>", "exec")
+    directory = root / "retention"
+    launch_agents = Path(launch_agents or Path.home() / "Library/LaunchAgents").absolute()
+    for path in (directory, launch_agents):
+        if path.resolve() != path:
+            raise RuntimeError("Retention directories must not contain symlink ancestors")
+        path.mkdir(parents=True, exist_ok=True)
+    collector = directory / "collector.py"
+    label = "ai.aglit.deploy-retention-" + hashlib.sha256(str(root).encode()).hexdigest()[:12]
+    plist = launch_agents / (label + ".plist")
+    document = {
+        "Label": label,
+        "ProgramArguments": [python_executable or sys.executable, str(collector),
+                             "--deploy-root", str(root), "--apply", "--keep", str(keep),
+                             "--include-retired-artifacts", "--scheduled"],
+        "RunAtLoad": True,
+        "StartInterval": interval,
+        "Nice": 15,
+        # The collector atomically replaces a bounded last-run journal.
+        "StandardOutPath": "/dev/null",
+        "StandardErrorPath": "/dev/null",
+    }
+    for path in (collector, plist):
+        if path.is_symlink():
+            raise RuntimeError("Retention files must not be symlinks")
+    previous = {path: path.read_bytes() if path.exists() else None
+                for path in (collector, plist)}
+    service = "gui/" + str(os.getuid()) + "/" + label
+    result = run(["/bin/launchctl", "bootout", service],
+                 capture_output=True, text=True, timeout=20)
+    absent = ("Could not find" in result.stderr
+              or (result.returncode == 3 and "No such process" in result.stderr))
+    if result.returncode and not absent:
+        raise RuntimeError("Could not replace retention service: " + result.stderr.strip())
+    bootstrap = ["/bin/launchctl", "bootstrap", "gui/" + str(os.getuid()), str(plist)]
+    try:
+        atomic_write(collector, source)
+        atomic_write(plist, plistlib.dumps(document))
+        run(bootstrap, capture_output=True, text=True, check=True, timeout=20)
+    except Exception:
+        # A failed update must not strand an existing collector without a job.
+        for path, content in previous.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_write(path, content)
+        if result.returncode == 0 and previous[plist] is not None:
+            run(bootstrap, capture_output=True, text=True, check=True, timeout=20)
+        raise
+    return {"label": label, "plist": str(plist), "collector": str(collector),
+            "intervalSeconds": interval}
+
+
+def scheduled_collection(root, collect):
+    """Keep each launch bounded and leave inspectable success/failure evidence."""
+    record = {"observedAt": time.time(), "status": "failed"}
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            results = collect()
+        record.update(status="succeeded", results=results[:1000],
+                      omittedResults=max(0, len(results) - 1000))
+        return results
+    except Exception as error:
+        record["error"] = str(error)[:1024]
+        raise
+    finally:
+        atomic_write(Path(root) / "retention/last-run.json",
+                     json.dumps(record).encode())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deploy-root", default="/Applications/.aglit-deploys")
@@ -358,6 +453,10 @@ def main():
     parser.add_argument("--demo-source-audit-base64")
     parser.add_argument("--include-retired-artifacts", action="store_true",
                         help="Also collect known retired backups and stage bundles with the same safety checks")
+    parser.add_argument("--install-schedule-source-base64",
+                        help="Install this collector as recurring user maintenance without promoting an app")
+    parser.add_argument("--scheduled", action="store_true",
+                        help="Write bounded last-run evidence for the recurring collector")
     parser.add_argument(
         "--during-deploy",
         action="store_true",
@@ -368,6 +467,23 @@ def main():
     root = Path(args.deploy_root).absolute()
     if root.resolve() != root or root.is_symlink():
         raise RuntimeError("Deploy root must not be a symlink")
+    if args.install_schedule_source_base64:
+        if (args.apply or args.scheduled or args.record_current_app or args.slug
+                or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts):
+            parser.error("Schedule installation cannot also prune or record a promotion")
+        print(json.dumps(install_schedule(root, base64.b64decode(
+            args.install_schedule_source_base64, validate=True), keep=args.keep)))
+        return
+    if args.scheduled:
+        if not args.apply or args.record_current_app or args.during_deploy or args.demo_source_audit_base64:
+            parser.error("--scheduled requires guarded collection with --apply")
+        def collect():
+            with (root / ".generation-retention.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return prune(root, apply=True, keep=args.keep, min_age_seconds=args.min_age_seconds,
+                             include_retired_artifacts=args.include_retired_artifacts)
+        scheduled_collection(root, collect)
+        return
     with (root / ".generation-retention.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.record_current_app:
@@ -377,7 +493,6 @@ def main():
             return
         source_audit = None
         if args.demo_source_audit_base64:
-            import base64
             namespace = {'__name__': 'managed_demo_isolation'}
             exec(compile(base64.b64decode(args.demo_source_audit_base64), '<demo-audit>', 'exec'), namespace)
             source_audit = namespace['audit_bundle']
