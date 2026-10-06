@@ -401,7 +401,6 @@ export const useToolApprovals = ({
         }
 
         clearResolvedRejectionState();
-        info('Request canceled. You can continue with a follow-up message.');
         return true;
       } catch (error) {
         if (isStalePendingApprovalError(error)) {
