@@ -1,5 +1,5 @@
 import type { SubdomainRegistration } from '@aglit-ai/types';
-import { getLocalDesktopRuntimeOrigin } from '@aglit-ai/types';
+import { getLocalDesktopRuntimeOrigin, getLocalDesktopViteOrigin } from '@aglit-ai/types';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import app from '../subdomain-proxy-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
@@ -565,7 +565,7 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).url).toBe('http://127.0.0.1:6173/');
   });
 
-  it('routes local chat pages to Vite while keeping chat API requests on the desktop runtime', async () => {
+  it('routes local chat pages to desktop Vite while keeping chat API requests on the desktop runtime', async () => {
     const env = createEnv();
     env.ENVIRONMENT = 'development';
     const fetchSpy = jest
@@ -598,10 +598,41 @@ describe('subdomain proxy worker', () => {
     );
 
     expect(fetchSpy.mock.calls.map(([request]) => (request as Request).url)).toEqual([
-      'http://127.0.0.1:6173/chats',
-      'http://127.0.0.1:6173/chats/session-1',
+      `${getLocalDesktopViteOrigin('127.0.0.1')}/chats`,
+      `${getLocalDesktopViteOrigin('127.0.0.1')}/chats/session-1`,
       `${getLocalDesktopRuntimeOrigin('127.0.0.1')}/chats`,
     ]);
+  });
+
+  it('keeps chat writes and event streams on the API even when HTML is accepted', async () => {
+    const env = { ...createEnv(), ENVIRONMENT: 'development' };
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('ok', { status: 200 }));
+
+    await app.request(
+      'https://console.aglit.app/chats/session-1',
+      {
+        method: 'POST',
+        headers: { accept: 'text/html', 'content-type': 'application/json' },
+        body: '{}',
+      },
+      env
+    );
+    await app.request(
+      'https://console.aglit.app/chats/session-1/events',
+      {
+        headers: { accept: 'text/event-stream,text/html' },
+      },
+      env
+    );
+
+    expect(fetchSpy.mock.calls.map(([request]) => (request as Request).url)).toEqual([
+      `${getLocalDesktopRuntimeOrigin('127.0.0.1')}/chats/session-1`,
+      `${getLocalDesktopRuntimeOrigin('127.0.0.1')}/chats/session-1/events`,
+    ]);
+    expect((fetchSpy.mock.calls[0][0] as Request).method).toBe('POST');
+    expect(await (fetchSpy.mock.calls[0][0] as Request).text()).toBe('{}');
   });
 
   it('routes app.localhost root requests to the local app vite server in development', async () => {
