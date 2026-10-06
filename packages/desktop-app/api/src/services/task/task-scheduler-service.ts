@@ -54,6 +54,7 @@ import {
   readRecentSessionTimelineEntries,
 } from '../chat/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import { withScheduledTaskDispatch } from '../chat/scheduled-task-dispatch';
 import {
   withTaskContinuationAuthor,
   type TaskContinuationAuthor,
@@ -8977,7 +8978,14 @@ export class TaskSchedulerService {
 
     const nodeExecutionContext = isChatSendMessage
       ? withTaskContinuationAuthor(
-          baseExecutionContext,
+          !emailInbound && !slackInbound
+            ? withScheduledTaskDispatch(
+                baseExecutionContext,
+                task,
+                chatSessionSeedAgentId,
+                context.sessionId
+              )
+            : baseExecutionContext,
           task.delegatedExecution?.role === 'employee'
             ? await getDelegatedTaskAuthor(task, container.resolve(FileStorageManager))
             : undefined

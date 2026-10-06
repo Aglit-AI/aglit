@@ -228,6 +228,8 @@ import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
+import { getScheduledTaskOrigin } from '../../../../chat/scheduled-task-dispatch';
+import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import {
   ChatOrchestratorService,
   clearClarificationFlag,
@@ -381,6 +383,27 @@ export class ChatTool extends ChatInvocationTool {
         };
       }
       // A delivery flag alone cannot erase a verified calling agent's identity.
+    }
+    // The scheduler deliberately omits the calling agent and uses a hidden transport
+    // session for initial dispatch. Preserve its canonical run provenance separately.
+    const scheduledOrigin = getScheduledTaskOrigin(context);
+    if (scheduledOrigin) {
+      const author = await this.agentService.getAgent(scheduledOrigin.agentId).catch(() => null);
+      if (!author) return {};
+      let deviceId: string | undefined;
+      try {
+        deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
+      } catch {
+        // Optional provenance must not prevent the durable task from launching.
+      }
+      return {
+        author: {
+          kind: 'agent',
+          id: author.id,
+          displayName: author.name,
+          ...(deviceId ? { origin: { ...scheduledOrigin, deviceId } } : {}),
+        },
+      };
     }
     const sourceAgentId = context?.agentId;
     if (
