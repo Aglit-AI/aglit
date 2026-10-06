@@ -117,7 +117,6 @@ export async function listEmployeeTasks(
   const allowed = new Set([
     'action',
     'employee_id',
-    'workspace_id',
     'search',
     'status',
     'project_id',
@@ -145,16 +144,10 @@ export async function listEmployeeTasks(
   if (!context?.agentId || context.employeeTaskDelegation)
     throw new Error('Employee discovery requires the original authenticated agent session');
   const storage = container.resolve(FileStorageManager);
-  const workspace = await resolveWorkspaceScope(
-    storage,
-    {
-      workspaceId: typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
-    },
-    context
-  );
+  const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (
     !workspace.workspaceId ||
-    (workspace.workspaceIdSource !== 'explicit' && workspace.workspaceIdSource !== 'session')
+    workspace.workspaceIdSource !== 'session'
   )
     throw new Error('Employee discovery requires an authenticated workspace');
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();

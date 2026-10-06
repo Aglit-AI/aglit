@@ -50,15 +50,14 @@ export function resolveEmployeeActor(
 /** Discovery is code-owned; live capacity reads require explicit opt-in. */
 export async function listManagedEmployees(
   context?: ToolExecutionContext,
-  workspaceId?: string,
   includeCapacity = false
 ): Promise<Record<string, unknown>> {
   if (!context?.agentId) throw new Error('Employee discovery requires an agent session');
   const storage = container.resolve(FileStorageManager);
-  const workspace = await resolveWorkspaceScope(storage, { workspaceId }, context);
+  const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId) throw new Error('Employee discovery requires a company pack');
-  if (workspace.workspaceIdSource !== 'explicit' && workspace.workspaceIdSource !== 'session') {
-    throw new Error('Employee discovery requires an explicit or session company pack');
+  if (workspace.workspaceIdSource !== 'session') {
+    throw new Error('Employee discovery requires the existing authenticated team session');
   }
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
@@ -221,13 +220,12 @@ export async function listManagedEmployees(
 /** One authenticated, read-only employee load snapshot for allocation decisions. */
 export async function getManagedEmployeeComputerLoad(
   employeeId: string,
-  context?: ToolExecutionContext,
-  workspaceId?: string
+  context?: ToolExecutionContext
 ): Promise<Record<string, unknown>> {
   if (!context?.agentId || !safeId(employeeId))
     throw new Error('Employee load requires a manager agent session and employee_id');
   const storage = container.resolve(FileStorageManager);
-  const workspace = await resolveWorkspaceScope(storage, { workspaceId }, context);
+  const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId) throw new Error('Employee load requires a company pack');
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
