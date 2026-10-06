@@ -5,14 +5,13 @@ import { createMobileVoiceRuntimeUrl } from './mobileVoiceRuntimeUrl';
 describe('native Voice runtime URLs', () => {
   const scope = {
     deviceId: 'selected-device',
-    workspaceId: 'selected-workspace',
     agentId: 'selected-agent',
     sessionId: 'selected-chat',
   };
   const resolveBaseUrl = jest.fn(() => 'https://console.aglit.ai');
   const url = createMobileVoiceRuntimeUrl(resolveBaseUrl);
 
-  it('reads the selected chat with device, workspace, agent and bounded history', () => {
+  it('reads the selected chat with device, agent and bounded history', () => {
     const result = new URL(
       url(
         scope,
@@ -20,7 +19,6 @@ describe('native Voice runtime URLs', () => {
         {},
         {
           deviceId: scope.deviceId,
-          workspaceId: scope.workspaceId,
           agentId: scope.agentId,
           includeMessages: true,
           includeToolExecutions: true,
@@ -33,7 +31,6 @@ describe('native Voice runtime URLs', () => {
     expect(result.pathname).toContain(scope.sessionId);
     expect(Object.fromEntries(result.searchParams)).toEqual({
       deviceId: scope.deviceId,
-      workspaceId: scope.workspaceId,
       agentId: scope.agentId,
       includeMessages: 'true',
       includeToolExecutions: 'true',
@@ -52,14 +49,12 @@ describe('native Voice runtime URLs', () => {
         {},
         {
           deviceId: scope.deviceId,
-          workspaceId: scope.workspaceId,
           agentId: scope.agentId,
         }
       )
     );
     expect(Object.fromEntries(result.searchParams)).toEqual({
       deviceId: scope.deviceId,
-      workspaceId: scope.workspaceId,
       agentId: scope.agentId,
     });
   });

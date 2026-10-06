@@ -8,7 +8,6 @@ import {
 
 export type MobileVoiceScope = {
   deviceId: string;
-  workspaceId: string | null;
   agentId: string;
   sessionId: string;
 };
