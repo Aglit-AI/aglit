@@ -86,6 +86,7 @@ import { timelineScrollRestoration } from './timelineScrollRestoration';
 import { fingerprintToolRecord } from './toolTimelineFingerprint';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 import { useTimelineActivityFollow } from './useTimelineActivityFollow';
+import { handleTimelineScrollInput, timelineWheelDeltaPixels } from './timelineScrollInput';
 import { useTimelineEntryMotion } from './useTimelineEntryMotion';
 
 const resolveSystemAction = (
@@ -4358,8 +4359,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           cancelSmoothTimelineScroll();
         }}
         onWheelCapture={event => {
-          if (event.deltaY < 0) pauseTimelineFollowing();
-          else cancelSmoothTimelineScroll();
+          handleTimelineScrollInput(
+            scrollContainerRef.current,
+            timelineWheelDeltaPixels(event.deltaY, event.deltaMode, event.currentTarget.clientHeight),
+            cancelSmoothTimelineScroll,
+            pauseTimelineFollowing
+          );
         }}
         onTouchStartCapture={event => {
           timelineTouchYRef.current = event.touches[0]?.clientY ?? null;
@@ -4372,7 +4377,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             timelineTouchYRef.current !== null &&
             y > timelineTouchYRef.current
           ) {
-            pauseTimelineFollowing();
+            handleTimelineScrollInput(
+              scrollContainerRef.current,
+              timelineTouchYRef.current - y,
+              cancelSmoothTimelineScroll,
+              pauseTimelineFollowing
+            );
           }
           timelineTouchYRef.current = y ?? null;
         }}
