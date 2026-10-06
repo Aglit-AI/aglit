@@ -5,12 +5,19 @@ import {
   readInvitationConversation,
   prepareInvitationConversation,
   InvitationRuntimeError,
+  deliverInvitationConversation,
 } from '../services/chat/invitation-conversation-runtime';
+import type { InvitationRuntimeInput } from '../services/chat/invitation-conversation-runtime';
+import type { InvitationDeliveryResult } from '../services/chat/invitation-email-sender';
 type Dependencies = Parameters<typeof prepareInvitationConversation>[2];
 /** Mounted after consolidated remoteAccessSecurity. A signed body is additionally required for this private surface. */
 export function invitationConversationHandler(options: {
   localDeviceId: () => string;
   dependencies: () => Dependencies;
+  sendInvitation?: (
+    input: InvitationRuntimeInput,
+    deps: Dependencies
+  ) => Promise<InvitationDeliveryResult>;
 }) {
   return async (
     req: Request & { remoteUser?: { email?: string }; decryptedBody?: unknown },
@@ -28,6 +35,14 @@ export function invitationConversationHandler(options: {
         options.localDeviceId()
       );
       const deps = options.dependencies();
+      if (input.action === 'deliver') {
+        if (!options.sendInvitation)
+          throw new InvitationRuntimeError('Invitation sender unavailable');
+        const delivery = await deliverInvitationConversation(input, deps, () =>
+          options.sendInvitation!(input, deps)
+        );
+        return res.json({ delivery });
+      }
       const conversation =
         input.action === 'prepare'
           ? await prepareInvitationConversation(input, actorEmail, deps)

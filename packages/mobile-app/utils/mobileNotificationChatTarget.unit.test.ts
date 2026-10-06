@@ -7,18 +7,16 @@ import {
   reconcileNotificationChatTargetForUrl,
 } from './mobileNotificationChatTarget';
 
-test('matches a scoped notification chat target only when device, workspace, and session are present', () => {
+test('matches a notification chat target using only device and session', () => {
   assert.equal(
     matchesNotificationChatScope(
       {
         agentId: 'root-agent',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
         sessionId: 'session-1',
         title: 'Session',
       },
       'device-1',
-      'workspace-1'
     ),
     true
   );
@@ -28,11 +26,9 @@ test('matches a scoped notification chat target only when device, workspace, and
       {
         agentId: 'root-agent',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
         title: 'Session',
       },
       'device-1',
-      'workspace-1'
     ),
     false
   );
@@ -44,7 +40,6 @@ test('clears one-time launch data after the notification session page finishes l
       {
         agentId: 'root-agent',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
         sessionId: 'session-1',
         title: 'Session',
         pendingLaunchMessage: 'Show proof',
@@ -55,7 +50,6 @@ test('clears one-time launch data after the notification session page finishes l
     {
       agentId: 'root-agent',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       sessionId: 'session-1',
       title: 'Session',
       pendingLaunchMessage: undefined,
@@ -70,7 +64,6 @@ test('drops the notification override after navigation leaves the scoped session
       {
         agentId: 'root-agent',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
         sessionId: 'session-1',
         title: 'Session',
       },
@@ -84,7 +77,6 @@ test('preserves the requested chat and one-time data through session handoff doc
   const target = {
     agentId: 'agent-1',
     deviceId: 'device-1',
-    workspaceId: 'workspace-1',
     sessionId: 'session-1',
     title: 'Existing chat',
     pendingLaunchMessage: 'Show proof',
@@ -105,7 +97,6 @@ test('reconciles the notification override to the latest scoped session reported
       {
         agentId: 'root-agent',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
         sessionId: 'session-1',
         title: 'Session',
         pendingLaunchMessage: 'Show proof',
@@ -113,7 +104,6 @@ test('reconciles the notification override to the latest scoped session reported
       },
       {
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
         sessionId: 'session-2',
         agentId: 'agent-2',
       }
@@ -121,7 +111,6 @@ test('reconciles the notification override to the latest scoped session reported
     {
       agentId: 'agent-2',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       sessionId: 'session-2',
       title: 'Session',
       pendingLaunchMessage: undefined,
@@ -134,14 +123,12 @@ test('leaves the notification override untouched when the reported session is ou
   const target = {
     agentId: 'root-agent',
     deviceId: 'device-1',
-    workspaceId: 'workspace-1',
     sessionId: 'session-1',
     title: 'Session',
   };
   assert.deepEqual(
     reconcileNotificationChatTargetForSession(target, {
       deviceId: 'device-2',
-      workspaceId: 'workspace-1',
       sessionId: 'session-2',
       agentId: 'agent-2',
     }),

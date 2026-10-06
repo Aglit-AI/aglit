@@ -73,18 +73,15 @@ export function resolveMobileWebViewReloadTarget({
   currentTarget,
   launchTarget,
   deviceId,
-  workspaceId,
 }: {
   isRecovery: boolean;
   currentTarget: ActiveChatTarget | null;
   launchTarget: ActiveChatTarget | null;
   deviceId: string;
-  workspaceId: string | null | undefined;
 }): ActiveChatTarget | null {
   if (!isRecovery || !currentTarget) return launchTarget;
   if (
-    currentTarget?.deviceId?.trim() === deviceId.trim() &&
-    (currentTarget?.workspaceId?.trim() || null) === (workspaceId?.trim() || null)
+    currentTarget?.deviceId?.trim() === deviceId.trim()
   ) {
     return currentTarget;
   }

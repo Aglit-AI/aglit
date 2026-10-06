@@ -25,6 +25,11 @@ export type PersistedInvitationChat = InvitationConversationScope & {
 };
 /** The owning authenticated device bridge supplies these operations after its normal access checks. */
 export interface InvitationBootstrapRuntime {
+  deliverEmail?(
+    scope: InvitationConversationScope,
+    sessionId: string,
+    deliveryAttempt: string
+  ): Promise<{ delivery: 'sent' | 'failed' | 'uncertain'; error?: string }>;
   authorizeTarget(actorEmail: string, scope: InvitationConversationScope): Promise<void>;
   /** Null means no session/history exists. Incomplete linking must return a record or throw, never null. */
   readPersistedChat(

@@ -40,7 +40,7 @@ export class MobileVoiceOutbox {
     }
     const turn: MobileVoiceTurn = {
       accountId,
-      scope: { ...scope },
+      scope: { deviceId: scope.deviceId, agentId: scope.agentId, sessionId: scope.sessionId },
       text: text.trim(),
       clientMessageId,
       createdAt: Date.now(),
@@ -57,7 +57,7 @@ export class MobileVoiceOutbox {
         if (existing) {
           if (
             existing.text !== turn.text ||
-            JSON.stringify(existing.scope) !== JSON.stringify(turn.scope)
+            this.scopeKey(existing) !== this.scopeKey(turn)
           ) {
             throw new Error('Voice request identity already belongs to a different turn.');
           }
@@ -72,8 +72,8 @@ export class MobileVoiceOutbox {
   }
 
   private scopeKey(turn: MobileVoiceTurn): string {
-    const { deviceId, workspaceId, agentId, sessionId } = turn.scope;
-    return JSON.stringify([turn.accountId, deviceId, workspaceId, agentId, sessionId]);
+    const { deviceId, agentId, sessionId } = turn.scope;
+    return JSON.stringify([turn.accountId, deviceId, agentId, sessionId]);
   }
 
   resume(retryRejectedScopes = false): void {

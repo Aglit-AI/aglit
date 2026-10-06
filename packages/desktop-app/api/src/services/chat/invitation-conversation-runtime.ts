@@ -13,15 +13,10 @@ import {
   readFirstSessionTimelineMatches as readSessionTimelineEntries,
 } from './session-timeline-log';
 import { createAuthenticatedUserAuthor } from './message-sender-context';
+import type { InvitationDeliveryResult } from './invitation-email-sender';
+import type { components } from '../../../../../types/src/generated/invitation-runtime-api';
 
-export type InvitationRuntimeInput = InvitationConversationScope & {
-  action: 'read' | 'prepare';
-  sessionId: string;
-  invitationId: string;
-  inviterEmail: string;
-  inviterName: string;
-  welcome: string;
-};
+export type InvitationRuntimeInput = components['schemas']['InvitationRuntimeInput'];
 const scopeKeys = [
   'companyId',
   'teamId',
@@ -48,11 +43,20 @@ export function validateInvitationRuntimeInput(
   if (!body || typeof body !== 'object' || Array.isArray(body))
     throw new InvitationRuntimeError('Invalid inputs', 400);
   const record = body as Record<string, unknown>;
-  const keys = [...scopeKeys, 'action', 'inviterEmail', 'inviterName', 'welcome'];
+  const requiredKeys = [...scopeKeys, 'action', 'inviterEmail', 'inviterName', 'welcome'];
+  const keys = [
+    ...requiredKeys,
+    ...(record.action === 'deliver' ? ['environment', 'deliveryAttempt'] : []),
+  ];
   if (
     Object.keys(record).some(key => !keys.includes(key as never)) ||
     keys.some(key => typeof record[key] !== 'string') ||
-    !['read', 'prepare'].includes(record.action as string) ||
+    !['read', 'prepare', 'deliver'].includes(record.action as string) ||
+    (record.action === 'deliver' &&
+      (!['development', 'production'].includes(record.environment as string) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          record.deliveryAttempt as string
+        ))) ||
     scopeKeys.some(
       key => !(record[key] as string).trim() || (record[key] as string).length > 254
     ) ||
@@ -153,6 +157,59 @@ export async function readInvitationConversation(
   };
 }
 const preparations = new Map<string, Promise<unknown>>();
+const deliveries = new Map<string, Promise<InvitationDeliveryResult>>();
+/** Durable pre-dispatch receipt prevents repeated sends after a lost worker/device response. */
+export async function deliverInvitationConversation(
+  input: InvitationRuntimeInput,
+  deps: Dependencies,
+  send: () => Promise<InvitationDeliveryResult>
+): Promise<InvitationDeliveryResult> {
+  const key = getAgentSessionPath(deps.storage, input.agentId, input.sessionId);
+  const previous = deliveries.get(key) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(async () => {
+      const conversation = await readInvitationConversation(input, deps);
+      if (!conversation?.welcomeReady)
+        throw new InvitationRuntimeError('Persisted invitation welcome required');
+      const configPath = path.join(key, 'session-config.json');
+      let prior: Record<string, unknown> | undefined;
+      await patchSessionConfigFile(configPath, config => {
+        assertBinding(config, input);
+        prior = config.invitationDelivery as Record<string, unknown> | undefined;
+        if (prior && (prior.attempt === input.deliveryAttempt || prior.delivery !== 'failed'))
+          return {};
+        return {
+          invitationDelivery: {
+            attempt: input.deliveryAttempt,
+            delivery: 'uncertain',
+            error: 'Invitation delivery was dispatched; reconcile before retrying.',
+          },
+        };
+      });
+      if (prior && (prior.attempt === input.deliveryAttempt || prior.delivery !== 'failed'))
+        return {
+          delivery: prior.delivery as InvitationDeliveryResult['delivery'],
+          ...(typeof prior.error === 'string' ? { error: prior.error } : {}),
+          ...(typeof prior.messageId === 'string' ? { messageId: prior.messageId } : {}),
+        };
+      const result = await send().catch(() => ({
+        delivery: 'uncertain' as const,
+        error: 'Invitation delivery response was interrupted; reconcile before retrying.',
+      }));
+      await patchSessionConfigFile(configPath, config => {
+        assertBinding(config, input);
+        return { invitationDelivery: { attempt: input.deliveryAttempt, ...result } };
+      });
+      return result;
+    });
+  deliveries.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (deliveries.get(key) === next) deliveries.delete(key);
+  }
+}
 export async function prepareInvitationConversation(
   input: InvitationRuntimeInput,
   actorEmail: string,

@@ -200,7 +200,12 @@ export function applyTeamOperation(
       ...policy,
       canManage: administrator,
       canApprove: administrator,
-      members: administrator ? policy.members : [],
+      canViewMembers: administrator || !team.isDemo,
+      members: administrator
+        ? policy.members
+        : team.isDemo
+          ? []
+          : policy.members.map(({ email, role, status }) => ({ email, role, status })),
       patterns: administrator ? policy.patterns : [],
       invitationRequests: (policy.invitationRequests ?? []).filter(
         request => administrator || request.requestedBy === email

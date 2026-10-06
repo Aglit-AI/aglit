@@ -30,5 +30,5 @@ export type RemoteRouteChangedEventDetail = {
 
 export type MobileRemoteRouteChangedMessage = {
   type: typeof MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE;
-  route: RemoteRouteIdentity;
+  route: Omit<RemoteRouteIdentity, 'workspaceId'>;
 };

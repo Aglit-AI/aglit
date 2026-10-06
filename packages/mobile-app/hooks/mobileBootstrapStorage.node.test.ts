@@ -22,7 +22,7 @@ test('starts all independent secure-storage reads concurrently', async () => {
       remoteSessionId: 'remote-id',
       remoteSessionMap: 'remote-map',
       activeRemoteDevice: 'active-device',
-      activeRemoteWorkspace: 'active-workspace',
+      ...{ activeRemoteWorkspace: 'aglit_active_remote_workspace_id' },
       clientInstance: 'client',
       signingKeys: 'signing',
       encryptionKeys: 'encryption',
@@ -30,7 +30,8 @@ test('starts all independent secure-storage reads concurrently', async () => {
     readItem
   );
 
-  assert.equal(readKeys.length, 13);
+  assert.equal(readKeys.length, 12);
+  assert.equal(readKeys.includes('aglit_active_remote_workspace_id'), false);
   for (const [key, resolve] of pendingReads) {
     resolve(`stored:${key}`);
   }
@@ -45,7 +46,6 @@ test('starts all independent secure-storage reads concurrently', async () => {
     storedRemoteSessionId: 'stored:remote-id',
     storedSessionMap: 'stored:remote-map',
     storedActiveDeviceId: 'stored:active-device',
-    storedActiveWorkspaceId: 'stored:active-workspace',
     storedClientInstanceId: 'stored:client',
     storedSigningKeys: 'stored:signing',
     storedEncryptionKeys: 'stored:encryption',
