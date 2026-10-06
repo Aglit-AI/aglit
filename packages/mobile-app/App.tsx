@@ -82,6 +82,7 @@ import { useLoginPageState } from './hooks/pages/useLoginPageState';
 import { useAnywhereAccessRuntimeState } from './hooks/useAnywhereAccessRuntimeState';
 import { useMobileChatWebViewBridge } from './hooks/useMobileChatWebViewBridge';
 import { useMobileOAuthRealtimeVoice } from './hooks/useMobileOAuthRealtimeVoice';
+import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
 import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
 import { buildMobileWebViewBridgeScript } from './hooks/useMobileWebViewBridgeScript';
 import { usePushNotifications } from './hooks/usePushNotifications';
@@ -2146,15 +2147,7 @@ function AppContent(): React.JSX.Element {
         },
       };
     },
-    runtimeUrl: (scope, endpoint, _params, query) => {
-      const client = createRuntimeApiClient({
-        baseUrl: resolveRemoteRuntimeBaseUrlForDevice(scope.deviceId),
-        context: 'remote',
-      });
-      return endpoint === RuntimeApiEndpoint.GET_CHAT
-        ? client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: scope.sessionId }, query)
-        : client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, query);
-    },
+    runtimeUrl: createMobileVoiceRuntimeUrl(resolveRemoteRuntimeBaseUrlForDevice),
     refreshAccessTokenSafely: async () => {
       await refreshAccessTokenSafely();
     },
