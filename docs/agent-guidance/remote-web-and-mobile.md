@@ -1,5 +1,32 @@
 # Aglit guidance
 
+## Restoring activity in employee chats
+
+The authenticated per-chat event stream sends `session_activity` with its current
+`ActiveSessionSnapshot` after connecting. The shared chat controller reconciles
+that snapshot using the chat's explicit device, workspace, agent, and session.
+This restores run controls after refresh even when the page's global activity
+stream belongs to another employee. A reconnect for the same locally stopped
+invocation does not resume it; a replacement invocation can resume the chat.
+
+Global activity snapshots carry their selected employee scope. An absent chat
+from a different device is retained, while account/workspace invalidation still
+clears all activity. Live provider ownership takes precedence over stale completed
+or interrupted history; clarification waits and approval state retain their own
+semantics.
+
+```mermaid
+sequenceDiagram
+  participant Chat as Restored employee chat
+  participant Owner as Authenticated employee stream
+  participant Store as Shared activity store
+  Chat->>Owner: Subscribe with explicit chat owner scope
+  Owner-->>Chat: session_activity snapshot
+  Chat->>Store: Reconcile matching owner and invocation
+  Store-->>Chat: Current run controls or clarification wait
+  Note over Store: Another employee's global snapshot cannot discard this chat
+```
+
 ## Sending-conversation device identity
 
 Task and chat origin links use the verified signing device identity when supplied.
