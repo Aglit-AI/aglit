@@ -24,6 +24,28 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_IPHONE_USERNAME = 'iphone';
 
+/** Keep policy diagnostics in audited metadata, with an actionable visible result. */
+const passwordResultText = (result: Record<string, unknown>): string => {
+  if (result.success === true) return JSON.stringify(result);
+  switch (result.reason) {
+    case 'credential_not_configured':
+      return 'No saved credential is configured for this account. Save a credential for this account or sign in manually.';
+    case 'credential_policy_denied':
+      return 'No usable saved credential is available for this account in this workspace. Sign in manually to continue.';
+    case 'authenticated_credential_scope_required':
+      return 'Sign in to Aglit and select the account’s workspace before using saved credentials.';
+    case 'credential_transfer_policy_denied':
+      return 'App-password transfer is not configured for this account and these browser tabs. Configure the account’s transfer access before retrying.';
+    case 'execution_cancelled':
+      return 'Password action cancelled. No credential was used.';
+    case 'invalid_login_target':
+    case 'invalid_transfer_target':
+      return 'Choose the account’s HTTPS sign-in page and its exact browser tab before retrying.';
+    default:
+      return 'The password action could not finish. Check the sign-in page and retry, or sign in manually.';
+  }
+};
+
 type CredentialRecord = {
   email?: unknown;
   username?: unknown;
@@ -418,7 +440,7 @@ export class PasswordsTool extends BaseTool {
     };
     const finish = (reason: string) => {
       result.reason = reason;
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+      return { content: [{ type: 'text' as const, text: passwordResultText(result) }],
         isError: false, _meta: { toolName: this.name, result } };
     };
     if (!origin || !username || !Number.isSafeInteger(tabId) || tabId < 1) return finish('invalid_login_target');
@@ -473,7 +495,7 @@ export class PasswordsTool extends BaseTool {
       filled_password: false, submitted: false, reason: '' };
     const finish = (reason: string) => {
       result.reason = reason;
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: false,
+      return { content: [{ type: 'text' as const, text: passwordResultText(result) }], isError: false,
         _meta: { toolName: this.name, result } };
     };
     if (args.website !== result.website || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username) ||
@@ -533,7 +555,7 @@ export class PasswordsTool extends BaseTool {
         ? { success: true, website, ...credential }
         : { success: false, website, username: toNonEmptyString(args.username) ?? '', reason: 'credential_not_configured' };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }], isError: false,
+        content: [{ type: 'text', text: passwordResultText(result) }], isError: false,
         _meta: { toolName: this.name, ...(credential ? { sensitive: true } : {}), result },
       };
     }
@@ -555,7 +577,7 @@ export class PasswordsTool extends BaseTool {
             reason: 'credential_not_configured',
           };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: passwordResultText(result) }],
         isError: false,
         _meta: {
           toolName: this.name,
@@ -582,7 +604,7 @@ export class PasswordsTool extends BaseTool {
         reason: 'credential_not_configured',
       };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: passwordResultText(result) }],
         isError: false,
         _meta: { toolName: this.name, result },
       };
