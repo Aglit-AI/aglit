@@ -484,6 +484,8 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+    if (Object.keys(args).some(key => /workspace/i.test(key)))
+      return this.createErrorResult('Workspace selection is only available during team setup.');
     const rawAction = (args as any).action as unknown;
     if (typeof rawAction === 'string' && rawAction.trim().toLowerCase() === 'create') {
       return this.createErrorResult(
@@ -3546,12 +3548,6 @@ export class ChatTool extends ChatInvocationTool {
   ): Promise<string | null> {
     try {
       const storageManager = container.resolve(FileStorageManager);
-      const explicitWorkspaceId =
-        typeof args.workspace_id === 'string' ? args.workspace_id.trim() : '';
-      if (explicitWorkspaceId) {
-        return explicitWorkspaceId;
-      }
-
       const agentWorkspaceId = getAgentWorkspaceId(agentConfig);
       if (agentWorkspaceId) {
         return agentWorkspaceId;

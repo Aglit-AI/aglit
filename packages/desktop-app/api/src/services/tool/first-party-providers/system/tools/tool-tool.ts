@@ -74,6 +74,8 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
 };
 
 type ToolToolArgs = FlattenGeneratedInput<P1ToolInput> & {
+  // Server-derived scope; never accepted as a tool input.
+  workspaceId?: string;
   _defaultWorkspaceId?: string;
   // Runtime extension: allow staged "proposedTool" testing path.
   proposedTool?: ProposedToolUpdate;
@@ -169,6 +171,8 @@ export class ToolTool extends BaseAgentBuilderTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (Object.keys(args).some(key => /workspace/i.test(key)))
+      return this.createErrorResult('Workspace selection is only available during team setup.');
     const inputArgs = args as ToolToolArgs;
     const { action } = inputArgs;
 

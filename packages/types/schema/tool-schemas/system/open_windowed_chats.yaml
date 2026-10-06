@@ -2,7 +2,7 @@ $defs:
   P1SystemOpenWindowedChatsInput:
     type: object
     additionalProperties: false
-    required: [action, workspace_id, task_ids]
+    required: [ action, task_ids ]
     properties:
       action:
         type: string
@@ -18,7 +18,7 @@ $defs:
   P1SystemOpenWindowedChatsOutput:
     type: object
     additionalProperties: false
-    required: [action, success, results]
+    required: [ action, success, results ]
     properties:
       action:
         type: string
@@ -29,13 +29,13 @@ $defs:
         type: array
         items:
           type: object
-          required: [task_id, status]
+          required: [ task_id, status ]
           properties:
             task_id:
               type: string
             status:
               type: string
-              enum: [requested, unavailable, no_chat, duplicate]
+              enum: [ requested, unavailable, no_chat, duplicate ]
             session_id:
               type: string
             event_id:

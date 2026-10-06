@@ -2,6 +2,23 @@
 
 This guide now lives in the [aglit-product-architecture skill](../../codex-skills/aglit-product-architecture/SKILL.md). Its [maintained reference](../../codex-skills/aglit-product-architecture/references/guidance.md) preserves the detailed guidance.
 
+## Tool team scope
+
+Each team has one workspace, configured during team setup. Ordinary AI/MCP tool
+inputs do not accept workspace IDs or workspace filtering switches. The generated
+contracts reject those fields before side effects. Handlers derive scope from the
+existing session configuration; sessionless settings use an unambiguous configured
+runtime team. Package score and freshness never select a tenant. Existing tenant,
+source-device, employee and lifecycle authorization remain mandatory.
+
+```mermaid
+flowchart LR
+    Input[Tool input without workspace selector] --> Contract[Generated input validation]
+    Contract --> Context[Persisted session or configured runtime team]
+    Context --> Auth[Existing tenant and signed employee authorization]
+    Auth --> Handler[Scoped tool operation]
+```
+
 ## Task chat allocation
 
 Creating a task allocates its `chatSessionId` immediately and writes the owning

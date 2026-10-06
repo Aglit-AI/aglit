@@ -2,7 +2,7 @@ $defs:
   P1EmployeeListTasksInput:
     type: object
     additionalProperties: false
-    required: [action]
+    required: [ action ]
     properties:
       action:
         type: string
@@ -13,18 +13,13 @@ $defs:
         maxLength: 256
         minLength: 1
         description: Optional authorized owner; omit to search the authorized workspace roster. Required for read_task.
-      workspace_id:
-        type: string
-        minLength: 1
-        maxLength: 256
-        description: Existing authenticated workspace; this selector grants no access.
       search:
         type: string
         minLength: 1
         maxLength: 200
       view:
         type: string
-        enum: [all, current_work]
+        enum: [ all, current_work ]
         default: all
         description: current_work visits every authorized owner with a fair cap of three active or paused tasks per owner; execution is verified from durable leases. No cursor in this view. limit must cover the roster.
       read_task:
@@ -33,7 +28,7 @@ $defs:
         description: Read bounded canonical details for an exact ticket or UUID and employee_id. Cannot be combined with current_work or a cursor.
       status:
         type: string
-        enum: [draft, active, paused, completed]
+        enum: [ draft, active, paused, completed ]
       project_id:
         type: string
         minLength: 1
@@ -50,7 +45,7 @@ $defs:
   P1EmployeeListTasksOutput:
     type: object
     additionalProperties: false
-    required: [success, action, tasks, has_more, partial, unavailable_owners, observed_at, ordering]
+    required: [ success, action, tasks, has_more, partial, unavailable_owners, observed_at, ordering ]
     properties:
       success: { type: boolean, const: true }
       action: { type: string, const: list_tasks }
@@ -60,29 +55,10 @@ $defs:
         items:
           type: object
           additionalProperties: false
-          required:
-            [
-              task_id,
-              ticket_id,
-              name,
-              status,
-              workspace_id,
-              agent_id,
-              parent_id,
-              kind,
-              updated_at,
-              chat_session_id,
-              run_id,
-              run_state,
-              employee_id,
-              employee_name,
-              device_id,
-              next_read,
-              next_follow_up,
-            ]
+          required: [ task_id, ticket_id, name, status, workspace_id, agent_id, parent_id, kind, updated_at, chat_session_id, run_id, run_state, employee_id, employee_name, device_id, next_read, next_follow_up ]
           properties:
             task_id: { type: string }
-            ticket_id: { type: [string, 'null'] }
+            ticket_id: { type: [ string, 'null' ] }
             name: { type: string }
             status: { type: string }
             workspace_id: { type: string }
@@ -90,12 +66,12 @@ $defs:
             parent_id: { type: string }
             kind: { type: string }
             updated_at: { type: integer }
-            chat_session_id: { type: [string, 'null'] }
-            run_id: { type: [string, 'null'] }
-            run_state: { type: [string, 'null'] }
+            chat_session_id: { type: [ string, 'null' ] }
+            run_id: { type: [ string, 'null' ] }
+            run_state: { type: [ string, 'null' ] }
             run_is_active: { type: boolean }
-            run_availability: { type: string, enum: [available, unavailable] }
-            run_reason: { type: [string, 'null'] }
+            run_availability: { type: string, enum: [ available, unavailable ] }
+            run_reason: { type: [ string, 'null' ] }
             task_details: { type: object, additionalProperties: true }
             employee_id: { type: string }
             employee_name: { type: string }
@@ -116,10 +92,10 @@ $defs:
         items:
           type: object
           additionalProperties: false
-          required: [employee_id, employee_name, device_id, agent_id, availability, advisory]
+          required: [ employee_id, employee_name, device_id, agent_id, availability, advisory ]
           properties:
             employee_id: { type: string }
-            employee_name: { type: [string, 'null'] }
+            employee_name: { type: [ string, 'null' ] }
             device_id: { type: string }
             agent_id: { type: string }
             availability: { type: string, const: unavailable }

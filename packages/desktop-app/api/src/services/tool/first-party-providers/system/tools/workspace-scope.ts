@@ -4,13 +4,14 @@ import path from 'path';
 import type { AgentConfig, Task } from '@aglit-ai/types';
 
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
+import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
 import {
+  getManagedWorkspaceDeviceAssignments,
   listPackageReferences,
   type PackageReferenceRecord,
 } from '../../../../workspace/workspace-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
-const DEFAULT_PACKAGE_SLUG = 'aglit-workspace';
 const WORKSPACE_TASK_SOURCE_PREFIX = 'workspace:';
 
 const trimToUndefined = (value: unknown): string | undefined => {
@@ -29,44 +30,13 @@ const parseManagedSourceWorkspaceId = (value: unknown): string | undefined => {
   return trimToUndefined(record.workspaceId);
 };
 
-const scoreDefaultWorkspaceReference = (reference: PackageReferenceRecord): number => {
-  let score = 0;
-
-  if (reference.slug === DEFAULT_PACKAGE_SLUG) {
-    score += 10;
-  }
-  if (reference.sourceType === 'package') {
-    score += 5;
-  }
-  if (reference.companyId === 'aglit.ai') {
-    score += 3;
-  }
-  if (reference.enabled !== false) {
-    score += 2;
-  }
-
-  return score;
-};
-
 const resolveDefaultWorkspaceIdFromReferences = (
   references: PackageReferenceRecord[]
 ): string | undefined => {
-  if (references.length === 0) {
-    return undefined;
-  }
-
-  const sorted = [...references].sort((left, right) => {
-    const scoreDelta = scoreDefaultWorkspaceReference(right) - scoreDefaultWorkspaceReference(left);
-    if (scoreDelta !== 0) {
-      return scoreDelta;
-    }
-    return (
-      Date.parse(right.lastCheckedAt || right.lastSyncedAt) -
-      Date.parse(left.lastCheckedAt || left.lastSyncedAt)
-    );
-  });
-
-  return trimToUndefined(sorted[0]?.id);
+  const enabled = references.filter(reference => reference.enabled !== false);
+  // Choosing the highest-scoring package could silently route a team operation
+  // into another workspace. Setup must resolve ambiguity before tools can run.
+  return enabled.length === 1 ? trimToUndefined(enabled[0].id) : undefined;
 };
 
 const readSessionWorkspaceId = async (
@@ -99,7 +69,7 @@ const readSessionWorkspaceId = async (
 export type ResolvedWorkspaceScope = {
   workspaceId?: string;
   defaultWorkspaceId?: string;
-  workspaceIdSource?: 'explicit' | 'session' | 'default';
+  workspaceIdSource?: 'session' | 'default';
 };
 
 export type WorkspaceScopedArgs = {
@@ -112,20 +82,31 @@ export const resolveWorkspaceScope = async (
   args: WorkspaceScopedArgs,
   context?: ToolExecutionContext
 ): Promise<ResolvedWorkspaceScope> => {
-  const explicitWorkspaceId = trimToUndefined(args.workspaceId);
-  if (explicitWorkspaceId) {
-    return {
-      workspaceId: explicitWorkspaceId,
-      defaultWorkspaceId: explicitWorkspaceId,
-      workspaceIdSource: 'explicit',
-    };
+  // Tool callers do not choose tenant scope. Only persisted session context and
+  // an unambiguous configured team reference may supply the workspace.
+  if (args.workspaceId !== undefined || args._defaultWorkspaceId !== undefined) {
+    throw new Error('Workspace selection is only available during team setup.');
   }
 
   const [sessionWorkspaceId, references] = await Promise.all([
     readSessionWorkspaceId(storageManager, context),
     listPackageReferences(storageManager),
   ]);
-  const defaultWorkspaceId = resolveDefaultWorkspaceIdFromReferences(references);
+  let defaultWorkspaceId = resolveDefaultWorkspaceIdFromReferences(references);
+  if (!sessionWorkspaceId && !defaultWorkspaceId) {
+    // Settings and other sessionless local callers still belong to the runtime's
+    // configured team. The device assignment routes scope; it does not grant access.
+    const deviceId = getLocalSessionDeviceId();
+    const matches: string[] = [];
+    for (const reference of references.filter(reference => reference.enabled !== false)) {
+      const assignments = await getManagedWorkspaceDeviceAssignments(storageManager, reference.id);
+      if (assignments.some(assignment => assignment.primaryLaptopDeviceId === deviceId)) matches.push(reference.id);
+    }
+    if (matches.length === 1) defaultWorkspaceId = matches[0];
+  }
+  if (!sessionWorkspaceId && !defaultWorkspaceId && references.some(reference => reference.enabled !== false)) {
+    throw new Error('Team workspace is ambiguous. Complete team setup before using tools.');
+  }
 
   return {
     workspaceId: sessionWorkspaceId || defaultWorkspaceId,

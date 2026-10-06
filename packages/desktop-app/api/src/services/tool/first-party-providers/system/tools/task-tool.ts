@@ -751,6 +751,8 @@ export class TaskTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (Object.keys(args).some(key => /workspace/i.test(key)))
+      return this.createErrorResult('Workspace selection is only available during team setup.');
     const inputArgs = args as TaskToolArgs;
     const { action } = inputArgs;
 

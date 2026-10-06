@@ -7,7 +7,7 @@ $defs:
         const: status
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1AglitStatusOutput:
     type: object
     properties:

@@ -98,6 +98,8 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (Object.keys(args).some(key => /workspace/i.test(key)))
+      return this.createErrorResult('Workspace selection is only available during team setup.');
     const action = typeof args.action === 'string' ? args.action : '';
     if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid scoped employee approval input.');
@@ -108,7 +110,6 @@ export class EmployeeTool extends BaseTool {
         [
           'action',
           'employee_id',
-          'workspace_id',
           'search',
           'status',
           'project_id',
@@ -128,11 +129,7 @@ export class EmployeeTool extends BaseTool {
       );
     }
     if (action === 'list') {
-      const roster = await listManagedEmployees(
-        context,
-        typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
-        args.include_capacity === true
-      );
+      const roster = await listManagedEmployees(context, args.include_capacity === true);
       return this.createSuccessResult({ ...roster, action: 'list' });
     }
     if (EMPLOYEE_ID_REQUIRED.has(action) && typeof args.employee_id !== 'string') {
