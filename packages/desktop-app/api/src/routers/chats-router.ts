@@ -19,7 +19,7 @@ import { createHash } from 'crypto';
 import multer from 'multer';
 import * as os from 'os';
 import * as path from 'path';
-import { resolveToolIcon } from '@aglit-ai/types';
+import { resolveToolIcon, type SessionActivitySnapshotEvent } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
@@ -1264,6 +1264,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
         // Send acknowledgment
         sessionEventSubscriber({ type: 'connected', sessionId, streamId: currentStreamId });
+        // The visible chat can belong to a different employee than the global active stream.
+        // Restore its lifecycle without waiting for the provider to produce another event.
+        const currentActivity = findActiveSession();
+        if (currentActivity) {
+          sessionEventSubscriber({
+            type: 'session_activity',
+            sessionId,
+            snapshot: currentActivity,
+          } satisfies SessionActivitySnapshotEvent);
+        }
 
         // Send initial live stream snapshot so UI can hydrate immediately without polling.
         const resolvedAgentId =

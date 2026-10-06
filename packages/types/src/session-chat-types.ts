@@ -166,6 +166,13 @@ export interface ActiveSessionSnapshot {
   screenshotPath?: string | null;
 }
 
+/** Current invocation state delivered when an authenticated per-chat stream connects. */
+export interface SessionActivitySnapshotEvent {
+  type: 'session_activity';
+  sessionId: string;
+  snapshot: ActiveSessionSnapshot;
+}
+
 type AttachmentIdentity = Partial<
   Pick<
     WindowIdentity,

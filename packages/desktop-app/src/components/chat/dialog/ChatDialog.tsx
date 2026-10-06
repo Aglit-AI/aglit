@@ -2868,6 +2868,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedTodoRefreshInflight,
   });
   const { handleSessionPreludeEvent } = useSessionPreludeEvents({
+    deviceId: effectiveRemoteDeviceId,
+    workspaceId,
     agentId,
     sessionId,
     currentSession,

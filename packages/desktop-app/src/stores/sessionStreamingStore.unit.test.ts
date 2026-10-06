@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 
 import { hasActiveToolExecution } from '../components/chat/dialog/chatInputRuntimeState';
+import { useRemoteScopeStore } from './remoteScopeStore';
 
 const sseSubscriptionManagerMock = {
   clearLocalStoppedSession: jest.fn(),
@@ -72,6 +73,118 @@ describe('sessionStreamingStore', () => {
       agentId: 'agent-1',
       lastActivity: new Date(at).toISOString(),
     }) as import('@aglit-ai/types').P1ChatConversationSummary;
+
+  const remoteSnapshot = {
+    sessionId: 'other-chat',
+    agentId: 'other-agent',
+    streamId: 'other-stream',
+    startTime: 1000,
+    lastActivity: 2000,
+    status: 'active' as const,
+    providerProcessAlive: true,
+  };
+  const otherScope = { deviceId: 'other-device', workspaceId: 'workspace' };
+
+  it.each(['interrupted', 'completed'])(
+    'restores a remote running invocation over stale %s history',
+    status => {
+      const store = useSessionStreamingStore.getState();
+      store.reconcileHistorySummaries([
+        { ...summary('other-chat', status, 1000), agentId: 'other-agent' },
+      ]);
+      store.reconcileSessionSnapshot(remoteSnapshot, otherScope);
+      expect(store.getActivityState('other-chat')).toMatchObject({
+        isRunActive: true,
+        isStopped: false,
+        isEnded: false,
+      });
+      expect(useSessionStreamingStore.getState().activeSessions['other-chat']).toMatchObject({
+        executionStatus: 'running',
+        turnEnded: false,
+        isStreaming: false,
+        ...otherScope,
+      });
+    }
+  );
+
+  it('keeps another employee running when the selected employee sends an empty snapshot', () => {
+    (useRemoteScopeStore.getState as jest.Mock).mockReturnValueOnce({
+      enabled: true,
+      deviceId: 'selected-device',
+      workspaceId: 'workspace',
+    });
+    const store = useSessionStreamingStore.getState();
+    store.reconcileSessionSnapshot(remoteSnapshot, otherScope);
+    store.applySseSnapshot({});
+    expect(store.getActivityState('other-chat').isRunActive).toBe(true);
+    store.clearAll();
+    expect(store.getActivityState('other-chat').isRunActive).toBe(false);
+  });
+
+  it('retains the owner when global snapshots refresh a chat before employee navigation', () => {
+    const getScope = useRemoteScopeStore.getState as jest.Mock;
+    getScope.mockReturnValueOnce({ enabled: true, ...otherScope });
+    const store = useSessionStreamingStore.getState();
+    store.applySseSnapshot({
+      'other-chat': {
+        startedAt: 1000,
+        agentId: 'other-agent',
+        status: 'active',
+        providerProcessAlive: true,
+      },
+    });
+    getScope.mockReturnValueOnce({
+      enabled: true,
+      deviceId: 'selected-device',
+      workspaceId: 'workspace',
+    });
+    store.applySseSnapshot({});
+    expect(store.getActivityState('other-chat').isRunActive).toBe(true);
+  });
+
+  it('does not let interrupted history restore a pause over a live reconnect snapshot', () => {
+    const store = useSessionStreamingStore.getState();
+    store.reconcileSessionSnapshot(remoteSnapshot, otherScope);
+    store.reconcileHistorySummaries([
+      { ...summary('other-chat', 'interrupted', 3000), agentId: 'other-agent' },
+    ]);
+    expect(useSessionStreamingStore.getState().activeSessions['other-chat'].executionStatus).toBe(
+      'running'
+    );
+  });
+
+  it('does not revive a locally stopped stream on reconnect but accepts its replacement', () => {
+    const store = useSessionStreamingStore.getState();
+    store.reconcileSessionSnapshot(remoteSnapshot, otherScope);
+    store.markSessionStoppedLocally('other-chat');
+    sseSubscriptionManagerMock.hasLocalStoppedSession.mockReturnValue(true);
+    store.reconcileSessionSnapshot(remoteSnapshot, otherScope);
+    expect(store.getActivityState('other-chat').isRunActive).toBe(false);
+    store.reconcileSessionSnapshot({ ...remoteSnapshot, streamId: 'replacement' }, otherScope);
+    expect(store.getActivityState('other-chat').isRunActive).toBe(true);
+    expect(sseSubscriptionManagerMock.clearLocalStoppedSession).toHaveBeenCalledWith('other-chat');
+    sseSubscriptionManagerMock.hasLocalStoppedSession.mockReturnValue(false);
+  });
+
+  it('rejects a snapshot from a different cached owner', () => {
+    const store = useSessionStreamingStore.getState();
+    store.reconcileSessionSnapshot(remoteSnapshot, otherScope);
+    store.markSessionStoppedLocally('other-chat');
+    store.reconcileSessionSnapshot({ ...remoteSnapshot, agentId: 'wrong-agent' }, otherScope);
+    expect(store.getActivityState('other-chat').isRunActive).toBe(false);
+  });
+
+  it('restores a clarification wait without showing Stop controls', () => {
+    const store = useSessionStreamingStore.getState();
+    store.reconcileSessionSnapshot(
+      { ...remoteSnapshot, status: 'stopped', awaitingUserMessage: true },
+      otherScope
+    );
+    expect(store.getActivityState('other-chat')).toMatchObject({
+      isRunActive: false,
+      isAwaitingUserMessage: true,
+    });
+  });
 
   it('hydrates durable status without a Recent Chats view or fabricated text streaming', () => {
     useSessionStreamingStore
