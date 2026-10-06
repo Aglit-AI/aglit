@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 
 
 GENERATION = re.compile(r"deploy-\d{8}-\d{6}-[A-Za-z0-9._-]+$")
@@ -190,12 +191,123 @@ def immutable_generation_id(root, app_path):
     return None
 
 
+def signed_bundle_identity(app):
+    subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)],
+                   capture_output=True, text=True, check=True, timeout=120)
+    result = subprocess.run(['/usr/bin/codesign', '-d', '--verbose=4', str(app)],
+                            capture_output=True, text=True, check=True, timeout=30)
+    fields = dict(line.split('=', 1) for line in result.stderr.splitlines() if '=' in line)
+    if fields.get('TeamIdentifier') != '8DVJD3J343' or not fields.get('CDHash'):
+        raise RuntimeError('Recovery payload does not have the managed signing identity')
+    return {'cdHash': fields['CDHash'], 'archiveSha256': file_digest(
+        app / 'Contents/Resources/app.asar')}
+
+
+def read_supervisor_status(port):
+    config = json.loads((Path.home() / 'Library/Application Support/Aglit AI/ipc/sdk-token.json').read_text())
+    token = config.get('token') or config.get('sdkToken')
+    if not token or not 1 <= port <= 65535:
+        raise RuntimeError('Local authenticated supervisor transport is unavailable')
+    request = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/status',
+                                    headers={'x-aglit-sdk-authorization': token})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.load(response)
+
+
+def recover_stale_markers(root, slug, app_path, status, expected_id, *,
+                          get_status, verify=signed_bundle_identity):
+    """Recover deleted legacy markers using a verified copy of the healthy active app.
+
+    This changes restart metadata only. It never signals a process, deletes a generation,
+    clears a pin or substitutes a pending cleanup receipt. Caller holds the retention lock.
+    """
+    root, app_path = Path(root).absolute(), Path(app_path)
+    verified_cleanup(status, expected_id, app_path)
+    if (root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug)):
+        raise RuntimeError('Marker recovery requires canonical storage and marker scope')
+    markers = [root / group / (slug + '.app-path') for group in ('current', 'rollback')]
+    stale = []
+    deleted_marker = False
+    for marker in markers:
+        if marker.is_symlink() or marker.parent.resolve() != marker.parent:
+            raise RuntimeError('Recovery markers must not contain symlinks')
+        if marker.exists():
+            previous = Path(marker.read_text().strip())
+            if previous.exists():
+                continue
+            if not immutable_generation_id(root, previous):
+                raise RuntimeError('Missing marker is not an immutable managed generation')
+            deleted_marker = True
+        stale.append(marker)
+    # First-time installs and a valid independent rollback use the existing writer.
+    # Recovery is only for previously recorded payloads that have actually disappeared.
+    if not deleted_marker or markers[1] not in stale:
+        return None
+    active = status['supervisor']['generations'][expected_id]
+    health = active.get('lastHealth') or {}
+    if (immutable_generation_id(root, app_path) != expected_id
+            or app_path.resolve() != app_path
+            or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))):
+        raise RuntimeError('Marker recovery requires the exact healthy immutable active app')
+    def assert_current():
+        fresh = get_status()
+        verified_cleanup(fresh, expected_id, app_path)
+        health = fresh['supervisor']['generations'][expected_id].get('lastHealth') or {}
+        if any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk')):
+            raise RuntimeError('Active recovery source is no longer healthy')
+    assert_current()
+    identity = verify(app_path)
+    recovery = root / 'recovery' / expected_id
+    if recovery.resolve() != recovery:
+        raise RuntimeError('Recovery storage must not contain symlink ancestors')
+    recovery.mkdir(parents=True, exist_ok=True)
+    snapshot = recovery / 'Aglit AI.app'
+    if snapshot.is_symlink():
+        raise RuntimeError('Recovery payload must not be a symlink')
+    if not snapshot.exists():
+        temporary = recovery / ('.copy-' + str(os.getpid()))
+        if temporary.exists() or temporary.is_symlink():
+            raise RuntimeError('Recovery copy is already present; inspect it before retrying')
+        try:
+            shutil.copytree(app_path, temporary, symlinks=True)
+            if verify(temporary) != identity or verify(app_path) != identity:
+                raise RuntimeError('Recovery payload changed while copying')
+            os.rename(temporary, snapshot)
+        finally:
+            if temporary.exists():
+                shutil.rmtree(temporary)
+    if verify(snapshot) != identity:
+        raise RuntimeError('Existing recovery payload differs from the active app')
+    assert_current()
+    atomic_write(recovery / 'receipt.json', json.dumps(
+        {'generationId': expected_id, 'sourceAppPath': str(app_path), **identity}).encode())
+    # All validation and copying precede marker edits. A retry reuses the verified snapshot.
+    for marker in stale:
+        assert_current()
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        target = app_path if marker.parent.name == 'current' else snapshot
+        atomic_write(marker, (str(target) + '\n').encode())
+    return str(snapshot)
+
+
 def validate_rollback_payload(root, rollback, app_path, retired_ids):
     if not rollback.is_file() or rollback.is_symlink():
         raise RuntimeError("Independent verified rollback marker is missing or invalid")
     payload = Path(rollback.read_text().strip())
     generation_id = immutable_generation_id(root, payload)
     archive = payload / "Contents/Resources/app.asar"
+    recovery_root = root / 'recovery'
+    if payload.parent.parent == recovery_root and GENERATION.fullmatch(payload.parent.name):
+        receipt = payload.parent / 'receipt.json'
+        if (payload.name != 'Aglit AI.app' or payload.resolve() != payload
+                or receipt.is_symlink() or not receipt.is_file()):
+            raise RuntimeError('Independent recovery payload is invalid')
+        saved = json.loads(receipt.read_text())
+        identity = signed_bundle_identity(payload)
+        if (saved.get('generationId') != payload.parent.name
+                or any(saved.get(key) != value for key, value in identity.items())):
+            raise RuntimeError('Independent recovery payload failed verification')
+        return
     if (not generation_id or payload == app_path or generation_id in retired_ids
             or payload.resolve() != payload or archive.resolve() != archive
             or not archive.is_file() or archive.stat().st_size == 0):
@@ -498,6 +610,9 @@ def main():
     parser.add_argument("--slug", help="Guest marker slug for --record-current-app")
     parser.add_argument("--promotion-status-base64", help="Verified supervisor status for marker reconciliation")
     parser.add_argument("--expected-active-id", help="Exact requested generation for marker reconciliation")
+    parser.add_argument('--recover-stale-markers', action='store_true',
+                        help='Preserve a signed active recovery snapshot before repairing deleted markers')
+    parser.add_argument('--supervisor-port', type=int, default=49118)
     parser.add_argument("--apply", action="store_true", help="Delete eligible bundles; default is dry run")
     parser.add_argument("--keep", type=int, default=1)
     parser.add_argument("--min-age-seconds", type=int, default=3600)
@@ -514,6 +629,9 @@ def main():
         help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
     )
     args = parser.parse_args()
+    if args.recover_stale_markers and not (args.record_current_app and args.promotion_status_base64
+                                          and args.expected_active_id):
+        parser.error('Marker recovery requires exact verified promotion status and current app')
     if args.promotion_status_base64 or args.expected_active_id:
         if (not args.record_current_app or not args.promotion_status_base64
                 or not args.expected_active_id):
@@ -546,6 +664,10 @@ def main():
                 parser.error("--record-current-app requires --slug and cannot prune")
             status = (json.loads(base64.b64decode(args.promotion_status_base64, validate=True))
                       if args.promotion_status_base64 else None)
+            if args.recover_stale_markers:
+                recover_stale_markers(root, args.slug, args.record_current_app,
+                                      status, args.expected_active_id,
+                                      get_status=lambda: read_supervisor_status(args.supervisor_port))
             record_current(root, args.slug, args.record_current_app,
                            promotion_status=status, expected_active_id=args.expected_active_id)
             return
