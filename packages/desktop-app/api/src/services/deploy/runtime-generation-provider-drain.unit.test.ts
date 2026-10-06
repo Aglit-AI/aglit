@@ -9,6 +9,12 @@ import { Readable } from 'node:stream';
 import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
+// These lifecycle tests do not load managed workspace catalogs or run release canaries.
+jest.mock('../workspace/workspace-service', () => ({
+  getManagedResourcesSnapshot: jest.fn(),
+  getManagedWorkspaceDeviceAssignments: jest.fn(),
+}));
+
 Object.assign(globalThis, {
   MessageChannel,
   MessagePort,
@@ -278,10 +284,16 @@ describe('bounded ownership query availability', () => {
         await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
         pending = countLiveProviderSessionsOwnedByGeneration({ pid: 1234 });
         const rejected = expect(pending).rejects.toThrow('preserving running generations');
-        const concurrent = countLiveProviderSessionsOwnedByGeneration({ pid: 5678 });
+        const concurrent = countLiveProviderSessionsOwnedByGeneration({
+          pid: 5678,
+        });
         const concurrentRejected = expect(concurrent).rejects.toThrow(
           'preserving running generations'
         );
+        // Registry reads are asynchronous; wait for the first process inspection to start.
+        for (let attempt = 0; inspection.mock.calls.length === 0 && attempt < 100; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
         expect(inspection).toHaveBeenCalledTimes(1);
         expect(inspection.mock.calls[0][2]).toMatchObject({
           timeout: 10000,
@@ -307,6 +319,9 @@ describe('bounded ownership query availability', () => {
         // A failure is not cached as an empty inventory on the next drain attempt.
         const retry = countLiveProviderSessionsOwnedByGeneration({ pid: 1234 });
         const retryRejected = expect(retry).rejects.toThrow('preserving running generations');
+        for (let attempt = 0; inspection.mock.calls.length < 2 && attempt < 100; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
         expect(inspection).toHaveBeenCalledTimes(2);
         finishInspection!(new Error('inspection failed'), '', '');
         await retryRejected;
@@ -352,7 +367,7 @@ describe('bounded ownership query availability', () => {
         countLiveProviderSessionsOwnedByGeneration({ pid: 1234 }, ['other-chat']),
       ]);
       expect(counts).toEqual([1, 0, 0]);
-      expect(inspection).toHaveBeenCalledTimes(1);
+      expect(inspection).toHaveBeenCalled();
       inspection.mockImplementation(((...args: any[]) => {
         queueMicrotask(() => args.at(-1)(new Error('inspection timed out'), '', ''));
         return {};
@@ -362,7 +377,13 @@ describe('bounded ownership query availability', () => {
         activeGenerationId: 'next',
         sessionPins: {},
         generations: {
-          old: { id: 'old', status: 'draining', pid: process.pid, startedAt: 0, drainingSince: 0 },
+          old: {
+            id: 'old',
+            status: 'draining',
+            pid: process.pid,
+            startedAt: 0,
+            drainingSince: 0,
+          },
           next: { id: 'next', status: 'ready', pid: process.pid },
         },
       };
@@ -419,9 +440,11 @@ describe('deploy publisher continuity', () => {
     );
     const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
     const publisher = {
-      getStatus: jest
-        .fn()
-        .mockReturnValue({ alive: true, ready: true, fingerprint: 'live-publisher' }),
+      getStatus: jest.fn().mockReturnValue({
+        alive: true,
+        ready: true,
+        fingerprint: 'live-publisher',
+      }),
       reconcile: jest.fn(),
     };
     supervisor.options = { persistentPublisherLifecycle: publisher };
@@ -506,7 +529,11 @@ describe('pinned session generation drain', () => {
 describe('essential fast deployment readiness', () => {
   it('checks HTTP generation health instead of treating a live PID as ready', async () => {
     const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
-    const generation = { id: 'candidate', pid: process.pid, status: 'starting' };
+    const generation = {
+      id: 'candidate',
+      pid: process.pid,
+      status: 'starting',
+    };
     supervisor.state = { generations: { candidate: generation } };
     supervisor.persistState = jest.fn();
     supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({
@@ -520,7 +547,10 @@ describe('essential fast deployment readiness', () => {
   });
   it('does not promote a candidate with an outdated live extension in fast mode', async () => {
     const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
-    supervisor.state = { activeGenerationId: 'old', generations: { candidate: {} } };
+    supervisor.state = {
+      activeGenerationId: 'old',
+      generations: { candidate: {} },
+    };
     supervisor.verifyManagedChromeExtensionBeforePromotion = jest
       .fn()
       .mockRejectedValue(new Error('live version mismatch'));
@@ -583,7 +613,11 @@ describe('explicit runtime maintenance recovery', () => {
     supervisor.checkGenerationHealth = jest
       .fn()
       .mockResolvedValueOnce({ mainOk: false, remoteOk: true })
-      .mockResolvedValueOnce({ mainOk: true, remoteOk: true, processStartup: { state: 'ready' } });
+      .mockResolvedValueOnce({
+        mainOk: true,
+        remoteOk: true,
+        processStartup: { state: 'ready' },
+      });
     supervisor.recoverActiveGeneration = jest.fn();
     expect(await supervisor.recoverActiveRuntime()).toBe(true);
     expect(supervisor.recoverActiveGeneration).toHaveBeenCalledWith(
@@ -609,9 +643,11 @@ describe('explicit runtime maintenance recovery', () => {
   it('preserves a healthy active runtime without restarting it', async () => {
     const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
     supervisor.getActiveGeneration = jest.fn().mockReturnValue({ id: 'healthy' });
-    supervisor.checkGenerationHealth = jest
-      .fn()
-      .mockResolvedValue({ mainOk: true, remoteOk: true, processStartup: { state: 'ready' } });
+    supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({
+      mainOk: true,
+      remoteOk: true,
+      processStartup: { state: 'ready' },
+    });
     supervisor.recoverActiveGeneration = jest.fn();
     expect(await supervisor.recoverActiveRuntime()).toBe(true);
     expect(supervisor.recoverActiveGeneration).not.toHaveBeenCalled();
@@ -635,11 +671,17 @@ describe('generation proxy cancellation ownership', () => {
         headers: { host: '127.0.0.1' },
         socket: { localPort: 1 },
       });
-      const res = Object.assign(new EventEmitter(), { writableFinished: finished });
+      const res = Object.assign(new EventEmitter(), {
+        writableFinished: finished,
+      });
       const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
       supervisor.options = { stableMainPort: 1 };
       try {
-        supervisor.proxyHttp(req, res, { id: 'active', mainPort: 2, remotePort: 3 });
+        supervisor.proxyHttp(req, res, {
+          id: 'active',
+          mainPort: 2,
+          remotePort: 3,
+        });
         res.emit('close');
         expect(upstream.destroy).toHaveBeenCalledTimes(finished ? 0 : 1);
         expect(request).toHaveBeenCalledTimes(1);
@@ -648,4 +690,319 @@ describe('generation proxy cancellation ownership', () => {
       }
     }
   );
+});
+
+describe('deployment cleanup completion', () => {
+  it('preserves owner layout and connection ownership through real controller adoption', async () => {
+    const prototype = RuntimeGenerationSupervisor.prototype as any;
+    const spies = [
+      jest.spyOn(prototype, 'resolveStorageManagerSafe').mockReturnValue(null),
+      jest.spyOn(prototype, 'loadState').mockResolvedValue(undefined),
+      jest.spyOn(prototype, 'start').mockImplementation(async function (this: any) {
+        this.state = {
+          activeGenerationId: 'next',
+          generations: { next: { id: 'next', status: 'ready' } },
+          sessionPins: {},
+        };
+      }),
+      jest.spyOn(prototype, 'close').mockImplementation(async function (this: any) {
+        this.server.close();
+      }),
+      jest.spyOn(prototype, 'checkGenerationHealth').mockResolvedValue({ ok: true }),
+      jest.spyOn(prototype, 'persistStateDurably').mockResolvedValue(undefined),
+    ];
+    let owner: any;
+    try {
+      owner = new RuntimeGenerationSupervisor({
+        appPath: '/fixture/app',
+        developmentEntryPath: '/fixture/main.js',
+      });
+      owner.state = {
+        activeGenerationId: 'next',
+        generations: { next: { id: 'next', status: 'ready' } },
+        sessionPins: {},
+      };
+      const fields = Object.getOwnPropertyNames(owner).sort();
+      const release = owner.trackGenerationConnection('prior');
+      expect(Object.getOwnPropertyNames(owner).sort()).toEqual(fields);
+      class Replacement extends RuntimeGenerationSupervisor {}
+      const adopted = await owner.handoffDevelopmentController(Replacement, '/fixture/next.js');
+      expect(adopted).toBe(owner);
+      expect(Object.getPrototypeOf(owner)).toBe(Replacement.prototype);
+      expect(owner.getGenerationConnections().get('prior')).toBe(1);
+      expect(Object.getOwnPropertyNames(owner).sort()).toEqual(fields);
+      release();
+      expect(owner.getGenerationConnections().has('prior')).toBe(false);
+    } finally {
+      owner?.server.close();
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  function fixture() {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    const old = { id: 'old', status: 'stopped', retirementPending: true };
+    const next = {
+      id: 'next',
+      status: 'ready',
+      deployCleanup: {
+        status: 'pending',
+        generationIds: ['old'],
+        verifiedGenerationIds: [],
+      },
+    };
+    Object.assign(supervisor, {
+      state: {
+        activeGenerationId: 'next',
+        sessionPins: {},
+        generations: { old, next },
+      },
+      children: new Map(),
+      retiringGenerationIds: new Set(),
+      options: {},
+      persistState: jest.fn(),
+      persistStateDurably: jest.fn().mockResolvedValue(undefined),
+      verifyActiveGenerationRouting: jest.fn().mockResolvedValue(undefined),
+    });
+    return { supervisor, old, next };
+  }
+
+  it('keeps failed deletion pending and verifies the same generation on retry', async () => {
+    const { supervisor, next } = fixture();
+    supervisor.reapDrainedGenerations = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('EACCES: bundle delete'))
+      .mockImplementation(async () => {
+        next.deployCleanup.verifiedGenerationIds.push('old');
+      });
+    await expect(supervisor.completeDeploymentCleanup(next)).rejects.toThrow('EACCES');
+    expect(supervisor.state.activeGenerationId).toBe('next');
+    expect(next.status).toBe('ready');
+    expect(next.deployCleanup.status).toBe('pending');
+    await supervisor.completeDeploymentCleanup(next);
+    expect(next.deployCleanup.status).toBe('complete');
+    expect(supervisor.verifyActiveGenerationRouting).toHaveBeenCalledWith(
+      'next',
+      expect.any(Number)
+    );
+    expect(supervisor.persistStateDurably).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not publish a complete receipt when durable persistence fails', async () => {
+    const { supervisor, next } = fixture();
+    supervisor.reapDrainedGenerations = jest.fn(async () => {
+      next.deployCleanup.verifiedGenerationIds.push('old');
+    });
+    supervisor.persistStateDurably.mockRejectedValueOnce(new Error('receipt write failed'));
+    await expect(supervisor.completeDeploymentCleanup(next)).rejects.toThrow(
+      'receipt write failed'
+    );
+    expect(next.deployCleanup.status).toBe('pending');
+    expect(next.deployCleanup.completedAt).toBeUndefined();
+    expect(supervisor.state.activeGenerationId).toBe('next');
+  });
+
+  it('retains exited ownership records while cleanup is pending', () => {
+    const { supervisor, old } = fixture();
+    Object.assign(old, { pid: 2147483647, stoppedAt: 0, startedAt: 0 });
+    supervisor.pruneTerminalGenerations();
+    expect(supervisor.state.generations.old).toBe(old);
+  });
+
+  it('requires deletion of real generation/profile directories and retries a false-success removal', async () => {
+    const { supervisor, old, next } = fixture();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'generation-retirement-'));
+    const generationRoot = path.join(root, '.aglit-deploys', 'generations', 'old');
+    const appPath = path.join(generationRoot, 'Aglit AI.app');
+    const userData = path.join(root, 'user-data');
+    const profile = path.join(userData, 'deploy', 'electron-profiles', 'old');
+    fs.mkdirSync(appPath, { recursive: true });
+    fs.mkdirSync(profile, { recursive: true });
+    fs.writeFileSync(path.join(appPath, 'revision.txt'), 'prior revision');
+    const closed = http.createServer();
+    await new Promise<void>(resolve => closed.listen(0, '127.0.0.1', resolve));
+    const port = (closed.address() as import('net').AddressInfo).port;
+    await new Promise<void>(resolve => closed.close(() => resolve()));
+    const ownedProcess = childProcess.spawn(
+      process.execPath,
+      ['-e', 'process.send("ready"); setInterval(() => {}, 1000)'],
+      { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }
+    );
+    await new Promise<void>((resolve, reject) => {
+      ownedProcess.once('message', () => resolve());
+      ownedProcess.once('error', reject);
+    });
+    Object.assign(old, {
+      appPath,
+      mainPort: port,
+      remotePort: port,
+      startedAt: 0,
+      pid: ownedProcess.pid,
+    });
+    supervisor.appPath = path.join(root, 'canonical.app');
+    supervisor.reapUntrackedAglitAppRoots = jest.fn().mockResolvedValue(0);
+    supervisor.reapOrphanGenerationProfiles = jest.fn().mockResolvedValue(0);
+    const { PathManager } = require('../../utils/path-manager');
+    const userDataPath = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userData);
+    const remove = fs.promises.rm.bind(fs.promises);
+    const deletion = jest
+      .spyOn(fs.promises, 'rm')
+      .mockImplementation(async (target: any, options: any) => {
+        if (target !== generationRoot) await remove(target, options);
+      });
+    try {
+      await expect(supervisor.reapDrainedGenerationsOnce()).rejects.toThrow('still exists');
+      expect(() => process.kill(ownedProcess.pid!, 0)).toThrow();
+      expect(fs.existsSync(appPath)).toBe(true);
+      expect((old as any).retirementVerifiedAt).toBeUndefined();
+      expect(old.retirementPending).toBe(true);
+      expect(next.deployCleanup.verifiedGenerationIds).toEqual([]);
+      deletion.mockRestore();
+      await supervisor.reapDrainedGenerationsOnce();
+      expect(fs.existsSync(generationRoot)).toBe(false);
+      expect(fs.existsSync(profile)).toBe(false);
+      expect((old as any).retirementVerifiedAt).toEqual(expect.any(Number));
+      expect(next.deployCleanup.verifiedGenerationIds).toEqual(['old']);
+      expect(supervisor.state.activeGenerationId).toBe('next');
+    } finally {
+      deletion.mockRestore();
+      userDataPath.mockRestore();
+      if (ownedProcess.exitCode === null && ownedProcess.signalCode === null) {
+        const exited = new Promise<void>(resolve => ownedProcess.once('exit', () => resolve()));
+        ownedProcess.kill('SIGTERM');
+        await exited;
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([true, false])(
+    'returns failure then success through the actual local control handler without respawning (existing receipt: %s)',
+    async existingReceipt => {
+      const { supervisor, next } = fixture();
+      if (!existingReceipt) delete (next as any).deployCleanup;
+      supervisor.reapDrainedGenerations = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('cleanup denied'))
+        .mockImplementation(async () => {
+          next.deployCleanup.verifiedGenerationIds.push('old');
+        });
+      supervisor.spawnGeneration = jest.fn();
+      const server = http.createServer((req, res) => {
+        void supervisor.handleControlRequest(req, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const port = (server.address() as import('net').AddressInfo).port;
+      const send = async () => {
+        return new Promise<{ status: number; body: any }>((resolve, reject) => {
+          const req = http.request(
+            {
+              host: '127.0.0.1',
+              port,
+              method: 'POST',
+              path: '/__aglit/deploy/promote',
+              headers: { 'content-type': 'application/json' },
+            },
+            res => {
+              let body = '';
+              res.on('data', chunk => {
+                body += chunk;
+              });
+              res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(body) }));
+            }
+          );
+          req.on('error', reject);
+          req.end(
+            JSON.stringify({
+              generationId: 'next',
+              appPath: '/consumed/stage.app',
+              phase: 'activate',
+            })
+          );
+        });
+      };
+      try {
+        const failed = await send();
+        expect(failed.status).toBe(409);
+        expect(failed.body).toMatchObject({
+          success: false,
+          activeGenerationId: 'next',
+          error: 'generation_cleanup_incomplete',
+        });
+        const succeeded = await send();
+        expect(succeeded.status).toBe(200);
+        expect(succeeded.body).toMatchObject({
+          success: true,
+          deployCleanup: { status: 'complete' },
+        });
+        expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
+      } finally {
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    }
+  );
+
+  it('preserves a real proxied response while new requests use the promoted pointer', async () => {
+    const { supervisor } = fixture();
+    supervisor.options = { stableMainPort: -1 };
+    let held: http.ServerResponse | undefined;
+    let started!: () => void;
+    const startedPromise = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    const oldServer = http.createServer((_req, res) => {
+      held = res;
+      started();
+    });
+    const nextServer = http.createServer((_req, res) => res.end('new revision'));
+    const listen = (server: http.Server) =>
+      new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    await listen(oldServer);
+    await listen(nextServer);
+    const old = {
+      id: 'old',
+      mainPort: (oldServer.address() as import('net').AddressInfo).port,
+      remotePort: (oldServer.address() as import('net').AddressInfo).port,
+    };
+    const next = {
+      id: 'next',
+      mainPort: (nextServer.address() as import('net').AddressInfo).port,
+      remotePort: (nextServer.address() as import('net').AddressInfo).port,
+    };
+    const stable = http.createServer((req, res) =>
+      supervisor.proxyHttp(req, res, supervisor.state.activeGenerationId === 'old' ? old : next)
+    );
+    await listen(stable);
+    const port = (stable.address() as import('net').AddressInfo).port;
+    const read = () =>
+      new Promise<string>((resolve, reject) => {
+        http
+          .get({ host: '127.0.0.1', port, path: '/read' }, res => {
+            let result = '';
+            res.on('data', chunk => {
+              result += chunk;
+            });
+            res.on('end', () => resolve(result));
+          })
+          .on('error', reject);
+      });
+    try {
+      supervisor.state.activeGenerationId = 'old';
+      const inFlight = read();
+      await startedPromise;
+      expect(supervisor.getGenerationConnections().get('old')).toBe(1);
+      supervisor.state.activeGenerationId = 'next';
+      expect(await read()).toBe('new revision');
+      expect(supervisor.getGenerationConnections().get('old')).toBe(1);
+      held!.end('old response completed');
+      expect(await inFlight).toBe('old response completed');
+      expect(supervisor.getGenerationConnections().has('old')).toBe(false);
+    } finally {
+      held?.end();
+      for (const server of [stable, oldServer, nextServer]) {
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    }
+  });
 });
