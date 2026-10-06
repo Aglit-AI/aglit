@@ -104,6 +104,7 @@ import {
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
+import { readChatRouteSession } from '../utils/chatRouteSessionRead';
 import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
@@ -1217,27 +1218,8 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
       identifier,
       { workspaceId, deviceId, agentId },
       {
-        readSession: async (sessionId, targetScope) => {
-          try {
-            const result = await getRuntimeAPI().getChat(
-              sessionId,
-              null,
-              {
-                includeMessages: false,
-                includeToolExecutions: false,
-              },
-              targetScope.workspaceId,
-              targetScope.deviceId
-            );
-            if (result.success === false || !(result.chat || result.conversation)) {
-              throw new Error('Chat unavailable');
-            }
-            return true;
-          } catch (error) {
-            if ((error as { status?: number }).status === 404) return false;
-            throw error;
-          }
-        },
+        readSession: (sessionId, targetScope) =>
+          readChatRouteSession(getRuntimeAPI(), sessionId, targetScope),
         findTasks: async (search, targetScope) => {
           const result = await executeTool({
             toolName: 'p1_task',
