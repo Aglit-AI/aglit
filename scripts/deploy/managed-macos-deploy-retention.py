@@ -227,6 +227,7 @@ def recover_stale_markers(root, slug, app_path, status, expected_id, *,
         raise RuntimeError('Marker recovery requires canonical storage and marker scope')
     markers = [root / group / (slug + '.app-path') for group in ('current', 'rollback')]
     stale = []
+    disappeared_ids = set()
     deleted_marker = False
     for marker in markers:
         if marker.is_symlink() or marker.parent.resolve() != marker.parent:
@@ -235,14 +236,18 @@ def recover_stale_markers(root, slug, app_path, status, expected_id, *,
             previous = Path(marker.read_text().strip())
             if previous.exists():
                 continue
-            if not immutable_generation_id(root, previous):
+            previous_id = immutable_generation_id(root, previous)
+            if not previous_id:
                 raise RuntimeError('Missing marker is not an immutable managed generation')
+            disappeared_ids.add(previous_id)
             deleted_marker = True
         stale.append(marker)
     # First-time installs and a valid independent rollback use the existing writer.
     # Recovery is only for previously recorded payloads that have actually disappeared.
     if not deleted_marker or markers[1] not in stale:
         return None
+    if not disappeared_ids.issubset(verified_cleanup(status, expected_id, app_path)):
+        raise RuntimeError('Disappeared marker lacks exact verified retirement evidence')
     active = status['supervisor']['generations'][expected_id]
     health = active.get('lastHealth') or {}
     if (immutable_generation_id(root, app_path) != expected_id
@@ -251,7 +256,9 @@ def recover_stale_markers(root, slug, app_path, status, expected_id, *,
         raise RuntimeError('Marker recovery requires the exact healthy immutable active app')
     def assert_current():
         fresh = get_status()
-        verified_cleanup(fresh, expected_id, app_path)
+        retired = verified_cleanup(fresh, expected_id, app_path)
+        if not disappeared_ids.issubset(retired):
+            raise RuntimeError('Disappeared marker lacks exact verified retirement evidence')
         health = fresh['supervisor']['generations'][expected_id].get('lastHealth') or {}
         if any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk')):
             raise RuntimeError('Active recovery source is no longer healthy')
@@ -281,8 +288,10 @@ def recover_stale_markers(root, slug, app_path, status, expected_id, *,
     assert_current()
     atomic_write(recovery / 'receipt.json', json.dumps(
         {'generationId': expected_id, 'sourceAppPath': str(app_path), **identity}).encode())
-    # All validation and copying precede marker edits. A retry reuses the verified snapshot.
-    for marker in stale:
+    # Commit independent rollback first. These are individually atomic writes, not
+    # a cross-file transaction: a failure leaves current unchanged and rollback safe.
+    # The ordinary writer validates this rollback and can finish current on retry.
+    for marker in reversed(stale):
         assert_current()
         marker.parent.mkdir(parents=True, exist_ok=True)
         target = app_path if marker.parent.name == 'current' else snapshot

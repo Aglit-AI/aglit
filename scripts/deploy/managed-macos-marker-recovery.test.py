@@ -22,14 +22,17 @@ class MarkerRecoveryTest(unittest.TestCase):
         archive.parent.mkdir(parents=True)
         archive.write_bytes(b'actual recovery archive')
         self.markers = [self.root / group / 'milly.app-path' for group in ('current', 'rollback')]
-        for marker in self.markers:
+        self.retired_ids = ['deploy-20261005-214614-milly-recovery',
+                            'deploy-20261005-200157-milly-recovery']
+        for marker, retired_id in zip(self.markers, self.retired_ids):
             marker.parent.mkdir()
-            marker.write_text(str(self.root / 'generations/deploy-20261005-214614-milly-recovery/Aglit AI.app'))
+            marker.write_text(str(self.root / 'generations' / retired_id / 'Aglit AI.app'))
         self.before = [marker.read_bytes() for marker in self.markers]
         self.status = {'supervisor': {'activeGenerationId': self.id, 'generations': {
             self.id: {'status': 'ready', 'appPath': str(self.app), 'lastHealth': {
                 'ok': True, 'mainOk': True, 'remoteOk': True}, 'deployCleanup': {
-                    'status': 'complete', 'generationIds': ['old'], 'verifiedGenerationIds': ['old']}}}}}
+                    'status': 'complete', 'generationIds': self.retired_ids[:],
+                    'verifiedGenerationIds': self.retired_ids[:]}}}}}
 
     def verify(self, app):
         return {'cdHash': 'fixture-signature', 'archiveSha256': retention.file_digest(app / 'Contents/Resources/app.asar')}
@@ -69,6 +72,78 @@ class MarkerRecoveryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'incomplete'):
             self.recover(get_status=lambda: next(states))
         self.assertEqual([m.read_bytes() for m in self.markers], self.before)
+
+    def test_each_disappeared_marker_requires_exact_verified_retirement(self):
+        cleanup = self.status['supervisor']['generations'][self.id]['deployCleanup']
+        for ids in ([], ['old'], self.retired_ids[:1], self.retired_ids[1:]):
+            cleanup['generationIds'] = ids
+            cleanup['verifiedGenerationIds'] = ids
+            with self.assertRaisesRegex(RuntimeError, 'exact verified retirement'):
+                self.recover()
+            self.assertEqual([m.read_bytes() for m in self.markers], self.before)
+            self.assertFalse((self.root / 'recovery').exists())
+
+    def test_late_owner_change_leaves_safe_rollback_and_current_unchanged(self):
+        changed = json.loads(json.dumps(self.status))
+        changed['supervisor']['activeGenerationId'] = 'successor'
+        states = iter([self.status, self.status, self.status, changed])
+        with self.assertRaisesRegex(RuntimeError, 'incomplete'):
+            self.recover(get_status=lambda: next(states))
+        self.assertEqual(self.markers[0].read_bytes(), self.before[0])
+        snapshot = Path(self.markers[1].read_text().strip())
+        self.assertEqual(self.verify(snapshot), self.verify(self.app))
+        with mock.patch.object(retention, 'signed_bundle_identity', side_effect=self.verify):
+            self.assertIsNone(self.recover())
+            retention.record_current(self.root, 'milly', self.app,
+                promotion_status=self.status, expected_active_id=self.id)
+        self.assertEqual(self.markers[0].read_text().strip(), str(self.app))
+        self.assertEqual(self.markers[1].read_text().strip(), str(snapshot))
+
+    def test_marker_write_failures_preserve_current_and_allow_safe_retry(self):
+        write = retention.atomic_write
+        for failed_marker in reversed(self.markers):
+            for marker, before in zip(self.markers, self.before):
+                marker.write_bytes(before)
+            def fail(path, content):
+                if path == failed_marker:
+                    raise OSError('fixture marker write failure')
+                write(path, content)
+            with mock.patch.object(retention, 'atomic_write', side_effect=fail):
+                with self.assertRaisesRegex(OSError, 'marker write failure'):
+                    self.recover()
+            self.assertEqual(self.markers[0].read_bytes(), self.before[0])
+            if failed_marker == self.markers[1]:
+                self.assertEqual(self.markers[1].read_bytes(), self.before[1])
+            else:
+                self.assertEqual(self.verify(Path(self.markers[1].read_text().strip())),
+                                 self.verify(self.app))
+            with mock.patch.object(retention, 'signed_bundle_identity', side_effect=self.verify):
+                self.recover()
+                retention.record_current(self.root, 'milly', self.app,
+                    promotion_status=self.status, expected_active_id=self.id)
+            self.assertEqual(self.markers[0].read_text().strip(), str(self.app))
+
+    def test_retirement_evidence_disappearing_during_copy_preserves_markers(self):
+        changed = json.loads(json.dumps(self.status))
+        cleanup = changed['supervisor']['generations'][self.id]['deployCleanup']
+        cleanup['generationIds'] = cleanup['verifiedGenerationIds'] = []
+        states = iter([self.status, changed])
+        with self.assertRaisesRegex(RuntimeError, 'exact verified retirement'):
+            self.recover(get_status=lambda: next(states))
+        self.assertEqual([m.read_bytes() for m in self.markers], self.before)
+
+    def test_valid_existing_rollback_is_preserved(self):
+        rollback_app = self.root / 'generations/deploy-20261005-190000-milly-recovery/Aglit AI.app'
+        archive = rollback_app / 'Contents/Resources/app.asar'
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(b'valid existing rollback')
+        self.markers[1].write_text(str(rollback_app) + '\n')
+        before = self.markers[1].read_bytes()
+        self.assertIsNone(self.recover())
+        retention.record_current(self.root, 'milly', self.app,
+            promotion_status=self.status, expected_active_id=self.id)
+        self.assertEqual(self.markers[1].read_bytes(), before)
+        self.assertFalse((self.root / 'recovery').exists())
 
     def test_copy_corruption_preserves_markers_and_removes_partial_copy(self):
         copy = shutil.copytree
