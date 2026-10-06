@@ -7,7 +7,6 @@ import {
   parseEmployeeTaskDiscoveryRequest,
   isEmployeeTaskDiscoveryAuthorized,
   parseEmployeeTaskContinuationRequest,
-  employeeTaskCreationRequestId,
   decodeEmployeeFileTransferManifestHeader,
   isEmployeeTaskDelegationAuthorized,
   isEmployeePeerCoordinationAuthorized,
@@ -106,27 +105,6 @@ export async function authenticateEmployeeRequest(
           direction = 'to_employee';
           targetAgentId = scope.agentId;
           taskAction = String(parsed.params.arguments.action ?? '');
-          if (parsed.params.arguments.action === 'create') {
-            const expected =
-              'et-' +
-              createHash('sha256')
-                .update(
-                  JSON.stringify([
-                    scope.workspaceId,
-                    scope.managerEmployeeId,
-                    scope.employeeId,
-                    scope.sourceDeviceId,
-                    scope.targetDeviceId,
-                    scope.agentId,
-                    parsed.delegation.originSessionId,
-                    employeeTaskCreationRequestId(parsed.delegation),
-                  ])
-                )
-                .digest('hex')
-                .slice(0, 40);
-            if (parsed.delegation.employeeTaskId !== expected)
-              return deny(403, 'Employee task creation scope mismatch');
-          }
         }
       }
       actualSourceDeviceId =

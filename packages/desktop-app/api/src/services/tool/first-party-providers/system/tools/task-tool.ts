@@ -24,6 +24,7 @@ import {
   UpdateTaskRequest,
 } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
+import { isEmployeePeerCoordinationAction } from '@aglit-ai/types/employee-task-delegation';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { container } from 'tsyringe';
@@ -897,9 +898,15 @@ export class TaskTool extends BaseTool {
       }
       if (context?.employeeTaskDelegation) {
         const delegation = context.employeeTaskDelegation;
-        let task = await this.taskService.getDelegatedTaskForExecution(delegation.employeeTaskId);
+        const ordinaryCoordination = action !== 'create' && isEmployeePeerCoordinationAction(action);
+        let task = action === 'create'
+          ? await this.taskService.getDelegatedTaskForExecution(delegation.employeeTaskId)
+          : await this.taskService.getTaskForLifecycle(delegation.employeeTaskId, delegation.workspaceId);
         assertEmployeeTaskBinding(task, delegation, action);
-        if (task && delegation.canonicalTicketId && delegation.canonicalTicketNumber) {
+        if (action === 'create' && task) {
+          return this.createErrorResult('Task already exists; use continue with its exact task ID');
+        }
+        if (task && !ordinaryCoordination && delegation.canonicalTicketId && delegation.canonicalTicketNumber) {
           const assignments = await getManagedWorkspaceDeviceAssignments(
             container.resolve(FileStorageManager),
             delegation.workspaceId
@@ -918,33 +925,6 @@ export class TaskTool extends BaseTool {
           );
         }
         if (task) {
-          if (action === 'create') {
-            const runs = await this.taskService.listTaskRuns(task.id);
-            const existingRun = runs.find(entry => Boolean(entry.chatSessionId));
-            if (existingRun) {
-              return this.createSuccessResult(
-                {
-                  success: true,
-                  action: 'run',
-                  status: 'started',
-                  completionPending: true,
-                  taskId: task.id,
-                  runId: existingRun.id,
-                  sessionId: existingRun.chatSessionId,
-                  task: materializeTaskForOutput(task),
-                },
-                `Existing delegated task run: ${task.name}`
-              );
-            }
-            return await this.runDelegatedTaskAfterCreate(task, {
-              ...args,
-              action: 'run',
-              taskId: task.id,
-              focus: false,
-              workspaceId: delegation.workspaceId,
-              _employeeTaskDelegation: delegation,
-            });
-          }
           if (action === 'continue' || action === 'pause_until') {
             const runs = await this.taskService.listTaskRuns(task.id);
             const run = runs.find(

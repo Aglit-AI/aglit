@@ -42,7 +42,8 @@ export interface EmployeeTaskReference {
 
 export const safeEmployeeReferenceId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value);
-const EMPLOYEE_TASK_ID_RE = /^et-[a-f0-9]{40}$/;
+// Historical references remain readable; new employee tasks use ordinary UUIDs.
+const EMPLOYEE_TASK_ID_RE = /^(?:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|et-[a-f0-9]{40})$/;
 
 export const isEmployeeTaskReceiptId = (value: unknown): value is string =>
   typeof value === 'string' && EMPLOYEE_TASK_ID_RE.test(value);
@@ -58,14 +59,14 @@ export function employeeTaskIdFromResolvedTask(
     | null
     | undefined
 ): string | null {
-  if (isEmployeeTaskReceiptId(requestedId)) {
+  if (/^et-[a-f0-9]{40}$/.test(requestedId)) {
     return requestedId;
   }
   const delegatedId = task?.delegatedExecution?.taskId;
   if (isEmployeeTaskReceiptId(delegatedId)) {
     return delegatedId;
   }
-  if (isEmployeeTaskReceiptId(task?.id)) {
+  if (typeof task?.id === 'string' && /^et-[a-f0-9]{40}$/.test(task.id)) {
     return task.id;
   }
   return null;
@@ -174,7 +175,7 @@ export async function resolveEmployeeTaskReceiptId(
     );
   }
   throw new Error(
-    `Invalid employee task reference: ${requestedId}. Delegated continue/run needs the et- task id, or an AGLI ticket that maps to one outbound receipt.`
+    `Invalid employee task reference: ${requestedId}. Use the exact task ID or its canonical ticket.`
   );
 }
 

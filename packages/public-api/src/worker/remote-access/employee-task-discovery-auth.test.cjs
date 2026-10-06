@@ -139,6 +139,20 @@ function harness() {
   };
 }
 
+test('signed team creation accepts an ordinary UUID without an et receipt', async () => {
+  const { auth, state, body, request, env } = harness();
+  const result = await auth(request({
+    method: 'tools/call',
+    params: { name: 'p1_task', arguments: { action: 'create', name: 'Team communication check' } },
+    delegation: { ...body.delegation, originSessionId: 'source-chat',
+      employeeTaskId: '04d5773e-972c-4d0c-af4a-b749a3669815' },
+  }), env);
+  assert.equal(result.kind, 'task');
+  assert.equal(result.targetDeviceId, 'peer-device');
+  assert.equal(state.verified, 1);
+  assert.equal(state.claimed, 1);
+});
+
 test('signed roster discovery is read-only, binds the exact destination and retains nonce protection', async () => {
   const { auth, state, body, request, env } = harness();
   const result = await auth(request(), env);
