@@ -81,6 +81,7 @@ import { ConversationSearchService } from '../services/chat/conversation-search-
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-response-timing';
 import { initializeAgentSession } from '../services/chat/session-init-service';
+import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
 import {
   getAgentSessionPath,
   readSessionAgentIdFromPath,
@@ -213,21 +214,6 @@ const copyStringHeader = (
   if (typeof normalized === 'string' && normalized.trim().length > 0) {
     headers[targetName] = normalized;
   }
-};
-
-const readRequesterRemoteAuth = (req: Request) => {
-  const candidates = [
-    req.headers['x-aglit-user-email'],
-    req.headers['x-cloudflare-oauth-email'],
-    req.headers['cf-access-authenticated-user-email'],
-  ];
-  for (const candidate of candidates) {
-    const value = Array.isArray(candidate) ? candidate[0] : candidate;
-    if (typeof value === 'string' && value.trim().length > 0) {
-      return { authMode: 'email' as const, userEmail: value.trim().toLowerCase() };
-    }
-  }
-  return undefined;
 };
 
 export const buildProviderStreamForwardHeaders = (req: Request): Record<string, string> => {
@@ -1913,10 +1899,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       remotelyInitiated,
       focus,
       autoApproveTools,
-      remoteAuth,
     } = req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
-    const headerRemoteAuth = readRequesterRemoteAuth(req);
+    const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
     const result = await initializeAgentSession(
       {
         agentId: normalizedAgentId,
@@ -1927,10 +1912,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         userInitiated,
         remotelyInitiated,
         autoApproveTools,
-        remoteAuth:
-          remoteAuth && typeof remoteAuth === 'object' && !Array.isArray(remoteAuth)
-            ? remoteAuth
-            : headerRemoteAuth,
+        remoteAuth: authenticatedRemoteAuth,
       },
       {
         agentManagementService,

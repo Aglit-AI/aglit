@@ -23,7 +23,7 @@ import type { SystemSettingsService } from '../system-settings-service';
 import type { TaskService } from '../task/task-service';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import { persistSessionAgentSnapshot } from './session-agent-snapshot';
-import { writeSessionConfigFile } from './session-config-utils';
+import { patchSessionConfigFile, writeSessionConfigFile } from './session-config-utils';
 import { ensureSessionTimeline } from './session-timeline-log';
 import { getAgentSessionPath } from './session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
@@ -214,6 +214,21 @@ const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth
   };
 };
 
+const humanPrincipal = (auth: unknown): string | null => {
+  const metadata = normalizeRemoteAuthMetadata(auth);
+  return (metadata?.authMode === 'email' || metadata?.authMode === 'user') && metadata.userEmail
+    ? metadata.userEmail
+    : null;
+};
+
+const matchesAcquisitionScope = (
+  config: Record<string, unknown>,
+  remoteAuth: SessionContext['remoteAuth'] | undefined,
+  workspaceId: string | null
+): boolean =>
+  (typeof config.workspaceId === 'string' ? config.workspaceId.trim() || null : null) ===
+    workspaceId && humanPrincipal(config.remoteAuth) === humanPrincipal(remoteAuth);
+
 type ReusableRemoteDesktopSession = {
   sessionId: string;
   provider: Provider | undefined;
@@ -253,6 +268,7 @@ const findReusableRemoteDesktopSession = async (
   options?: {
     expectedToolIds?: string[];
     autoApproveTools?: boolean;
+    remoteAuth?: SessionContext['remoteAuth'];
   }
 ): Promise<ReusableRemoteDesktopSession | null> => {
   const sessionRoots = [
@@ -311,6 +327,9 @@ const findReusableRemoteDesktopSession = async (
       if (sessionConfig?.remotelyInitiated !== true) {
         continue;
       }
+      if (!matchesAcquisitionScope(sessionConfig, options?.remoteAuth, workspaceId)) {
+        continue;
+      }
 
       const updatedAtTimestamp = Date.parse(
         typeof sessionConfig.updatedAt === 'string' ? sessionConfig.updatedAt : ''
@@ -349,50 +368,34 @@ const findReusableRemoteDesktopSession = async (
   }
 
   const expectedToolIds = options?.expectedToolIds ?? [];
-  const refreshedConfig = { ...newestMatch.sessionConfig };
-  let changed = false;
-
-  // Remote desktop sessions are persistent inboxes. Older builds attached a task to the
-  // inbox itself, which then leaked into every later delegation as a parent task.
-  if ('taskId' in refreshedConfig) {
-    // writeSessionConfigFile preserves omitted durable linkage, so an explicit undefined
-    // own-property is required to remove the legacy taskId atomically.
-    refreshedConfig.taskId = undefined;
-    changed = true;
-  }
-  if ('task_id' in refreshedConfig) {
-    delete refreshedConfig.task_id;
-    changed = true;
-  }
-
-  if (
-    expectedToolIds.length > 0 &&
-    !areToolSnapshotsEqual(refreshedConfig.toolIds, expectedToolIds)
-  ) {
-    refreshedConfig.toolIds = expectedToolIds;
-    changed = true;
-  }
-
-  if (
-    typeof options?.autoApproveTools === 'boolean' &&
-    refreshedConfig.autoApproveTools !== options.autoApproveTools
-  ) {
-    refreshedConfig.autoApproveTools = options.autoApproveTools;
-    changed = true;
-  }
-
-  if (changed) {
-    refreshedConfig.updatedAt = new Date().toISOString();
-    try {
-      await writeSessionConfigFile(newestMatch.configPath, refreshedConfig);
-    } catch (error) {
-      console.warn('[SessionInit] Failed to refresh reusable remote desktop session config:', {
-        agentId,
-        sessionId: newestMatch.sessionId,
-        error,
-      });
+  let checked = false;
+  // Recheck ownership inside the write queue: selection is only a candidate, never authority.
+  await patchSessionConfigFile(newestMatch.configPath, current => {
+    if (
+      !matchesAcquisitionScope(current, options?.remoteAuth, workspaceId) ||
+      (typeof current.agentId === 'string' && current.agentId !== agentId) ||
+      current.context !== REMOTE_DESKTOP_SESSION_CONTEXT ||
+      current.remotelyInitiated !== true
+    ) {
+      throw new Error('Reusable session acquisition scope changed');
     }
-  }
+    checked = true;
+    return {
+      ...(options?.remoteAuth ? { remoteAuth: options.remoteAuth } : {}),
+      ...(expectedToolIds.length > 0 && !areToolSnapshotsEqual(current.toolIds, expectedToolIds)
+        ? { toolIds: expectedToolIds }
+        : {}),
+      ...(typeof options?.autoApproveTools === 'boolean'
+        ? { autoApproveTools: options.autoApproveTools }
+        : {}),
+      // Clear only legacy inbox task linkage, preserving current unrelated fields.
+      ...('taskId' in current ? { taskId: undefined } : {}),
+      ...('task_id' in current ? { task_id: undefined } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+  });
+  // patchSessionConfigFile resolves without invoking its callback on ENOENT.
+  if (!checked) throw new Error('Reusable session config is missing');
 
   return {
     sessionId: newestMatch.sessionId,
@@ -542,6 +545,7 @@ export async function initializeAgentSession(
         {
           expectedToolIds: toolIdsSnapshot,
           autoApproveTools: resolvedAutoApproveTools,
+          remoteAuth: normalizedRemoteAuth,
         }
       );
       if (reusableRemoteDesktopSession) {
@@ -560,6 +564,32 @@ export async function initializeAgentSession(
           },
         };
       }
+    }
+
+    if (warmRecord) {
+      const warmConfigPath = path.join(
+        getAgentSessionPath(storageManager, agentId, warmRecord.sessionId),
+        'session-config.json'
+      );
+      let checked = false;
+      let compatible = false;
+      await patchSessionConfigFile(warmConfigPath, current => {
+        checked = true;
+        // A prewarmed, unbound session may acquire its first human. An already-bound
+        // session must never lend that human's identity to another acquisition.
+        const currentPrincipal = humanPrincipal(current.remoteAuth);
+        compatible =
+          (typeof current.agentId !== 'string' || current.agentId === agentId) &&
+          (typeof current.workspaceId !== 'string' || !current.workspaceId.trim()) &&
+          (!currentPrincipal || currentPrincipal === humanPrincipal(normalizedRemoteAuth));
+        if (!compatible) return null;
+        return {
+          ...(normalizedRemoteAuth ? { remoteAuth: normalizedRemoteAuth } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+      });
+      if (!checked) throw new Error('Warm session config is missing');
+      if (!compatible) warmRecord = null;
     }
 
     if (warmRecord) {
