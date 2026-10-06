@@ -1026,6 +1026,52 @@ function cleanBuild() {
   );
 }
 
+function resolveUnsignedArchiveIdentifierPrefix(signingConfig, { readProfile = decodeProvisioningProfile } = {}) {
+  // An unsigned archive has no signing-derived AppIdentifierPrefix. Export
+  // signing does not re-expand Info.plist, so obtain it from the actual profiles
+  // rather than assuming the team ID is also the keychain prefix.
+  const prefixes = Object.values(signingConfig.bundleIds).map(bundleId => {
+    const profile = signingConfig.distributionProfiles[bundleId];
+    const xml = profile && readProfile(profile.path);
+    const identifier = xml && readProvisioningProfileValue(xml, 'application-identifier');
+    const suffix = `.${bundleId}`;
+    if (!identifier || !identifier.endsWith(suffix)) {
+      throw new Error(`Unsigned archive requires an exact provisioning profile for ${bundleId}`);
+    }
+    const prefix = identifier.slice(0, -bundleId.length);
+    if (!/^[A-Z0-9]+\.$/.test(prefix)) {
+      throw new Error(`Invalid provisioning profile application prefix for ${bundleId}`);
+    }
+    return prefix;
+  });
+  if (!prefixes.length || new Set(prefixes).size !== 1) {
+    throw new Error('Unsigned archive provisioning profiles have inconsistent application prefixes');
+  }
+  return prefixes[0];
+}
+
+function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntitlements, extensionEntitlements, bundleId }) {
+  const appGroup = `group.${bundleId}`;
+  const applicationIdentifier = appEntitlements['application-identifier'];
+  const suffix = `.${bundleId}`;
+  const expectedPrefix = typeof applicationIdentifier === 'string' && applicationIdentifier.endsWith(suffix)
+    ? applicationIdentifier.slice(0, -bundleId.length)
+    : '';
+  const normalized = prefix => typeof prefix === 'string' && /^[A-Z0-9]+\.?$/.test(prefix)
+    ? `${prefix.replace(/\.$/, '')}.`
+    : '';
+  const accessGroup = `${expectedPrefix}${appGroup}`;
+  if (
+    !expectedPrefix || normalized(appPrefix) !== expectedPrefix ||
+    normalized(extensionPrefix) !== expectedPrefix ||
+    !appEntitlements['keychain-access-groups']?.includes(accessGroup) ||
+    !extensionEntitlements['keychain-access-groups']?.includes(accessGroup) ||
+    extensionEntitlements['application-identifier'] !== `${expectedPrefix}${bundleId}.NotificationService`
+  ) {
+    throw new Error('Exported IPA AppIdentifierPrefix does not resolve to the signed shared keychain group');
+  }
+}
+
 function buildArchiveCommand(archivePath, signingConfig, mode) {
   const xcodeAuthArgs = buildXcodeAuthenticationArgs();
   const quotedArchivePath = quoteShellArg(archivePath);
@@ -1047,6 +1093,7 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
 
   if (mode === 'unsigned') {
     return `${commonArgs} \
+      AppIdentifierPrefix=${quoteShellArg(resolveUnsignedArchiveIdentifierPrefix(signingConfig))} \
       CODE_SIGNING_ALLOWED=NO \
       CODE_SIGNING_REQUIRED=NO \
       CODE_SIGN_IDENTITY=`;
@@ -1263,6 +1310,13 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
     }
     const appEntitlements = readSignedEntitlements(appPath, codeSignResult);
     const extensionEntitlements = readSignedEntitlements(extensionPath);
+    assertNotificationKeychainAccess({
+      appPrefix: readPlistValue(infoPlistPath, 'AppIdentifierPrefix'),
+      extensionPrefix: readPlistValue(extensionInfoPath, 'AppIdentifierPrefix'),
+      appEntitlements,
+      extensionEntitlements,
+      bundleId,
+    });
     const teamPrefix = String(appEntitlements['application-identifier'] || '').split('.')[0];
     const appGroup = `group.${bundleId}`;
     if (
@@ -1286,6 +1340,8 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
 }
 
 function uploadToAppStore(ipaPath) {
+  // Also validate upload-only artifacts, including externally re-signed IPAs.
+  assertExportedIpaApnsEnvironment(ipaPath);
   log('Uploading to App Store Connect...');
 
   const ascUploadConfig = resolveAppStoreConnectUploadConfig();
@@ -3183,6 +3239,8 @@ module.exports = {
   buildArchive,
   exportArchive,
   assertExportedIpaApnsEnvironment,
+  assertNotificationKeychainAccess,
+  resolveUnsignedArchiveIdentifierPrefix,
   uploadToAppStore,
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,

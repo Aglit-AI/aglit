@@ -12,6 +12,7 @@ import {
 import {
   accountChooserUrl,
   browserCall,
+  captureRenderedResult,
   buildFailureResult,
   buildSuccessResult,
   clickElementByText,
@@ -655,7 +656,7 @@ export function buildGmailTemplateBodies(
   };
 }
 
-export const runToolAction = async (
+const runToolActionWithoutProof = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
   const runtime = { runTool, sleep, unwrapToolResult };
@@ -1210,7 +1211,11 @@ export const runToolAction = async (
           `${reasonPrefix}: read search evidence`,
           10000
         ).catch(() => undefined);
-        if (observed && Array.isArray(observed.messages) && typeof observed.verified === 'boolean') {
+        if (
+          observed &&
+          Array.isArray(observed.messages) &&
+          typeof observed.verified === 'boolean'
+        ) {
           evidence = observed;
           stableEvidence = isStableGmailSearchEvidence(previousEvidence, evidence);
           previousEvidence = evidence;
@@ -1333,4 +1338,15 @@ export const runToolAction = async (
   }
 
   return buildFailureResult(context, APP_ID, target, `Unsupported action "${context.action}".`);
+};
+
+export const runToolAction = async (
+  context: GeneratedActionContext
+): Promise<GeneratedActionResult> => {
+  const result = await runToolActionWithoutProof(context);
+  return captureRenderedResult(
+    { runTool, sleep, unwrapToolResult },
+    resolveTargetFromInput({ tabId: result.tabId }),
+    result as Parameters<typeof captureRenderedResult>[2]
+  );
 };

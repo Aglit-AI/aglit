@@ -85,6 +85,85 @@ components:
       description: Private localhost SDK credential. Routing identifiers and loopback headers do not grant access.
 
   schemas:
+    LocalHostShellTargetRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - action
+          properties:
+            action:
+              type: string
+              enum:
+                - open
+        - type: object
+          additionalProperties: false
+          required:
+            - action
+            - target_id
+          properties:
+            action:
+              type: string
+              enum:
+                - view
+                - close
+            target_id:
+              type: string
+              format: uuid
+        - type: object
+          additionalProperties: false
+          required:
+            - action
+            - target_id
+            - x
+            - y
+          properties:
+            action:
+              type: string
+              enum:
+                - click
+            target_id:
+              type: string
+              format: uuid
+            x:
+              type: integer
+              minimum: 0
+              maximum: 8191
+              description: Owned window content coordinate; must also fit its current native content size.
+            y:
+              type: integer
+              minimum: 0
+              maximum: 8191
+              description: Owned window content coordinate; never a desktop coordinate.
+    LocalHostShellTargetResult:
+      type: object
+      additionalProperties: false
+      required:
+        - target_id
+        - state
+        - route
+      properties:
+        target_id:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum:
+            - open
+            - closed
+        route:
+          type: string
+          enum:
+            - /setup/local-employee
+        image_base64:
+          type: string
+          description: PNG capture from the exact owned hidden native window; never a desktop or fixture capture.
+        input_dispatched:
+          type: boolean
+          enum:
+            - true
+          description: Exact target pointer events were dispatched; visible outcome requires a subsequent inspected capture.
+
     LocalHostShellMetadata:
       type: object
       additionalProperties: false
@@ -1195,6 +1274,40 @@ components:
 # =============================================================================
 
 paths:
+  /local-host-shell/target:
+    post:
+      operationId: controlLocalHostShellTarget
+      tags:
+        - Auth
+      summary: Bind or inspect the isolated physical-host setup window without focus
+      description: Isolated host receiver only. Requires loopback, private SDK authorization and the live isolated OAuth owner before parsing or target effects. Targets are opaque and owner-bound; no process, command, environment, URL, profile or hardware input is accepted. No managed runtime, guest, inference or publishing startup. Physical-host transport installation and canonical tool registration are separate authorization gates.
+      security:
+        - localSdk: []
+          oauth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocalHostShellTargetRequest"
+      responses:
+        "200":
+          description: Exact owned background target or capture
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalHostShellTargetResult"
+        "400":
+          description: Unknown or invalid input
+        "401":
+          description: Missing SDK authorization or live OAuth owner
+        "403":
+          description: Nonlocal caller or foreign owner
+        "404":
+          description: Unknown or disposed target
+        "503":
+          description: Native target binding unavailable
+
   /oauth/google/callback:
     get:
       operationId: completeIsolatedLocalHostGoogleLogin
