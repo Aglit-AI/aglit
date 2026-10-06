@@ -180,7 +180,7 @@ export function CompactChatHeader({
               </span>
             ) : (
               <MiniChatSettingsPopover
-                chat={chat}
+                chat={{ ...chat, title }}
                 buttonClassName={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
                   isMini ? 'text-sm leading-tight' : 'text-sm'
                 }`}
