@@ -34,6 +34,7 @@ const console = new Console({
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const { reconcileLegacyLocalRouting } = require('./local-routing-env');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
+const { prepareLocalWorkerConfig } = require('./local-worker-config');
 const {
   resolveViteCacheSurface,
   resolveChatDocumentShellPath,
@@ -1458,6 +1459,12 @@ function resolveWorkerConfigPath(worker) {
   const configPath = path.join(cwd, worker.config);
   let source = fs.readFileSync(configPath, 'utf8');
   let changed = false;
+
+  const localSource = prepareLocalWorkerConfig(source, isolateLocalKv);
+  if (localSource !== source) {
+    source = localSource;
+    changed = true;
+  }
 
   if (!isProdMode && worker.name === 'public-api') {
     const assetsDir = resolveRemoteAccessAssetsDir();
