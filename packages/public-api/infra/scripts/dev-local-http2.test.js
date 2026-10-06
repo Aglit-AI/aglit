@@ -30,18 +30,6 @@ test('routes device UI requests to desktop Vite while keeping remote API request
   assert.doesNotMatch(source, /return isDocumentNavigation \|\|\s*\(isRemoteUiRoute/);
 });
 
-test('routes chat document navigation to app Vite before desktop chat APIs', () => {
-  const source = fs.readFileSync(path.join(__dirname, 'dev-local.js'), 'utf8');
-  const chatPageRule = source.indexOf('/^\\/chats(?:\\/[^/]+)?\\/?$/.test(normalizedPathname)');
-  const desktopApiRule = source.indexOf(
-    'LOCAL_DESKTOP_RUNTIME_EXACT_PATHS.has(normalizedPathname)'
-  );
-
-  assert.ok(chatPageRule > 0 && chatPageRule < desktopApiRule);
-  assert.match(source.slice(chatPageRule - 130, chatPageRule + 110), /isDocumentNavigation/);
-  assert.match(source.slice(chatPageRule, desktopApiRule), /return appViteTarget\(\)/);
-});
-
 test('keeps the stable local host proxy alive when one worker exits', () => {
   const source = fs.readFileSync(path.join(__dirname, 'dev-local.js'), 'utf8');
 

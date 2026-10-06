@@ -34,6 +34,10 @@ const console = new Console({
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const { reconcileLegacyLocalRouting } = require('./local-routing-env');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
+const {
+  resolveViteCacheSurface,
+  resolveChatDocumentShellPath,
+} = require('./local-vite-worktree-routing');
 const { proxyNamespacedViteHmr } = require('./local-vite-hmr-proxy');
 const { bindHttpProxyLifecycle, bindUpgradeProxyLifecycle } = require('./local-proxy-lifecycle');
 const { probeListener, noteWorkerProbe } = require('../../../../scripts/dev/listener-health');
@@ -596,9 +600,11 @@ const LOCAL_APP_VITE_PREFIXES = [
   '/@react-refresh',
   '/@vite-plugin-checker-runtime',
   '/@fs',
+  '/@id',
   '/src',
   '/shared',
   '/node_modules',
+  '/.cache/vite',
   '/assets',
 ];
 const LOCAL_APP_VITE_HMR_PATH = '/__vite_hmr_app';
@@ -800,11 +806,17 @@ function isKnownLocalDesktopViteImporter(urlLike) {
 }
 
 function isWebAppViteDepPath(pathname) {
-  return normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-web-app/');
+  return (
+    normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-web-app/') ||
+    ['app', 'web'].includes(resolveViteCacheSurface(pathname))
+  );
 }
 
 function isDesktopViteDepPath(pathname) {
-  return normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-desktop/');
+  return (
+    normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-desktop/') ||
+    resolveViteCacheSurface(pathname) === 'desktop'
+  );
 }
 
 function isRemoteSurfaceReferrer(referrer) {
@@ -955,12 +967,8 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
     return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
 
-  if (
-    String(method || 'GET').toUpperCase() === 'GET' &&
-    isDocumentNavigation &&
-    /^\/chats(?:\/[^/]+)?\/?$/.test(normalizedPathname)
-  ) {
-    return appViteTarget();
+  if (resolveChatDocumentShellPath(rawUrl, headers, method)) {
+    return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
 
   if (
@@ -2101,7 +2109,9 @@ function startLocalSubdomainHostProxy() {
       upstreamHeaders['pragma'] = 'no-cache';
     }
 
-    const upstreamPath = resolveLocalProxyRequestPath(req.url);
+    const upstreamPath =
+      (isLocalAppProxyHost && resolveChatDocumentShellPath(req.url, req.headers, req.method)) ||
+      resolveLocalProxyRequestPath(req.url);
     if (
       typeof req.url === 'string' &&
       (req.url.startsWith('/remote-access/src/') ||
