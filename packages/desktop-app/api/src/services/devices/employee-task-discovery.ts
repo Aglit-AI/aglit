@@ -84,7 +84,11 @@ const validTask = (task: Record<string, unknown>, workspaceId: string, agentId: 
 export async function readEmployeeTaskDiscovery(request: EmployeeTaskDiscoveryRequest) {
   const { delegation: scope, query } = parseEmployeeTaskDiscoveryRequest(request);
   const storage = container.resolve(FileStorageManager);
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    scope.workspaceId,
+    scope.sourceDeviceId
+  );
   if (!isEmployeeTaskDiscoveryAuthorized(scope, assignments, catalog))
     throw new Error('Employee discovery relationship revoked or unavailable');
   const authorizedAgentIds = assignments
@@ -145,13 +149,14 @@ export async function listEmployeeTasks(
     throw new Error('Employee discovery requires the original authenticated agent session');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
-  if (
-    !workspace.workspaceId ||
-    workspace.workspaceIdSource !== 'session'
-  )
+  if (!workspace.workspaceId || workspace.workspaceIdSource !== 'session')
     throw new Error('Employee discovery requires an authenticated workspace');
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    workspace.workspaceId,
+    sourceDeviceId
+  );
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('Employee signing source is not assigned to this session');
   const scopeFor = (employee: typeof self) => ({

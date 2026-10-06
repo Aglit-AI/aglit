@@ -226,7 +226,7 @@ export function isEmployeeTaskDiscoveryAuthorized(
   const target = targets[0];
   if (target.primaryLaptopDeviceId !== scope.targetDeviceId || target.agentId !== scope.agentId)
     return false;
-  // The reviewed workspace roster permits cross-reporting-team read coordination.
+  // Callers supply the roster selected from explicit squad membership before verifying the signer.
   return true;
 }
 
@@ -543,6 +543,31 @@ export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {
   };
 }
 
+/** Restrict communication to one explicit code-owned squad, independently of reporting lines. */
+export function selectEmployeeTeamAssignments(
+  assignments: readonly EmployeeDeviceAssignment[],
+  teams: readonly { managerDeviceId: string; icDeviceIds: readonly string[] }[],
+  sourceDeviceId: string
+): EmployeeDeviceAssignment[] {
+  if (!sourceDeviceId) return [];
+  const members = teams.map(team => [team.managerDeviceId, ...team.icDeviceIds]);
+  const selected = members.filter(devices => devices.includes(sourceDeviceId));
+  if (selected.length !== 1 || new Set(selected[0]).size !== selected[0].length) return [];
+  const deviceIds = new Set(selected[0]);
+  // Missing, duplicate, or overlapping assignments cannot enlarge the trusted roster.
+  for (const deviceId of deviceIds) {
+    if (
+      !deviceId ||
+      members.filter(devices => devices.includes(deviceId)).length !== 1 ||
+      assignments.filter(entry => entry.primaryLaptopDeviceId === deviceId).length !== 1
+    )
+      return [];
+  }
+  const scoped = assignments.filter(entry => deviceIds.has(entry.primaryLaptopDeviceId));
+  if (new Set(scoped.map(entry => entry.employeeId)).size !== scoped.length) return [];
+  return scoped;
+}
+
 export function resolveEmployeeDelegationAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope,
   assignments: readonly EmployeeDeviceAssignment[]
@@ -591,9 +616,9 @@ export function isEmployeePeerCoordinationAction(action: string | undefined): bo
   return typeof action === 'string' && PEER_COORDINATION_ACTIONS.has(action);
 }
 
-/** Workspace colleagues; signer is sourceDeviceId, recipient is employeeId.
- * Installed workspace assignment are required on both sides. This relationship
- * authorizes team task operations without reporting-line checks.
+/** Colleagues in an already selected code-owned squad; signer is sourceDeviceId.
+ * Both consolidated boundaries must scope assignments with selectEmployeeTeamAssignments first.
+ * Within that squad, task operations do not depend on reporting lines.
  */
 export function resolveEmployeePeerAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope,
