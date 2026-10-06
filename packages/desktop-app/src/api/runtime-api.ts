@@ -76,7 +76,11 @@ import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { bindSessionRequestDevice, readSessionRequestBinding } from './sessionRequestScope';
+import {
+  bindSessionRequestDevice,
+  readSessionRequestBinding,
+  type ApprovalOwnerScope,
+} from './sessionRequestScope';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { extractSessionIdFromSessionAssetPath } from '../utils/sessionAssetPath';
 
@@ -2973,10 +2977,14 @@ export class RuntimeAPI {
     return this.context === 'remote' ? rewriteRemotePathForRuntime(path) : path;
   }
 
-  private withRemoteApprovalScope(path: string, sessionId: string | undefined): string {
+  private withRemoteApprovalScope(
+    path: string,
+    sessionId: string | undefined,
+    scope?: ApprovalOwnerScope
+  ): string {
     if (this.context !== 'remote') return path;
     const targetSessionId = sessionId?.trim();
-    const binding = targetSessionId ? readSessionRequestBinding(targetSessionId) : null;
+    const binding = targetSessionId ? readSessionRequestBinding(targetSessionId, scope) : null;
     if (!binding?.deviceId?.trim()) {
       throw new Error('A saved chat owner is required for a remote tool approval decision');
     }
@@ -4215,6 +4223,7 @@ export class RuntimeAPI {
       sessionId?: string;
       reason?: string;
       manualActionId?: string;
+      ownerScope?: ApprovalOwnerScope;
     }
   ): Promise<PendingToolApprovalResponse> {
     const normalizedToolExecutionId = toolExecutionId.trim();
@@ -4233,7 +4242,8 @@ export class RuntimeAPI {
       this.getRoutePath(RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
       }),
-      options?.sessionId
+      options?.sessionId,
+      options?.ownerScope
     );
     return makeRequest<PendingToolApprovalResponse>(
       this.context,
@@ -4253,7 +4263,12 @@ export class RuntimeAPI {
 
   async rejectPendingTool(
     toolExecutionId: string,
-    options: { agentId?: string; sessionId?: string; reason: string }
+    options: {
+      agentId?: string;
+      sessionId?: string;
+      reason: string;
+      ownerScope?: ApprovalOwnerScope;
+    }
   ): Promise<{ success: boolean }> {
     const normalizedToolExecutionId = toolExecutionId.trim();
     if (!normalizedToolExecutionId) {
@@ -4271,7 +4286,8 @@ export class RuntimeAPI {
       this.getRoutePath(RuntimeApiEndpoint.REJECT_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
       }),
-      options.sessionId
+      options.sessionId,
+      options.ownerScope
     );
     return makeRequest<{ success: boolean }>(
       this.context,

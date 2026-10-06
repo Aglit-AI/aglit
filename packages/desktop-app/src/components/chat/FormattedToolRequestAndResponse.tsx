@@ -26,7 +26,6 @@ import { resolveToolDetailExecution } from './shared/toolDetailExecution';
 import {
   AppOpenRequestPreview,
   AppOpenResponsePreview,
-  AppViewPreview,
   BrowserCheckDownloadProgressPreview,
   BrowserDownloadPreview,
   BrowserJavaScriptPreview,
@@ -39,8 +38,8 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import { BrowserActionPreview } from './tool-previews/BrowserActionPreview';
-import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
+import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import {
   StandardVisualActionPreview,

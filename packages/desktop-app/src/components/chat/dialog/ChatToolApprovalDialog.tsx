@@ -5,7 +5,10 @@ import { memo, useCallback } from 'react';
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 
+import type { ApprovalOwnerScope } from '../../../api/sessionRequestScope';
+import { PendingToolApprovalsDialog } from '../PendingToolApprovalsDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
+import { rememberApprovalDialogDismissals } from './useToolApprovalUI';
 
 type TrackChatInteraction = (
   eventName: string,
@@ -39,6 +42,11 @@ type ApproveTool = (
 ) => Promise<void>;
 
 type ChatToolApprovalDialogProps = {
+  pendingApprovals?: SessionPausedAction[];
+  ownerScope?: ApprovalOwnerScope;
+  taskTitle?: string;
+  ticketId?: string;
+  taskId?: string;
   pendingApproval: SessionPausedAction | null;
   shouldShow: boolean;
   approvalExecution: ToolExecutionRecord | null;
@@ -54,6 +62,11 @@ type ChatToolApprovalDialogProps = {
 };
 
 export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
+  pendingApprovals = [],
+  ownerScope,
+  taskTitle,
+  ticketId,
+  taskId,
   pendingApproval,
   shouldShow,
   approvalExecution,
@@ -68,6 +81,11 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
   onRequestToolRejection,
 }: ChatToolApprovalDialogProps) {
   const handleClose = useCallback(() => {
+    if (sessionId)
+      rememberApprovalDialogDismissals(
+        sessionId,
+        pendingApprovals.map(approval => approval.id)
+      );
     if (pendingApproval) {
       trackChatInteraction('chat_tool_approval_dismissed', {
         approval_id: pendingApproval.id,
@@ -78,7 +96,7 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
       });
     }
     onDismiss();
-  }, [onDismiss, pendingApproval, trackChatInteraction]);
+  }, [onDismiss, pendingApproval, pendingApprovals, sessionId, trackChatInteraction]);
 
   const handleApprove = useCallback(() => {
     if (!isNativeApprovalPausedAction(pendingApproval)) {
@@ -117,8 +135,35 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
     return null;
   }
 
+  const grouped = [
+    ...new Map(
+      [...pendingApprovals, pendingApproval]
+        .filter(approval => isNativeApprovalPausedAction(approval) && approval.status === 'pending')
+        .map(approval => [approval.id, approval])
+    ).values(),
+  ];
+  if (grouped.length > 1 && sessionId) {
+    return (
+      <PendingToolApprovalsDialog
+        identity={JSON.stringify([ownerScope, sessionId])}
+        items={grouped.map(approval => ({
+          approval,
+          sessionId,
+          agentId: ownerScope?.agentId ?? approval.agentId,
+          deviceId: ownerScope?.deviceId,
+          workspaceId: ownerScope?.workspaceId,
+          title: taskTitle,
+          ticketId,
+          taskId,
+        }))}
+        onClose={handleClose}
+      />
+    );
+  }
+
   return (
     <ToolDetailDialog
+      approvalContext={[ticketId, taskTitle].filter(Boolean).join(' · ')}
       execution={approvalExecution}
       pendingApproval={pendingApproval}
       onClose={handleClose}

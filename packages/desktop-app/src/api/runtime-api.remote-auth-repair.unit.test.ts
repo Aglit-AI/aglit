@@ -9,6 +9,7 @@ let mockAuthBootstrapCount = 0;
 let mockRemoteRuntimeEnabled = true;
 let mockRemoteScopeDeviceId: string | null = 'device-test';
 const mockOpenChats: Array<{ sessionId: string; deviceId: string; agentId: string }> = [];
+const mockScopedConversationLookup = jest.fn();
 const mockScopedRequest = jest.fn<
   (scope: { deviceId: string }, path: string, method: string, body: unknown) => Promise<unknown>
 >(async () => ({ success: true, result: { success: true } }));
@@ -184,7 +185,9 @@ jest.mock('../stores/webChatDockStore', () => ({
   useWebChatDockStore: { getState: () => ({ chats: mockOpenChats }) },
 }));
 jest.mock('../stores/sessionConversationStore', () => ({
-  useSessionConversationStore: { getState: () => ({ getConversation: () => null }) },
+  useSessionConversationStore: {
+    getState: () => ({ getConversation: mockScopedConversationLookup }),
+  },
 }));
 jest.mock('./scoped-remote-request', () => ({
   requestScopedRemoteJson: mockScopedRequest,
@@ -241,6 +244,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       })
     );
     jest.clearAllMocks();
+    mockScopedConversationLookup.mockReset();
     global.fetch = jest.fn() as unknown as typeof fetch;
     resetDesktopStreamStartRequestCoalescingForTests();
     window.localStorage.clear();
@@ -1036,6 +1040,46 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     ).rejects.toThrow('saved chat owner');
     expect(mockScopedRequest).not.toHaveBeenCalled();
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('routes an explicit hydrated owner without a dock descriptor and keeps session scope in the body', async () => {
+    mockOpenChats.length = 0;
+    const ownerScope = {
+      deviceId: 'owner-device',
+      workspaceId: 'owner-team',
+      agentId: 'agent-owner',
+    };
+    mockScopedConversationLookup.mockImplementation((sessionId: string, scope: unknown) =>
+      sessionId === 'session-test' && JSON.stringify(scope) === JSON.stringify(ownerScope)
+        ? { id: sessionId, agentId: ownerScope.agentId, sessionContext: ownerScope }
+        : null
+    );
+    const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { subtle: {} } });
+    try {
+      const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-selected' });
+      await api.approvePendingTool('approval-test', {
+        agentId: 'agent-owner',
+        sessionId: 'session-test',
+        ownerScope,
+      });
+      await api.rejectPendingTool('approval-test', {
+        agentId: 'agent-owner',
+        sessionId: 'session-test',
+        reason: 'No',
+        ownerScope,
+      });
+      for (const [scope, path, method, body] of mockScopedRequest.mock.calls) {
+        expect(scope).toEqual({ deviceId: 'owner-device', workspaceId: 'owner-team' });
+        expect(path).toContain('deviceId=owner-device');
+        expect(method).toBe('POST');
+        expect(body).toMatchObject({ agentId: 'agent-owner', targetSessionId: 'session-test' });
+        expect(body).not.toHaveProperty('ownerScope');
+      }
+      expect(mockScopedRequest).toHaveBeenCalledTimes(2);
+    } finally {
+      if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    }
   });
 
   it('does not substitute the selected employee for an omitted approval owner', async () => {

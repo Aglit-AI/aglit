@@ -20,6 +20,7 @@ import { container } from 'tsyringe';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import type { PausedToolService } from './paused-tool-service';
@@ -48,15 +49,18 @@ describe('native approval MCP pause', () => {
     for (const service of services.splice(0)) service.backgroundManager.shutdown();
   });
   it.each([
-    ['p1_file', 'view', 'approved'],
-    ['p1_passwords', 'login', 'approved'],
-    ['p1_passwords', 'autofill', 'approved'],
-    ['p1_passwords', 'login', 'rejected'],
-    ['p1_passwords', 'get', 'not_required'],
-    ['p1_passwords', 'default', 'not_required'],
+    ['p1_file', 'view', 'approved', 'dead'],
+    ['p1_passwords', 'login', 'approved', 'dead'],
+    ['p1_passwords', 'autofill', 'approved', 'dead'],
+    ['p1_file', 'view', 'approved', 'live'],
+    ['p1_file', 'view', 'approved', 'execution_error'],
+    ['p1_file', 'view', 'approved', 'persistence_error'],
+    ['p1_passwords', 'login', 'rejected', 'dead'],
+    ['p1_passwords', 'get', 'not_required', 'dead'],
+    ['p1_passwords', 'default', 'not_required', 'dead'],
   ] as const)(
-    'keeps %s %s outstanding until native approval is %s',
-    async (toolName, action, status) => {
+    'keeps %s %s outstanding until native approval is %s (%s provider)',
+    async (toolName, action, status, scenario) => {
       const harness = await createDesktopAppTestHarness();
       const service = harness.agentManagementService as any;
       services.push(service);
@@ -64,19 +68,31 @@ describe('native approval MCP pause', () => {
         applyChatSessionTaskLifecycleEvent: jest.fn().mockResolvedValue(undefined),
         resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
       } as unknown as TaskService);
-      jest.spyOn(service, 'logToolExecution').mockResolvedValue(undefined);
+      const completionOrder: string[] = [];
+      jest.spyOn(service, 'logToolExecution').mockImplementation(async () => {
+        completionOrder.push('persist');
+        if (scenario === 'persistence_error') throw new Error('Synthetic persistence failure');
+      });
+      jest.spyOn(service, 'isSessionProviderActive').mockReturnValue(scenario === 'live');
+      const resume = jest
+        .spyOn(service, 'resumeAfterDeferredToolCompletion')
+        .mockImplementation(async () => {
+          completionOrder.push('resume');
+        });
       jest.spyOn(service, 'getLiveStreamController').mockReturnValue(null);
       const notifyApproval = jest
         .spyOn(service, 'sendToolApprovalPushNotification')
         .mockResolvedValue(undefined);
       const pausedToolService = service.toolApprovalService as PausedToolService;
-      const sessionId = `session-native-approval-${toolName}-${action}-${status}`;
+      const sessionId = `session-native-approval-${toolName}-${action}-${status}-${scenario}-${randomUUID()}`;
       const executeTool = jest
         .spyOn(harness.toolsProviderService, 'executeTool')
         .mockResolvedValue({
           content: [{ type: 'text', text: 'Synthetic execution complete' }],
           isError: false,
         });
+      if (scenario === 'execution_error')
+        executeTool.mockRejectedValue(new Error('Synthetic tool failure'));
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'native-approval-pause-'));
       (harness.storage as any).userDataRoot = tmpRoot;
       Object.defineProperty(harness.storage, 'userDataPath', {
@@ -137,6 +153,7 @@ describe('native approval MCP pause', () => {
       if (status === 'not_required') {
         await pending;
         expect(executeError).toBeNull();
+        expect(state.payload?.error).toBeUndefined();
         expect(pausedToolService.listPendingApprovalsForSession(sessionId)).toHaveLength(0);
         expect(executeTool).toHaveBeenCalledTimes(1);
         expect(executeTool.mock.calls[0]?.[2]?.approvedExecution).toBe(false);
@@ -170,6 +187,8 @@ describe('native approval MCP pause', () => {
 
       pausedToolService.resolvePendingApproval(pendingEntryId!, { status });
       await pending;
+      expect(executeError).toBeNull();
+      if (scenario !== 'execution_error') expect(state.payload?.error).toBeUndefined();
 
       expect(res.json).toHaveBeenCalled();
       const payloadText = JSON.stringify(state.payload ?? {});
@@ -179,8 +198,24 @@ describe('native approval MCP pause', () => {
       if (status === 'approved') {
         expect(executeTool).toHaveBeenCalledTimes(1);
         expect(executeTool.mock.calls[0]?.[2]?.approvedExecution).toBe(true);
+        if (scenario === 'live' || scenario === 'persistence_error') {
+          expect(resume).not.toHaveBeenCalled();
+          expect(completionOrder).toEqual(['persist']);
+          fs.rmSync(tmpRoot, { recursive: true, force: true });
+          return;
+        }
+        expect(resume).toHaveBeenCalledTimes(1);
+        expect(resume).toHaveBeenCalledWith(
+          expect.objectContaining({
+            agentId: 'root-agent',
+            sessionId,
+            toolResult: expect.objectContaining({ isError: scenario === 'execution_error' }),
+          })
+        );
+        expect(completionOrder).toEqual(['persist', 'resume']);
       } else {
         expect(executeTool).not.toHaveBeenCalled();
+        expect(resume).not.toHaveBeenCalled();
       }
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
