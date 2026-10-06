@@ -9,7 +9,7 @@ $defs:
       action:
         type: string
         const: get
-        description: Action to perform.
+        description: Read an authorized task and return chatLink for its original conversation when a complete binding exists. Never creates a chat or grants access.
         x_aglit_ai_action_presentation:
           get:
             actionLabel: View Task
@@ -37,4 +37,7 @@ $defs:
       task:
         $ref: '#/$defs/TaskDef'
         description: Task.
+      chatLink:
+        type: [string, 'null']
+        description: Canonical workspace-scoped relative chat URL for the original bound conversation. Null when the binding is missing or incomplete. Use this returned link rather than constructing a URL. Opening it still requires chat authorization.
     additionalProperties: false

@@ -94,6 +94,29 @@ describe('canonical project progress authorization', () => {
 });
 
 describe('TaskTool', () => {
+  it('returns the canonical original-chat link only after workspace-authorized lookup', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'session' });
+    const task = { id: 'task-link', name: 'Original conversation', status: 'active', workspaceId: 'workspace',
+      chatSessionId: 'original-session', trigger: [], sequence: { steps: [] },
+      delegatedExecution: { role: 'manager', employeeDeviceId: 'original-device', employeeAgentId: 'original-agent' },
+      createdAt: '2026-10-03T00:00:00Z', updatedAt: '2026-10-03T00:00:00Z' };
+    const service = { getTaskForLifecycle: jest.fn().mockResolvedValue(task),
+      attachCanonicalProgress: jest.fn(async (rows: any[]) => rows) };
+    const tool = new TaskTool(service as any, {} as any);
+    const read = () => tool.execute({ action: 'get', taskId: task.id }, { agentId: 'manager', sessionId: 'caller-chat' } as any);
+    const result = await read();
+    expect(result.isError).toBe(false);
+    expect(result._meta.result.chatLink).toBe('/employees/original-device/chats/task-link?workspaceId=workspace');
+    expect(JSON.stringify(result.content)).toContain('Open original task chat');
+    service.getTaskForLifecycle.mockResolvedValue({ ...task, chatSessionId: undefined });
+    expect((await read())._meta.result.chatLink).toBeNull();
+    service.getTaskForLifecycle.mockResolvedValue(task);
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'foreign', workspaceIdSource: 'session' });
+    const denied = await read();
+    expect(denied.isError).toBe(true);
+    expect(JSON.stringify(denied)).not.toContain('/employees/original-device');
+  });
+
   it('forwards attention updates through the authorized canonical update', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: 'workspace', defaultWorkspaceId: 'workspace' });
     const task = { id: 'attention-task', name: 'Finish proof', status: 'active', workspaceId: 'workspace', trigger: [], sequence: { tool: { id: 'chat', type: 'call-tool', config: { toolId: 'p1_chat', agentId: 'manager', arguments: {} } } } };

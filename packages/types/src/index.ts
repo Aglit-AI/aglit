@@ -3,6 +3,7 @@
  * Shared TypeScript types for Aglit AI
  */
 export type { WorkspaceToolHint, WorkspaceEmployeeTeam } from './workspace-tool-hints';
+export { buildTaskChatRouteLink } from './task-chat-route-link';
 export {
   selectEmployeeRealtimeVoice,
   OPENAI_CODEX_REALTIME_VOICES,
