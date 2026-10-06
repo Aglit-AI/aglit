@@ -22,7 +22,11 @@ const scope = {
   requestId: 'request',
 };
 const assignments = [
-  { employeeId: 'manager', agentId: 'manager-agent', primaryLaptopDeviceId: 'source' },
+  {
+    employeeId: 'manager',
+    agentId: 'manager-agent',
+    primaryLaptopDeviceId: 'source',
+  },
   {
     employeeId: 'employee',
     agentId: 'ic-agent',
@@ -38,6 +42,22 @@ const catalog = {
 };
 const body = { method: 'employee/capacity', delegation: scope };
 const route = '/remote-access/api/agents/ic-agent/tools/execute';
+const teamKeys = Object.fromEntries(
+  ['source', 'target', 'peer', 'peer-laptop'].map(id => [
+    id,
+    generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    }).publicKey,
+  ])
+);
+function enrolledAssignments(values: typeof assignments, targetKey = teamKeys.target) {
+  return values.map(entry => ({
+    ...entry,
+    primaryLaptopPublicKey:
+      entry.primaryLaptopDeviceId === 'target' ? targetKey : teamKeys[entry.primaryLaptopDeviceId],
+  }));
+}
 
 function load(filename: string, mocks: Record<string, unknown>) {
   const code = ts.transpileModule(readFileSync(filename, 'utf8'), {
@@ -71,26 +91,63 @@ function load(filename: string, mocks: Record<string, unknown>) {
 test('team coordination admits normal tasks and cross-team work without receipt authority', () => {
   const binding = load(path.resolve(__dirname, '../services/devices/employee-task-binding.ts'), {
     '@aglit-ai/types/employee-task-delegation': contract,
-    '../task/task-definition-contract': { getTaskDefinitionAgentId: (task: any) => task.sequence.tool.config.agentId },
+    '../task/task-definition-contract': {
+      getTaskDefinitionAgentId: (task: any) => task.sequence.tool.config.agentId,
+    },
   });
-  const signedScope = { ...scope, originSessionId: 'sender-chat', employeeTaskId: '63b0c4bf-e6d7-409b-81f6-b7f52d7dd7e6' };
-  const task = { id: signedScope.employeeTaskId, workspaceId: scope.workspaceId,
-    sequence: { tool: { config: { agentId: scope.agentId } } } };
-  const delegatedTask = { ...task, sequence: { tool: { config: { agentId: scope.agentId,
-    metadata: { employeeTaskDelegation: { ...signedScope, sourceDeviceId: scope.sourceDeviceId, managerEmployeeId: 'other-team' } },
-  } } } };
+  const signedScope = {
+    ...scope,
+    originSessionId: 'sender-chat',
+    employeeTaskId: '63b0c4bf-e6d7-409b-81f6-b7f52d7dd7e6',
+  };
+  const task = {
+    id: signedScope.employeeTaskId,
+    workspaceId: scope.workspaceId,
+    sequence: { tool: { config: { agentId: scope.agentId } } },
+  };
+  const delegatedTask = {
+    ...task,
+    sequence: {
+      tool: {
+        config: {
+          agentId: scope.agentId,
+          metadata: {
+            employeeTaskDelegation: {
+              ...signedScope,
+              sourceDeviceId: scope.sourceDeviceId,
+              managerEmployeeId: 'other-team',
+            },
+          },
+        },
+      },
+    },
+  };
   for (const action of ['get', 'get_run', 'list_runs', 'continue']) {
     assert.doesNotThrow(() => binding.assertEmployeeTaskBinding(task, signedScope, action));
-    assert.doesNotThrow(() => binding.assertEmployeeTaskBinding(delegatedTask, signedScope, action));
-    for (const invalid of [{ ...task, workspaceId: 'other' }, { ...task, id: 'other' },
-      { ...task, sequence: { tool: { config: { agentId: 'other-agent' } } } }]) {
+    assert.doesNotThrow(() =>
+      binding.assertEmployeeTaskBinding(delegatedTask, signedScope, action)
+    );
+    for (const invalid of [
+      { ...task, workspaceId: 'other' },
+      { ...task, id: 'other' },
+      { ...task, sequence: { tool: { config: { agentId: 'other-agent' } } } },
+    ]) {
       assert.throws(() => binding.assertEmployeeTaskBinding(invalid, signedScope, action));
     }
   }
-  for (const action of ['run', 'update', 'cancel', 'resume', 'pause_until', 'approve_pending_tool']) {
+  for (const action of [
+    'run',
+    'update',
+    'cancel',
+    'resume',
+    'pause_until',
+    'approve_pending_tool',
+  ]) {
     // Roster authorization controls lifecycle actions before the resource ownership check.
     assert.doesNotThrow(() => binding.assertEmployeeTaskBinding(task, signedScope, action));
-    assert.doesNotThrow(() => binding.assertEmployeeTaskBinding(delegatedTask, signedScope, action));
+    assert.doesNotThrow(() =>
+      binding.assertEmployeeTaskBinding(delegatedTask, signedScope, action)
+    );
   }
 });
 
@@ -120,7 +177,10 @@ test('capacity contract rejects task/tool injection, unknown aliases and indirec
   for (const invalid of [
     { ...body, params: { name: 'p1_system' } },
     { ...body, method: 'tools/call' },
-    { ...body, delegation: { ...scope, employeeTaskId: 'et-' + 'a'.repeat(40) } },
+    {
+      ...body,
+      delegation: { ...scope, employeeTaskId: 'et-' + 'a'.repeat(40) },
+    },
     { ...body, delegation: { ...scope, workspace_id: 'workspace' } },
   ]) {
     assert.throws(() => contract.parseEmployeeCapacityRequest(invalid));
@@ -179,7 +239,6 @@ test('capacity contract rejects task/tool injection, unknown aliases and indirec
   for (const invalid of [
     { ...scope, employeeId: 'manager' },
     { ...scope, sourceDeviceId: 'target' },
-    { ...scope, workspaceId: 'other' },
     { ...scope, agentId: 'another-agent' },
   ]) {
     assert.equal(
@@ -187,6 +246,12 @@ test('capacity contract rejects task/tool injection, unknown aliases and indirec
       false
     );
   }
+  // Middleware loads the roster for the signed workspace and verifies enrolled keys.
+  // A second static device catalog must not veto a valid installed roster.
+  assert.equal(
+    contract.isEmployeeTaskDelegationAuthorized(scope, assignments as any, { devices: [] } as any),
+    true
+  );
 });
 
 test('public boundary permits only signed direct-report snapshot and claims replay before dispatch', async () => {
@@ -199,7 +264,12 @@ test('public boundary permits only signed direct-report snapshot and claims repl
     '@aglit-ai/types/employee-task-delegation': contract,
     '@aglit-ai/types/device-registration': common.catalog,
     '../generated-enterprise-workspaces.json': {
-      workspaces: [{ workspaceId: 'workspace', deviceAssignments: assignments }],
+      workspaces: [
+        {
+          workspaceId: 'workspace',
+          deviceAssignments: enrolledAssignments(assignments),
+        },
+      ],
     },
     '../registered-device-catalog.json': {},
     '../managed-device-registry.json': {},
@@ -210,7 +280,10 @@ test('public boundary permits only signed direct-report snapshot and claims repl
   const request = (payload: unknown, target = route) =>
     new Request(`https://console.aglit.ai${target}`, {
       method: 'POST',
-      headers: { 'x-aglit-device-id': 'source', 'x-aglit-request-nonce': 'nonce' },
+      headers: {
+        'x-aglit-device-id': 'source',
+        'x-aglit-request-nonce': 'nonce',
+      },
       body: JSON.stringify(payload),
     });
   const env = {
@@ -251,7 +324,10 @@ test('public boundary permits only signed direct-report snapshot and claims repl
   const acceptedCreate = await auth(
     request({
       method: 'tools/call',
-      params: { name: 'p1_task', arguments: { action: 'create', name: 'Create smoke' } },
+      params: {
+        name: 'p1_task',
+        arguments: { action: 'create', name: 'Create smoke' },
+      },
       delegation: createScope,
     }),
     { AGLIT_ARTIFACTS: { put: async () => ({}) } }
@@ -273,7 +349,7 @@ test('public boundary permits only signed direct-report snapshot and claims repl
   assert.equal(claims, 2, 'denied scope never reaches nonce storage or dispatch');
 });
 
-test('desktop snapshot principal needs both proofs and destination key; creates no task or session', async () => {
+test('desktop snapshot needs enrolled signature and destination key without Worker proof; creates no session', async () => {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'aglit-capacity-auth-'));
   try {
     const keys = generateKeyPairSync('rsa', {
@@ -284,7 +360,12 @@ test('desktop snapshot principal needs both proofs and destination key; creates 
     await fs.writeFile(path.join(directory, 'app-rsa-key.pem'), keys.privateKey);
     const common = sharedMocks(keys.publicKey);
     const authenticated = new WeakSet();
-    let workerValid = true;
+    let signatureValid = true;
+    const signedVerifier = common.signed.verifyThirdPartyDeviceRequest;
+    common.signed.verifyThirdPartyDeviceRequest = async () =>
+      signatureValid
+        ? signedVerifier()
+        : ({ ok: false, status: 401, code: 'invalid_signature' } as any);
     const mocks = {
       '@aglit-ai/types/employee-task-delegation': contract,
       '@aglit-ai/types/device-registration': common.catalog,
@@ -300,12 +381,17 @@ test('desktop snapshot principal needs both proofs and destination key; creates 
       '../services/asset/employee-file-transfer-scope': {},
       '../services/tool/tool-input-schema-validation': {},
       '../services/workspace/workspace-service': {
-        getManagedWorkspaceDeviceAssignments: async () => assignments,
+        getManagedWorkspaceDeviceAssignments: async () =>
+          enrolledAssignments(assignments, keys.publicKey),
       },
       '../utils/remote-worker-identity': {
-        verifyRemoteWorkerIdentity: () => ({ ok: workerValid }),
+        verifyRemoteWorkerIdentity: () => {
+          throw Error('Employee auth must not need Worker attestation');
+        },
       },
-      './employee-task-principal': { authenticatedEmployeeRequests: authenticated },
+      './employee-task-principal': {
+        authenticatedEmployeeRequests: authenticated,
+      },
     };
     const auth = load(
       path.resolve('packages/desktop-app/api/src/middleware/employee-task-delegation-auth.ts'),
@@ -342,13 +428,13 @@ test('desktop snapshot principal needs both proofs and destination key; creates 
     await auth(repeated, replay);
     assert.equal(replay.code, 409);
     assert.equal(authenticated.has(repeated), false);
-    workerValid = false;
+    signatureValid = false;
     const unsigned = request(),
       denied = response();
     await auth(unsigned, denied);
     assert.equal(denied.code, 401);
     assert.equal(authenticated.has(unsigned), false);
-    workerValid = true;
+    signatureValid = true;
     const otherKeys = generateKeyPairSync('rsa', {
       modulusLength: 2048,
       privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
@@ -424,12 +510,15 @@ test('desktop create admission claims deterministic scope without hydrating task
         },
       },
       '../services/workspace/workspace-service': {
-        getManagedWorkspaceDeviceAssignments: async () => assignments,
+        getManagedWorkspaceDeviceAssignments: async () =>
+          enrolledAssignments(assignments, keys.publicKey),
       },
       '../utils/remote-worker-identity': {
         verifyRemoteWorkerIdentity: () => ({ ok: true }),
       },
-      './employee-task-principal': { authenticatedEmployeeRequests: authenticated },
+      './employee-task-principal': {
+        authenticatedEmployeeRequests: authenticated,
+      },
     };
     const auth = load(
       path.resolve('packages/desktop-app/api/src/middleware/employee-task-delegation-auth.ts'),
@@ -562,7 +651,7 @@ test('authorized peers use a caller-scoped control session without replacing the
       getDelegatedTaskForExecution: async () => {
         throw new Error('Communication must not require a delegation replica');
       },
-      listTaskRuns: async () => [],
+      listTaskRuns: async () => [{ id: 'existing-run', sessionId: ownerSessionId }],
     };
     const mocks = {
       '@aglit-ai/types/employee-task-delegation': contract,
@@ -595,12 +684,15 @@ test('authorized peers use a caller-scoped control session without replacing the
         validateGeneratedToolInput: () => ({ ok: true }),
       },
       '../services/workspace/workspace-service': {
-        getManagedWorkspaceDeviceAssignments: async () => peerAssignments,
+        getManagedWorkspaceDeviceAssignments: async () =>
+          enrolledAssignments(peerAssignments, keys.publicKey),
       },
       '../utils/remote-worker-identity': {
         verifyRemoteWorkerIdentity: () => ({ ok: true }),
       },
-      './employee-task-principal': { authenticatedEmployeeRequests: authenticated },
+      './employee-task-principal': {
+        authenticatedEmployeeRequests: authenticated,
+      },
     };
     const auth = load(
       path.resolve('packages/desktop-app/api/src/middleware/employee-task-delegation-auth.ts'),
@@ -659,6 +751,34 @@ test('authorized peers use a caller-scoped control session without replacing the
     assert.equal(peerConfig.employeeControlScope.sourceDeviceId, peerScope.sourceDeviceId);
     assert.equal(peerConfig.employeeControlScope.originSessionId, peerScope.originSessionId);
     assert.equal(peerConfig.employeeControlScope.requestId, undefined);
+    const continuation = request('peer-request-3');
+    continuation.body.params.arguments = {
+      action: 'continue',
+      task_id: taskId,
+      run_id: 'existing-run',
+      session_id: ownerSessionId,
+    } as any;
+    const continuationResponse = response();
+    await auth(continuation as any, continuationResponse as any);
+    assert.equal(continuationResponse.code, 200);
+    assert.equal(authenticated.has(continuation), true);
+    const wrongRun = request('peer-request-4');
+    wrongRun.body.params.arguments = {
+      ...continuation.body.params.arguments,
+      run_id: 'other-run',
+    } as any;
+    const wrongResponse = response();
+    await auth(wrongRun as any, wrongResponse as any);
+    assert.equal(wrongResponse.code, 403);
+    assert.equal(authenticated.has(wrongRun), false);
+    const wrongSession = request('peer-request-5');
+    wrongSession.body.params.arguments = {
+      ...continuation.body.params.arguments,
+      session_id: 'other-session',
+    } as any;
+    const wrongSessionResponse = response();
+    await auth(wrongSession as any, wrongSessionResponse as any);
+    assert.equal(wrongSessionResponse.code, 403);
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }
@@ -684,17 +804,34 @@ test('snapshot exposes only the assigned employee workspace tasks and retains un
       updatedAt: 4000,
       resourceKey: null,
     },
-    { taskId: 'other-agent', state: 'running', enqueuedAt: 1000, updatedAt: 1000 },
-    { taskId: 'other-workspace', state: 'waiting', enqueuedAt: 1000, updatedAt: 1000 },
+    {
+      taskId: 'other-agent',
+      state: 'running',
+      enqueuedAt: 1000,
+      updatedAt: 1000,
+    },
+    {
+      taskId: 'other-workspace',
+      state: 'waiting',
+      enqueuedAt: 1000,
+      updatedAt: 1000,
+    },
   ];
   const guard = load(
     path.resolve('packages/desktop-app/api/src/services/chat/resource-pressure.ts'),
     {
-      tsyringe: { inject: () => () => {}, singleton: () => (target: unknown) => target },
+      tsyringe: {
+        inject: () => () => {},
+        singleton: () => (target: unknown) => target,
+      },
       '../core/computer-metrics-service': {},
     }
   );
-  const providerCapacity = { activeCount: 3, maxConcurrent: 3, availableSlots: 0 };
+  const providerCapacity = {
+    activeCount: 3,
+    maxConcurrent: 3,
+    availableSlots: 0,
+  };
   const services: Record<string, unknown> = {
     runs: { listCapacityRuns: async () => runs },
     tasks: {
@@ -729,7 +866,9 @@ test('snapshot exposes only the assigned employee workspace tasks and retains un
       '../core/computer-metrics-service': { ComputerMetricsService: 'metrics' },
       '../task/durable-task-runtime-store': { DurableTaskRuntimeStore: 'runs' },
       '../task/task-service': { TaskService: 'tasks' },
-      '../task/task-definition-contract': { getTaskDefinitionAgentId: (task: any) => task.agentId },
+      '../task/task-definition-contract': {
+        getTaskDefinitionAgentId: (task: any) => task.agentId,
+      },
       '../chat/resource-pressure': guard,
       '../chat/chat-orchestrator-service': {
         getAutomaticProviderCapacity: () => providerCapacity,
@@ -854,13 +993,22 @@ test('file transfer admits signed teammates at both boundaries and denies cross-
       path.resolve('packages/public-api/src/worker/remote-access/employee-task-delegation-auth.ts'),
       {
         '@aglit-ai/types/employee-task-delegation': contract,
-        '@aglit-ai/types/device-registration': { normalizeRegisteredDeviceCatalog: () => devices },
+        '@aglit-ai/types/device-registration': {
+          normalizeRegisteredDeviceCatalog: () => devices,
+        },
         '../generated-enterprise-workspaces.json': {
-          workspaces: [{ workspaceId: 'workspace', deviceAssignments: members }],
+          workspaces: [
+            {
+              workspaceId: 'workspace',
+              deviceAssignments: enrolledAssignments(members, keys.publicKey),
+            },
+          ],
         },
         '../registered-device-catalog.json': {},
         '../managed-device-registry.json': {},
-        '../managed-device-registry-types': { normalizeManagedDeviceRegistry: () => registry },
+        '../managed-device-registry-types': {
+          normalizeManagedDeviceRegistry: () => registry,
+        },
         '../third-party-api/device-signature-auth': signed,
       }
     ).authenticateEmployeeRequest;
@@ -873,7 +1021,10 @@ test('file transfer admits signed teammates at both boundaries and denies cross-
       },
     };
     const publicRequest = (m = manifest) =>
-      new Request('https://console.aglit.ai' + fileRoute, { method: 'PUT', headers: headers(m) });
+      new Request('https://console.aglit.ai' + fileRoute, {
+        method: 'PUT',
+        headers: headers(m),
+      });
     const accepted = await publicAuth(publicRequest(), env);
     assert.equal(accepted.kind, 'file');
     assert.equal(accepted.targetDeviceId, 'target');
@@ -910,23 +1061,32 @@ test('file transfer admits signed teammates at both boundaries and denies cross-
       path.resolve('packages/desktop-app/api/src/middleware/employee-task-delegation-auth.ts'),
       {
         '@aglit-ai/types/employee-task-delegation': contract,
-        '@aglit-ai/types/device-registration': { normalizeRegisteredDeviceCatalog: () => devices },
+        '@aglit-ai/types/device-registration': {
+          normalizeRegisteredDeviceCatalog: () => devices,
+        },
         '../../../../public-api/src/worker/managed-device-registry.json': {},
         '../../../../public-api/src/worker/registered-device-catalog.json': {},
         '../../../../public-api/src/worker/managed-device-registry-types': {
           normalizeManagedDeviceRegistry: () => registry,
         },
         '../../../../public-api/src/worker/third-party-api/device-signature-auth': signed,
-        tsyringe: { container: { resolve: () => ({ userDataPath: directory }) } },
+        tsyringe: {
+          container: { resolve: () => ({ userDataPath: directory }) },
+        },
         '../services/core/file-storage-manager': {},
         '../services/task/task-service': {},
         '../services/devices/employee-task-binding': {},
         '../services/tool/tool-input-schema-validation': {},
         '../services/workspace/workspace-service': {
-          getManagedWorkspaceDeviceAssignments: async () => members,
+          getManagedWorkspaceDeviceAssignments: async () =>
+            enrolledAssignments(members, keys.publicKey),
         },
-        '../utils/remote-worker-identity': { verifyRemoteWorkerIdentity: () => ({ ok: true }) },
-        './employee-task-principal': { authenticatedEmployeeRequests: authenticated },
+        '../utils/remote-worker-identity': {
+          verifyRemoteWorkerIdentity: () => ({ ok: true }),
+        },
+        './employee-task-principal': {
+          authenticatedEmployeeRequests: authenticated,
+        },
         '../services/asset/employee-file-transfer-scope': {
           authorizeEmployeeFileTransfer: async () => {
             if (!destinationValid) throw Error('Wrong session owner');
@@ -934,7 +1094,11 @@ test('file transfer admits signed teammates at both boundaries and denies cross-
         },
       }
     ).authenticateEmployeeTaskDelegation;
-    const request = () => ({ method: 'PUT', originalUrl: fileRoute, headers: headers() });
+    const request = () => ({
+      method: 'PUT',
+      originalUrl: fileRoute,
+      headers: headers(),
+    });
     const response = () => ({
       code: 200,
       status(code: number) {
