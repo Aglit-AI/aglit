@@ -540,15 +540,19 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                               sessionId: chat.sessionId,
                               workspaceId: chat.workspaceId,
                               deviceId: chat.deviceId,
+                              onOpening: () => setNotice('Opening tab or window…'),
                               onOpenFrames: () => {
                                 setNotice(null);
                                 setOpen(false);
                                 setActivityStream(stream);
                               },
-                              onFocused: () =>
+                              onFocused: () => {
+                                setNotice(null);
+                                setOpen(false);
                                 setActivityStream(current =>
                                   current?.streamId === stream.streamId ? null : current
-                                ),
+                                );
+                              },
                               onOpenHistory: () => setHistoryOpen(true),
                               onError: message => setNotice(message),
                             })

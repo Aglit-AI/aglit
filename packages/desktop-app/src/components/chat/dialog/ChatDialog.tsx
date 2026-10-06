@@ -7190,8 +7190,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       if (clickAction === 'open-desktop-fullscreen' || clickAction === 'focus-target') {
-        // Open saved frames and prepare the canonical stage without serializing
-        // its connection behind the remote target activation request.
+        // Prepare the live stage without waiting for remote activation. Only
+        // show historical frames if the exact target cannot be activated.
         const openCanonicalStage = () => {
           setActivityDialogStream(null);
           setHasExplicitPublicStreamExpansion(true);
@@ -7227,10 +7227,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           sessionId: stream.sessionId || previewSessionId,
           workspaceId: sharedWorkspaceId,
           deviceId: effectiveRemoteDeviceId,
-          onOpenFrames: () => {
-            openCanonicalStage();
-            setActivityDialogStream(stream);
-          },
+          onOpening: openCanonicalStage,
+          onOpenFrames: () => setActivityDialogStream(stream),
           onFocused: () =>
             setActivityDialogStream(current =>
               current?.streamId === stream.streamId ? null : current
