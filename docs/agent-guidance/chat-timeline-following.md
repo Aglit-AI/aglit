@@ -17,3 +17,9 @@ A pending activity scroll survives subsequent tool refreshes with the same keys
 before the next animation frame. Updates share one queued frame and use the
 latest scroll callback. Session changes, history loading and unmounting cancel
 the queue; reader intent and pending history restoration are rechecked at execution.
+
+The user → thought → speak regression must render the actual timeline and assert
+that the speak card's bounding rectangle is inside the scroll viewport. A hook
+test that only asserts a scroll callback does not establish this behavior. The
+focused browser component test is `TextChatTimeline.autoscroll.layout.test.cjs`;
+it also checks that arriving speech preserves deliberate history reading.
