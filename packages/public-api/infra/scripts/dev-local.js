@@ -2236,6 +2236,7 @@ function startLocalSubdomainHostProxy() {
             cert: tlsCerts.cert,
             key: tlsCerts.key,
             allowHTTP1: true,
+            maxSessionMemory: 64,
             // Vite's module graph can fan out to hundreds of requests. Let the
             // browser queue them instead of exhausting HTTP/2 session memory.
             settings: { maxConcurrentStreams: 32 },
@@ -2243,6 +2244,15 @@ function startLocalSubdomainHostProxy() {
           requestListener
         )
       : http.createServer(requestListener);
+
+  server.on('sessionError', error => {
+    console.warn('[subdomain-host-proxy] HTTP/2 session failed:', error.code);
+  });
+  server.on('stream', stream => {
+    stream.on('error', error => {
+      console.warn('[subdomain-host-proxy] HTTP/2 stream failed:', error.code, stream.rstCode);
+    });
+  });
 
   server.on('upgrade', (req, socket, head) => {
     const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
