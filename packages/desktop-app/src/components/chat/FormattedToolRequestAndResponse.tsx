@@ -40,6 +40,7 @@ import {
 } from './tool-previews';
 import { BrowserActionPreview } from './tool-previews/BrowserActionPreview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
+import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import {
   StandardVisualActionPreview,
@@ -2432,7 +2433,15 @@ function FormattedToolRequestAndResponseComponent({
           />
         );
       }
-      return showResponse ? fallbackResponse : fallbackRequest;
+      return (
+        <EmployeeActionPreview
+          args={argsRecord}
+          result={result}
+          metadata={componentPreviewMeta}
+          isError={execution.isError}
+          response={showResponse}
+        />
+      );
     }
 
     // System - Task (unified: create, update, delete, clone, list, get)
