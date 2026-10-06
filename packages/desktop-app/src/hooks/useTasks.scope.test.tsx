@@ -187,6 +187,49 @@ beforeEach(() => {
 afterEach(() => clients.splice(0).forEach(client => client.clear()));
 
 describe('authenticated task cache boundaries', () => {
+  it('loads the requested employee without a client workspace ID and retains server scope', async () => {
+    mockRemote = true;
+    mockExecute.mockResolvedValue({
+      success: true,
+      data: {
+        tasks: [
+          {
+            id: 'team-task',
+            name: 'Team task',
+            workspaceId: 'server-team',
+            status: 'active',
+            trigger: [],
+            sequence: {},
+          },
+        ],
+      },
+    });
+    const { result } = renderHook(
+      () =>
+        useTasks({
+          scopes: [
+            {
+              deviceId: 'manager-device',
+              workspaceId: '',
+              agentId: 'manager-agent',
+            },
+          ],
+          live: true,
+        }),
+      { wrapper: wrapper() }
+    );
+    await waitFor(() => expect(result.current.data[0]?.id).toBe('team-task'));
+    expect(mockExecute.mock.calls[0][0].deviceId).toBe('manager-device');
+    expect(mockExecute.mock.calls[0][0].workspaceId).toBeUndefined();
+    expect(result.current.data[0]).toMatchObject({
+      __remoteWorkspaceId: 'server-team',
+    });
+    expect(subscribeTaskChanges).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ deviceId: 'manager-device', workspaceId: '' }),
+      expect.any(Function)
+    );
+  });
   const task = (id: string) => ({
     id,
     name: id,
@@ -201,17 +244,26 @@ describe('authenticated task cache boundaries', () => {
       change = callback;
       return release;
     });
-    mockExecute.mockResolvedValue({ success: true, data: { tasks: [task('before')] } });
+    mockExecute.mockResolvedValue({
+      success: true,
+      data: { tasks: [task('before')] },
+    });
     const { result, unmount } = renderHook(() => useTasks({ live: true, scopes: [managerScope] }), {
       wrapper: wrapper(),
     });
     await waitFor(() => expect(result.current.data[0]?.id).toBe('before'));
     expect(subscribeTaskChanges).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ deviceId: 'manager-device', workspaceId: 'workspace-a' }),
+      expect.objectContaining({
+        deviceId: 'manager-device',
+        workspaceId: 'workspace-a',
+      }),
       expect.any(Function)
     );
-    mockExecute.mockResolvedValue({ success: true, data: { tasks: [task('after')] } });
+    mockExecute.mockResolvedValue({
+      success: true,
+      data: { tasks: [task('after')] },
+    });
     act(() => change());
     await waitFor(() => expect(result.current.data[0]?.id).toBe('after'));
     unmount();
@@ -516,7 +568,13 @@ describe('Tasks mutation directory readiness', () => {
       data:
         args.action === 'cancel'
           ? { action: 'cancel', cancelled: true }
-          : { task: { id: 'employee-task', name: 'Hourly Standup', status: 'completed' } },
+          : {
+              task: {
+                id: 'employee-task',
+                name: 'Hourly Standup',
+                status: 'completed',
+              },
+            },
     }));
     const { result } = renderHook(useActions, {
       initialProps: { scope: managerScope, ready: true },

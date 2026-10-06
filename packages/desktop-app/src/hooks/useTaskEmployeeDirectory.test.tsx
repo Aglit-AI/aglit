@@ -36,7 +36,9 @@ const mike = {
 const mockExecute = executeTool as jest.Mock;
 const clients: QueryClient[] = [];
 const wrapper = () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
   clients.push(client);
   return ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -48,6 +50,30 @@ afterEach(() => {
 });
 
 describe('task employee directory scope', () => {
+  it('loads a team directory without a client workspace ID', async () => {
+    mockExecute.mockResolvedValue({
+      success: true,
+      data: { action: 'list', self: manager, employees: [mike] },
+    });
+    const { result } = renderHook(
+      () =>
+        useTaskEmployeeDirectory(
+          {
+            deviceId: 'manager-device',
+            workspaceId: '',
+            agentId: 'shared-agent',
+          },
+          true
+        ),
+      { wrapper: wrapper() }
+    );
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(mockExecute.mock.calls[0][0].args).toEqual({ action: 'list' });
+    expect(result.current.employees.map(employee => employee.employeeId)).toEqual([
+      'manager',
+      'mike',
+    ]);
+  });
   it('resolves the manager explicitly from an employee route, with no task-list fanout', async () => {
     mockExecute.mockImplementation(async ({ deviceId }) => ({
       success: true,
@@ -62,7 +88,11 @@ describe('task employee directory scope', () => {
     const { result } = renderHook(
       () =>
         useTaskEmployeeDirectory(
-          { deviceId: 'mike-device', workspaceId: 'workspace-a', agentId: 'shared-agent' },
+          {
+            deviceId: 'mike-device',
+            workspaceId: 'workspace-a',
+            agentId: 'shared-agent',
+          },
           true
         ),
       { wrapper: wrapper() }
@@ -92,13 +122,20 @@ describe('task employee directory scope', () => {
   it('fails closed when the manager directory is inaccessible', async () => {
     mockExecute.mockImplementation(async ({ deviceId }) =>
       deviceId === 'mike-device'
-        ? { success: true, data: { action: 'list', self: mike, manager, employees: [] } }
+        ? {
+            success: true,
+            data: { action: 'list', self: mike, manager, employees: [] },
+          }
         : { success: false, error: 'Forbidden' }
     );
     const { result } = renderHook(
       () =>
         useTaskEmployeeDirectory(
-          { deviceId: 'mike-device', workspaceId: 'workspace-a', agentId: 'shared-agent' },
+          {
+            deviceId: 'mike-device',
+            workspaceId: 'workspace-a',
+            agentId: 'shared-agent',
+          },
           true
         ),
       { wrapper: wrapper() }
@@ -112,7 +149,10 @@ describe('task employee directory scope', () => {
   it('does not carry the previous directory across workspace changes', async () => {
     mockExecute.mockImplementation(async ({ workspaceId }) =>
       workspaceId === 'workspace-a'
-        ? { success: true, data: { action: 'list', self: manager, employees: [mike] } }
+        ? {
+            success: true,
+            data: { action: 'list', self: manager, employees: [mike] },
+          }
         : { success: false, error: 'Forbidden' }
     );
     const { result, rerender } = renderHook(
