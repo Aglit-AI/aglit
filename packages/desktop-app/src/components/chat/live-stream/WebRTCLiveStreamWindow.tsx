@@ -236,6 +236,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     agentId: deviceDesktop ? deviceOwnerAgentId : suppliedAgentId,
     workspaceId,
     deviceId,
+    initialDeviceId: event.registeredDeviceId,
   });
   const agentId = deviceDesktop
     ? (assignedDevices.ownerAgentId ?? deviceOwnerAgentId ?? undefined)
@@ -261,8 +262,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   ]);
   const usesAssignedDeviceMedia = Boolean(registeredDeviceId && registeredDeviceId !== deviceId);
   const selectedMediaEvent = useMemo(
-    () => (usesAssignedDeviceMedia ? { ...event, frames: [], displayBounds: undefined } : event),
-    [event, usesAssignedDeviceMedia]
+    () =>
+      usesAssignedDeviceMedia && registeredDeviceId !== event.registeredDeviceId
+        ? { ...event, frames: [], displayBounds: undefined }
+        : event,
+    [event, usesAssignedDeviceMedia, registeredDeviceId]
   );
   const selectedPeripheral = Boolean(
     registeredDeviceId && assignedDevices.selected?.kind !== 'laptop'

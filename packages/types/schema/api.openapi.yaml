@@ -4138,6 +4138,10 @@ components:
       properties:
         streamId:
           type: string
+        registeredDeviceId:
+          type: string
+          minLength: 1
+          description: Backend-resolved assigned screen target. Routing context only; viewers must authorize it in the chat workspace.
         appId:
           type: string
         appName:
