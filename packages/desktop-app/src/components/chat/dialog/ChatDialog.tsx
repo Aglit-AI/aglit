@@ -5657,9 +5657,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             JSON.stringify({
               name: error instanceof Error ? error.name : 'UnknownError',
               status: typeof error?.status === 'number' ? error.status : undefined,
+              message: error instanceof Error ? error.message : undefined,
             })
           );
-          showError('Unable to start voice. Check microphone access and try again.');
+          showError(
+            error?.name === 'NotAllowedError'
+              ? 'Microphone permission is required for Voice.'
+              : error instanceof Error && error.message.trim()
+                ? error.message
+                : 'Unable to start voice. Please try again.'
+          );
           setIsVoiceMode(false);
         });
       } else if (windowed && recordingState === 'idle' && mode !== 'voice') {
