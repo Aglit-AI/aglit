@@ -267,9 +267,6 @@ export const navigateInBackground = async (
       ...(overrides.displayNumber !== undefined ? { displayNumber: overrides.displayNumber } : {}),
       url,
       openInBackground: true,
-      background: true,
-      active: false,
-      ...(target.tabId === undefined ? { openInNewTab: true } : {}),
     },
     `${reasonPrefix}: navigate`
   );
@@ -617,6 +614,53 @@ export const buildFailureResult = (
 
 export const accountChooserUrl = (continueUrl: string): string =>
   `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`;
+
+/** Capture the final owned tab, never a navigation frame or an ambient image. */
+export const captureRenderedResult = async (
+  runtime: RuntimeFns,
+  target: Target,
+  result: GoogleWorkspaceActionResult
+): Promise<GoogleWorkspaceActionResult> => {
+  if (!result.success) return result;
+  const { capturePath: _capturePath, screenshotPath: _screenshotPath, ...output } = result;
+  try {
+    if (target.tabId === undefined) throw new Error('Rendered proof requires an owned tab.');
+    const view = await browserCall(runtime, 'view', toTargetArgs(target), 'Capture Gmail result');
+    if (view.success === false || view.isError === true) {
+      throw new Error('Browser result capture failed.');
+    }
+    const frame = view.result ?? view;
+    const capturedTab = view.target?.tabId ?? view.target?.targetTabId;
+    if (capturedTab !== undefined && String(capturedTab) !== String(target.tabId)) {
+      throw new Error('Browser capture returned a different tab.');
+    }
+    const capturedUrl = toNonEmptyString(frame.currentUrl) ?? toNonEmptyString(frame.url);
+    if (!capturedUrl || (result.url && capturedUrl !== result.url)) {
+      throw new Error('Browser capture does not match the result URL.');
+    }
+    const screenshotPath = toNonEmptyString(frame.localScreenshotPath);
+    const assetUri = toNonEmptyString(frame.imageAssetUri) ?? toNonEmptyString(view.imageAssetUri);
+    if (!screenshotPath || !assetUri)
+      throw new Error('Browser capture returned no original image.');
+    return {
+      ...output,
+      capturePath: screenshotPath,
+      screenshotPath,
+      data: { ...output.data, proofCapture: { status: 'captured', assetUri } },
+    };
+  } catch (error) {
+    return {
+      ...output,
+      data: {
+        ...output.data,
+        proofCapture: {
+          status: 'unavailable',
+          error: error instanceof Error ? error.message : 'Browser result capture failed.',
+        },
+      },
+    };
+  }
+};
 
 export const runSimpleNavigation = async (
   context: GoogleWorkspaceActionContext,

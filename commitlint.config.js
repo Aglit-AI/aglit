@@ -3,6 +3,7 @@ module.exports = {
   parserPreset: {
     parserOpts: {
       headerPattern: /^(?:\[[A-Z][A-Z0-9]*-\d+\] )?(\w+)(?:\((.*)\))?!?: (.+)$/,
+      breakingHeaderPattern: /^(?:\[[A-Z][A-Z0-9]*-\d+\] )?(\w+)(?:\((.*)\))?!: (.+)$/,
       headerCorrespondence: ['type', 'scope', 'subject'],
     },
   },
