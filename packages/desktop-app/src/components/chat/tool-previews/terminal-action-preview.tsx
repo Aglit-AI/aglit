@@ -11,6 +11,7 @@ interface TerminalActionTimelinePreviewProps {
   action: string;
   command?: string | null;
   output?: string | null;
+  outputUnchanged?: boolean;
   status?: string | null;
   isError?: boolean;
   isResponse: boolean;
@@ -55,6 +56,7 @@ export const TerminalActionTimelinePreview = memo(
     action,
     command,
     output,
+    outputUnchanged = false,
     status,
     isError = false,
     isResponse,
@@ -102,6 +104,11 @@ export const TerminalActionTimelinePreview = memo(
           ) : null}
           {isResponse ? (
             <div className={requestText ? 'mt-0.5 pl-[16px]' : undefined}>
+              {action === 'view' && outputUnchanged && resultText ? (
+                <div className="mb-1 text-[10px] leading-[14px] text-neutral-400">
+                  No new output · Showing previous read
+                </div>
+              ) : null}
               {action === 'list' ? (
                 <div className="flex snap-x gap-1.5 overflow-x-auto pb-0.5">
                   {sessions.map(session => (
