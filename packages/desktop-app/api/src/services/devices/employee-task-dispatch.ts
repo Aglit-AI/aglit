@@ -40,7 +40,7 @@ import registeredDevices from '../../../../../public-api/src/worker/registered-d
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { getDeviceId } from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import { resolveMessageOrigin } from '../chat/message-origin-runtime';
 import { TaskService } from '../task/task-service';
 import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
@@ -190,10 +190,7 @@ export async function authorizeEmployeeTaskControl(
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId) throw new Error('Manager pack is required');
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
   if (typeof taskId !== 'string') throw new Error('An exact delegated task is required');
   const receiptId = await resolveEmployeeTaskReceiptId(
@@ -268,10 +265,7 @@ export async function executeEmployeeTaskOperation(
     );
   }
   const storage = container.resolve(FileStorageManager);
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId && args.action === 'continue') {
     const candidates: string[] = [];

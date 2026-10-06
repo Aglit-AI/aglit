@@ -6,10 +6,7 @@ import { CARTESIA_VOICE_AGENT_VOICE_IDS } from '@aglit-ai/types';
 import Cartesia, { toFile } from '@cartesia/cartesia-js';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
-import {
-  getDeviceId,
-  getManagedRemoteAccessDeviceOverrides,
-} from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import { normalizeSpeechTextForTts } from './speech-text-normalizer';
 
 export const CARTESIA_API_VERSION = '2026-03-01';
@@ -150,39 +147,13 @@ function getAppPrivateKeyFingerprint(): string {
   return cachedPrivateKeyFingerprint;
 }
 
-function getStoredRemoteAccessDeviceId(): string | null {
-  try {
-    const settingsPath = getStorageManager().getFullFilePath(['system-settings.json']);
-    if (!fs.existsSync(settingsPath)) {
-      return null;
-    }
-    const raw = fs.readFileSync(settingsPath, 'utf8');
-    const parsed = JSON.parse(raw) as {
-      settings?: {
-        remoteAccessDeviceId?: unknown;
-      };
-    };
-    const deviceId = parsed.settings?.remoteAccessDeviceId;
-    return typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null;
-  } catch {
-    return null;
-  }
-}
-function resolveSignedDeviceId(): string {
-  return (
-    getManagedRemoteAccessDeviceOverrides().deviceId ||
-    getStoredRemoteAccessDeviceId() ||
-    getDeviceId()
-  );
-}
-
-export function getCartesiaSignedDeviceDiagnostics(): {
+export async function getCartesiaSignedDeviceDiagnostics(): Promise<{
   deviceId: string;
   keyFingerprint: string;
   baseUrl: string;
-} {
+}> {
   return {
-    deviceId: resolveSignedDeviceId(),
+    deviceId: await container.resolve(RemoteAccessService).getRegisteredDeviceId(),
     keyFingerprint: getAppPrivateKeyFingerprint(),
     baseUrl: resolveThirdPartyAPIBaseUrl(),
   };
@@ -226,7 +197,7 @@ async function signedDeviceFetch(input: RequestInfo | URL, init?: RequestInit): 
   const bodySha256 = sha256Hex(body);
   const timestamp = new Date().toISOString();
   const nonce = crypto.randomUUID();
-  const deviceId = resolveSignedDeviceId();
+  const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const canonical = buildCanonicalDeviceRequest({
     method,
     path: signedPath,

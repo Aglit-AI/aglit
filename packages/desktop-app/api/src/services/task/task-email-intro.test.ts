@@ -45,12 +45,12 @@ jest.mock('../../routers/user-oauth-router', () => {
 });
 
 jest.mock('../remote/remote-access-service', () => {
-  class RemoteAccessService {}
+  class RemoteAccessService {
+    getRegisteredDeviceId = jest.fn(async () => 'test-device-id');
+  }
   return {
     PUBLIC_CHAT_SESSION_TTL_MS: 30 * 60 * 1000,
     RemoteAccessService,
-    getDeviceId: jest.fn(() => 'test-device-id'),
-    getManagedRemoteAccessDeviceOverrides: jest.fn(() => ({})),
   };
 });
 

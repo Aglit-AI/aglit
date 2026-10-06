@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "rootFiles": [
+    "AGENTS.md",
+    ".gitignore",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig.base.json",
+    ".npmrc",
+    ".nvmrc"
+  ],
+  "include": [
+    "scripts/dev",
+    "docs/agent-guidance",
+    "codex-skills/aglit-development-validation"
+  ],
+  "mediaExcludes": [
+    "docs/remote-access",
+    "docs/web-mock-reference",
+    "proof",
+    ".agents/proofs"
+  ],
+  "alwaysExcludes": [
+    "test-coverage-reports/**",
+    "**/coverage/**",
+    "**/node_modules/**",
+    "**/.env",
+    "**/.env.*",
+    "**/dist/**",
+    "**/dist-*/**",
+    "**/.cache/**",
+    "**/.nx/**"
+  ]
+}

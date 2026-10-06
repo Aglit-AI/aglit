@@ -1,8 +1,9 @@
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
+import { container } from 'tsyringe';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
-import { getDeviceInfo } from '../../../../remote/remote-access-service';
+import { getDeviceInfo, RemoteAccessService } from '../../../../remote/remote-access-service';
 
 type AnywhereAccessAction =
   | 'enable_anywhere_access'
@@ -156,7 +157,10 @@ export class AnywhereAccessTool extends BaseTool {
     );
 
     return {
-      deviceId: typeof status.deviceId === 'string' ? status.deviceId : localDeviceInfo.deviceId,
+      deviceId:
+        typeof status.deviceId === 'string' && status.deviceId.trim()
+          ? status.deviceId
+          : await container.resolve(RemoteAccessService).getRegisteredDeviceId(),
       persistentDeviceIdHash: localDeviceInfo.deviceId,
       deviceName:
         typeof status.deviceName === 'string' && status.deviceName.trim().length > 0

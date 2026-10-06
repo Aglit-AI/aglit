@@ -1,5 +1,30 @@
 # Aglit guidance
 
+## Sending-conversation device identity
+
+Task and chat origin links use the verified signing device identity when supplied.
+Otherwise, use `RemoteAccessService.getRegisteredDeviceId()`, the same resolver
+used by device registration. It preserves configured managed-runtime guards and
+the persisted `remoteAccessDeviceId`; a VM hostname hash is only the registration
+fallback. Never duplicate this policy in provenance with environment/hardware
+fallbacks. Employee directory, discovery, task dispatch/control, receipt migration,
+and device metadata use the same resolver. The hardware hash helper is private to
+registration/diagnostics; it is not an exported routing resolver. If resolution
+fails, omit provenance and reject employee operations rather than emit or use a
+hardware identity.
+Preserve the sending session and workspace; never substitute the receiving
+conversation or infer access from a link.
+
+```mermaid
+flowchart LR
+  Registration[Remote device registration] --> Identity[Registered device ID resolver]
+  Provenance[Sending chat or task provenance] --> Signer{Verified signer supplied?}
+  Signer -->|No| Identity
+  Signer -->|Yes| Signed[Verified signing device ID]
+  Identity --> Origin[Source session and workspace link]
+  Signed --> Origin
+```
+
 ## Agent settings: permissions and team access
 
 The Agent Settings dialog has separate Permissions and Access tabs. Permissions

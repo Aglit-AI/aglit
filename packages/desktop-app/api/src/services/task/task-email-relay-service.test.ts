@@ -41,12 +41,12 @@ jest.mock('../../routers/user-oauth-router', () => {
 });
 
 jest.mock('../remote/remote-access-service', () => {
-  class RemoteAccessService {}
+  class RemoteAccessService {
+    getRegisteredDeviceId = jest.fn(async () => 'test-device-id');
+  }
   return {
     PUBLIC_CHAT_SESSION_TTL_MS: 30 * 60 * 1000,
     RemoteAccessService,
-    getDeviceId: jest.fn(() => 'test-device-id'),
-    getManagedRemoteAccessDeviceOverrides: jest.fn(() => ({})),
   };
 });
 
@@ -1665,7 +1665,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).not.toContain('shared demo account');
   });
 
-  it('uses the stored managed device id when building enterprise workspace links', async () => {
+  it('uses the shared registered device id when building enterprise workspace links', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
     fs.writeFileSync(
       path.join(tempRoot, 'system-settings.json'),
@@ -1702,6 +1702,9 @@ describe('TaskEmailRelayService', () => {
     });
 
     const service = new TaskEmailRelayService(routingStorage(tempRoot) as any);
+    jest.spyOn(container, 'resolve').mockReturnValue({
+      getRegisteredDeviceId: async () => '9ebc83c5d85d7b0e',
+    } as never);
     const link = await service.createWorkspaceLink('miki-lucas-agent', { runtimePath: true });
 
     expect(link).toBe(

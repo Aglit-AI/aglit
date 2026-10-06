@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 jest.mock('../core/file-storage-manager', () => ({ FileStorageManager: class {} }));
-jest.mock('../remote/remote-access-service', () => ({ getDeviceId: jest.fn() }));
+jest.mock('../remote/remote-access-service', () => ({ RemoteAccessService: class {} }));
 jest.mock('../task/task-service', () => ({ TaskService: class {} }));
 jest.mock('../workspace/workspace-service', () => ({ getManagedWorkspaceDeviceAssignments: jest.fn(), getManagedWorkspaceAgent: jest.fn() }));
 jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({ resolveWorkspaceScope: jest.fn() }));
