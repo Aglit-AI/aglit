@@ -15,6 +15,7 @@ describe('stream audit thumbnail navigation', () => {
     sessionId: 'task-2568',
     deviceId: 'mike-device',
     workspaceId: 'workspace',
+    onOpening: jest.fn(),
     onFocused: jest.fn(),
     onOpenFrames: jest.fn(),
     onOpenHistory: jest.fn(),
@@ -43,7 +44,8 @@ describe('stream audit thumbnail navigation', () => {
         workspaceId: props.workspaceId,
       });
       expect(props.onFocused).toHaveBeenCalledTimes(1);
-      expect(props.onOpenFrames).toHaveBeenCalledTimes(1);
+      expect(props.onOpening).toHaveBeenCalledTimes(1);
+      expect(props.onOpenFrames).not.toHaveBeenCalled();
       expect(props.onOpenHistory).not.toHaveBeenCalled();
     }
   );
@@ -77,6 +79,7 @@ describe('stream audit thumbnail navigation', () => {
     'No persisted ownership for the requested browser tab in this session; refusing target adoption',
     'Persisted browser target is no longer present; refusing replacement tab',
     'Tab no longer exists',
+    'That tab is no longer available to this chat. Select View all actions to see its saved activity.',
   ])(
     'keeps saved frames for unavailable targets without adopting or retrying them: %s',
     async message => {
@@ -91,7 +94,7 @@ describe('stream audit thumbnail navigation', () => {
     }
   );
 
-  it('opens saved frames before a slow activation finishes', async () => {
+  it('prepares the live view during slow activation without opening historical frames', async () => {
     const props = context();
     let resolveFocus!: (focused: boolean) => void;
     focus.mockReturnValue(
@@ -100,11 +103,30 @@ describe('stream audit thumbnail navigation', () => {
       })
     );
     const pending = openStreamAuditTarget({ ...props, stream: { type: 'browser' } as LiveStream });
-    expect(props.onOpenFrames).toHaveBeenCalledTimes(1);
+    expect(props.onOpening).toHaveBeenCalledTimes(1);
+    expect(props.onOpenFrames).not.toHaveBeenCalled();
     expect(props.onFocused).not.toHaveBeenCalled();
     resolveFocus(true);
     await pending;
     expect(props.onFocused).toHaveBeenCalledTimes(1);
+    expect(props.onOpenFrames).not.toHaveBeenCalled();
     expect(props.onOpenHistory).not.toHaveBeenCalled();
+  });
+
+  it('opens saved frames only after slow activation confirms the target is unavailable', async () => {
+    const props = context();
+    let resolveFocus!: (focused: boolean) => void;
+    focus.mockReturnValue(
+      new Promise(resolve => {
+        resolveFocus = resolve;
+      })
+    );
+    const pending = openStreamAuditTarget({ ...props, stream: { type: 'browser' } as LiveStream });
+    expect(props.onOpening).toHaveBeenCalledTimes(1);
+    expect(props.onOpenFrames).not.toHaveBeenCalled();
+    resolveFocus(false);
+    await pending;
+    expect(props.onOpenFrames).toHaveBeenCalledTimes(1);
+    expect(props.onFocused).not.toHaveBeenCalled();
   });
 });
