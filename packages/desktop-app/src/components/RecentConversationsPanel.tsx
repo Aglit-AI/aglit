@@ -67,6 +67,7 @@ import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProject
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
+import { AnchoredMenu } from './AnchoredMenu';
 import type { RemoteHeaderDeviceOption } from './aglit/RemoteDeviceSelector';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
@@ -973,6 +974,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [isRemoteWorkspaceContext, filters.participants, remoteAccountLabel]
   );
   const [filtersOpen, setFiltersOpen] = React.useState(false);
+  const filterButtonRef = React.useRef<HTMLButtonElement>(null);
+  const closeFilterMenu = React.useCallback(() => {
+    setFiltersOpen(false);
+    filterButtonRef.current?.focus();
+  }, []);
   const [taskFilterState, setTaskFilterState] = React.useState<{
     scope: string;
     value: Record<string, RecentChatTaskMetadata>;
@@ -2620,8 +2626,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const hasFilters = JSON.stringify(filters) !== JSON.stringify(DEFAULT_RECENT_CHAT_FILTERS);
   const filterButton = (
     <button
+      ref={filterButtonRef}
       type="button"
       aria-label="Filter chats"
+      aria-haspopup="dialog"
       aria-expanded={filtersOpen}
       aria-pressed={hasFilters}
       onClick={() => setFiltersOpen(open => !open)}
@@ -2632,18 +2640,25 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
   const filterControls = (
     <div className="flex-none px-3">
-      {filtersOpen ? (
+      <AnchoredMenu
+        isOpen={filtersOpen}
+        onClose={closeFilterMenu}
+        anchorRef={filterButtonRef}
+        title="Chat filters"
+        hideHeader={false}
+        widthClassName="w-[320px]"
+        bodyClassName="p-3"
+        mobilePresentation="popover"
+      >
         <div
-          role="group"
+          role="dialog"
           aria-label="Chat filters"
-          onKeyDown={event => {
-            if (event.key === 'Escape') setFiltersOpen(false);
-          }}
-          className="mt-2 flex max-h-[45vh] flex-col gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 text-sm"
+          className="flex max-h-[65vh] flex-col gap-3 overflow-y-auto text-sm"
         >
           <label>
             Employee{' '}
             <select
+              autoFocus
               aria-label="Filter chats by employee"
               value={filters.employee}
               onChange={event =>
@@ -2760,8 +2775,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           >
             Clear filters
           </button>
+          <button
+            type="button"
+            onClick={closeFilterMenu}
+            className="rounded-lg bg-neutral-950 px-3 py-2 text-sm font-medium text-white"
+          >
+            Done
+          </button>
         </div>
-      ) : null}
+      </AnchoredMenu>
       {hasFilters && !loading && visibleDisplaySummaries.length === 0 && !showSearchResults ? (
         <p role="status" className="mt-2 text-xs text-neutral-500">
           No chats match these filters.
