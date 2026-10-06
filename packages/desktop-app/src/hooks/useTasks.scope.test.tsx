@@ -424,7 +424,7 @@ describe('task Run contract', () => {
       expect(request).toMatchObject({
         deviceId: managerScope.deviceId,
         agentId: managerScope.agentId,
-        args: { workspaceId: managerScope.workspaceId, strict_workspace_scope: true },
+        args: { action: 'run', taskId: 'canonical-task' },
       });
       return {
         success: true,
@@ -448,15 +448,20 @@ describe('task Run contract', () => {
   });
 
   it.each(['workspaceId', 'defaultWorkspaceId'])(
-    'rejects mismatched %s before dispatch',
+    'ignores retired %s and dispatches only Run schema fields',
     async field => {
+      mockExecute.mockResolvedValue({
+        success: true,
+        data: { runId: 'run-started', sessionId: 'chat-started', agentId: managerScope.agentId },
+      });
       const { result } = renderHook(() => useRunTask(managerScope), { wrapper: wrapper() });
       await act(async () => {
         await expect(
           result.current.mutateAsync({ taskId: 'canonical-task', [field]: 'workspace-b' })
-        ).rejects.toThrow('The task workspace changed');
+        ).resolves.toMatchObject({ runId: 'run-started' });
       });
-      expect(mockExecute).not.toHaveBeenCalled();
+      expect(mockExecute).toHaveBeenCalledTimes(1);
+      expect(mockExecute.mock.calls[0][0].args).not.toHaveProperty(field);
     }
   );
 });

@@ -55,9 +55,6 @@ export async function listManagedEmployees(
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId) throw new Error('Employee discovery requires a company pack');
-  if (workspace.workspaceIdSource !== 'session') {
-    throw new Error('Employee discovery requires the existing authenticated team session');
-  }
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(
     storage,
