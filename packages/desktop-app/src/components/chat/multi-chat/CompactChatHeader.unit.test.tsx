@@ -15,13 +15,22 @@ jest.mock('../../../hooks/useTaskProjectChat', () => ({
 
 jest.mock('./MiniChatSettingsPopover', () => ({
   MiniChatSettingsPopover: ({
+    chat,
     children,
     buttonClassName,
   }: {
+    chat: MiniChatDescriptor;
     children: ReactNode;
     buttonClassName: string;
   }) => (
-    <button type="button" className={buttonClassName} aria-label="Chat settings">
+    <button
+      type="button"
+      className={buttonClassName}
+      aria-label="Chat settings"
+      data-testid="settings-name"
+      data-title={chat.title}
+      data-task={chat.taskId}
+    >
       {children}
     </button>
   ),
@@ -58,6 +67,30 @@ describe('CompactChatHeader', () => {
   beforeEach(() => {
     mockPersistedTaskMetadata = undefined;
     mockOpenProject.mockClear();
+  });
+
+  it('refreshes the rename baseline from the canonical name without changing task identity', () => {
+    const chat: MiniChatDescriptor = {
+      sessionId: 'same-session',
+      agentId: 'owner',
+      taskId: 'same-task',
+      title: 'Original',
+      participants: [],
+    };
+    mockPersistedTaskMetadata = {
+      title: 'Original',
+      ticketLabel: 'AGLI-2608',
+      requestedByEmail: 'allen@aglit.ai',
+    };
+    const { getByTestId, getByText, rerender } = render(<CompactChatHeader chat={chat} />);
+    mockPersistedTaskMetadata = { ...mockPersistedTaskMetadata, title: 'Renamed' };
+    rerender(<CompactChatHeader chat={chat} />);
+    expect(getByText('Renamed')).toBeTruthy();
+    expect(getByTestId('settings-name').getAttribute('data-title')).toBe('Renamed');
+    expect(getByTestId('settings-name').getAttribute('data-task')).toBe('same-task');
+    mockPersistedTaskMetadata = { ...mockPersistedTaskMetadata, title: 'Original' };
+    rerender(<CompactChatHeader chat={chat} />);
+    expect(getByTestId('settings-name').getAttribute('data-title')).toBe('Original');
   });
 
   it('places one colored parent Project icon before the task ID and opens that Project', () => {
