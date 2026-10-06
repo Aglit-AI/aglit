@@ -143,7 +143,7 @@ describe('resolveTaskAdmissionBannerState', () => {
     ).toEqual({
       visible: true,
       title: 'Task waiting to continue',
-      description: 'A previous attempt ran into an issue. Send a message here to continue.',
+      description: 'A previous attempt ran into an issue. This task is queued to retry.',
       kind: 'retrying',
     });
   });
@@ -159,7 +159,7 @@ describe('resolveTaskAdmissionBannerState', () => {
     ).toEqual({
       visible: true,
       title: 'Task waiting to continue',
-      description: 'This task has already started. Send a message here to continue.',
+      description: 'This task has already started. This task is queued to continue.',
       kind: 'continuing',
     });
   });
@@ -339,5 +339,108 @@ describe('task admission live activity', () => {
         },
       })
     ).toEqual({ providerOwnerPresent: false, hasStartedRun: false });
+  });
+});
+
+describe('canonical task admission transitions', () => {
+  const defaults = {
+    queued: false,
+    paused: false,
+    awaitingClarification: false,
+    blockedForCapacity: false,
+    blockedForResource: false,
+    taskStatus: 'active',
+  };
+  it('shows the effective scheduled start instead of asking for a message', () => {
+    const result = resolveTaskAdmissionBannerState({
+      ...defaults,
+      hasRun: false,
+      nextRunAt: '2026-10-06T16:30:00Z',
+      scheduleTimezone: 'America/Los_Angeles',
+    });
+    expect(result.kind).toBe('scheduled');
+    expect(result.description).toContain('Oct 6, 2026');
+    expect(result.description).toContain('9:30 AM');
+    expect(result.description).toContain('America/Los_Angeles');
+  });
+  it('moves from scheduled to admitted to running without asking for a message', () => {
+    const scheduled = { ...defaults, nextRunAt: '2026-10-06T16:30:00Z', hasRun: false };
+    expect(resolveTaskAdmissionBannerState(scheduled).kind).toBe('scheduled');
+    const queued = { ...scheduled, queued: true, hasRun: true, executionStatus: 'queued' };
+    expect(resolveTaskAdmissionBannerState(queued).kind).toBe('queued');
+    expect(
+      resolveTaskAdmissionBannerState({ ...queued, hasPreviousRun: true }).description
+    ).not.toContain('Send a message');
+    expect(resolveTaskAdmissionBannerState({ ...queued, executionStatus: 'running' }).visible).toBe(
+      false
+    );
+  });
+  it('reports failed admission even when a future run remains scheduled', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        hasRun: true,
+        admissionState: 'failed',
+        nextRunAt: '2026-10-06T16:30:00Z',
+      })
+    ).toMatchObject({ visible: true, title: 'Task could not start', kind: 'failed' });
+  });
+  it('keeps Stop and requested follow-up distinct from interruptions', () => {
+    const stopped = { ...defaults, executionStatus: 'interrupted', userStopped: true };
+    expect(resolveTaskAdmissionBannerState(stopped).visible).toBe(false);
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...stopped,
+        userStopped: false,
+        executionStatus: 'running',
+      }).visible
+    ).toBe(false);
+    expect(resolveTaskAdmissionBannerState({ ...stopped, userStopped: false }).kind).toBe('paused');
+  });
+  it('does not infer a schedule from invalid or absent next-run data', () => {
+    expect(resolveTaskAdmissionBannerState({ ...defaults, nextRunAt: 'invalid' }).visible).toBe(
+      false
+    );
+    expect(resolveTaskAdmissionBannerState({ ...defaults, nextRunAt: null }).visible).toBe(false);
+  });
+  it.each(['running', 'resuming'])('hides stale admission failure during %s', executionStatus => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        admissionState: 'failed',
+        latestRunStatus: 'failed',
+        executionStatus,
+      }).visible
+    ).toBe(false);
+  });
+  it('uses an explicit UTC fallback when a scheduled timezone is unavailable', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        nextRunAt: '2026-10-06T16:30:00Z',
+      }).description
+    ).toContain('UTC');
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        nextRunAt: '2026-10-06T16:30:00Z',
+        scheduleTimezone: 'invalid',
+      }).description
+    ).toBe('Next run: 2026-10-06T16:30:00.000Z.');
+  });
+  it('shows the next run after a recurring task finishes its prior run', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'completed',
+        hasRun: true,
+        nextRunAt: '2026-10-06T16:30:00Z',
+      }).kind
+    ).toBe('scheduled');
+  });
+  it('distinguishes a failed launch from an interruption while still honoring Stop', () => {
+    const failure = { ...defaults, executionStatus: 'interrupted', admissionState: 'failed' };
+    expect(resolveTaskAdmissionBannerState(failure).kind).toBe('failed');
+    expect(resolveTaskAdmissionBannerState({ ...failure, userStopped: true }).visible).toBe(false);
   });
 });

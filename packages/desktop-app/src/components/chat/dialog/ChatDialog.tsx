@@ -7154,7 +7154,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         loadingOlderHistory={loadingOlderHistory}
         onLoadOlderHistory={loadOlderHistory}
         taskActionCard={
-          windowed ? (
+          linkedTaskId ? (
             <TaskAdmissionBanner
               taskId={linkedTaskId}
               sessionId={sessionIdForStreams ?? sessionForTimeline.id}
