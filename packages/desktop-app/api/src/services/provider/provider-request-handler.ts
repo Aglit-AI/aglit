@@ -247,7 +247,10 @@ import type { BrowserProfileService } from '../profile/browser-profile-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import { SystemSettingsService } from '../system-settings-service';
-import { listPackageReferences } from '../workspace/workspace-service';
+import {
+  getManagedWorkspaceTeamTicketPrefix,
+  listPackageReferences,
+} from '../workspace/workspace-service';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
 import { ScreenVisionService } from '../vision/screen-vision-service';
 import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
@@ -5349,8 +5352,30 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             );
 
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
+      // Task-backed invocations skip stream discovery, but still need their own ticket namespace.
+      let workspaceTaskPrefix: string | null = null;
+      if (sessionAglitReferenceId) {
+        try {
+          const promptAgentId = agentConfig?.id ?? agentId;
+          workspaceTaskPrefix = await getManagedWorkspaceTeamTicketPrefix(storageManager, {
+            workspaceId: sessionAglitReferenceId,
+            // The generic root assistant is assigned through its configured device.
+            // Explicit employee agents must resolve through their own assignment.
+            ...(promptAgentId === 'root-agent'
+              ? {
+                  deviceId:
+                    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+                    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim(),
+                }
+              : { agentId: promptAgentId }),
+          });
+        } catch (error) {
+          console.warn('[ProviderInvocationRouter] Workspace task prefix unavailable:', error);
+        }
+      }
       systemPromptForSession = agentConfig
         ? buildSystemPromptWithAssets(agentConfig, {
+            workspaceTaskPrefix,
             memories: memoryText,
             currentTodos,
             openApps: openApps.length > 0 ? openApps : null,
