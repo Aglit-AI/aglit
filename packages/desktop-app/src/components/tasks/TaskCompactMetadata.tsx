@@ -149,7 +149,9 @@ export function TaskCompactMetadata({
           ? undefined
           : fallbackProject;
   const visibleProject =
-    project && !['Project loading', 'Project unavailable', 'No Project'].includes(project.name)
+    project &&
+    (reference?.status === 'project' ||
+      !['Project loading', 'Project unavailable', 'No Project'].includes(project.name))
       ? project
       : undefined;
   const projectTargetId =

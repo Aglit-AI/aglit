@@ -28,6 +28,20 @@ const task = (projectReference?: object): P1ChatConversationSummary =>
   }) as P1ChatConversationSummary;
 
 describe('TaskCompactMetadata', () => {
+  it.each(['No Project', 'Project unavailable', 'Project loading'])(
+    'preserves a canonical Project actually named %s',
+    projectName => {
+      const open = jest.fn();
+      render(
+        <TaskCompactMetadata
+          summary={task({ status: 'project', projectId: 'project', projectName })}
+          onOpenParentTask={open}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: projectName }));
+      expect(open).toHaveBeenCalledWith('project');
+    }
+  );
   it('keeps category and Project metadata neutral without redundant category icons', () => {
     const record = task({
       status: 'project',
