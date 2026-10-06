@@ -1,13 +1,14 @@
 /** @jest-environment node */
-import 'reflect-metadata';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { spawnSync } from 'child_process';
-import { createCodexPendingMcpGuard } from './codex-pending-mcp-guard';
+import 'reflect-metadata';
+
 import { DurablePendingUserMessageStore } from '../chat/pending-user-message-service';
 import { CodexAdapter } from './adapters/codex-adapter';
 import { CodexNativeConversation } from './codex-native-invocation';
+import { createCodexPendingMcpGuard } from './codex-pending-mcp-guard';
 
 const original =
   "Make sure the task rehaul also makes it easy to initalizeProject instead of intialize task btw. Ideally there's ana ction to also mark as subtask. Though just curious-- is it doing it on the p1_employee or p1_task tool...? Or both?";
@@ -54,7 +55,9 @@ describe('native user-message delivery', () => {
         requests.push(request);
         if (!request.method || !request.id) return;
         let result: any = {};
-        if (request.method.startsWith('thread/')) {
+        if (request.method === 'thread/items/list') {
+          result = { data: [], nextCursor: null };
+        } else if (request.method.startsWith('thread/')) {
           result = { thread: { id: 'thread-1', turns: options.history ?? [] } };
         } else if (request.method === 'turn/start') result = { turn: { id: 'turn-1' } };
         else if (request.method === 'turn/steer') result = { turnId: 'turn-1' };
@@ -70,7 +73,10 @@ describe('native user-message delivery', () => {
     await conversation.start();
     conversation.receive({
       method: 'error',
-      params: { willRetry: true, error: { message: 'stream disconnected private-request-secret' } },
+      params: {
+        willRetry: true,
+        error: { message: 'stream disconnected private-request-secret' },
+      },
     });
     conversation.receive({
       method: 'error',
@@ -85,12 +91,22 @@ describe('native user-message delivery', () => {
     expect(finish).not.toHaveBeenCalled();
     conversation.receive({
       method: 'item/completed',
-      params: { item: { id: 'reply', type: 'agentMessage', text: 'Work resumed', phase: 'commentary' } },
+      params: {
+        item: {
+          id: 'reply',
+          type: 'agentMessage',
+          text: 'Work resumed',
+          phase: 'commentary',
+        },
+      },
     });
     expect(events.some(event => event.item?.text === 'Work resumed')).toBe(true);
     conversation.receive({
       method: 'error',
-      params: { willRetry: false, error: { message: 'stream retries exhausted' } },
+      params: {
+        willRetry: false,
+        error: { message: 'stream retries exhausted' },
+      },
     });
     expect(finish).toHaveBeenCalledWith(true);
     expect(events.some(event => event.type === 'turn.failed')).toBe(true);
@@ -122,6 +138,7 @@ describe('native user-message delivery', () => {
       expect(requests.filter(request => request.method === 'thread/resume')).toHaveLength(1);
       expect(requests.find(request => request.method === 'thread/resume').params).toEqual({
         threadId: 'existing-thread',
+        excludeTurns: true,
         developerInstructions: complete,
       });
       expect(requests.some(request => request.method === 'thread/start')).toBe(false);
@@ -133,12 +150,15 @@ describe('native user-message delivery', () => {
     await conversation.start();
     expect(requests.find(request => request.method === 'thread/resume').params).toEqual({
       threadId: 'existing-thread',
+      excludeTurns: true,
     });
     expect(requests.some(request => request.method === 'thread/start')).toBe(false);
   });
 
   it('keeps new thread creation on its generated-config path', async () => {
-    const { conversation, requests } = setup({ developerInstructions: 'Complete generated text' });
+    const { conversation, requests } = setup({
+      developerInstructions: 'Complete generated text',
+    });
     await conversation.start();
     expect(requests.filter(request => request.method === 'thread/start')).toHaveLength(1);
     expect(requests.find(request => request.method === 'thread/start').params).toEqual({
@@ -186,7 +206,10 @@ describe('native user-message delivery', () => {
         cwd: dir,
         guard,
         input: { prompt: original },
-        mailbox: { peekNativeUserEntries: () => [], acknowledgeNativeUserEntry: jest.fn() },
+        mailbox: {
+          peekNativeUserEntries: () => [],
+          acknowledgeNativeUserEntry: jest.fn(),
+        },
         emit: jest.fn(),
         finish,
         write: request => {
@@ -260,7 +283,10 @@ describe('native user-message delivery', () => {
         matcher: '.*',
         stopGuard,
       },
-      mailbox: { peekNativeUserEntries: () => [], acknowledgeNativeUserEntry: jest.fn() },
+      mailbox: {
+        peekNativeUserEntries: () => [],
+        acknowledgeNativeUserEntry: jest.fn(),
+      },
       write: jest.fn(),
       emit: jest.fn(),
       finish: jest.fn(),
@@ -392,7 +418,11 @@ describe('native user-message delivery', () => {
           id: 'edit-1',
           type: 'fileChange',
           changes: [
-            { path: '/tmp/source.ts', kind: { type: 'update', move_path: null }, diff: 'diff' },
+            {
+              path: '/tmp/source.ts',
+              kind: { type: 'update', move_path: null },
+              diff: 'diff',
+            },
           ],
         },
       },
@@ -418,7 +448,11 @@ describe('native user-message delivery', () => {
 
   it('keeps employee coordination on the tool channel and human messages ordered in the native outbox', async () => {
     const { store, conversation, requests } = setup();
-    store.queue('mike', { message: 'Employee update', source: 'agent_coordination', queuedAt: 2 });
+    store.queue('mike', {
+      message: 'Employee update',
+      source: 'agent_coordination',
+      queuedAt: 2,
+    });
     store.queue('mike', {
       message: 'Second human message',
       idempotencyKey: 'allen-2',
