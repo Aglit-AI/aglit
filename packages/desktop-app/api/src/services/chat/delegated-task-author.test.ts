@@ -149,3 +149,24 @@ test('source chat provenance must belong to the authenticated sending employee',
     )
   ).rejects.toThrow('authenticated employee');
 });
+
+test('authenticated workspace colleagues can continue across reporting managers', async () => {
+  (getManagedWorkspaceDeviceAssignments as jest.Mock).mockResolvedValue([
+    { ...assignments[1], managerEmployeeId: 'different-manager' },
+    { ...assignments[2], managerEmployeeId: 'another-manager' },
+  ]);
+  (getManagedWorkspaceAgent as jest.Mock).mockResolvedValue({ name: 'Peer' });
+  await expect(
+    getEmployeeCoordinationAuthor({ ...scope, sourceDeviceId: 'peer-device' }, storage)
+  ).resolves.toEqual({ kind: 'agent', id: 'peer-agent', displayName: 'Peer', role: 'teammate' });
+});
+
+test.each([
+  { employeeId: 'missing-employee' },
+  { agentId: 'unassigned-agent' },
+  { targetDeviceId: 'unassigned-device' },
+])('coordination still binds the recipient to its current workspace assignment: %o', async change => {
+  await expect(getEmployeeCoordinationAuthor({ ...scope, ...change }, storage)).rejects.toThrow(
+    'assignment'
+  );
+});
