@@ -45,6 +45,12 @@ directory. Persistent publisher/controller references into an immutable generati
 its deletion. Local development also preserves its executing controller build. Prepared
 candidates remain protected and are not swept into ordinary retirement.
 
+Connection accounting preserves the controller's existing own-property layout during service
+adoption and retains tracked connections across prototype replacement. Connections admitted
+by older controller code before adoption lack this new counter; existing provider, session-pin,
+and WebRTC drain guards still apply. The release owner must allow those older connections to
+finish before claiming continuity for the first upgrade.
+
 ## Release acceptance and disk reclamation
 
 The release owner captures `df -k` for the target volume before and after cleanup and

@@ -2131,18 +2131,26 @@ export class RuntimeGenerationSupervisor {
   private latestQueuedStateRevision = 0;
   private latestCommittedStateRevision = 0;
   private readonly inFlightVolatileInputKeys = new Set<string>();
-  private generationConnections = new Map<string, number>();
+  private getGenerationConnections(): Map<string, number> {
+    // Keep the owner layout unchanged for preserving service adoption. A stable
+    // symbol on the existing options object survives module/prototype replacement;
+    // standby option spreads intentionally do not inherit this connection ownership.
+    const key = Symbol.for('aglit.runtime-generation-connections');
+    const options = this.options as SupervisorOptions & { [key: symbol]: Map<string, number> };
+    if (!options[key]) Object.defineProperty(options, key, { value: new Map<string, number>() });
+    return options[key];
+  }
 
   private trackGenerationConnection(id: string): () => void {
-    this.generationConnections ??= new Map();
-    this.generationConnections.set(id, (this.generationConnections.get(id) ?? 0) + 1);
+    const connections = this.getGenerationConnections();
+    connections.set(id, (connections.get(id) ?? 0) + 1);
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      const remaining = (this.generationConnections.get(id) ?? 1) - 1;
-      if (remaining > 0) this.generationConnections.set(id, remaining);
-      else this.generationConnections.delete(id);
+      const remaining = (connections.get(id) ?? 1) - 1;
+      if (remaining > 0) connections.set(id, remaining);
+      else connections.delete(id);
     };
   }
   private readonly latestQueuedVolatileInputs = new Map<
@@ -7189,7 +7197,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (liveProviderSessionCount !== null && liveProviderSessionCount > 0) {
         continue;
       }
-      if (!force && (this.generationConnections?.get(generation.id) ?? 0) > 0) continue;
+      if (!force && (this.getGenerationConnections().get(generation.id) ?? 0) > 0) continue;
       if (shouldRetainGenerationForWebRtcReplacement(generation, force)) {
         continue;
       }

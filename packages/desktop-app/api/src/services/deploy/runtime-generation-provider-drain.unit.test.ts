@@ -693,6 +693,52 @@ describe('generation proxy cancellation ownership', () => {
 });
 
 describe('deployment cleanup completion', () => {
+  it('preserves owner layout and connection ownership through real controller adoption', async () => {
+    const prototype = RuntimeGenerationSupervisor.prototype as any;
+    const spies = [
+      jest.spyOn(prototype, 'resolveStorageManagerSafe').mockReturnValue(null),
+      jest.spyOn(prototype, 'loadState').mockResolvedValue(undefined),
+      jest.spyOn(prototype, 'start').mockImplementation(async function (this: any) {
+        this.state = {
+          activeGenerationId: 'next',
+          generations: { next: { id: 'next', status: 'ready' } },
+          sessionPins: {},
+        };
+      }),
+      jest.spyOn(prototype, 'close').mockImplementation(async function (this: any) {
+        this.server.close();
+      }),
+      jest.spyOn(prototype, 'checkGenerationHealth').mockResolvedValue({ ok: true }),
+      jest.spyOn(prototype, 'persistStateDurably').mockResolvedValue(undefined),
+    ];
+    let owner: any;
+    try {
+      owner = new RuntimeGenerationSupervisor({
+        appPath: '/fixture/app',
+        developmentEntryPath: '/fixture/main.js',
+      });
+      owner.state = {
+        activeGenerationId: 'next',
+        generations: { next: { id: 'next', status: 'ready' } },
+        sessionPins: {},
+      };
+      const fields = Object.getOwnPropertyNames(owner).sort();
+      const release = owner.trackGenerationConnection('prior');
+      expect(Object.getOwnPropertyNames(owner).sort()).toEqual(fields);
+      class Replacement extends RuntimeGenerationSupervisor {}
+      const adopted = await owner.handoffDevelopmentController(Replacement, '/fixture/next.js');
+      expect(adopted).toBe(owner);
+      expect(Object.getPrototypeOf(owner)).toBe(Replacement.prototype);
+      expect(owner.getGenerationConnections().get('prior')).toBe(1);
+      expect(Object.getOwnPropertyNames(owner).sort()).toEqual(fields);
+      release();
+      expect(owner.getGenerationConnections().has('prior')).toBe(false);
+    } finally {
+      owner?.server.close();
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
   function fixture() {
     const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
     const old = { id: 'old', status: 'stopped', retirementPending: true };
@@ -944,13 +990,13 @@ describe('deployment cleanup completion', () => {
       supervisor.state.activeGenerationId = 'old';
       const inFlight = read();
       await startedPromise;
-      expect(supervisor.generationConnections.get('old')).toBe(1);
+      expect(supervisor.getGenerationConnections().get('old')).toBe(1);
       supervisor.state.activeGenerationId = 'next';
       expect(await read()).toBe('new revision');
-      expect(supervisor.generationConnections.get('old')).toBe(1);
+      expect(supervisor.getGenerationConnections().get('old')).toBe(1);
       held!.end('old response completed');
       expect(await inFlight).toBe('old response completed');
-      expect(supervisor.generationConnections.has('old')).toBe(false);
+      expect(supervisor.getGenerationConnections().has('old')).toBe(false);
     } finally {
       held?.end();
       for (const server of [stable, oldServer, nextServer]) {
