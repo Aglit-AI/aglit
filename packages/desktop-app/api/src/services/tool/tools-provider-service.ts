@@ -3,6 +3,7 @@ import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-proje
 import { container, inject, singleton, delay } from 'tsyringe';
 
 import { perfLog } from '../../utils/perf-log';
+import { runWithLoggingContext } from '../../utils/logging-context';
 import { attachSessionResourceLink } from './session-resource-links';
 import { buildPendingUserMessageNotice } from './pending-user-message-notice';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
@@ -522,6 +523,22 @@ export class ToolsProviderService {
    * The provider is automatically extracted from the tool ID.
    */
   async executeTool(
+    toolId: string,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    return runWithLoggingContext(
+      {
+        sessionId: context ? context.sessionId ?? '' : undefined,
+        agentId: context ? context.agentId ?? '' : undefined,
+        taskId: context ? context.taskId ?? '' : undefined,
+        userId: context ? context.userId ?? '' : undefined,
+      },
+      () => this.executeToolWithLoggingContext(toolId, args, context)
+    );
+  }
+
+  private async executeToolWithLoggingContext(
     toolId: string,
     args: Record<string, any>,
     context?: ToolExecutionContext

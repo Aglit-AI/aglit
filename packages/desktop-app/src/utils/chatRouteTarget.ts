@@ -1,6 +1,6 @@
 import type { Task } from '@aglit-ai/types';
 
-export type ChatRouteScope = { workspaceId: string; deviceId: string; agentId: string };
+export type ChatRouteScope = { workspaceId: string; deviceId: string; agentId: string | null };
 export type ChatRouteTarget = ChatRouteScope & { sessionId: string };
 export type ChatRouteTask = Pick<Task, 'id' | 'ticketId' | 'workspaceId'> & {
   chatTarget?: unknown;
@@ -16,7 +16,7 @@ export async function resolveChatRouteTarget(
   }
 ): Promise<ChatRouteTarget | null> {
   const id = identifier.trim();
-  if (!id || !scope.workspaceId || !scope.deviceId || !scope.agentId) return null;
+  if (!id || !scope.workspaceId || !scope.deviceId) return null;
   if (await reads.readSession(id, scope)) {
     return { ...scope, sessionId: id };
   }

@@ -32,6 +32,8 @@ import { TaskEmailRelayService } from '../../../../task/task-email-relay-service
 import { clearSessionTerminalState } from '../../../../chat/session-lifecycle-state-service';
 import { randomUUID } from 'crypto';
 import { getFollowUpDispatcher } from '../../../../chat/follow-up-dispatch-runtime';
+import { resolveChatTaskInput } from '../../../../chat/chat-task-target';
+import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
@@ -502,6 +504,7 @@ export class ChatTool extends ChatInvocationTool {
 
     const unsupportedTargetAliases = [
       ['sessionId', 'session_id'],
+      ['taskId', 'task_id'],
       ['agentId', 'agent_id'],
       ['workspaceId', 'workspace_id'],
       ['createSessionId', 'create_session_id'],
@@ -520,10 +523,44 @@ export class ChatTool extends ChatInvocationTool {
       }
     }
 
-    const normalizedArgs =
+    let normalizedArgs =
       typeof rawAction === 'string' && rawAction.trim().toLowerCase() !== action
         ? ({ ...(args as Record<string, any>), action } as P1ChatInput)
         : args;
+
+    const targetArgs = normalizedArgs as { task_id?: string; session_id?: string; agent_id?: string };
+    const existingSession = targetArgs.session_id && targetArgs.session_id !== 'hidden'
+      ? this.resolveExistingSession(this.resolveAgentId(targetArgs.agent_id, context)!, targetArgs.session_id)
+      : null;
+    if ('task_id' in normalizedArgs ||
+        (targetArgs.session_id && targetArgs.session_id !== 'hidden' && !existingSession)) {
+      try {
+        const taskService = this.resolveTaskService();
+        if (!taskService && 'task_id' in normalizedArgs)
+          return this.createErrorResult('Task chat lookup is unavailable. No chat action was performed.');
+        if (taskService) {
+          const resolvedArgs = await resolveChatTaskInput(
+            normalizedArgs,
+            {
+              workspaceId: await this.resolveNewChatWorkspaceId({}, context),
+              deviceId: getLocalSessionDeviceId(),
+            },
+            async (identifier, workspaceId) =>
+              (await taskService.getTaskForLifecycle(identifier, workspaceId)) ??
+              (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(identifier)
+                ? taskService.resolveTaskByTicketId(identifier.toUpperCase(), workspaceId)
+                : null)
+          );
+          if (resolvedArgs !== normalizedArgs) {
+            const target = resolvedArgs as { agent_id: string; session_id: string };
+            this.assertSessionExists(target.agent_id, target.session_id);
+          }
+          normalizedArgs = resolvedArgs;
+        }
+      } catch (error) {
+        return this.createErrorResult(error instanceof Error ? error.message : 'Task chat unavailable.');
+      }
+    }
 
     // Exhaustive switch ensures all actions are handled
     switch (action) {
@@ -3077,8 +3114,7 @@ export class ChatTool extends ChatInvocationTool {
    * View chat history
    */
   private async viewChat(args: ViewInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    // View action gets agent_id from context since it's not in the schema
-    const agentId = this.resolveAgentId(undefined, context);
+    const agentId = this.resolveAgentId(args.agent_id, context);
     if (!agentId) {
       return this.createErrorResult('Agent ID is required to view chat history.');
     }

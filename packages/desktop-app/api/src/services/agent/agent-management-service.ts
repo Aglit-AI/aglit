@@ -6434,6 +6434,11 @@ export class AgentManagementService {
           agentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
+          taskId: cachedSessionConfig?.taskId,
+          userId:
+            typeof (req as any).remoteUser?.id === 'string'
+              ? (req as any).remoteUser.id
+              : undefined,
           isRemoteSession: Boolean((req as any).remoteSession),
           publicApiAccessToken: requestScopedModelProxyToken ?? requestScopedUserToken,
           provider: resolvedChatProvider,
@@ -11004,6 +11009,7 @@ export class AgentManagementService {
           approvedExecution: true,
           agentId,
           sessionId,
+          taskId: sessionPath ? readSessionConfig(sessionPath)?.taskId : undefined,
           isRemoteSession: entry.isRemoteSession === true,
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: approvedExecutionToolContext,

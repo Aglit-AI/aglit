@@ -4,17 +4,22 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - session_id
-      - agent_id
       - auto_approve_tools
+    anyOf:
+      - required: [session_id, agent_id]
+      - required: [task_id]
     properties:
       action:
         type: string
         const: set_agent_mode
         description: Action to perform.
+      task_id:
+        type: string
+        minLength: 1
+        description: Existing task UUID or full public ticket ID. Resolves its bound chat in the caller workspace; never creates or runs a task.
       session_id:
         type: string
-        description: Session id.
+        description: Existing session ID or task UUID/full public ticket ID.
       agent_id:
         type: string
         description: Agent id.
