@@ -4856,6 +4856,8 @@ def matching_active_generation():
     snapshot = read_status_snapshot()
     active_id = snapshot.get("activeGenerationId")
     active = (snapshot.get("generations") or {}).get(active_id) or {}
+    if (active.get("deployCleanup") or {}).get("status") != "complete":
+        return None
     if (
         active.get("status") != "ready"
         or active.get("desktopCaptureReady") is not True
@@ -4946,7 +4948,7 @@ for attempt in attempts:
                 raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
-            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId") or (parsed.get("deployCleanup") or {}).get("status") != "complete":
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
             print(text)
             success = True
@@ -4959,6 +4961,7 @@ for attempt in attempts:
         if (
             snapshot.get("activeGenerationId") == requested_id
             and active_generation.get("status") in ("ready", "draining")
+            and (active_generation.get("deployCleanup") or {}).get("status") == "complete"
         ):
             print(json.dumps({
                 "success": True,
@@ -5521,6 +5524,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canoni
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
+        and int(capabilities.get('verifiedGenerationRetirementVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
         and (int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2 or live_immutable_promotion)
     )
@@ -9917,6 +9921,8 @@ def matching_active_generation():
     snapshot = read_status_snapshot()
     active_id = snapshot.get("activeGenerationId")
     active = (snapshot.get("generations") or {}).get(active_id) or {}
+    if (active.get("deployCleanup") or {}).get("status") != "complete":
+        return None
     if (
         active.get("status") != "ready"
         or active.get("desktopCaptureReady") is not True
@@ -10007,7 +10013,7 @@ for attempt in attempts:
                 raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
-            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId") or (parsed.get("deployCleanup") or {}).get("status") != "complete":
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
             print(text)
             success = True
@@ -10020,6 +10026,7 @@ for attempt in attempts:
         if (
             snapshot.get("activeGenerationId") == requested_id
             and active_generation.get("status") in ("ready", "draining")
+            and (active_generation.get("deployCleanup") or {}).get("status") == "complete"
         ):
             print(json.dumps({
                 "success": True,
@@ -10619,6 +10626,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canoni
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
+        and int(capabilities.get('verifiedGenerationRetirementVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
         and (int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2 or live_immutable_promotion)
     )

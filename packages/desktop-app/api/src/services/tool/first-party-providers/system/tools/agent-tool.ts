@@ -71,6 +71,8 @@ type FlattenGeneratedInput<T> = {
 };
 
 type AgentToolRuntimeArgs = {
+  // Server-derived scope; never accepted as a tool input.
+  workspaceId?: string;
   _defaultWorkspaceId?: string;
   agentConfig?: AgentConfig;
   updates?: Partial<AgentConfig>;
@@ -186,6 +188,8 @@ export class AgentTool extends BaseAgentBuilderTool {
     rawArgs: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (Object.keys(rawArgs).some(key => /workspace/i.test(key)))
+      return this.createErrorResult('Workspace selection is only available during team setup.');
     const initialArgs = rawArgs as AgentToolInput;
     const storageManager = container.resolve(FileStorageManager);
     const workspaceScope = await resolveWorkspaceScope(storageManager, rawArgs, context);

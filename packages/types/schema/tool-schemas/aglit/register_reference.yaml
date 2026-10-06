@@ -7,7 +7,7 @@ $defs:
         const: register_reference
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1AglitRegisterReferenceOutput:
     type: object
     properties:

@@ -17,6 +17,7 @@ import {
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { resolveUserGivenName } from './user-display-name';
+import { formatWorkspaceTaskReferenceGuidance } from './workspace-task-reference-guidance';
 
 function resolvePromptAgentDisplayName(
   agent: Pick<AgentConfig, 'id' | 'name'>
@@ -615,6 +616,8 @@ export interface WorkspaceStreamsPromptInfo {
  * Options for building system prompt
  */
 export interface BuildSystemPromptOptions {
+  /** Prefix resolved from this session's workspace/team configuration, never user message text. */
+  workspaceTaskPrefix?: string | null;
   memories?: string | null;
   currentTodos?: SessionTodoItem[] | null;
   openApps?: OpenAppInfo[] | null;
@@ -958,6 +961,7 @@ export function buildSystemPromptWithAssets(
   let delegationAgents: DelegationAgent[] | null | undefined;
   let similarSessions: SimilarSession[] | null | undefined;
   let workspaceStreams: WorkspaceStreamsPromptInfo | null | undefined;
+  let workspaceTaskPrefix: string | null | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
@@ -975,6 +979,7 @@ export function buildSystemPromptWithAssets(
     delegationAgents = memoriesOrOptions.delegationAgents;
     similarSessions = memoriesOrOptions.similarSessions;
     workspaceStreams = memoriesOrOptions.workspaceStreams;
+    workspaceTaskPrefix = memoriesOrOptions.workspaceTaskPrefix;
   }
 
   let basePrompt = agent.systemPrompt?.trim();
@@ -1103,7 +1108,7 @@ export function buildSystemPromptWithAssets(
       ? `Agent Risk Instructions:\n${agent.riskInstructions.trim()}`
       : null;
   const executeToolsGuidance = 'execute_tools is disabled; call tools directly.';
-  const chatTitleGuidance = 'Give new chats a useful title, reuse the existing linked task, and track substantial work without duplicate tasks. Manager oversight stays in its existing chat; hourly standup reconciles the board.';
+  const chatTitleGuidance = agent.orgRole === 'manager' ? 'Give new chats a useful title. Delegation and routine coordination alone stay chats. Follow manager role guidance when tracking substantive own work as a Task, and name it for that actual work. Preserve the existing linked task without duplicates.' : 'Give new chats a useful title, reuse the existing linked task, and track substantial work without duplicate tasks. Manager oversight stays in its existing chat; hourly standup reconciles the board.';
   const appToolDiscoveryGuidance = 'App tools appear only when installed.';
   const customToolRoutingGuidance =
     'For app/site work, prefer the matching custom tool; use the browser when none exists.';
@@ -1159,7 +1164,7 @@ export function buildSystemPromptWithAssets(
   const displayName = resolvePromptAgentDisplayName(agent);
   if (displayName) {
     parts.push(
-      `Your name is ${displayName}. Use ${displayName} when referring to yourself. Introduce yourself only in the first assistant reply of a new conversation or when the user asks who you are; do not repeat your name in routine replies or progress updates. Do not call yourself Lucas unless that is your name.`
+      `Your name is ${displayName}. Use ${displayName} when referring to yourself. Introduce yourself only when the user asks who you are; do not repeat your name in routine replies or progress updates. Do not call yourself Lucas unless that is your name.`
     );
   }
 
@@ -1175,6 +1180,11 @@ export function buildSystemPromptWithAssets(
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
+  }
+
+  const taskReferenceGuidance = formatWorkspaceTaskReferenceGuidance(workspaceTaskPrefix);
+  if (taskReferenceGuidance) {
+    parts.push(taskReferenceGuidance);
   }
 
   if (agentRiskInstructions) {

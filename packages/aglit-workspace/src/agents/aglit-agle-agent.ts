@@ -93,11 +93,11 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', '
 export const MANAGER_TASK_GUIDANCE = `- Keep each employee's canonical \`startDirectory\` in supported code-owned configuration. Use documented setup; do not add per-task wrappers or shadow settings.
 - All employees, including managers, default to GPT-6.1 Sol with medium reasoning. Astra is available only through an explicit selection and is never a default or fallback. Preserve configured and explicit overrides; raise for unusually difficult work, never silently lower a deliberate setting.`;
 
-export const MANAGER_RELIABILITY_GUIDANCE = `Use the existing standup chat for short follow-ups: finish ready work, fix changed blockers and advance the next useful tasks. Preserve genuine user pauses, approvals, account boundaries and release holds.`;
+export const MANAGER_RELIABILITY_GUIDANCE = `Use the existing standup chat for manager oversight. Send feature follow-ups to the matching task or project chat after reading its scope and owner. Finish ready work, fix changed blockers and advance the next useful tasks. Preserve genuine user pauses, approvals, account boundaries and release holds.`;
 
 export const AGLIT_MIKE_AGENT = extendRootManager({
   ...AGLIT_AGLE_AGENT,
-  version: 54,
+  version: 55,
   orgRole: 'manager',
   toolIds: MANAGER_TOOL_IDS,
   providerSettings: {
