@@ -254,12 +254,20 @@ const hasBlockedTaskEvidence = (summary: P1ChatConversationSummary): boolean => 
 };
 
 const hasNeedsAttentionEvidence = (summary: P1ChatConversationSummary): boolean =>
+  Boolean(getTaskAttentionReason(summary)) ||
   (Boolean(summary.hasErrors) &&
     !(
       hasTerminalTaskResolution(summary) && COMPLETED_STATUSES.has(getTaskRecordStatus(summary))
     )) ||
   Boolean(summary.hasPendingApproval) ||
   hasBlockedTaskEvidence(summary);
+
+export const getTaskAttentionReason = (summary: P1ChatConversationSummary): string | null => {
+  const task = getTaskRecord(summary);
+  const value = task && Object.prototype.hasOwnProperty.call(task, 'attentionReason')
+    ? task.attentionReason : getSummaryContext(summary)?.attentionReason;
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+};
 
 const isActiveTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   const taskStatus = getTaskRecordStatus(summary);

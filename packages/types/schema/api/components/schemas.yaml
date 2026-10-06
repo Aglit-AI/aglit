@@ -2454,6 +2454,10 @@ components:
                 enum: [physical_iphone]
               id:
                 type: string
+        attentionReason:
+          type: string
+          nullable: true
+          description: Persisted actionable acceptance or review gap. Shown in Needs attention without pausing execution; null clears the gap after verification.
         waitingReason:
           type: string
           nullable: true
@@ -2642,6 +2646,10 @@ components:
       type: object
       additionalProperties: true
       properties:
+        attentionReason:
+          type: string
+          nullable: true
+          description: Record an actionable acceptance or review gap without pausing the task; null clears it. Completion clears existing attention.
         kind:
           type: string
           enum: [task, project]

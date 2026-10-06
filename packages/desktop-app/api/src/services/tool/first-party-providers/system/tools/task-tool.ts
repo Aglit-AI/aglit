@@ -825,7 +825,7 @@ export class TaskTool extends BaseTool {
           action === 'add_participant' ||
           action === 'send_intro_email')
       ) {
-        requestedTask = action === 'get'
+        requestedTask = action === 'get' || (action === 'update' && args.attention_reason !== undefined)
           ? await this.taskService.getTaskForLifecycle(requestedTaskId)
           : await this.taskService.getTaskForExecution(requestedTaskId);
       }
@@ -853,7 +853,7 @@ export class TaskTool extends BaseTool {
       if (!context?.employeeTaskDelegation && action !== 'get' && MANAGER_ROUTED_TASK_ACTIONS.has(action)) {
         const task = requestedTask;
         if (task?.delegatedExecution?.role === 'manager') {
-          if (action === 'update' && args.status === 'completed') {
+          if (action === 'update' && (args.status === 'completed' || args.attention_reason !== undefined)) {
             if (
               context?.agentId !== task.delegatedExecution.managerAgentId ||
               (args.employee_id !== undefined &&
@@ -863,7 +863,12 @@ export class TaskTool extends BaseTool {
                 'Task acceptance must use its assigned manager and employee.'
               );
             }
-            // Acceptance belongs to the manager record, not the employee execution.
+            if (args.status !== 'completed' && Object.keys(args).some(key =>
+              !['action', 'taskId', 'employee_id', 'attention_reason'].includes(key) &&
+              !key.startsWith('_') && !key.startsWith('x_aglit_ai_'))) {
+              return this.createErrorResult('Update manager attention separately; employee execution edits use p1_employee.');
+            }
+            // Acceptance and review gaps belong to the manager record, not the employee execution.
             args = { ...args };
             delete args.employee_id;
           } else if (context?.agentId && context.sessionId) {
@@ -2026,6 +2031,8 @@ export class TaskTool extends BaseTool {
         : [];
     }
     if (cleanUpdates.status !== undefined) updateRequest.status = cleanUpdates.status as TaskStatus;
+    if (cleanUpdates.attention_reason !== undefined)
+      updateRequest.attentionReason = cleanUpdates.attention_reason;
     if ((cleanUpdates as Record<string, unknown>).priority !== undefined)
       (updateRequest as Record<string, unknown>).priority =
         (cleanUpdates as Record<string, unknown>).priority === null
@@ -2863,6 +2870,7 @@ export class TaskTool extends BaseTool {
       projectId,
       cycleFilter,
       includeCycleless,
+      args.needs_attention === true,
     ]);
     let scopedTasks = scopedSnapshots.get(scope);
     let projectResolvers = this.taskProjectResolvers.get(tasks);
@@ -2893,6 +2901,7 @@ export class TaskTool extends BaseTool {
             strict: strictWorkspaceScope,
           }) &&
           (!args.kind || (task.kind ?? 'task') === args.kind) &&
+          (args.needs_attention !== true || Boolean(task.attentionReason?.trim())) &&
           (!cycleFilter ||
             (cycleFilter === 'backlog'
               ? !task.cycleStartDate && task.kind !== 'project'

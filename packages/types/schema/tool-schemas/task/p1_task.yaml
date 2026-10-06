@@ -355,6 +355,9 @@ p1_task:
           - createdAt
           - updatedAt
         properties:
+          attentionReason:
+            type: [string, 'null']
+            description: Persisted actionable acceptance or review gap, visible in Needs attention.
           latestRunId:
             type: string
             readOnly: true
