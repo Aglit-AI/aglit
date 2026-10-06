@@ -58,6 +58,56 @@ describe('timeline activity follows only the bottom', () => {
     flush();
     expect(options.scrollToEnd).toHaveBeenCalledWith('smooth');
   });
+  it('keeps a queued follow through tool updates before the next frame', () => {
+    const { options, rerender } = setup(true);
+    const activity = [...options.activity, { key: 'speak', timestamp: 2 }];
+    rerender({ ...options, activity });
+    // A tool result refreshes the same activity keys before the browser paints.
+    rerender({ ...options, activity: [...activity] });
+    flush();
+    expect(options.scrollToEnd).toHaveBeenCalledTimes(1);
+  });
+  it('uses the latest scroll callback for a queued follow', () => {
+    const { options, rerender } = setup(true);
+    const activity = [...options.activity, { key: 'reply', timestamp: 2 }];
+    const scrollToEnd = jest.fn();
+    rerender({ ...options, activity });
+    rerender({ ...options, activity, scrollToEnd });
+    flush();
+    expect(options.scrollToEnd).not.toHaveBeenCalled();
+    expect(scrollToEnd).toHaveBeenCalledWith('smooth');
+  });
+  it('coalesces arriving cards and releases the queue after scrolling', () => {
+    const { options, rerender } = setup(true);
+    const activity = [...options.activity, { key: 'reply', timestamp: 2 }];
+    rerender({ ...options, activity });
+    rerender({ ...options, activity: [...activity, { key: 'tool', timestamp: 3 }] });
+    expect(frames.size).toBe(1);
+    flush();
+    rerender({ ...options, activity: [...activity, { key: 'tool', timestamp: 3 }, { key: 'speak', timestamp: 4 }] });
+    flush();
+    expect(options.scrollToEnd).toHaveBeenCalledTimes(2);
+  });
+  it('cancels queued work when the timeline unmounts', () => {
+    const { options, rerender, unmount } = setup(true);
+    rerender({ ...options, activity: [...options.activity, { key: 'reply', timestamp: 2 }] });
+    unmount();
+    flush();
+    expect(options.scrollToEnd).not.toHaveBeenCalled();
+  });
+  it('does not follow a new session or paginated history with a queued frame', () => {
+    const { options, rerender } = setup(true);
+    const activity = [...options.activity, { key: 'reply', timestamp: 2 }];
+    rerender({ ...options, activity });
+    rerender({ ...options, activity, loadingHistory: true });
+    flush();
+    expect(options.scrollToEnd).not.toHaveBeenCalled();
+    rerender({ ...options, activity });
+    rerender({ ...options, activity: [...activity, { key: 'reply-2', timestamp: 3 }] });
+    rerender({ ...options, sessionId: 'other-chat' });
+    flush();
+    expect(options.scrollToEnd).not.toHaveBeenCalled();
+  });
   it('follows two speak cards after a small upward wheel or touch gesture at the bottom', () => {
     const { options, rerender } = setup(true);
     const viewport = { scrollHeight: 1000, scrollTop: 500, clientHeight: 500 };

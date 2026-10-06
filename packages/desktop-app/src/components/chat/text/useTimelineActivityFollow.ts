@@ -18,32 +18,56 @@ export function useTimelineActivityFollow({
   scrollToEnd: (behavior: 'smooth') => void;
 }) {
   const previousRef = useRef<{ sessionId: string; keys: Set<string>; latest: number } | null>(null);
+  const pendingFrameRef = useRef<number | null>(null);
+  const latestRef = useRef({ scrollToEnd, loadingHistory, historyRestoreRef, atBottomRef });
+  useEffect(
+    () => () => {
+      if (pendingFrameRef.current !== null) {
+        cancelAnimationFrame(pendingFrameRef.current);
+        pendingFrameRef.current = null;
+      }
+    },
+    []
+  );
   useEffect(() => {
+    latestRef.current = { scrollToEnd, loadingHistory, historyRestoreRef, atBottomRef };
     const previous = previousRef.current;
     previousRef.current = {
       sessionId,
       keys: new Set(activity.map(entry => entry.key)),
       latest: activity.reduce((value, entry) => Math.max(value, entry.timestamp), 0),
     };
-    const followsEnd = () => atBottomRef.current;
     if (
-      !previous ||
-      previous.sessionId !== sessionId ||
-      !previous.keys.size ||
-      !followsEnd() ||
+      previous?.sessionId !== sessionId ||
+      !atBottomRef.current ||
       loadingHistory ||
       historyRestoreRef.current?.pending
-    )
+    ) {
+      if (pendingFrameRef.current !== null) {
+        cancelAnimationFrame(pendingFrameRef.current);
+        pendingFrameRef.current = null;
+      }
       return;
+    }
+    if (!previous.keys.size) return;
     if (
       !activity.some(entry => !previous.keys.has(entry.key) && entry.timestamp >= previous.latest)
     )
       return;
-    const frame = requestAnimationFrame(() => {
-      // The user may scroll away between the update and this animation frame.
-      if (followsEnd()) scrollToEnd('smooth');
+    if (pendingFrameRef.current !== null) return;
+    pendingFrameRef.current = requestAnimationFrame(() => {
+      pendingFrameRef.current = null;
+      // Same-key tool refreshes must not cancel a queued follow. Recheck the
+      // latest committed state so history loading or reader input can stop it.
+      const latest = latestRef.current;
+      if (
+        latest.atBottomRef.current &&
+        !latest.loadingHistory &&
+        !latest.historyRestoreRef.current?.pending
+      ) {
+        latest.scrollToEnd('smooth');
+      }
     });
-    return () => cancelAnimationFrame(frame);
   }, [
     activity,
     sessionId,
