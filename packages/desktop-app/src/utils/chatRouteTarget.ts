@@ -2,7 +2,9 @@ import type { Task } from '@aglit-ai/types';
 
 export type ChatRouteScope = { workspaceId: string; deviceId: string; agentId: string };
 export type ChatRouteTarget = ChatRouteScope & { sessionId: string };
-export type ChatRouteTask = Pick<Task, 'id' | 'ticketId' | 'workspaceId' | 'chatTarget'>;
+export type ChatRouteTask = Pick<Task, 'id' | 'ticketId' | 'workspaceId'> & {
+  chatTarget?: unknown;
+};
 
 /** Inputs and returned IDs are selectors only; each read must enforce authenticated scope. */
 export async function resolveChatRouteTarget(
@@ -24,16 +26,26 @@ export async function resolveChatRouteTarget(
       (task.id === id || task.ticketId?.toUpperCase() === id.toUpperCase())
   );
   if (matches.length !== 1) return null;
-  const target = matches[0].chatTarget;
+  const binding = matches[0].chatTarget;
+  if (!binding || typeof binding !== 'object') return null;
+  const target = binding as Record<string, unknown>;
   if (
-    !target?.sessionId ||
-    !target.deviceId ||
-    !target.agentId ||
+    typeof target.sessionId !== 'string' ||
+    !target.sessionId.trim() ||
+    typeof target.deviceId !== 'string' ||
+    !target.deviceId.trim() ||
+    typeof target.agentId !== 'string' ||
+    !target.agentId.trim() ||
     target.workspaceId !== scope.workspaceId
   )
     return null;
   // Confirm the bound conversation itself is readable; never create or launch a chat.
-  if (!(await reads.readSession(target.sessionId, { ...target, workspaceId: scope.workspaceId })))
-    return null;
-  return { ...target, workspaceId: scope.workspaceId };
+  const resolved = {
+    sessionId: target.sessionId,
+    deviceId: target.deviceId,
+    agentId: target.agentId,
+    workspaceId: scope.workspaceId,
+  };
+  if (!(await reads.readSession(resolved.sessionId, resolved))) return null;
+  return resolved;
 }

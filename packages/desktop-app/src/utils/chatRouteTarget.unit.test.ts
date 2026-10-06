@@ -62,6 +62,14 @@ describe('resolveChatRouteTarget', () => {
     ]);
     expect(await resolveChatRouteTarget(task.id, scope, api)).toBeNull();
   });
+  it.each([null, { ...target, sessionId: 123 }, { ...target, deviceId: ' ' }])(
+    'rejects malformed navigation-summary bindings', async chatTarget => {
+      const readSession = jest.fn(async () => false);
+      const findTasks = jest.fn(async () => [{ ...task, chatTarget }]);
+      expect(await resolveChatRouteTarget(task.id, scope, { readSession, findTasks })).toBeNull();
+      expect(readSession).toHaveBeenCalledTimes(1);
+    }
+  );
   it('does not retry unauthorized session reads as task lookups', async () => {
     const api = reads();
     api.readSession.mockRejectedValue(Object.assign(new Error('Denied'), { status: 403 }));
