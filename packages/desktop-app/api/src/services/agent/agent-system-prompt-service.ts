@@ -1108,7 +1108,7 @@ export function buildSystemPromptWithAssets(
       ? `Agent Risk Instructions:\n${agent.riskInstructions.trim()}`
       : null;
   const executeToolsGuidance = 'execute_tools is disabled; call tools directly.';
-  const chatTitleGuidance = 'Give new chats a useful title, reuse the existing linked task, and track substantial work without duplicate tasks. Manager oversight stays in its existing chat; hourly standup reconciles the board.';
+  const chatTitleGuidance = agent.orgRole === 'manager' ? 'Give new chats a useful title. Delegation and routine coordination alone stay chats. Follow manager role guidance when tracking substantive own work as a Task, and name it for that actual work. Preserve the existing linked task without duplicates.' : 'Give new chats a useful title, reuse the existing linked task, and track substantial work without duplicate tasks. Manager oversight stays in its existing chat; hourly standup reconciles the board.';
   const appToolDiscoveryGuidance = 'App tools appear only when installed.';
   const customToolRoutingGuidance =
     'For app/site work, prefer the matching custom tool; use the browser when none exists.';
