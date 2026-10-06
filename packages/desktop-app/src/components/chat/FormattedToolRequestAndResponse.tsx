@@ -1154,10 +1154,11 @@ function FormattedToolRequestAndResponseComponent({
         toTrimmedString(resultTerminalMeta?.terminalSessionId) ??
         previewStreamId ??
         soleTerminalPreviewStreamId;
-      const typedTerminalOutput = extractTypedOutput<{ output?: string; processStatus?: string }>(
-        result,
-        componentPreviewMeta
-      );
+      const typedTerminalOutput = extractTypedOutput<{
+        output?: string;
+        processStatus?: string;
+        outputUnchanged?: boolean;
+      }>(result, componentPreviewMeta);
       // The structured result is the only terminal-content contract. Transport Markdown is for
       // the model/audit trail and must never become the user-facing terminal preview body.
       const terminalOutput =
@@ -1206,6 +1207,7 @@ function FormattedToolRequestAndResponseComponent({
           action={action}
           command={executedCommand}
           output={terminalOutput}
+          outputUnchanged={typedTerminalOutput?.outputUnchanged === true}
           status={typedTerminalOutput?.processStatus}
           terminalLabel={terminalLabel}
           sessions={terminalSessions}
