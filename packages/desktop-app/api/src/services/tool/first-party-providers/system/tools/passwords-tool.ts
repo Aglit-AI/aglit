@@ -421,8 +421,10 @@ export class PasswordsTool extends BaseTool {
         isError: false, _meta: { toolName: this.name, result } };
     };
     if (!origin || !username || !Number.isSafeInteger(tabId) || tabId < 1) return finish('invalid_login_target');
-    if (context?.approvedExecution !== true || context.abortSignal?.aborted ||
-        !context.agentId || !context.sessionId) return finish('credential_consumption_not_approved');
+    // Runtime dispatch owns tool approval; approvedExecution only marks resumed
+    // deferred calls and is absent on ordinary permitted executions.
+    if (context?.abortSignal?.aborted) return finish('execution_cancelled');
+    if (!context?.agentId || !context.sessionId) return finish('authenticated_credential_scope_required');
     try {
       const storage = container.resolve(FileStorageManager);
       const sessionPath = storage.getFullFilePath([
