@@ -2903,7 +2903,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     syntheticFillerTextRef,
     info: showInfo,
   });
-  const { appendFinalAssistantMessage, handleSessionTerminalEvent } = useSessionTerminationEvents({
+  const { handleSessionTerminalEvent } = useSessionTerminationEvents({
     agentId,
     currentSession,
     resolvedAgent: agent,
@@ -2935,10 +2935,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     hydrateSessionLiveStreams,
     windowed,
     isSyntheticFillerOutput,
-    clearSlowTextFillers,
-    sessionEventsRef,
-    sessionContextRef,
-    rebuildConversationFromEvents,
   });
   const { handleLiveStreamEnvelopeEvent } = useLiveStreamEnvelopeEvents({
     agentId,
@@ -2974,7 +2970,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     syntheticFillerTextRef,
     activateStopLatch,
     refreshQueuedMessages,
-    appendFinalAssistantMessage,
   });
   const { handleToolTimelineEvent } = useToolTimelineEvents({
     hideToolEvents: props.hideToolEvents ?? false,
