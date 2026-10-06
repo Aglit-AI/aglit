@@ -3042,6 +3042,10 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    aglit_types_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'types')
+    if not os.path.isdir(aglit_types_package):
+        raise RuntimeError('Managed host runtime payload is missing its current shared types package')
+    runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
@@ -8132,6 +8136,10 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    aglit_types_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'types')
+    if not os.path.isdir(aglit_types_package):
+        raise RuntimeError('Managed host runtime payload is missing its current shared types package')
+    runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
