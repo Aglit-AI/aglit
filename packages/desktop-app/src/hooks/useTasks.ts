@@ -52,7 +52,7 @@ function useTaskMutationScope(scope: TaskActionScope | undefined, ready: boolean
   current.current = { scope, ready };
   return () => {
     const latest = current.current;
-    if (!latest.ready || (latest.scope && (!latest.scope.deviceId || !latest.scope.workspaceId))) {
+    if (!latest.ready || (latest.scope && !latest.scope.deviceId)) {
       throw new Error('Task employees must finish loading before changing tasks.');
     }
     // Reject stale dialogs and actions resumed after an authentication prompt.
@@ -368,7 +368,7 @@ export function useTasks(options?: {
         agentId: scope.agentId?.trim() || null,
         agentName: scope.agentName?.trim() || null,
       };
-      if (!normalized.deviceId || !normalized.workspaceId) continue;
+      if (!normalized.deviceId) continue;
       unique.set(
         `${normalized.deviceId}:${normalized.workspaceId}:${normalized.agentId || ''}`,
         normalized
@@ -497,7 +497,11 @@ export function useTasks(options?: {
               ...(page.tasks ?? []).map(task => ({
                 ...normalizeTask(task, scope),
                 ...(scope.deviceId ? { __remoteDeviceId: scope.deviceId } : {}),
-                ...(scope.workspaceId ? { __remoteWorkspaceId: scope.workspaceId } : {}),
+                ...(scope.workspaceId || task.workspaceId
+                  ? {
+                      __remoteWorkspaceId: scope.workspaceId || task.workspaceId,
+                    }
+                  : {}),
                 ...(scope.agentId ? { __remoteAgentId: scope.agentId } : {}),
                 ...(scope.agentName ? { __remoteAgentName: scope.agentName } : {}),
               }))

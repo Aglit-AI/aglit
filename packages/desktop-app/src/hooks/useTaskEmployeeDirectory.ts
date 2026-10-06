@@ -8,7 +8,11 @@ import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-ru
 import { executeTool } from './useToolsAPI';
 import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 
-export type TaskCollectionScope = { deviceId: string; workspaceId: string; agentId: string };
+export type TaskCollectionScope = {
+  deviceId: string;
+  workspaceId: string;
+  agentId: string;
+};
 export type TaskDirectoryEmployee = {
   employeeId: string;
   managerEmployeeId?: string;
@@ -35,7 +39,10 @@ export const taskDirectoryFromResponse = (response: P1EmployeeListOutput) => ({
 async function loadDirectory(scope: TaskCollectionScope) {
   const result = await executeTool({
     toolName: 'p1_employee',
-    args: { action: 'list', workspace_id: scope.workspaceId },
+    args: {
+      action: 'list',
+      ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}),
+    },
     ...scope,
     persistExecution: false,
     x_aglit_ai_tool_reason: 'Load task employees',
@@ -53,11 +60,7 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
   const remoteAuthReady = useRemoteScopeStore(state => state.authReady);
   const runtime = getRemoteRuntime();
   const authReady = !hasRemoteWorkspaceContext(runtime) || remoteAuthReady || runtime.authReady;
-  const ready =
-    enabled &&
-    identity.ready &&
-    authReady &&
-    Boolean(scope.deviceId && scope.workspaceId && scope.agentId);
+  const ready = enabled && identity.ready && authReady && Boolean(scope.deviceId && scope.agentId);
   const directoryKey = (target: TaskCollectionScope) => [
     'task-employees',
     identity.key,
@@ -74,7 +77,11 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
   });
   const manager = source.data?.manager;
   const collectionScope = manager
-    ? { deviceId: manager.deviceId, workspaceId: scope.workspaceId, agentId: manager.agentId }
+    ? {
+        deviceId: manager.deviceId,
+        workspaceId: scope.workspaceId,
+        agentId: manager.agentId,
+      }
     : scope;
   const managerDirectory = useQuery({
     queryKey: directoryKey(collectionScope),
