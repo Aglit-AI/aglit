@@ -138,6 +138,17 @@ describe('ToolExecutionStreamingInterceptor', () => {
     expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledTimes(1);
   });
 
+  it('never captures a Mac application for an iPhone bundle or registered phone stream', async () => {
+    const context = { id: 'phone-call', sessionId: 'chat', agentId: 'agent' };
+    await interceptor.onBeforeToolExecution('p1_iphone', { action: 'tap', bundleId: 'ai.aglit.mobile' }, context);
+    const result = { content: [], _meta: { appId: 'desktop', windowId: 'device:phone', registeredDeviceId: 'phone' } };
+    expect(await interceptor.onToolExecutionComplete('p1_iphone', result, context)).toBe(result);
+    expect(desktopService.captureAppFrame).not.toHaveBeenCalled();
+    expect(desktopService.captureDesktopFrame).not.toHaveBeenCalled();
+    expect(desktopService.ensureDesktopStreamStarted).not.toHaveBeenCalled();
+    expect(windowManager.resolveWindow).not.toHaveBeenCalled();
+  });
+
   it.each([
     'navigate',
     'list',

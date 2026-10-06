@@ -122,8 +122,8 @@ export const compareStreamCreationDesc = (a: LiveStream, b: LiveStream): number 
  * Stream thumbnail rail order: newest interactive targets first, stable desktop/file surfaces last.
  */
 export const compareStreamThumbnailOrder = (a: LiveStream, b: LiveStream): number => {
-  const aPinned = isDesktopStream(a) || isFileStream(a);
-  const bPinned = isDesktopStream(b) || isFileStream(b);
+  const aPinned = (isDesktopStream(a) && !a.registeredDeviceId) || isFileStream(a);
+  const bPinned = (isDesktopStream(b) && !b.registeredDeviceId) || isFileStream(b);
   if (aPinned !== bPinned) {
     return Number(aPinned) - Number(bPinned);
   }
@@ -598,16 +598,21 @@ export function getCompactPublicCollapsedStreams(
   const navigation = collapseTerminalStreamsToLatest(
     orderedStreams.filter(
       stream =>
-        !isDesktopStream(stream) &&
+        (!isDesktopStream(stream) || Boolean(stream.registeredDeviceId)) &&
         !isFileStream(stream) &&
         !isSessionFileActivityStream(stream) &&
         canRenderInLiveStreamSurface(stream)
     )
   );
   const desktop = includeDesktop
-    ? (orderedStreams.find(stream => isRunningDesktopLiveStream(stream)) ??
+    ? (orderedStreams.find(
+        stream => !stream.registeredDeviceId && isRunningDesktopLiveStream(stream)
+      ) ??
       orderedStreams.find(
-        stream => isDesktopStream(stream) && canRenderInLiveStreamSurface(stream)
+        stream =>
+          !stream.registeredDeviceId &&
+          isDesktopStream(stream) &&
+          canRenderInLiveStreamSurface(stream)
       ))
     : null;
   const previews = [...navigation, ...fileActivityStreams];

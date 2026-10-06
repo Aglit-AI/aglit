@@ -61,10 +61,11 @@ export function useAssignedStreamDevices(scope: {
   agentId?: string | null;
   workspaceId?: string | null;
   deviceId?: string | null;
+  initialDeviceId?: string | null;
 }) {
-  const { enabled, sessionId, agentId, workspaceId, deviceId } = scope;
+  const { enabled, sessionId, agentId, workspaceId, deviceId, initialDeviceId } = scope;
   const isVisible = useDocumentVisibility();
-  const scopeKey = JSON.stringify([sessionId, agentId, workspaceId, deviceId]);
+  const scopeKey = JSON.stringify([sessionId, agentId, workspaceId, deviceId, initialDeviceId]);
   const [inventory, setInventory] = useState<{
     scopeKey: string;
     devices: RegisteredDeviceDescriptor[];
@@ -89,9 +90,10 @@ export function useAssignedStreamDevices(scope: {
   };
   const [selection, setSelection] = useState<{ scopeKey: string; deviceId: string | null }>({
     scopeKey,
-    deviceId: null,
+    deviceId: initialDeviceId ?? null,
   });
-  const selectedId = selection.scopeKey === scopeKey ? selection.deviceId : null;
+  const selectedId =
+    selection.scopeKey === scopeKey ? selection.deviceId : (initialDeviceId ?? null);
   const setSelectedId = (deviceId: string | null) => setSelection({ scopeKey, deviceId });
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -99,7 +101,7 @@ export function useAssignedStreamDevices(scope: {
       current.scopeKey === scopeKey ? current : { scopeKey, devices: [], participants: [] }
     );
     setSelection(current =>
-      current.scopeKey === scopeKey ? current : { scopeKey, deviceId: null }
+      current.scopeKey === scopeKey ? current : { scopeKey, deviceId: initialDeviceId ?? null }
     );
     setError(null);
     if (!isVisible || !enabled || !sessionId || !agentId || !workspaceId || !deviceId) return;
@@ -146,7 +148,7 @@ export function useAssignedStreamDevices(scope: {
       controller.abort();
       if (refreshTimer !== undefined) clearTimeout(refreshTimer);
     };
-  }, [isVisible, enabled, sessionId, agentId, workspaceId, deviceId, scopeKey]);
+  }, [isVisible, enabled, sessionId, agentId, workspaceId, deviceId, initialDeviceId, scopeKey]);
 
   const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId)) ?? null;
   return {
