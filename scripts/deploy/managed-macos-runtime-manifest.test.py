@@ -175,7 +175,11 @@ curl() {
                         # Keep the transport and every validation command intact without throttling local I/O.
                         command = command.replace('/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true', ':')
                         command = command.replace('/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true', ':')
-                        return subprocess.run(['bash', '-ec', curl + command], env=dict(os.environ, FIXTURE_PAYLOAD_DIR=str(root)), capture_output=True, check=True, timeout=600)
+                        result = subprocess.run(['bash', '-ec', curl + command], env=dict(os.environ, FIXTURE_PAYLOAD_DIR=str(root)), capture_output=True, timeout=600)
+                        if result.returncode:
+                            diagnosis = subprocess.run(['codesign', '--verify', '--deep', '--strict', '--verbose=6', str(app)], capture_output=True, timeout=120)
+                            raise RuntimeError('Actual adapter fixture failed: ' + result.stderr.decode(errors='replace')[-12000:] + '\n' + diagnosis.stderr.decode(errors='replace')[-16000:])
+                        return result
                     namespace = dict(os=os, q=shlex.quote, run=lambda args, **kw: subprocess.run(args, check=True, capture_output=True), tart_shell=tart_shell,
                                      resolve_http_gateway_candidates=lambda vm: ['fixture'], host_payload_root=str(source.parent), host_payload_name=source.name,
                                      delta_unpacked_runtime_only=True, sign_staged_app=False, http_signature_archive_path=str(root / 'signature.tar'),
