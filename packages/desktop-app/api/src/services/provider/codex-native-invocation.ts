@@ -44,6 +44,7 @@ export class CodexNativeConversation {
   private finalMessage: string | null = null;
   private usage: Record<string, number> | undefined;
   private stopped = false;
+  private retryNotificationCount = 0;
   private pendingMcpCalls = new Set<string>();
   private poll: NodeJS.Timeout | null = null;
 
@@ -386,8 +387,21 @@ export class CodexNativeConversation {
         this.options.emit({ type: 'turn.completed', usage: this.usage });
         this.stop();
         this.options.finish(false);
-      } else if (message.method === 'error' && !params.willRetry) {
-        this.fail(new Error(params.error?.message ?? 'Codex native error'));
+      } else if (message.method === 'error') {
+        if (params.willRetry) {
+          // Use the ordinary persisted chat path, without final-answer phase. Raw
+          // transport diagnostics can contain private request data and stay native.
+          this.options.emit({
+            type: 'item.completed',
+            item: {
+              id: `native-retry-${++this.retryNotificationCount}`,
+              type: 'agent_message',
+              text: 'The model connection was interrupted. Retrying your request; your task is still open.',
+            },
+          });
+        } else {
+          this.fail(new Error(params.error?.message ?? 'Codex native error'));
+        }
       }
     } catch (error) {
       this.fail(error);

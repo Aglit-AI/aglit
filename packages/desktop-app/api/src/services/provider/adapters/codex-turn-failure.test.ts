@@ -34,6 +34,27 @@ function invocation() {
 }
 
 describe('Codex terminal turn failure', () => {
+  it('persists and streams retry progress without marking the session complete', () => {
+    const { adapter, context, events } = invocation();
+    adapter.handleInvocationEvent(
+      {
+        type: 'item.completed',
+        item: { id: 'native-retry-1', type: 'agent_message', text: 'Connection interrupted. Retrying.' },
+      },
+      context
+    );
+    expect(context.logAssistantMessage).toHaveBeenCalledWith(
+      'Connection interrupted. Retrying.',
+      expect.objectContaining({ metadata: expect.objectContaining({ messageType: 'message' }) })
+    );
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'message_added',
+      message: expect.objectContaining({ content: 'Connection interrupted. Retrying.' }),
+    }));
+    expect(events.some(event => event.type === 'session_finalized')).toBe(false);
+    expect(adapter.handleProcessExit(context)?.providerEvent).toBeUndefined();
+  });
+
   it('passes failure to exit recovery instead of emitting it before retry selection', () => {
     const { adapter, context, events } = invocation();
     adapter.handleInvocationEvent(
