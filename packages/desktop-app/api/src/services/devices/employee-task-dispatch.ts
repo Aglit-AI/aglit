@@ -189,7 +189,11 @@ export async function authorizeEmployeeTaskControl(
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
   if (typeof taskId !== 'string') throw new Error('An exact delegated task is required');
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    workspace.workspaceId,
+    sourceDeviceId
+  );
   const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   const report = assignments.find(entry => entry.employeeId === args.employee_id);
   if (!manager || !report) throw new Error('Both employees must belong to the authenticated team');
@@ -241,7 +245,11 @@ export async function executeEmployeeTaskOperation(
     for (const reference of await listPackageReferences(storage)) {
       if (!reference.id) continue;
       try {
-        const entries = await getManagedWorkspaceDeviceAssignments(storage, reference.id);
+        const entries = await getManagedWorkspaceDeviceAssignments(
+          storage,
+          reference.id,
+          sourceDeviceId
+        );
         const manager = resolveEmployeeActor(entries, context.agentId, sourceDeviceId);
         if (manager && entries.some(entry => entry.employeeId === args.employee_id))
           candidates.push(reference.id);
@@ -254,7 +262,11 @@ export async function executeEmployeeTaskOperation(
   }
   if (!workspace.workspaceId)
     throw new Error('Employee delegation requires the originating company pack');
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    workspace.workspaceId,
+    sourceDeviceId
+  );
   const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!manager) throw new Error('This agent is not assigned to the local employee laptop');
   const reports = assignments.filter(entry => entry.employeeId === args.employee_id);

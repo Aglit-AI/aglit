@@ -59,7 +59,11 @@ export async function listManagedEmployees(
     throw new Error('Employee discovery requires the existing authenticated team session');
   }
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    workspace.workspaceId,
+    sourceDeviceId
+  );
   if (assignments.length === 0)
     return { success: true, action: 'list', self: null, employees: [], teammates: [] };
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
@@ -224,7 +228,11 @@ export async function getManagedEmployeeComputerLoad(
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId) throw new Error('Employee load requires a company pack');
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    workspace.workspaceId,
+    sourceDeviceId
+  );
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const employee = assignments.find(

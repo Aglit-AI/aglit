@@ -127,7 +127,11 @@ export async function fetchEmployeeCapacity(
     if (context?.employeeTaskDelegation)
       throw new Error('Nested employee capacity reads are forbidden');
     const storage = container.resolve(FileStorageManager);
-    const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspaceId);
+    const assignments = await getManagedWorkspaceDeviceAssignments(
+      storage,
+      workspaceId,
+      sourceDeviceId
+    );
     const managers = assignments.filter(
       entry => entry.agentId === managerAgentId && entry.primaryLaptopDeviceId === sourceDeviceId
     );
@@ -137,9 +141,7 @@ export async function fetchEmployeeCapacity(
       entry => entry.employeeId === employeeId && entry.managerEmployeeId === caller.employeeId
     );
     const peers = assignments.filter(
-      entry =>
-        entry.employeeId === employeeId &&
-        entry.employeeId !== caller.employeeId
+      entry => entry.employeeId === employeeId && entry.employeeId !== caller.employeeId
     );
     const employee = reports.length === 1 ? reports[0] : peers.length === 1 ? peers[0] : null;
     if (!employee || employee.primaryLaptopDeviceId === sourceDeviceId)
