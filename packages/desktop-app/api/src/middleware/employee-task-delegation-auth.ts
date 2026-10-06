@@ -203,15 +203,23 @@ export async function authenticateEmployeeTaskDelegation(
     if (continuation) {
       const continuationScope = continuation.continuation;
       const tasks = container.resolve(TaskService);
-      const task = await tasks.getTaskForLifecycle(continuationScope.employeeTaskId, continuationScope.workspaceId);
+      const task = await tasks.getTaskForLifecycle(
+        continuationScope.employeeTaskId,
+        continuationScope.workspaceId
+      );
       const metadata = task?.sequence?.tool?.config?.metadata as
         | Record<string, unknown>
         | undefined;
       const persisted = metadata?.employeeTaskDelegation;
       const runs = await tasks.listTaskRuns(continuationScope.employeeTaskId);
       assertEmployeeTaskBinding(task, continuationScope, 'get');
-      if (!runs.some(run => run.id === continuationScope.employeeRunId &&
-        (run.chatSessionId ?? run.sessionId) === continuationScope.employeeSessionId))
+      if (
+        !runs.some(
+          run =>
+            run.id === continuationScope.employeeRunId &&
+            (run.chatSessionId ?? run.sessionId) === continuationScope.employeeSessionId
+        )
+      )
         return deny(403, 'Employee continuation task or run mismatch');
       const claimsRoot = path.join(storage.userDataPath, 'employee-delegation', 'requests');
       await fs.mkdir(claimsRoot, { recursive: true });
@@ -280,11 +288,7 @@ export async function authenticateEmployeeTaskDelegation(
         const tasks = container.resolve(TaskService);
         const action = String(args!.action);
         const task = await tasks.getTaskForLifecycle(scope.employeeTaskId, scope.workspaceId);
-        assertEmployeeTaskBinding(
-          task,
-          scope,
-          action
-        );
+        assertEmployeeTaskBinding(task, scope, action);
         const runId = args!.runId ?? args!.run_id;
         const sessionId = args!.session_id;
         if (runId || sessionId) {
@@ -326,9 +330,10 @@ export async function authenticateEmployeeTaskDelegation(
       delete (binding as Record<string, unknown>).projectParentTaskId;
       // Communication uses a caller-scoped audit session, including messages from managers.
       // It must not depend on a previous delegation origin or receipt.
-      const sessionId = args!.action !== 'create' && isEmployeePeerCoordinationAction(String(args!.action))
-        ? `${scope.employeeTaskId}-peer-${hash(JSON.stringify(binding)).slice(0, 16)}`
-        : `${scope.employeeTaskId}-control`;
+      const sessionId =
+        args!.action !== 'create' && isEmployeePeerCoordinationAction(String(args!.action))
+          ? `${scope.employeeTaskId}-peer-${hash(JSON.stringify(binding)).slice(0, 16)}`
+          : `${scope.employeeTaskId}-control`;
       const targetAgentId = scope.agentId;
       const sessionPath = path.join(
         storage.userDataPath,
