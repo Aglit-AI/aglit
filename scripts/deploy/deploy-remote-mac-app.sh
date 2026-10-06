@@ -3735,8 +3735,9 @@ def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, ex
     )
     tart_shell(vm_name,
                f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
-               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)}",
-               timeout=20)
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)} "
+               f"--recover-stale-markers --supervisor-port {q(str(supervisor_port))}",
+               timeout=900)
 
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
@@ -8827,8 +8828,9 @@ def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, ex
     )
     tart_shell(vm_name,
                f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
-               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)}",
-               timeout=20)
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)} "
+               f"--recover-stale-markers --supervisor-port {q(str(supervisor_port))}",
+               timeout=900)
 
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
