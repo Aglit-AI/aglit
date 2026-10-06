@@ -8,7 +8,7 @@ export type DialogBindings = {
   agentsError: string | null;
   chatsError: string | null;
   requestChallenge: () => Promise<void>;
-  bootstrapKeys: () => Promise<boolean>;
+  bootstrapKeys: (reason?: string) => Promise<boolean>;
   repairSessionAuth: (reason?: string) => Promise<boolean>;
   verifyCode: () => Promise<void>;
   onClose: () => void;

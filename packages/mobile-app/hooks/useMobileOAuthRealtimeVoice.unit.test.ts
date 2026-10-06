@@ -137,6 +137,154 @@ describe('native OAuth Voice shell boundary', () => {
     });
     unmount();
   });
+  it('repairs a missing native session before opening the microphone for the first chat', async () => {
+    let ready = false;
+    resolve.mockImplementation(() => {
+      if (!ready) throw new Error('Reconnect this device before starting Voice.');
+      return {};
+    });
+    const repair = jest.fn(async () => {
+      ready = true;
+      return true;
+    });
+    const { result, unmount } = renderHook(() =>
+      useMobileOAuthRealtimeVoice({
+        ...options(),
+        repairRemoteSessionAuth: repair,
+      } as any)
+    );
+    await act(async () =>
+      result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart',
+        id: 'first',
+        ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat' },
+      })
+    );
+    expect(repair).toHaveBeenCalledWith(
+      {
+        deviceId: 'native-device',
+        workspaceId: 'native-workspace',
+        agentId: 'employee',
+        sessionId: 'chat',
+      },
+      'voice_start'
+    );
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(permission).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+  it('keeps a failed session repair closed before microphone access', async () => {
+    resolve.mockImplementation(() => {
+      throw new Error('Reconnect this device before starting Voice.');
+    });
+    const repair = jest.fn(async () => false);
+    const { result, unmount } = renderHook(() =>
+      useMobileOAuthRealtimeVoice({
+        ...options(),
+        repairRemoteSessionAuth: repair,
+      } as any)
+    );
+    await act(async () =>
+      result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart',
+        id: 'denied',
+        ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat' },
+      })
+    );
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(permission).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(inject.mock.calls.at(-1)[0]).toContain('Reconnect this device');
+    unmount();
+  });
+  it('honors Stop while session repair is pending without late microphone access', async () => {
+    let finishRepair!: (ready: boolean) => void;
+    let ready = false;
+    resolve.mockImplementation(() => {
+      if (!ready) throw new Error('Reconnect this device');
+      return {};
+    });
+    const repair = jest.fn(
+      () =>
+        new Promise<boolean>(done => {
+          finishRepair = done;
+        })
+    );
+    const { result, unmount } = renderHook(() =>
+      useMobileOAuthRealtimeVoice({
+        ...options(),
+        repairRemoteSessionAuth: repair,
+      } as any)
+    );
+    let starting!: Promise<void>;
+    await act(async () => {
+      starting = result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStart',
+        id: 'pending',
+        ownerId: 'owner',
+        scope: { agentId: 'employee', sessionId: 'chat' },
+      });
+      await Promise.resolve();
+    });
+    expect(repair).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await result.current.handleNativeRealtimeVoiceMessage({
+        type: 'nativeRealtimeVoiceStop',
+        ownerId: 'owner',
+      });
+      ready = true;
+      finishRepair(true);
+      await starting;
+    });
+    expect(permission).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    unmount();
+  });
+  it.each(['accountId', 'deviceId', 'workspaceId'] as const)(
+    'cancels pending repair when native %s changes',
+    async field => {
+      let finishRepair!: (ready: boolean) => void;
+      let ready = false;
+      resolve.mockImplementation(() => {
+        if (!ready) throw new Error('Reconnect this device');
+        return {};
+      });
+      const repair = jest.fn(
+        () =>
+          new Promise<boolean>(done => {
+            finishRepair = done;
+          })
+      );
+      const initial = { ...options(), repairRemoteSessionAuth: repair };
+      const { result, rerender, unmount } = renderHook(
+        bindings => useMobileOAuthRealtimeVoice(bindings as any),
+        { initialProps: initial }
+      );
+      let starting!: Promise<void>;
+      await act(async () => {
+        starting = result.current.handleNativeRealtimeVoiceMessage({
+          type: 'nativeRealtimeVoiceStart',
+          id: 'changed',
+          ownerId: 'owner',
+          scope: { agentId: 'employee', sessionId: 'chat' },
+        });
+        await Promise.resolve();
+      });
+      expect(repair).toHaveBeenCalledTimes(1);
+      rerender({ ...initial, [field]: 'other' });
+      await act(async () => {
+        ready = true;
+        finishRepair(true);
+        await starting;
+      });
+      expect(permission).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+      unmount();
+    }
+  );
   it('accepts bounded previews only from the current voice owner and exact chat', async () => {
     const { result, unmount } = renderHook(() => useMobileOAuthRealtimeVoice(options() as any));
     await act(async () =>

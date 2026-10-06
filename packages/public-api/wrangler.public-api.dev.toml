@@ -161,6 +161,7 @@ class_name = "RealtimeSessionState"
 tag = "realtime-session-state-v1"
 new_sqlite_classes = ["RealtimeSessionState"]
 
+# Per-user preferences require read-after-write consistency across devices.
 [[durable_objects.bindings]]
 name = "USER_CHAT_STARS"
 class_name = "UserChatStarState"

@@ -1526,7 +1526,10 @@ function AppContent(): React.JSX.Element {
           ...remoteSessionByDeviceRef.current,
           [deviceId]: session,
         });
-        applyRemoteSessionForDevice(deviceId, session, { reloadWebView: true });
+        // Keep the pending native Voice bridge request alive during startup repair.
+        applyRemoteSessionForDevice(deviceId, session, {
+          reloadWebView: reason !== 'voice_start',
+        });
         console.log('[mobile-web-shell] Remote session repair succeeded', {
           deviceId,
           workspaceId,
@@ -1564,7 +1567,7 @@ function AppContent(): React.JSX.Element {
 
   useEffect(() => {
     setAnywhereAccessDialogBindings({
-      bootstrapKeys: () => repairMobileWebRemoteSessionAuth('bootstrap_keys'),
+      bootstrapKeys: reason => repairMobileWebRemoteSessionAuth(reason ?? 'bootstrap_keys'),
       repairSessionAuth: repairMobileWebRemoteSessionAuth,
     });
   }, [repairMobileWebRemoteSessionAuth, setAnywhereAccessDialogBindings]);

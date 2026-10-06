@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Nonproduction isolated host bootstrap configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["googleLoginClientId", "publicApiOrigin"],
+  "properties": {
+    "googleLoginClientId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com$"
+    },
+    "publicApiOrigin": {
+      "type": "string",
+      "enum": ["https://console.aglit.app", "http://127.0.0.1:8787", "http://localhost:8787"]
+    }
+  }
+}
