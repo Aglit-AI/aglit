@@ -15,6 +15,7 @@ const FILES = [
   'background.js',
   'native-host-profile.js',
   'credential-autofill.js',
+  'generated-app-password.js',
   'content-script.js',
   'popup.html',
   'popup.js',

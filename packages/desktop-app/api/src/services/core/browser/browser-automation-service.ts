@@ -1758,6 +1758,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (record.tabId === tabId) this.invalidateExtensionSessionTarget(sessionId);
   }
 
+  /** Read-only authority check for privileged two-tab credential operations. */
+  async hasOwnedExtensionTarget(agentId: string, sessionId: string, tabId: number): Promise<boolean> {
+    const saved = this.readExtensionOwnership(agentId, sessionId).find(record => record.tabId === tabId);
+    if (!saved) return false;
+    const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+    return tabs.some(tab => tab.id === tabId && tab.windowId === saved.browserWindowId);
+  }
+
   /** Reattach only the exact persisted owner/target; live inventory is not ownership. */
   async restoreOwnedExtensionTarget(
     agentId: string,
