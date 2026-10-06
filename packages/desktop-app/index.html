@@ -319,6 +319,7 @@
         var startupTimeoutMs = 15000;
         // Capture module-graph failures before main.tsx can install its local diagnostics.
         if (window.location.hostname === 'console.aglit.app') {
+          performance.setResourceTimingBufferSize(2000);
           window.__AGLIT_ERROR_LOG__ = [];
           window.__AGLIT_ERROR_LOG_LISTENERS_INSTALLED__ = true;
           window.addEventListener('error', function(event) {

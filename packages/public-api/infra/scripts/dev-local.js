@@ -2232,7 +2232,14 @@ function startLocalSubdomainHostProxy() {
   const server =
     tlsCerts != null
       ? http2.createSecureServer(
-          { cert: tlsCerts.cert, key: tlsCerts.key, allowHTTP1: true },
+          {
+            cert: tlsCerts.cert,
+            key: tlsCerts.key,
+            allowHTTP1: true,
+            // Vite's module graph can fan out to hundreds of requests. Let the
+            // browser queue them instead of exhausting HTTP/2 session memory.
+            settings: { maxConcurrentStreams: 32 },
+          },
           requestListener
         )
       : http.createServer(requestListener);
