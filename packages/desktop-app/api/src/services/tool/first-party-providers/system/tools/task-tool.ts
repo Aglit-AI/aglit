@@ -17,6 +17,7 @@
 
 import {
   CallToolResult,
+  buildTaskChatRouteLink,
   CreateTaskRequest,
   P1TaskInput,
   Task,
@@ -2998,13 +2999,16 @@ export class TaskTool extends BaseTool {
       task.delegatedExecution?.role === 'employee'
         ? (await this.taskService.listTaskRuns(task.id))[0]
         : undefined;
+    const outputTask = materializeTaskForOutput(
+      (await this.taskService.attachCanonicalProgress([projectResolver.project(task)]))[0]
+    );
+    const chatLink = buildTaskChatRouteLink(outputTask);
     return this.createSuccessResult(
       {
         success: true,
         action: 'get',
-        task: materializeTaskForOutput(
-          (await this.taskService.attachCanonicalProgress([projectResolver.project(task)]))[0]
-        ),
+        task: outputTask,
+        chatLink,
         ...(latestRun
           ? {
               runId: latestRun.id,
@@ -3012,7 +3016,7 @@ export class TaskTool extends BaseTool {
             }
           : {}),
       },
-      this.formatTaskSummary(task)
+      this.formatTaskSummary(task) + (chatLink ? `\n\n[Open original task chat](${chatLink})` : '')
     );
   }
 
