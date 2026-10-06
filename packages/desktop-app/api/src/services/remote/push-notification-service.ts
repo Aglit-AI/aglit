@@ -43,6 +43,43 @@ const NOTIFICATION_AUDIT_LOG_MAX_BYTES = 1024 * 1024;
 const NOTIFICATION_AUDIT_TEXT_MAX_LENGTH = 500;
 const NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH = 768;
 
+// Native providers limit the entire encrypted envelope to 4KB. Commands belong
+// in the approval record/preview; copying them into the push can prevent delivery.
+function compactNativeApprovalPayload(
+  sensitive: Record<string, unknown>,
+  outer: PushNotificationPayload
+): Record<string, unknown> {
+  const compact = { ...sensitive };
+  const reason = [sensitive.approvalRequest, sensitive.toolReason, sensitive.body].find(
+    value => typeof value === 'string' && value.trim().length > 0
+  ) as string | undefined;
+  if (reason) {
+    let body = '';
+    for (const character of notificationFallbackBody(reason, 'Needs your approval')) {
+      if (
+        Buffer.byteLength(body + character, 'utf8') >
+        NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH - 3
+      ) {
+        body += '…';
+        break;
+      }
+      body += character;
+    }
+    compact.body = body;
+  }
+  delete compact.toolArgs;
+  delete compact.approvalRequest;
+  delete compact.toolReason;
+  if (compact.approvalImage === compact.proofImageUrl) delete compact.approvalImage;
+  // These routing values survive in native userInfo outside the ciphertext.
+  for (const [key, value] of Object.entries(outer.data ?? {})) {
+    if (compact[key] === value) delete compact[key];
+  }
+  if (compact.title === outer.title) delete compact.title;
+  if (compact.type === outer.type) delete compact.type;
+  return compact;
+}
+
 // Bundle ID for the mobile app (must match app.json)
 // Loaded from env (set in root .env.shared), falls back to production value
 const MOBILE_BUNDLE_ID = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
@@ -1299,7 +1336,9 @@ export class PushNotificationService {
       sensitivePayload = {
         ...sensitivePayload,
         ...(typeof sensitivePayload.title === 'string'
-          ? { title: notificationFallbackBody(sensitivePayload.title, 'Aglit AI') }
+          ? {
+              title: notificationFallbackBody(sensitivePayload.title, 'Aglit AI'),
+            }
           : {}),
         ...(typeof sensitivePayload.body === 'string'
           ? {
@@ -1311,8 +1350,11 @@ export class PushNotificationService {
     const results: PushNotificationDeliveryResult[] = [];
     const sensitiveRecipientEmails =
       sensitivePayload && typeof sensitivePayload === 'object'
-        ? (sensitivePayload as { allowedNotificationRecipientEmails?: string[] })
-            .allowedNotificationRecipientEmails
+        ? (
+            sensitivePayload as {
+              allowedNotificationRecipientEmails?: string[];
+            }
+          ).allowedNotificationRecipientEmails
         : undefined;
     const payloadRecipientEmails =
       payload.data && typeof payload.data === 'object'
@@ -1339,7 +1381,11 @@ export class PushNotificationService {
     if (attention) {
       payload = {
         ...payload,
-        data: { ...payload.data, eventId: attention.eventId, createdAt: attention.createdAt },
+        data: {
+          ...payload.data,
+          eventId: attention.eventId,
+          createdAt: attention.createdAt,
+        },
       };
     }
     let auditTargets: NotificationAuditTarget[] = [];
@@ -1601,7 +1647,9 @@ export class PushNotificationService {
 
               const encryptedPayload = encryptNotificationPayload(
                 device.encryptionPublicKey,
-                deviceSensitivePayload
+                payload.type === 'tool_approval_required'
+                  ? compactNativeApprovalPayload(deviceSensitivePayload, payload)
+                  : deviceSensitivePayload
               );
 
               const sanitizedPayload: PushNotificationPayload = {

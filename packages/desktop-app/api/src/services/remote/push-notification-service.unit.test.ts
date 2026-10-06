@@ -14,6 +14,8 @@ import {
   stripNotificationMarkdown,
 } from './push-notification-service';
 import { PathManager } from '../../utils/path-manager';
+import * as chatAttentionEvents from './chat-attention-events';
+import { buildFcmData } from '../../../../../public-api/src/worker/fcm-notification-data';
 
 type SendToUserMock = (
   accessToken: string,
@@ -133,7 +135,10 @@ const createMockStorageManager = (userDataRoot: string) => {
 };
 
 const withNotificationDeviceEnv = async <T>(
-  env: { remoteAccessDeviceId?: string | null; managedDeviceId?: string | null },
+  env: {
+    remoteAccessDeviceId?: string | null;
+    managedDeviceId?: string | null;
+  },
   callback: () => Promise<T>
 ): Promise<T> => {
   const originalRemoteAccessDeviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
@@ -308,7 +313,9 @@ describe('PushNotificationService notification image resolution', () => {
     );
     fs.mkdirSync(path.dirname(proofPath), { recursive: true });
     fs.writeFileSync(proofPath, Buffer.from('image-data'));
-    const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const { publicKey } = crypto.generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+    });
     const device = {
       deviceId: 'ios-device',
       encryptionPublicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
@@ -357,7 +364,9 @@ describe('PushNotificationService notification image resolution', () => {
       .spyOn(PathManager, 'getUserDataPath')
       .mockReturnValue(userDataRoot);
 
-    const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const { publicKey } = crypto.generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+    });
     const device = {
       deviceId: 'ios-device-prefix',
       encryptionPublicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
@@ -1098,126 +1107,187 @@ describe('PushNotificationService session completed notifications', () => {
     });
   });
 
-  it('keeps encrypted proof image URLs top-level for native mobile rich notifications', async () => {
-    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-native-rich-'));
-    const storageManager = createMockStorageManager(userDataRoot);
-    const service = new PushNotificationService(storageManager as any);
-    const userDataPathSpy = jest
-      .spyOn(PathManager, 'getUserDataPath')
-      .mockReturnValue(userDataRoot);
-    const originalFetch = globalThis.fetch;
-    const originalPushRelayUrl = process.env.AGLIT_PUSH_RELAY_URL;
-    let sendRequestBody: any;
+  it.each(['session_completed', 'tool_approval_required'])(
+    'keeps encrypted proof images and bounded approval reasons for %s',
+    async type => {
+      const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-native-rich-'));
+      const attentionSpy = jest
+        .spyOn(chatAttentionEvents, 'publishChatAttention')
+        .mockResolvedValue(null);
+      const storageManager = createMockStorageManager(userDataRoot);
+      const service = new PushNotificationService(storageManager as any);
+      const userDataPathSpy = jest
+        .spyOn(PathManager, 'getUserDataPath')
+        .mockReturnValue(userDataRoot);
+      const originalFetch = globalThis.fetch;
+      const originalPushRelayUrl = process.env.AGLIT_PUSH_RELAY_URL;
+      let sendRequestBody: any;
 
-    const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
-      namedCurve: 'prime256v1',
-    });
-    const encryptionPublicKey = Buffer.from(
-      publicKey.export({ type: 'spki', format: 'der' })
-    ).toString('base64');
-    const proofPath = path.join(
-      userDataRoot,
-      'agents',
-      'aglit-agle-agent',
-      'sessions',
-      'session-1',
-      'browser',
-      'tab-1',
-      'proof.png'
-    );
-    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
-    fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01]));
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
+        namedCurve: 'prime256v1',
+      });
+      const encryptionPublicKey = Buffer.from(
+        publicKey.export({ type: 'spki', format: 'der' })
+      ).toString('base64');
+      const proofPath = path.join(
+        userDataRoot,
+        'agents',
+        'aglit-agle-agent',
+        'sessions',
+        'session-1',
+        'browser',
+        'tab-1',
+        'proof.png'
+      );
+      fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+      fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01]));
 
-    process.env.AGLIT_PUSH_RELAY_URL = 'https://push.example';
-    const fetchMock = jest.fn(async (input: unknown, init?: { body?: unknown }) => {
-      const url = String(input);
-      if (url.endsWith('/api/users/me/push/devices')) {
-        return {
-          ok: true,
-          json: async () => ({
-            success: true,
-            devices: [
-              {
-                deviceId: 'ios-device-1',
-                status: 'active',
-                platform: 'ios',
-                service: 'apns',
-                pushToken: 'a'.repeat(64),
-                encryptionPublicKey,
-              },
-            ],
-          }),
-        } as Response;
+      process.env.AGLIT_PUSH_RELAY_URL = 'https://push.example';
+      const fetchMock = jest.fn(async (input: unknown, init?: { body?: unknown }) => {
+        const url = String(input);
+        if (url.endsWith('/api/users/me/push/devices')) {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              devices: [
+                {
+                  deviceId: 'ios-device-1',
+                  status: 'active',
+                  platform: 'ios',
+                  service: 'apns',
+                  pushToken: 'a'.repeat(64),
+                  encryptionPublicKey,
+                },
+              ],
+            }),
+          } as Response;
+        }
+        if (url.endsWith('/api/users/me/push/send')) {
+          sendRequestBody = JSON.parse(String(init?.body ?? '{}'));
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              sent: 1,
+              results: [{ deviceId: 'ios-device-1', success: true }],
+            }),
+          } as Response;
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      });
+      (globalThis as unknown as { fetch: typeof fetch }).fetch =
+        fetchMock as unknown as typeof fetch;
+
+      try {
+        if (type === 'tool_approval_required') {
+          await service.sendToolApprovalNotification(
+            'access-token',
+            'aglit-agle-agent',
+            'session-1',
+            'execution-1',
+            {
+              agentName: 'Agle',
+              toolName: 'Terminal',
+              approvalRequest: 'Approve this check? ' + '🔍'.repeat(1000),
+              toolReason: 'Run a focused check',
+              toolArgs: 'very long command '.repeat(1000),
+              approvalImage:
+                'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
+              deviceId: '6274c588cc041450',
+              workspaceId: 'workspace-1',
+            }
+          );
+        } else {
+          await service.sendToUser(
+            'access-token',
+            {
+              type,
+              title: 'Agle replied',
+              body: 'Your task is complete',
+              data: { agentId: 'aglit-agle-agent', sessionId: 'session-1' },
+            } as any,
+            {
+              title: 'Agle',
+              body: 'Done. Proof is attached.',
+              imageUrl:
+                'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
+              agentId: 'aglit-agle-agent',
+              sessionId: 'session-1',
+            }
+          );
+        }
+      } finally {
+        (globalThis as unknown as { fetch: typeof fetch }).fetch = originalFetch;
+        userDataPathSpy.mockRestore();
+        attentionSpy.mockRestore();
+        if (originalPushRelayUrl === undefined) {
+          delete process.env.AGLIT_PUSH_RELAY_URL;
+        } else {
+          process.env.AGLIT_PUSH_RELAY_URL = originalPushRelayUrl;
+        }
       }
-      if (url.endsWith('/api/users/me/push/send')) {
-        sendRequestBody = JSON.parse(String(init?.body ?? '{}'));
-        return {
-          ok: true,
-          json: async () => ({
-            success: true,
-            sent: 1,
-            results: [{ deviceId: 'ios-device-1', success: true }],
-          }),
-        } as Response;
-      }
-      throw new Error(`Unexpected fetch URL: ${url}`);
-    });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
 
-    try {
-      await service.sendToUser(
-        'access-token',
-        {
-          type: 'session_completed',
-          title: 'Agle replied',
-          body: 'Your task is complete',
-          data: { agentId: 'aglit-agle-agent', sessionId: 'session-1' },
-        } as any,
-        {
-          title: 'Agle',
-          body: 'Done. Proof is attached.',
-          imageUrl:
-            'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
+      expect(sendRequestBody?.perDevicePayloads).toHaveLength(1);
+      expect(sendRequestBody?.encryptedAssets).toHaveLength(1);
+      expect(sendRequestBody.encryptedAssets[0].blob).toMatchObject({
+        _aglitEncryptedBlob: true,
+        mimeType: 'image/png',
+      });
+      const nativePayload = sendRequestBody.perDevicePayloads[0].payload;
+      const stagedAsset = sendRequestBody.encryptedAssets[0];
+      expect(nativePayload.imageUrl).toContain(stagedAsset.assetId);
+      expect(nativePayload.imageUrl).toContain(stagedAsset.token);
+      expect(nativePayload.imageUrl).toMatch(
+        /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
+      );
+      expect(nativePayload.imageUrl).not.toContain('/session-assets/');
+      expect(nativePayload.data.encryptedPayload).toBeDefined();
+      const decryptedPayload = decryptNotificationPayloadForTest(
+        privateKey,
+        nativePayload.data.encryptedPayload
+      );
+      expect(decryptedPayload.imageUrl).toMatch(
+        /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
+      );
+      expect(decryptedPayload.proofImageUrl).toBe(
+        'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png'
+      );
+      if (type === 'tool_approval_required') {
+        expect(decryptedPayload.body).toMatch(/^Approve this check\?/);
+        expect(Buffer.byteLength(decryptedPayload.body as string)).toBeLessThanOrEqual(768);
+        expect(decryptedPayload.body).toMatch(/…$/);
+        expect(decryptedPayload.toolArgs).toBeUndefined();
+        expect(decryptedPayload.approvalImage).toBeUndefined();
+        expect(decryptedPayload.notificationActionToken).toEqual(expect.any(String));
+        expect(decryptedPayload.notificationActionEndpoint).toEqual(expect.any(String));
+        expect(decryptedPayload.notificationActionIdempotencyKey).toEqual(expect.any(String));
+        expect(decryptedPayload.notificationActionExpiresAt).toEqual(expect.any(String));
+        expect(decryptedPayload.notificationActionAllowed).toEqual(['approve', 'reject']);
+        const apnsEnvelope = {
+          aps: {
+            alert: { title: nativePayload.title, body: nativePayload.body },
+            sound: 'default',
+            'mutable-content': 1,
+            category: 'tool_approval',
+          },
+          ...nativePayload.data,
+          type,
+          actionable: true,
+          imageUrl: nativePayload.imageUrl,
+        };
+        expect(Buffer.byteLength(JSON.stringify(apnsEnvelope))).toBeLessThanOrEqual(4096);
+        expect(Buffer.byteLength(JSON.stringify(buildFcmData(nativePayload)))).toBeLessThanOrEqual(
+          4096
+        );
+        expect({ ...nativePayload.data, ...decryptedPayload }).toMatchObject({
           agentId: 'aglit-agle-agent',
           sessionId: 'session-1',
-        }
-      );
-    } finally {
-      (globalThis as unknown as { fetch: typeof fetch }).fetch = originalFetch;
-      userDataPathSpy.mockRestore();
-      if (originalPushRelayUrl === undefined) {
-        delete process.env.AGLIT_PUSH_RELAY_URL;
-      } else {
-        process.env.AGLIT_PUSH_RELAY_URL = originalPushRelayUrl;
+          id: 'execution-1',
+        });
       }
     }
-
-    expect(sendRequestBody?.perDevicePayloads).toHaveLength(1);
-    expect(sendRequestBody?.encryptedAssets).toHaveLength(1);
-    expect(sendRequestBody.encryptedAssets[0].blob).toMatchObject({
-      _aglitEncryptedBlob: true,
-      mimeType: 'image/png',
-    });
-    const nativePayload = sendRequestBody.perDevicePayloads[0].payload;
-    const stagedAsset = sendRequestBody.encryptedAssets[0];
-    expect(nativePayload.imageUrl).toContain(stagedAsset.assetId);
-    expect(nativePayload.imageUrl).toContain(stagedAsset.token);
-    expect(nativePayload.imageUrl).toMatch(
-      /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
-    );
-    expect(nativePayload.imageUrl).not.toContain('/session-assets/');
-    expect(nativePayload.data.encryptedPayload).toBeDefined();
-    const decryptedPayload = decryptNotificationPayloadForTest(
-      privateKey,
-      nativePayload.data.encryptedPayload
-    );
-    expect(decryptedPayload.imageUrl).toMatch(
-      /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
-    );
-    expect(decryptedPayload.proofImageUrl).toBe(
-      'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png'
-    );
-  });
+  );
 });
 
 describe('PushNotificationService recipient authorization fanout', () => {
@@ -1538,7 +1608,11 @@ describe('PushNotificationService todo completed notifications', () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-chat-ready-'));
     const service = new PushNotificationService(createMockStorageManager(userDataRoot) as any);
     const sendToUser = jest.fn<SendToUserMock>(async () => [
-      { deviceId: 'device-1', success: true, timestamp: new Date().toISOString() },
+      {
+        deviceId: 'device-1',
+        success: true,
+        timestamp: new Date().toISOString(),
+      },
     ]);
     (service as any).sendToUser = sendToUser;
     const common = {
@@ -1900,8 +1974,14 @@ describe('PushNotificationService todo completed notifications', () => {
     expect(payload.body).toBe(
       'The notification contract is deployed and physical-device validation is running.'
     );
-    expect(payload.data).toMatchObject({ taskRunId: 'run-1', taskUpdateInterval: 2 });
-    expect(sensitivePayload).toMatchObject({ taskRunId: 'run-1', taskUpdateInterval: 2 });
+    expect(payload.data).toMatchObject({
+      taskRunId: 'run-1',
+      taskUpdateInterval: 2,
+    });
+    expect(sensitivePayload).toMatchObject({
+      taskRunId: 'run-1',
+      taskUpdateInterval: 2,
+    });
   });
 
   it('records recipient, device, and content audit details for each delivery', async () => {
@@ -1930,9 +2010,20 @@ describe('PushNotificationService todo completed notifications', () => {
         },
         recipientEmails: ['owner@aglit.ai'],
         targets: [
-          { deviceId: 'iphone-1', platform: 'ios', service: 'apns', name: "Allen's iPhone" },
+          {
+            deviceId: 'iphone-1',
+            platform: 'ios',
+            service: 'apns',
+            name: "Allen's iPhone",
+          },
         ],
-        results: [{ deviceId: 'iphone-1', success: true, timestamp: new Date().toISOString() }],
+        results: [
+          {
+            deviceId: 'iphone-1',
+            success: true,
+            timestamp: new Date().toISOString(),
+          },
+        ],
         mode: 'relay',
       });
       await (service as any).notificationAuditWrite;
@@ -1954,7 +2045,12 @@ describe('PushNotificationService todo completed notifications', () => {
           remoteDeviceId: 'desktop-1',
         },
         targets: [
-          { deviceId: 'iphone-1', platform: 'ios', service: 'apns', name: "Allen's iPhone" },
+          {
+            deviceId: 'iphone-1',
+            platform: 'ios',
+            service: 'apns',
+            name: "Allen's iPhone",
+          },
         ],
         results: [{ deviceId: 'iphone-1', success: true }],
       });
