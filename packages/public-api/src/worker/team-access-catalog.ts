@@ -11,6 +11,7 @@ export type TeamDefinition = {
   managerName: string;
   managerEmail: string;
   managerMailboxEmail?: string;
+  isDemo?: boolean;
   deviceIds: string[];
   initialAdmins: string[];
   initialPatterns: { id: string; pattern: string; grandfathered: true; deviceIds: string[] }[];
@@ -44,6 +45,12 @@ export const TEAM_ACCESS_CATALOG: TeamDefinition[] = workspaces.workspaces.flatM
       teamId: team.id,
       teamName: team.name,
       companyId: workspace.companyId,
+      isDemo:
+        workspace.isDemoComputer === true ||
+        deviceIds.some(deviceId => {
+          const device = devices.find(entry => entry.deviceId === deviceId);
+          return device?.sourceAccess === 'demo-only' || device?.tags?.includes('demo') === true;
+        }),
       managerName,
       managerMailboxEmail: manager && buildManagedDeviceAgentEmailBoxes(manager)?.[0]?.actualEmail,
       managerEmail:
