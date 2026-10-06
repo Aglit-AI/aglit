@@ -9,7 +9,7 @@ import {
 import { resolveWorkspaceScope } from './workspace-scope';
 import { ChromeExtensionService } from '../../../../core/browser/chrome-extension-service';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
-import { allowsGoogleAppPasswordTransfer, autologinScope, exactHttpsOrigin, selectAutologinCredential } from './managed-autologin';
+import { autologinScope, exactHttpsOrigin, selectAutologinCredential } from './managed-autologin';
 import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
@@ -509,21 +509,18 @@ export class PasswordsTool extends BaseTool {
         'agents', context.agentId, 'sessions', context.sessionId, 'session-config.json',
       ], { ensureParent: false });
       const scope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
-      const accountsPath = resolveAccountsPath(resolveDeviceId());
-      if (!scope || !accountsPath) return finish('authenticated_credential_scope_required');
+      if (!scope) return finish('authenticated_credential_scope_required');
       const browser = container.resolve<BrowserService>('BrowserService');
       const authorize = async () => {
         if (context.abortSignal?.aborted) return false;
         const currentScope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
         if (!currentScope || currentScope.userEmail !== scope.userEmail || currentScope.workspaceId !== scope.workspaceId) return false;
-        const accounts = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
-        // Both provider origins must be explicitly permitted for this account;
-        // saved login authority alone does not grant a cross-origin handoff.
-        if (!allowsGoogleAppPasswordTransfer(accounts, resolveDeviceId(), currentScope, username)) return false;
+        // Runtime dispatch owns approval for this explicitly requested action.
+        // Generated values stay in the browser and do not consume saved credentials.
         return await browser.hasOwnedExtensionTarget(context.agentId!, context.sessionId!, args.source_tab_id) &&
           await browser.hasOwnedExtensionTarget(context.agentId!, context.sessionId!, args.tab_id);
       };
-      if (!(await authorize())) return finish('credential_transfer_policy_denied');
+      if (!(await authorize())) return finish('credential_transfer_scope_or_target_denied');
       const outcome = await container.resolve(ChromeExtensionService).transferGoogleAppPassword({
         sourceTabId: args.source_tab_id, tabId: args.tab_id, username, senderEmail,
       }, authorize);

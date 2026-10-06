@@ -4,6 +4,7 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
+import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
@@ -31,22 +32,6 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
   } catch {
     desktopService = undefined;
   }
-
-  const readRequesterRemoteAuth = (req: { headers?: Record<string, unknown> }) => {
-    const headers = req.headers ?? {};
-    const candidates = [
-      headers['x-aglit-user-email'],
-      headers['x-cloudflare-oauth-email'],
-      headers['cf-access-authenticated-user-email'],
-    ];
-    for (const candidate of candidates) {
-      const value = Array.isArray(candidate) ? candidate[0] : candidate;
-      if (typeof value === 'string' && value.trim().length > 0) {
-        return { authMode: 'email' as const, userEmail: value.trim().toLowerCase() };
-      }
-    }
-    return undefined;
-  };
 
   const initializeSessionHandler = createTypedHandler<'/sessions/init', 'post'>(
     async (req, res) => {
@@ -84,7 +69,7 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
             ? req.query.workspaceId.trim()
             : undefined;
       const focusRequested = parseSessionFocusFlag(focus);
-      const headerRemoteAuth = readRequesterRemoteAuth(req);
+      const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
       const result = await initializeAgentSession(
         {
           agentId,
@@ -95,10 +80,7 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
           userInitiated,
           remotelyInitiated,
           autoApproveTools,
-          remoteAuth:
-            requestBody.remoteAuth && typeof requestBody.remoteAuth === 'object'
-              ? requestBody.remoteAuth
-              : headerRemoteAuth,
+          remoteAuth: authenticatedRemoteAuth,
         },
         {
           agentManagementService,

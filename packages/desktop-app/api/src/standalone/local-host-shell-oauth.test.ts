@@ -4,10 +4,12 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   createFreshHostShellProfile,
+  createFreshPhysicalHostShellProfile,
   resolveIsolatedLoginRedirect,
   resolveIsolatedLoginGateway,
   startIsolatedHostOwnerSignIn,
 } from './local-host-shell-oauth';
+import { readNativePhysicalHost } from '../services/user/local-host-hardware';
 
 let mockPort = 55217;
 const mockExchange = jest.fn();
@@ -77,6 +79,53 @@ describe('fresh isolated host sign-in coordinator', () => {
       }),
     });
   });
+  it('denies native guest provenance before allocating a profile or SDK credential', async () => {
+    const createProfile = jest.spyOn(fs, 'mkdtempSync');
+    jest
+      .mocked(readNativePhysicalHost)
+      .mockRejectedValueOnce(new Error('Native runtime is not a recognized physical Mac'));
+    await expect(createFreshPhysicalHostShellProfile()).rejects.toThrow('physical Mac');
+    expect(createProfile).not.toHaveBeenCalled();
+    expect(process.env.AGLIT_USER_DATA_PATH).toBeUndefined();
+    expect(process.env.AGLIT_API_SDK_IPC_CONFIG_PATH).toBeUndefined();
+    expect(storage.get).not.toHaveBeenCalled();
+    expect(mockExchange).not.toHaveBeenCalled();
+  });
+  it('allocates a private fresh profile only after the native physical probe succeeds', async () => {
+    const createProfile = jest.spyOn(fs, 'mkdtempSync');
+    jest.mocked(readNativePhysicalHost).mockImplementationOnce(async () => {
+      expect(createProfile).not.toHaveBeenCalled();
+      expect(process.env.AGLIT_USER_DATA_PATH).toBeUndefined();
+      return {
+        platform: 'darwin',
+        hardwareModel: 'Macmini9,1',
+        hardwareDisplayName: 'Macmini9,1',
+        provenance: 'native-physical-host',
+      };
+    });
+    root = await createFreshPhysicalHostShellProfile();
+    expect(process.env.AGLIT_USER_DATA_PATH).toBe(root);
+    expect(fs.statSync(root).mode & 0o077).toBe(0);
+    expect(fs.statSync(process.env.AGLIT_API_SDK_IPC_CONFIG_PATH!).mode & 0o077).toBe(0);
+    expect(storage.get).not.toHaveBeenCalled();
+    expect(mockExchange).not.toHaveBeenCalled();
+  });
+  it('rechecks inherited authority after the native probe before creating storage', async () => {
+    const createProfile = jest.spyOn(fs, 'mkdtempSync');
+    jest.mocked(readNativePhysicalHost).mockImplementationOnce(async () => {
+      process.env.AGLIT_MANAGED_RUNTIME = 'true';
+      return {
+        platform: 'darwin',
+        hardwareModel: 'Macmini9,1',
+        hardwareDisplayName: 'Macmini9,1',
+        provenance: 'native-physical-host',
+      };
+    });
+    await expect(createFreshPhysicalHostShellProfile()).rejects.toThrow('unmanaged');
+    expect(createProfile).not.toHaveBeenCalled();
+    expect(process.env.AGLIT_USER_DATA_PATH).toBeUndefined();
+    expect(process.env.AGLIT_API_SDK_IPC_CONFIG_PATH).toBeUndefined();
+  });
   afterEach(async () => {
     await active?.dispose();
     active = undefined;
@@ -109,6 +158,9 @@ describe('fresh isolated host sign-in coordinator', () => {
     process.env.AGLIT_MANAGED_DEVICE = '1';
     expect(() => createFreshHostShellProfile()).toThrow('unmanaged');
     delete process.env.AGLIT_MANAGED_DEVICE;
+    for (const key of ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST']) {
+      process.env[key] = '0';
+    }
     root = createFreshHostShellProfile();
     expect(fs.statSync(root).mode & 0o077).toBe(0);
     expect(fs.statSync(process.env.AGLIT_API_SDK_IPC_CONFIG_PATH!).mode & 0o077).toBe(0);
@@ -127,6 +179,25 @@ describe('fresh isolated host sign-in coordinator', () => {
     storage.get.mockResolvedValue({ userSessions: { installed: {} } });
     await expect(startIsolatedHostOwnerSignIn(options())).rejects.toThrow('Fresh empty');
     expect(mockExchange).not.toHaveBeenCalled();
+  });
+  it('denies nonzero inherited managed flags before profile or sign-in side effects', async () => {
+    const createProfile = jest.spyOn(fs, 'mkdtempSync').mockImplementation(() => {
+      throw new Error('Profile creation reached');
+    });
+    for (const key of ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST']) {
+      for (const value of ['1', 'true', 'yes', '2', 'false', '00']) {
+        process.env[key] = value;
+        expect(() => createFreshHostShellProfile()).toThrow('unmanaged');
+        await expect(startIsolatedHostOwnerSignIn(options())).rejects.toThrow('unmanaged');
+        expect(createProfile).not.toHaveBeenCalled();
+        expect(storage.get).not.toHaveBeenCalled();
+        expect(storage.put).not.toHaveBeenCalled();
+        expect(mockExchange).not.toHaveBeenCalled();
+        expect(process.env.AGLIT_USER_DATA_PATH).toBeUndefined();
+        expect(process.env.AGLIT_API_SDK_IPC_CONFIG_PATH).toBeUndefined();
+        delete process.env[key];
+      }
+    }
   });
   it('rejects unknown, duplicate, wrong-host and wrong-state input before exchange', async () => {
     active = await startIsolatedHostOwnerSignIn(options());

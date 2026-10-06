@@ -1,7 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import express from 'express';
 import {
   getAllowedLocalPublicApiOrigins,
@@ -16,6 +13,12 @@ import {
 } from '../services/core/oauth-storage-schema';
 import { assertIsolatedHostProfile, type LocalHostShellOptions } from './local-host-shell';
 import { readNativePhysicalHost } from '../services/user/local-host-hardware';
+import { assertUnmanagedHostShellEnvironment } from './local-host-shell-profile';
+export {
+  assertUnmanagedHostShellEnvironment,
+  createFreshHostShellProfile,
+  createFreshPhysicalHostShellProfile,
+} from './local-host-shell-profile';
 
 const LOGIN_SCOPES = [
   'openid',
@@ -23,45 +26,6 @@ const LOGIN_SCOPES = [
   'https://www.googleapis.com/auth/userinfo.email',
 ];
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
-
-export function assertUnmanagedHostShellEnvironment(): void {
-  if (
-    process.env.NODE_ENV !== 'development' ||
-    ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST'].some(
-      k => process.env[k] === '1'
-    ) ||
-    [
-      'AGLIT_MANAGED_DEVICE_ID',
-      'AGLIT_REMOTE_ACCESS_DEVICE_ID',
-      'AGLIT_DEPLOY_GENERATION_ID',
-      'AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT',
-    ].some(k => Boolean(process.env[k])) ||
-    ['AGLIT_REMOTE_ACCESS_ENABLED', 'AGLIT_REMOTE_TUNNELS_ENABLED'].some(
-      k => process.env[k] !== '0'
-    )
-  ) {
-    throw new Error('Explicit unmanaged non-production host environment required');
-  }
-}
-
-/** Fresh process only. Never import/copy an installed profile or SDK credential. */
-export function createFreshHostShellProfile(): string {
-  assertUnmanagedHostShellEnvironment();
-  if (process.env.AGLIT_USER_DATA_PATH || process.env.AGLIT_API_SDK_IPC_CONFIG_PATH) {
-    throw new Error('Inherited runtime storage or SDK identity is forbidden');
-  }
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'aglit-local-host-shell-'));
-  fs.chmodSync(root, 0o700);
-  const sdkPath = path.join(root, 'local-sdk.json');
-  fs.writeFileSync(
-    sdkPath,
-    JSON.stringify({ token: crypto.randomBytes(32).toString('base64url') }),
-    { flag: 'wx', mode: 0o600 }
-  );
-  process.env.AGLIT_USER_DATA_PATH = root;
-  process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = sdkPath;
-  return root;
-}
 
 export function resolveIsolatedLoginRedirect(): URL {
   // Reuse authoritative configured dev origins; never widen public API allowlists.

@@ -82,6 +82,7 @@ import { useLoginPageState } from './hooks/pages/useLoginPageState';
 import { useAnywhereAccessRuntimeState } from './hooks/useAnywhereAccessRuntimeState';
 import { useMobileChatWebViewBridge } from './hooks/useMobileChatWebViewBridge';
 import { useMobileOAuthRealtimeVoice } from './hooks/useMobileOAuthRealtimeVoice';
+import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
 import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
 import { buildMobileWebViewBridgeScript } from './hooks/useMobileWebViewBridgeScript';
 import { usePushNotifications } from './hooks/usePushNotifications';
@@ -106,7 +107,6 @@ import type { RemoteSessionRecord } from './remote-access/deviceSessionSelection
 import { buildMobilePublicAuthHeaders } from './remote-access/mobilePublicAuthHeaders';
 import {
   isMobileWebLoginUrl,
-  shouldRequireNativeLoginAfterRemoteRepair,
   shouldShowNativeLoginScreen,
 } from './remote-access/publicAuthRepairFallback';
 import {
@@ -480,7 +480,6 @@ function AppContent(): React.JSX.Element {
   } | null>(null);
   const scopedChatTargetRef = useRef<ActiveChatTarget | null>(null);
   const handledNotificationResponsesRef = useRef<Map<string, number>>(new Map());
-  const coldRemoteSessionRepairKeyRef = useRef<string | null>(null);
   const handleMobileWebViewRenderReady = useCallback(
     (ready: boolean, target?: { sessionId?: string | null }) => {
       setIsMobileWebViewRenderReady(ready);
@@ -1082,12 +1081,6 @@ function AppContent(): React.JSX.Element {
   const inferredManagedWorkspaceId = inferredManagedWorkspace?.workspaceId?.trim() || null;
   const effectiveMobileWebChatWorkspaceId =
     selectedMobileWebChatWorkspaceId ?? inferredManagedWorkspaceId;
-  const isWaitingForManagedWorkspaceSelection =
-    hasSession &&
-    Boolean(mobileWebChatDeviceId) &&
-    !selectedMobileWebChatWorkspaceId &&
-    !effectiveMobileWebChatWorkspaceId &&
-    remoteDevicesLoading;
   const effectiveMobileWebRouteAgentId =
     inferredManagedWorkspace?.primaryAssistantAgentId?.trim() ||
     (effectiveMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID);
@@ -1095,8 +1088,7 @@ function AppContent(): React.JSX.Element {
     if (
       !hasSession ||
       !initialLinkHydrationReady ||
-      !mobileWebChatDeviceId ||
-      isWaitingForManagedWorkspaceSelection
+      !mobileWebChatDeviceId
     ) {
       return null;
     }
@@ -1128,7 +1120,6 @@ function AppContent(): React.JSX.Element {
     effectiveMobileWebRouteAgentId,
     hasSession,
     initialLinkHydrationReady,
-    isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
     notificationChatTarget,
     scopedChatTarget,
@@ -1172,8 +1163,7 @@ function AppContent(): React.JSX.Element {
     }
     if (
       !initialLinkHydrationReady ||
-      !mobileWebChatDeviceId ||
-      isWaitingForManagedWorkspaceSelection
+      !mobileWebChatDeviceId
     ) {
       return cachedSource?.source ?? null;
     }
@@ -1253,7 +1243,6 @@ function AppContent(): React.JSX.Element {
     hasNoAccessibleEmployees,
     hasSession,
     initialLinkHydrationReady,
-    isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
     notificationLaunchRouteKey,
     scopedLaunchRouteKey,
@@ -1270,7 +1259,7 @@ function AppContent(): React.JSX.Element {
     }
   }, [mobileWebChatSource?.uri]);
   const mobileWebChatStableTargetKey = useMemo(() => {
-    if (!hasSession || !mobileWebChatDeviceId || isWaitingForManagedWorkspaceSelection) {
+    if (!hasSession || !mobileWebChatDeviceId) {
       return null;
     }
     return buildMobileRemoteChatUrl(
@@ -1289,7 +1278,6 @@ function AppContent(): React.JSX.Element {
     effectiveMobileWebRouteAgentId,
     effectiveMobileWebChatTarget,
     hasSession,
-    isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
   ]);
   const mobileWebRemoteSession = mobileWebChatDeviceId
@@ -1572,46 +1560,8 @@ function AppContent(): React.JSX.Element {
     });
   }, [repairMobileWebRemoteSessionAuth, setAnywhereAccessDialogBindings]);
 
-  useEffect(() => {
-    if (!hasSession || !remoteAuthBootstrapReady || !mobileWebChatDeviceId) {
-      return;
-    }
-
-    const repairKey = [
-      mobileWebChatDeviceId,
-      effectiveMobileWebChatWorkspaceId ?? '',
-      publicSessionIdRef.current ?? '',
-    ].join('|');
-    if (coldRemoteSessionRepairKeyRef.current === repairKey) {
-      return;
-    }
-    coldRemoteSessionRepairKeyRef.current = repairKey;
-
-    void repairMobileWebRemoteSessionAuth('cold_restore').then(repaired => {
-      console.log('[mobile-web-shell] Cold remote session repair result', {
-        deviceId: mobileWebChatDeviceId,
-        workspaceId: effectiveMobileWebChatWorkspaceId,
-        repaired,
-      });
-      if (!repaired && coldRemoteSessionRepairKeyRef.current === repairKey) {
-        coldRemoteSessionRepairKeyRef.current = null;
-        if (shouldRequireNativeLoginAfterRemoteRepair(repaired, isPublicLoginRequired)) {
-          console.warn(
-            '[mobile-web-shell] Existing remote session could not be repaired; returning to native sign-in'
-          );
-          setAuthError('Please sign in again.');
-          setHasSession(false);
-        }
-      }
-    });
-  }, [
-    effectiveMobileWebChatWorkspaceId,
-    hasSession,
-    isPublicLoginRequired,
-    mobileWebChatDeviceId,
-    remoteAuthBootstrapReady,
-    repairMobileWebRemoteSessionAuth,
-  ]);
+  // The shared web shell owns workspace authentication during bootstrap.
+  // Native session repair remains available on demand for Voice and reconnects.
 
   useEffect(() => {
     if (Platform.OS === 'web') {
@@ -2122,7 +2072,6 @@ function AppContent(): React.JSX.Element {
       if (!employeeScopeChanged) {
         return;
       }
-      const previousDeviceId = activeRemoteDeviceIdRef.current;
       activeRemoteDeviceIdRef.current = route.deviceId;
       setRemoteSelection({ deviceId: route.deviceId, workspaceId: route.workspaceId });
       void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, route.deviceId).catch(
@@ -2139,9 +2088,6 @@ function AppContent(): React.JSX.Element {
             }
           : null;
       applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, { reloadWebView: false });
-      if (previousDeviceId !== route.deviceId) {
-        coldRemoteSessionRepairKeyRef.current = null;
-      }
     },
     [applyRemoteSessionForDevice, setRemoteSelection]
   );
@@ -2201,15 +2147,7 @@ function AppContent(): React.JSX.Element {
         },
       };
     },
-    runtimeUrl: (scope, endpoint, _params, query) => {
-      const client = createRuntimeApiClient({
-        baseUrl: resolveRemoteRuntimeBaseUrlForDevice(scope.deviceId),
-        context: 'remote',
-      });
-      return endpoint === RuntimeApiEndpoint.GET_CHAT
-        ? client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: scope.sessionId }, query)
-        : client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, query);
-    },
+    runtimeUrl: createMobileVoiceRuntimeUrl(resolveRemoteRuntimeBaseUrlForDevice),
     refreshAccessTokenSafely: async () => {
       await refreshAccessTokenSafely();
     },
