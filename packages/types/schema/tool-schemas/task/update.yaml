@@ -12,7 +12,7 @@ $defs:
         description: Action to perform.
       taskId:
         type: string
-        description: Exact task ID to update. An assigned manager accepts reviewed delegated work on its canonical manager record using status=completed; employee execution controls use p1_employee.
+        description: Exact task ID in the authenticated team. Any team employee may update it regardless of reporting lines. Record completion only after inspecting the original acceptance evidence.
       attention_reason:
         type: [string, 'null']
         minLength: 1

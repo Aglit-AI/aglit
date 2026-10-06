@@ -8,6 +8,7 @@ import os
 import plistlib
 import re
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 import tempfile
@@ -352,6 +353,204 @@ class RetentionTest(unittest.TestCase):
                          str(next_generation / 'Aglit AI.app'))
         self.assertEqual(self.history.read_text(), 'preserve native resume history\n')
 
+    def retired_current_fixture(self):
+        rollback = self.root / 'rollback/dev.app-path'
+        (self.root / 'current/dev.app-path').write_text(str(self.old / 'Aglit AI.app'))
+        retention.record_current(self.root, 'dev', str(self.active / 'Aglit AI.app'))
+        next_generation = self.generation('20260910', 3)
+        shutil.rmtree(self.active)
+        active_id = next_generation.name
+        status = {'supervisor': {'activeGenerationId': active_id, 'generations': {
+            active_id: {'status': 'ready', 'appPath': str(next_generation / 'Aglit AI.app'),
+                        'deployCleanup': {'status': 'complete',
+                            'generationIds': [self.active.name],
+                            'verifiedGenerationIds': [self.active.name]}}}}}
+        return next_generation, rollback, status
+
+    def reconcile(self, next_generation, status):
+        retention.record_current(self.root, 'dev', str(next_generation / 'Aglit AI.app'),
+                                 promotion_status=status, expected_active_id=next_generation.name)
+
+    def test_complete_retirement_reconciles_deleted_current_preserving_independent_rollback(self):
+        next_generation, rollback, status = self.retired_current_fixture()
+        prior_rollback = rollback.read_bytes()
+        self.reconcile(next_generation, status)
+        self.reconcile(next_generation, status)
+        self.assertEqual((self.root / 'current/dev.app-path').read_text().strip(),
+                         str(next_generation / 'Aglit AI.app'))
+        self.assertEqual(rollback.read_bytes(), prior_rollback)
+        self.run_prune()
+        self.assertTrue(self.old.exists())
+        self.assertFalse(self.active.exists())
+        self.assertEqual(self.history.read_text(), 'preserve native resume history\n')
+
+    def test_deleted_current_still_fails_without_receipt(self):
+        next_generation, rollback, _ = self.retired_current_fixture()
+        marker = self.root / 'current/dev.app-path'
+        before = marker.read_bytes(), rollback.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, 'Prior verified rollback'):
+            retention.record_current(self.root, 'dev', str(next_generation / 'Aglit AI.app'))
+        self.assertEqual((marker.read_bytes(), rollback.read_bytes()), before)
+
+    def test_reconciliation_rejects_pending_mismatched_and_incomplete_receipts(self):
+        next_generation, rollback, status = self.retired_current_fixture()
+        marker = self.root / 'current/dev.app-path'
+        before = marker.read_bytes(), rollback.read_bytes()
+        variants = []
+        for mutate in (
+                lambda s: s['supervisor'].update(activeGenerationId='other'),
+                lambda s: s['supervisor']['generations'][next_generation.name].update(status='draining'),
+                lambda s: s['supervisor']['generations'][next_generation.name].update(appPath=str(self.old)),
+                lambda s: s['supervisor']['generations'][next_generation.name]['deployCleanup'].update(status='pending'),
+                lambda s: s['supervisor']['generations'][next_generation.name]['deployCleanup'].update(verifiedGenerationIds=[]),
+                lambda s: s['supervisor']['generations'][next_generation.name]['deployCleanup'].update(generationIds=[], verifiedGenerationIds=[])):
+            value = json.loads(json.dumps(status))
+            mutate(value)
+            variants.append(value)
+        for value in variants:
+            with self.subTest(receipt=value), self.assertRaises(RuntimeError):
+                self.reconcile(next_generation, value)
+            self.assertEqual((marker.read_bytes(), rollback.read_bytes()), before)
+
+    def test_reconciliation_requires_existing_nonempty_independent_rollback(self):
+        next_generation, rollback, status = self.retired_current_fixture()
+        marker = self.root / 'current/dev.app-path'
+        before = marker.read_bytes()
+        archive = self.old / 'Aglit AI.app/Contents/Resources/app.asar'
+        for damage in ('empty', 'missing', 'retired', 'active', 'symlink', 'marker-missing'):
+            with self.subTest(damage=damage):
+                archive.write_bytes(b'archive')
+                if rollback.is_symlink():
+                    rollback.unlink()
+                rollback.write_text(str(self.old / 'Aglit AI.app'))
+                if damage == 'empty':
+                    archive.write_bytes(b'')
+                elif damage == 'missing':
+                    archive.unlink()
+                elif damage == 'retired':
+                    rollback.write_text(str(self.active / 'Aglit AI.app'))
+                elif damage == 'active':
+                    rollback.write_text(str(next_generation / 'Aglit AI.app'))
+                elif damage == 'symlink':
+                    rollback.unlink()
+                    rollback.symlink_to(marker)
+                else:
+                    rollback.unlink()
+                with self.assertRaises(RuntimeError):
+                    self.reconcile(next_generation, status)
+                self.assertEqual(marker.read_bytes(), before)
+
+    def test_partial_bundle_deletion_does_not_authorize_marker_reconciliation(self):
+        next_generation, rollback, status = self.retired_current_fixture()
+        self.active.mkdir()
+        with self.assertRaises(RuntimeError):
+            self.reconcile(next_generation, status)
+        self.assertTrue(self.active.exists())
+
+    def test_current_atomic_replace_failure_preserves_markers_and_retry_recovers(self):
+        next_generation, rollback, status = self.retired_current_fixture()
+        marker = self.root / 'current/dev.app-path'
+        before = marker.read_bytes(), rollback.read_bytes()
+        with mock.patch.object(retention.os, 'replace', side_effect=OSError('interrupted')):
+            with self.assertRaisesRegex(OSError, 'interrupted'):
+                self.reconcile(next_generation, status)
+        self.assertEqual((marker.read_bytes(), rollback.read_bytes()), before)
+        self.reconcile(next_generation, status)
+        self.assertEqual(rollback.read_bytes(), before[1])
+        rollback.unlink()
+        with self.assertRaises(RuntimeError):
+            self.reconcile(next_generation, status)
+
+    def test_lost_result_after_atomic_current_replacement_is_idempotent(self):
+        next_generation, rollback, status = self.retired_current_fixture()
+        before = rollback.read_bytes()
+        replace = retention.os.replace
+        def commit_then_lose_result(source, target):
+            replace(source, target)
+            raise OSError('result lost after commit')
+        with mock.patch.object(retention.os, 'replace', side_effect=commit_then_lose_result):
+            with self.assertRaisesRegex(OSError, 'result lost'):
+                self.reconcile(next_generation, status)
+        self.reconcile(next_generation, status)
+        self.assertEqual(rollback.read_bytes(), before)
+        self.assertEqual((self.root / 'current/dev.app-path').read_text().strip(),
+                         str(next_generation / 'Aglit AI.app'))
+
+    def test_both_embedded_callers_reconcile_deleted_current_through_real_helper_cli(self):
+        next_generation, rollback, status = self.retired_current_fixture()
+        before = rollback.read_bytes()
+        script = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        helper = Path(__file__).with_name('managed-macos-deploy-retention.py').read_text()
+        checked = 0
+        for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", script, re.S):
+            tree = ast.parse(block)
+            function = next((node for node in tree.body if isinstance(node, ast.FunctionDef)
+                             and node.name == 'record_guest_current_generation'), None)
+            if function is None:
+                continue
+            captured = []
+            receipt = json.loads(json.dumps(status))
+            scope = dict(base64=base64, json=json, q=shlex.quote, deploy_root=str(self.root),
+                         managed_macos_retention_script_b64=base64.b64encode(helper.encode()).decode(),
+                         supervisor_status=lambda *args: receipt,
+                         tart_shell=lambda *args, **kwargs: captured.append(args[1]))
+            exec(compile(ast.Module(body=[function], type_ignores=[]), '<real-marker-caller>', 'exec'), scope)
+            record = scope['record_guest_current_generation']
+            app = str(next_generation / 'Aglit AI.app')
+            for cleanup, active_id in (('pending', next_generation.name), ('complete', 'other')):
+                receipt['supervisor']['activeGenerationId'] = active_id
+                receipt['supervisor']['generations'][next_generation.name]['deployCleanup']['status'] = cleanup
+                with self.assertRaises(RuntimeError):
+                    record('fixture', 'dev', app, 49118, next_generation.name)
+                self.assertEqual(captured, [])
+            receipt['supervisor'] = status['supervisor']
+            record('fixture', 'dev', app, 49118, next_generation.name)
+            subprocess.run(shlex.split(captured.pop()), check=True, capture_output=True)
+            self.assertEqual(rollback.read_bytes(), before)
+            self.assertEqual((self.root / 'current/dev.app-path').read_text().strip(), app)
+            checked += 1
+        self.assertEqual(checked, 2)
+
+    def test_canonical_fallback_never_reports_success_after_marker_failure(self):
+        script = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        checked = 0
+        for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", script, re.S):
+            tree = ast.parse(block)
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.If) and isinstance(node.test, ast.Call)
+                        and isinstance(node.test.func, ast.Name)
+                        and node.test.func.id == 'recovered_canonical_generation_is_ready'):
+                    continue
+                body = ast.Module(body=[ast.For(target=ast.Name(id='fixture', ctx=ast.Store()),
+                    iter=ast.List(elts=[ast.Constant(1)], ctx=ast.Load()),
+                    body=[node], orelse=[])], type_ignores=[])
+                ast.fix_missing_locations(body)
+                compiled = compile(body, '<real-canonical-finalization>', 'exec')
+                for failure in (False, True):
+                    calls = []
+                    marker = mock.Mock(side_effect=RuntimeError('marker failed') if failure else None)
+                    scope = dict(vm_name='fixture', supervisor_port=49118, target_app='/fixture/app',
+                        stage_app='/fixture/stage', requested_generation_id='next', slug='dev',
+                        guest={}, backup_app=None, guest_lock_acquired=False, started_at=0,
+                        device_id='fixture', device_name='fixture', results=[],
+                        time=mock.Mock(time=lambda: 1), print=lambda *a, **k: None,
+                        recovered_canonical_generation_is_ready=lambda *a: True,
+                        record_guest_current_generation=marker)
+                    for name in ('complete_guest_demo_replacement', 'release_guest_deploy_lock',
+                                 'prune_guest_demo_source_bundles', 'schedule_guest_deploy_cache_prune'):
+                        scope[name] = lambda *a, _name=name, **k: calls.append(_name)
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, 'marker failed'):
+                            exec(compiled, scope)
+                        self.assertEqual(calls, [])
+                        self.assertEqual(scope['results'], [])
+                    else:
+                        exec(compiled, scope)
+                        self.assertEqual(len(scope['results']), 1)
+                    marker.assert_called_once_with('fixture', 'dev', '/fixture/app', 49118, 'next')
+                checked += 1
+        self.assertEqual(checked, 2)
+
     def test_failed_candidate_never_displaces_known_good_rollback_even_when_newest(self):
         next_generation = self.generation('20260910', 3)
         retention.record_current(self.root, 'dev', str(next_generation / 'Aglit AI.app'))
@@ -419,17 +618,26 @@ class RetentionTest(unittest.TestCase):
             if 'record_guest_current_generation' not in functions:
                 continue
             captured = []
-            scope = dict(base64=base64, os=os, q=shlex.quote, deploy_root=str(self.root),
+            receipt = {'supervisor': {}}
+            scope = dict(base64=base64, json=json, os=os, q=shlex.quote, deploy_root=str(self.root),
                          managed_macos_retention_script_b64=base64.b64encode(helper.encode()).decode(),
+                         supervisor_status=lambda *args: receipt,
                          tart_shell=lambda *args, **kwargs: captured.append(args[1]))
             selected = [functions[name] for name in ['record_guest_current_generation',
                         'schedule_guest_deploy_cache_prune', 'reclaim_guest_generations_for_space']]
             exec(compile(ast.Module(body=selected, type_ignores=[]), '<deploy-functions>', 'exec'), scope)
             # Exercise both verified-promotion marker invocations against fixtures.
-            scope['record_guest_current_generation']('fixture', 'dev', str((self.active if checked == 0 else prior) / 'Aglit AI.app'))
+            current_generation = self.active if checked == 0 else prior
+            def record(generation):
+                app = str(generation / 'Aglit AI.app')
+                receipt['supervisor'] = {'activeGenerationId': generation.name, 'generations': {
+                    generation.name: {'status': 'ready', 'appPath': app,
+                        'deployCleanup': {'status': 'complete', 'generationIds': [], 'verifiedGenerationIds': []}}}}
+                scope['record_guest_current_generation']('fixture', 'dev', app, 49118, generation.name)
+            record(current_generation)
             subprocess.run(shlex.split(captured.pop()), check=True, capture_output=True)
             next_generation = self.generation('20260910' if checked == 0 else '20260911', 3 + checked)
-            scope['record_guest_current_generation']('fixture', 'dev', str(next_generation / 'Aglit AI.app'))
+            record(next_generation)
             subprocess.run(shlex.split(captured.pop()), check=True, capture_output=True)
             scope['schedule_guest_deploy_cache_prune']('fixture')
             outer = next(line for line in captured.pop().splitlines() if line.startswith('nohup '))

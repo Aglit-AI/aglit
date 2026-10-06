@@ -1,7 +1,13 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
-import type { JsonValue, SessionConversation, SessionTodoItem } from '@aglit-ai/types';
+import type {
+  JsonValue,
+  SessionConversation,
+  SessionTodoItem,
+  ActiveSessionSnapshot,
+} from '@aglit-ai/types';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { deriveQueuedTodoPendingCount, isTodoPendingLikeStatus } from './todoPendingCount';
 import type { SessionHistoryPaginationState } from './useSessionHistory';
@@ -15,6 +21,8 @@ type SessionPreludeEventData = {
 
 type SessionPreludeEvent = {
   type: string;
+  sessionId?: string;
+  snapshot?: ActiveSessionSnapshot;
   taskId?: string;
   ticketId?: string;
   ticketNumber?: number;
@@ -25,6 +33,8 @@ type SessionPreludeEvent = {
 };
 
 type UseSessionPreludeEventsParams = {
+  deviceId?: string | null;
+  workspaceId?: string | null;
   agentId: string | null | undefined;
   sessionId: string | null;
   currentSession: SessionConversation | null;
@@ -55,6 +65,8 @@ type UseSessionPreludeEventsParams = {
 
 export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) => {
   const {
+    deviceId,
+    workspaceId,
     agentId,
     sessionId,
     currentSession,
@@ -80,6 +92,25 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
       normalizedEventType: string,
       trackedSessionId: string
     ): boolean => {
+      if (event.type === 'session_activity') {
+        const snapshot = event.snapshot;
+        if (
+          event.sessionId === trackedSessionId &&
+          snapshot?.sessionId === trackedSessionId &&
+          snapshot.agentId === agentId
+        ) {
+          useSessionStreamingStore
+            .getState()
+            .reconcileSessionSnapshot(
+              snapshot,
+              deviceId && workspaceId ? { deviceId, workspaceId } : undefined
+            );
+          if (useSessionStreamingStore.getState().getActivityState(trackedSessionId).isRunActive) {
+            sessionEndedRef.current = false;
+          }
+        }
+        return true;
+      }
       if (event.type === 'follow_up_received') {
         const now = performance.now();
         followUpReceivedAtRef.current[trackedSessionId] = now;
@@ -253,7 +284,15 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
 
       return false;
     },
-    [agentId, currentSession?.id, sessionId, markSessionActive, updateAwaitingUserMessageState]
+    [
+      agentId,
+      deviceId,
+      workspaceId,
+      currentSession?.id,
+      sessionId,
+      markSessionActive,
+      updateAwaitingUserMessageState,
+    ]
   );
 
   return { handleSessionPreludeEvent };
