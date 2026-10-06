@@ -11,6 +11,7 @@ import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } from '../remote/remote-access-service';
 import * as WorkspaceService from '../workspace/workspace-service';
 import { TaskEmailRelayService, matchesInboundEmailTrigger } from './task-email-relay-service';
+import { SqliteStorageBackend } from '../core/sqlite-storage-backend';
 
 (globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
   ReadableStream;
@@ -77,6 +78,16 @@ describe('TaskEmailRelayService', () => {
     let fetchMock: jest.Mock;
     let createLoginLink: jest.Mock;
     let readAliases: jest.SpyInstance;
+    let routingBackend: SqliteStorageBackend;
+    let relays: TaskEmailRelayService[];
+    const createRelay = () => {
+      const relay = new TaskEmailRelayService({
+        userDataPath: tempRoot,
+        emailRouting: (action: string, input = {}) => routingBackend.emailRouting(action, input),
+      } as any);
+      relays.push(relay);
+      return relay;
+    };
     const agentId = 'aglit-milly-agent';
     const mailboxEmail = 'allen@aglit.ai';
     const recipient = 'allen@aglit.ai';
@@ -107,9 +118,14 @@ describe('TaskEmailRelayService', () => {
 
     beforeEach(() => {
       tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-intro-test-'));
-      service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
-      readAliases = jest.spyOn(TaskEmailRelayService.prototype as any, 'fetchGmailJson')
-        .mockResolvedValue({ sendAs: [{ sendAsEmail: 'milly@aglit.ai', verificationStatus: 'accepted' }] });
+      routingBackend = new SqliteStorageBackend(tempRoot);
+      relays = [];
+      service = createRelay();
+      readAliases = jest
+        .spyOn(TaskEmailRelayService.prototype as any, 'fetchGmailJson')
+        .mockResolvedValue({
+          sendAs: [{ sendAsEmail: 'milly@aglit.ai', verificationStatus: 'accepted' }],
+        });
       createRecipientChat('intro-allen', recipient);
       createLoginLink = jest.fn((_agent, sessionId, email) => ({
         token: `test-login-${sessionId}-${email}`,
@@ -147,7 +163,12 @@ describe('TaskEmailRelayService', () => {
       global.fetch = fetchMock as typeof fetch;
     });
 
-    afterEach(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+    afterEach(async () => {
+      // Route persistence is queued; drain every restarted relay before closing its database.
+      await Promise.all(relays.map(relay => (relay as any).emailRouting.writes));
+      await routingBackend.close();
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    });
 
     it('sends separate Milly intros with recipient-bound login, correct sender and reply routing', async () => {
       const jeremy = 'allen@aglit.ai';
@@ -180,7 +201,7 @@ describe('TaskEmailRelayService', () => {
         expect(mime).toContain(AGLIT_EMAIL_BLUE_LOGO_URL);
       });
       expect(readAliases).toHaveBeenCalledWith('/settings/sendAs', 'demo-test-token');
-      const freshService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      const freshService = createRelay();
       expect(
         await freshService.resolveSessionForInbound({
           threadId: 'thread-1',
@@ -203,9 +224,13 @@ describe('TaskEmailRelayService', () => {
         })
       ).toBeNull();
       // The sent origin is not a user reply and must never launch work.
-      expect(await freshService.resolveSessionForInbound({
-        threadId: 'thread-1', messageId: 'sent-1', fromEmail: recipient,
-      })).toBeNull();
+      expect(
+        await freshService.resolveSessionForInbound({
+          threadId: 'thread-1',
+          messageId: 'sent-1',
+          fromEmail: recipient,
+        })
+      ).toBeNull();
       expect(
         await freshService.resolveSessionForInbound({
           threadId: 'thread-1',
@@ -215,9 +240,107 @@ describe('TaskEmailRelayService', () => {
       ).toBeNull();
     });
 
+    it.each([
+      ['Mike', 'mike@aglit.ai', 'allen@aglit.ai'],
+      ['Milly', 'milly@aglit.ai', 'allen@aglit.ai'],
+    ])(
+      'replies as %s on an ordinary inbound thread without intro metadata',
+      async (name, alias, mailbox) => {
+        jest.spyOn(service as any, 'getConnectedGoogleMailboxEmail').mockResolvedValue(mailbox);
+        jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
+          ok: true,
+          accessToken: 'ordinary-reply-test-token',
+          scopes: ['https://www.googleapis.com/auth/gmail.send'],
+        });
+        readAliases.mockResolvedValue({
+          sendAs: [{ sendAsEmail: alias, verificationStatus: 'accepted' }],
+        });
+        const trigger = { mailbox, to: alias };
+        expect(service.resolveMailboxIdentity(trigger)).toBe(mailbox);
+        expect(service.resolveReplyMailboxIdentity(trigger)).toBe(alias);
+        // Repair an existing thread that previously persisted the shared login mailbox.
+        service.setSessionRelayTarget('intro-allen', {
+          threadId: 'ordinary-thread',
+          toEmail: recipient,
+          replyMailboxEmail: mailbox,
+          subject: 'Please reply',
+          references: [],
+        });
+        service.bindInboundToSession(
+          {
+            threadId: 'ordinary-thread',
+            messageId: 'ordinary-inbound',
+            fromEmail: recipient,
+            toEmails: [alias],
+            subject: 'Please reply',
+            references: [],
+            internetMessageId: '<ordinary-inbound@example.com>',
+          } as any,
+          'intro-allen',
+          service.resolveReplyMailboxIdentity(trigger)
+        );
+        expect(service.getSessionRelayTarget('intro-allen')?.senderMailboxEmail).toBeUndefined();
+        expect(
+          (
+            await service.postSessionMessage('intro-allen', 'Here is your reply.', {
+              agentName: name,
+            })
+          ).sent
+        ).toBe(true);
+        expect(readAliases).toHaveBeenCalledWith('/settings/sendAs', 'ordinary-reply-test-token');
+        const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+        const mime = decodeBase64Url(body.raw);
+        expect(body.threadId).toBe('ordinary-thread');
+        expect(mime).toContain(`From: "${name}" <${alias}>`);
+        expect(mime).toContain(`Reply-To: ${alias}`);
+        expect(mime).toContain(`To: ${recipient}`);
+        expect(mime).toContain('In-Reply-To: <ordinary-inbound@example.com>');
+        expect(mime).not.toContain(`From: "${name}" <${mailbox}>`);
+      }
+    );
+
+    it.each(['pending', 'missing', 'unreadable'])(
+      'does not send an ordinary reply with a %s alias',
+      async state => {
+        jest
+          .spyOn(service as any, 'getConnectedGoogleMailboxEmail')
+          .mockResolvedValue(mailboxEmail);
+        jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
+          ok: true,
+          accessToken: 'ordinary-reply-test-token',
+          scopes: ['https://www.googleapis.com/auth/gmail.send'],
+        });
+        if (state === 'unreadable') readAliases.mockRejectedValueOnce(new Error('scope denied'));
+        else
+          readAliases.mockResolvedValueOnce({
+            sendAs:
+              state === 'missing'
+                ? []
+                : [{ sendAsEmail: 'milly@aglit.ai', verificationStatus: 'pending' }],
+          });
+        service.bindInboundToSession(
+          {
+            threadId: 'ordinary-thread',
+            messageId: 'ordinary-inbound',
+            fromEmail: recipient,
+            toEmails: ['milly@aglit.ai'],
+            subject: 'Please reply',
+            references: [],
+          } as any,
+          'intro-allen'
+        );
+        expect(
+          await service.postSessionMessage('intro-allen', 'Here is your reply.', {
+            agentName: 'Milly',
+          })
+        ).toEqual(expect.objectContaining({ sent: false, reason: 'auth_missing' }));
+        expect(fetchMock).not.toHaveBeenCalled();
+      }
+    );
+
     it('returns the original receipt after restart without resending', async () => {
       const first = await service.sendIntroEmail(intro());
-      service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      service = createRelay();
       expect(await service.sendIntroEmail(intro())).toEqual({ ...first, alreadySent: true });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(createLoginLink).toHaveBeenCalledTimes(1);
@@ -225,7 +348,7 @@ describe('TaskEmailRelayService', () => {
 
     it('keeps a mocked reply and completion bound to the Demo sender after restarts', async () => {
       await service.sendIntroEmail(intro());
-      service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      service = createRelay();
       service.bindInboundToSession(
         {
           threadId: 'thread-1',
@@ -239,7 +362,7 @@ describe('TaskEmailRelayService', () => {
         } as any,
         'intro-allen'
       );
-      service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      service = createRelay();
       expect(
         (
           await service.postSessionMessage('intro-allen', 'Your task is finished.', {
@@ -285,7 +408,7 @@ describe('TaskEmailRelayService', () => {
       expect(await service.sendIntroEmail(intro())).toEqual(
         expect.objectContaining({ sent: false, reason: 'network_error' })
       );
-      service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      service = createRelay();
       expect(await service.sendIntroEmail(intro())).toEqual(
         expect.objectContaining({ sent: false, reason: 'duplicate' })
       );
@@ -357,21 +480,50 @@ describe('TaskEmailRelayService', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it.each(['pending', 'missing', 'unreadable', 'different'])('does not send or fall back for a %s alias', async state => {
-      if (state === 'unreadable') readAliases.mockRejectedValueOnce(new Error('scope denied'));
-      else readAliases.mockResolvedValueOnce({ sendAs: state === 'missing' ? [] :
-        [{ sendAsEmail: state === 'different' ? 'brian@aglit.ai' : 'milly@aglit.ai', verificationStatus: state === 'different' ? 'accepted' : 'pending' }] });
-      expect(await service.sendIntroEmail(intro())).toEqual(
-        expect.objectContaining({ sent: false, reason: 'auth_missing' })
-      );
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(fs.existsSync(path.join(tempRoot, 'agents', agentId, 'sessions', 'intro-allen', 'intro-email-receipt.json'))).toBe(false);
-      // A pre-send verification failure permits a later authorized configuration repair.
-      readAliases.mockResolvedValueOnce({ sendAs: [{ sendAsEmail: 'milly@aglit.ai', verificationStatus: 'accepted' }] });
-      expect((await service.sendIntroEmail(intro())).sent).toBe(true);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    });
+    it.each(['pending', 'missing', 'unreadable', 'different'])(
+      'does not send or fall back for a %s alias',
+      async state => {
+        if (state === 'unreadable') readAliases.mockRejectedValueOnce(new Error('scope denied'));
+        else
+          readAliases.mockResolvedValueOnce({
+            sendAs:
+              state === 'missing'
+                ? []
+                : [
+                    {
+                      sendAsEmail: state === 'different' ? 'brian@aglit.ai' : 'milly@aglit.ai',
+                      verificationStatus: state === 'different' ? 'accepted' : 'pending',
+                    },
+                  ],
+          });
+        expect(await service.sendIntroEmail(intro())).toEqual(
+          expect.objectContaining({ sent: false, reason: 'auth_missing' })
+        );
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(
+          fs.existsSync(
+            path.join(
+              tempRoot,
+              'agents',
+              agentId,
+              'sessions',
+              'intro-allen',
+              'intro-email-receipt.json'
+            )
+          )
+        ).toBe(false);
+        // A pre-send verification failure permits a later authorized configuration repair.
+        readAliases.mockResolvedValueOnce({
+          sendAs: [{ sendAsEmail: 'milly@aglit.ai', verificationStatus: 'accepted' }],
+        });
+        expect((await service.sendIntroEmail(intro())).sent).toBe(true);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      }
+    );
   });
 
-  afterEach(() => { global.fetch = originalFetch; jest.restoreAllMocks(); });
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
 });

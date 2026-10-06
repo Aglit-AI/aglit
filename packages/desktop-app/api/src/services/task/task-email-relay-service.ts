@@ -2398,6 +2398,14 @@ export class TaskEmailRelayService {
     this.setSessionRelayTarget(targetSessionId, target);
   }
 
+  public resolveReplyMailboxIdentity(
+    trigger: Pick<EmailTrigger, 'mailbox' | 'to'>,
+    inbound?: Pick<EmailInboundMessage, 'toEmails' | 'ccEmails'>
+  ): string {
+    // Polling uses the login mailbox; outward replies use the configured recipient alias.
+    return normalizeEmailAddress(trigger.to) ?? this.resolveMailboxIdentity(trigger, inbound);
+  }
+
   public resolveMailboxIdentity(
     trigger: Pick<EmailTrigger, 'mailbox' | 'to'>,
     inbound?: Pick<EmailInboundMessage, 'toEmails' | 'ccEmails'>
@@ -2870,14 +2878,10 @@ export class TaskEmailRelayService {
     const senderDisplayName =
       resolveEmailAgentDisplayName(options?.agentName) ??
       resolveEmailAgentLabelFromAddress(senderIdentityEmail);
-    // Intro threads retain their configured employee identity through completion.
+    // Every thread retains its configured reply identity, including ordinary inbound email.
     // The team mailbox is the transport account, not permission to impersonate an alias.
     let fromEmail = connectedMailboxEmail ?? senderIdentityEmail;
-    if (
-      (options?.introduction || target.senderMailboxEmail) &&
-      replyToEmail &&
-      replyToEmail !== connectedMailboxEmail
-    ) {
+    if (replyToEmail && replyToEmail !== connectedMailboxEmail) {
       try {
         const aliases = await this.fetchGmailJson<{
           sendAs?: Array<{ sendAsEmail?: string; verificationStatus?: string }>;
@@ -2904,7 +2908,7 @@ export class TaskEmailRelayService {
       }
     }
     const fromHeader = fromEmail ? buildAddressHeader(senderDisplayName, fromEmail) : null;
-    const replyToHeader = options?.introduction || target.senderMailboxEmail ? replyToEmail : null;
+    const replyToHeader = replyToEmail;
     const text = markdownToEmailText(
       appendOutboundEmailTextSections(normalizedMarkdown, target, options)
     );

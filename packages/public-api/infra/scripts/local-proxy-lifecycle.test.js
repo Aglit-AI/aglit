@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const net = require('node:net');
 const { once } = require('node:events');
+const { EventEmitter } = require('node:events');
 const { bindHttpProxyLifecycle, bindUpgradeProxyLifecycle } = require('./local-proxy-lifecycle');
 
 async function listen(server) {
@@ -81,6 +82,40 @@ test('normal HTTP response completion still delivers the complete body', async t
   let body = '';
   for await (const chunk of response) body += chunk;
   assert.equal(body, 'complete response');
+});
+
+test('finishing a buffered response preserves a socket already reused by another request', async t => {
+  let secondResponse;
+  let resolveSecond;
+  const secondAccepted = new Promise(resolve => { resolveSecond = resolve; });
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/first') res.end('first');
+    else { secondResponse = res; resolveSecond(); }
+  });
+  const port = await listen(upstream);
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => {
+    agent.destroy();
+    upstream.closeAllConnections();
+    upstream.close();
+  });
+  const downstream = new EventEmitter();
+  downstream.destroyed = false;
+  const first = http.get({ host: '127.0.0.1', port, path: '/first', agent });
+  bindHttpProxyLifecycle(new EventEmitter(), downstream, first, { timeoutMs: 0 });
+  const [incoming] = await once(first, 'response');
+  for await (const chunk of incoming) { /* buffer as the module rewriter does */ }
+  const second = http.get({ host: '127.0.0.1', port, path: '/second', agent });
+  const result = once(second, 'response');
+  result.catch(() => {});
+  await deadline(secondAccepted);
+  assert.equal(second.reusedSocket, true);
+  downstream.emit('close');
+  secondResponse.end('second');
+  const [response] = await deadline(result);
+  let body = '';
+  for await (const chunk of response) body += chunk;
+  assert.equal(body, 'second');
 });
 
 test('an upstream that accepts and never answers ends with 504', async t => {

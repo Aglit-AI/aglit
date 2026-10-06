@@ -5532,9 +5532,10 @@ export function createInvitationBootstrapRuntime(
       throw new TeamPolicyError('Invitation device denied');
   };
   const call = async (
-    action: 'read' | 'prepare',
+    action: 'read' | 'prepare' | 'deliver',
     scope: Parameters<InvitationBootstrapRuntime['authorizeTarget']>[1],
-    sessionId: string
+    sessionId: string,
+    deliveryAttempt?: string
   ) => {
     await authorizeTarget(actorEmail, scope);
     const origin = await resolveWorkspaceTunnelBaseUrl(
@@ -5560,6 +5561,12 @@ export function createInvitationBootstrapRuntime(
       inviterEmail: member.invitedBy || actorEmail,
       inviterName: member.inviterName || actorEmail,
       welcome,
+      ...(action === 'deliver'
+        ? {
+            deliveryAttempt,
+            environment: env.ENVIRONMENT === 'development' ? 'development' : 'production',
+          }
+        : {}),
     });
     const original = new Request(c.req.url, {
       method: 'POST',
@@ -5575,14 +5582,57 @@ export function createInvitationBootstrapRuntime(
       new TextEncoder().encode(body).buffer,
       { stripRemoteSessionHeader: true, invitationCapability }
     );
-    const response = await fetch(request);
+    let response: Response;
+    try {
+      response = await fetch(request);
+    } catch (error) {
+      if (action === 'deliver')
+        return {
+          delivery: {
+            delivery: 'uncertain' as const,
+            error:
+              'Invitation device response was interrupted; reconcile delivery before retrying.',
+          },
+        };
+      throw error;
+    }
+    if (action === 'deliver' && response.status >= 500)
+      return {
+        delivery: {
+          delivery: 'uncertain' as const,
+          error: 'Invitation device delivery response is unavailable; reconcile before retrying.',
+        },
+      };
     if (!response.ok) throw new TeamPolicyError('Invitation runtime readback unavailable', 409);
-    const result = (await response.json()) as { conversation: PersistedInvitationChat | null };
-    return result.conversation;
+    try {
+      return (await response.json()) as {
+        conversation?: PersistedInvitationChat | null;
+        delivery?: { delivery: 'sent' | 'failed' | 'uncertain'; error?: string };
+      };
+    } catch (error) {
+      if (action === 'deliver')
+        return {
+          delivery: {
+            delivery: 'uncertain' as const,
+            error: 'Invitation device receipt is unreadable; reconcile delivery before retrying.',
+          },
+        };
+      throw error;
+    }
   };
   return {
     authorizeTarget,
-    readPersistedChat: (scope, sessionId) => call('read', scope, sessionId),
+    readPersistedChat: async (scope, sessionId) =>
+      (await call('read', scope, sessionId)).conversation ?? null,
+    deliverEmail: async (scope, sessionId, attempt) => {
+      const result = await call('deliver', scope, sessionId, attempt);
+      if (!result.delivery || !['sent', 'failed', 'uncertain'].includes(result.delivery.delivery))
+        return {
+          delivery: 'uncertain',
+          error: 'Invitation device receipt is incomplete; reconcile before retrying.',
+        };
+      return result.delivery;
+    },
     preparePersistedChat: async (scope, reservation) => {
       await call('prepare', scope, reservation.sessionId);
     },
@@ -6535,8 +6585,7 @@ const proxyEmployeeRequest = async (
   const env = getRemoteEnv(c);
   const registeredOrigin = await resolveRegisteredDeviceTunnelOrigin(request.targetDeviceId, env);
   const origin =
-    registeredOrigin ||
-    resolveDeviceTunnelOrigin({ deviceId: request.targetDeviceId }, env).origin;
+    registeredOrigin || resolveDeviceTunnelOrigin({ deviceId: request.targetDeviceId }, env).origin;
   if (!origin) return c.json({ error: 'Employee transport unavailable' }, 503);
   const pathname = new URL(c.req.url).pathname;
   const file = request.kind === 'file';

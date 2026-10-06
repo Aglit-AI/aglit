@@ -15,8 +15,8 @@ const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
     shouldUsePackagedDataOwner: (env: Record<string, string | undefined>) => boolean;
   };
 
-const reactPath = path.resolve(__dirname, '../../node_modules/react');
-const reactDomPath = path.resolve(__dirname, '../../node_modules/react-dom');
+const reactPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/react'));
+const reactDomPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/react-dom'));
 const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
 const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
 const micromarkUtilSymbolPath = path.resolve(
@@ -579,6 +579,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // from console.aglit.ai instead of `/remote-access/assets/...`.
     base: './',
     resolve: {
+      dedupe: ['react', 'react-dom'],
       // Prefer TypeScript source files over compiled JS for workspace packages
       extensions: ['.mts', '.ts', '.tsx', '.mjs', '.js', '.jsx', '.json'],
       alias: {

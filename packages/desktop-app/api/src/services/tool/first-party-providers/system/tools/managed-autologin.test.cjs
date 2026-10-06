@@ -132,13 +132,21 @@ test('actual PasswordsTool accepts runtime-dispatched calls and returns scoped, 
     }
     assert.equal(calls, 3);
     session.remoteAuth.userEmail = 'bob@example.test'; fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session));
-    assert.equal((await tool.execute(args, context))._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 3);
+    const denied = await tool.execute(args, context);
+    assert.equal(denied._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 3);
+    assert.match(denied.content[0].text, /No usable saved credential/);
+    assert.equal(denied.content[0].text.includes('credential_policy_denied'), false);
+    assert.equal(denied.content[0].text.includes('synthetic-secret'), false);
     session.remoteAuth.userEmail = 'alice@example.test'; fs.writeFileSync(path.join(root, 'session.json'), JSON.stringify(session));
     assert.equal((await tool.execute({ ...args, action: 'login' }, context))._meta.result.reason, 'credential_policy_denied'); assert.equal(calls, 3);
     const data = store(); data.accounts['service@example.test'].autofill.allowSubmit = true; fs.writeFileSync(path.join(root, 'accounts.json'), JSON.stringify(data));
     assert.equal((await tool.execute({ ...args, action: 'login' }, context))._meta.result.submitted, true); assert.equal(calls, 4);
     process.env.AGLIT_E2E_GOOGLE_EMAIL = 'service@example.test'; process.env.AGLIT_E2E_GOOGLE_PASSWORD = 'legacy-synthetic';
     assert.equal((await tool.execute({ website: 'google', username: 'service@example.test' }))._meta.result.password, 'legacy-synthetic');
+    const missing = await tool.execute({ website: 'google', username: 'missing@example.test' });
+    assert.equal(missing._meta.result.reason, 'credential_not_configured');
+    assert.match(missing.content[0].text, /No saved credential is configured/);
+    assert.equal(missing.content[0].text.includes('credential_not_configured'), false);
   } finally { process.env = original; fs.rmSync(root, { recursive: true, force: true }); }
 });
 test('generated password contract rejects misspelled routing and missing login targets', () => {
