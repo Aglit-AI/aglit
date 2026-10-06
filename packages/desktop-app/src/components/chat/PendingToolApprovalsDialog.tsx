@@ -68,6 +68,8 @@ export function PendingToolApprovalsDialog({
   const decide = async (snapshot: PendingApprovalItem[], action: 'approve' | 'reject') => {
     if (inFlight.current || !snapshot.length || loading) return;
     inFlight.current = true;
+    for (const item of snapshot)
+      rememberApprovalDialogDismissals(item.sessionId, [item.approval.id]);
     setBusy(action);
     setDecisionError('');
     const startedIdentity = identity;
