@@ -2582,22 +2582,21 @@ export const TasksPage = React.memo(function TasksPage() {
     () => deriveWorkspaceTaskIdPrefix(selectedWorkspace),
     [selectedWorkspace]
   );
-  const remoteScopedAgentReady =
-    !isRemoteScopedPage || Boolean(taskDeviceId && taskAgentId && selectedWorkspaceTaskScopeId);
+  const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(taskDeviceId && taskAgentId);
   const shouldLoadTasks = remoteScopedAgentReady && employeeDirectory.tasksReady;
   const taskEmployeeScopes = React.useMemo(
     () =>
-      isRemoteScopedPage && selectedWorkspaceTaskScopeId
+      isRemoteScopedPage
         ? [
             {
               deviceId: employeeDirectory.sourceScope.deviceId,
-              workspaceId: selectedWorkspaceTaskScopeId,
+              workspaceId: selectedWorkspaceTaskScopeId || '',
               agentId: employeeDirectory.sourceScope.agentId,
               agentName: employeeDirectory.sourceEmployee?.name || primaryAgentName,
             },
             ...employeeDirectory.employees.map(employee => ({
               deviceId: employee.deviceId,
-              workspaceId: selectedWorkspaceTaskScopeId,
+              workspaceId: selectedWorkspaceTaskScopeId || '',
               agentId: employee.agentId,
               agentName: employee.name,
             })),
@@ -2623,13 +2622,13 @@ export const TasksPage = React.memo(function TasksPage() {
     dateField: 'activity',
   });
   const projectScopes = React.useMemo(() => {
-    if (!isRemoteScopedPage || !selectedWorkspaceTaskScopeId || !taskDeviceId || !taskAgentId) {
+    if (!isRemoteScopedPage || !taskDeviceId || !taskAgentId) {
       return taskEmployeeScopes;
     }
     return [
       {
         deviceId: taskDeviceId,
-        workspaceId: selectedWorkspaceTaskScopeId,
+        workspaceId: selectedWorkspaceTaskScopeId || '',
         agentId: taskAgentId,
       },
       ...(taskEmployeeScopes ?? []),

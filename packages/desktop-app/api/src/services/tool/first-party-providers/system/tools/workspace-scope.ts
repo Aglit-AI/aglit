@@ -14,6 +14,24 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const WORKSPACE_TASK_SOURCE_PREFIX = 'workspace:';
 
+/** Retired caller hints have no effect on server-resolved team configuration. */
+export const omitRetiredWorkspaceSelectors = (
+  args: Record<string, unknown>
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(args).filter(
+      ([key]) =>
+        ![
+          'workspaceId',
+          'workspace_id',
+          'defaultWorkspaceId',
+          'default_workspace_id',
+          '_defaultWorkspaceId',
+          'strict_workspace_scope',
+        ].includes(key)
+    )
+  );
+
 const trimToUndefined = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
     return undefined;
@@ -84,9 +102,7 @@ export const resolveWorkspaceScope = async (
 ): Promise<ResolvedWorkspaceScope> => {
   // Tool callers do not choose tenant scope. Only persisted session context and
   // an unambiguous configured team reference may supply the workspace.
-  if (args.workspaceId !== undefined || args._defaultWorkspaceId !== undefined) {
-    throw new Error('Workspace selection is only available during team setup.');
-  }
+  void args;
 
   const [sessionWorkspaceId, references] = await Promise.all([
     readSessionWorkspaceId(storageManager, context),
@@ -100,11 +116,16 @@ export const resolveWorkspaceScope = async (
     const matches: string[] = [];
     for (const reference of references.filter(reference => reference.enabled !== false)) {
       const assignments = await getManagedWorkspaceDeviceAssignments(storageManager, reference.id);
-      if (assignments.some(assignment => assignment.primaryLaptopDeviceId === deviceId)) matches.push(reference.id);
+      if (assignments.some(assignment => assignment.primaryLaptopDeviceId === deviceId))
+        matches.push(reference.id);
     }
     if (matches.length === 1) defaultWorkspaceId = matches[0];
   }
-  if (!sessionWorkspaceId && !defaultWorkspaceId && references.some(reference => reference.enabled !== false)) {
+  if (
+    !sessionWorkspaceId &&
+    !defaultWorkspaceId &&
+    references.some(reference => reference.enabled !== false)
+  ) {
     throw new Error('Team workspace is ambiguous. Complete team setup before using tools.');
   }
 

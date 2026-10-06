@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import {
   createAuthenticatedUserAuthor,
   withMessageSenderContext,
@@ -486,8 +487,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    if (Object.keys(args).some(key => /workspace/i.test(key)))
-      return this.createErrorResult('Workspace selection is only available during team setup.');
+    args = omitRetiredWorkspaceSelectors(args) as P1ChatInput;
     const rawAction = (args as any).action as unknown;
     if (typeof rawAction === 'string' && rawAction.trim().toLowerCase() === 'create') {
       return this.createErrorResult(
@@ -528,16 +528,28 @@ export class ChatTool extends ChatInvocationTool {
         ? ({ ...(args as Record<string, any>), action } as P1ChatInput)
         : args;
 
-    const targetArgs = normalizedArgs as { task_id?: string; session_id?: string; agent_id?: string };
-    const existingSession = targetArgs.session_id && targetArgs.session_id !== 'hidden'
-      ? this.resolveExistingSession(this.resolveAgentId(targetArgs.agent_id, context)!, targetArgs.session_id)
-      : null;
-    if ('task_id' in normalizedArgs ||
-        (targetArgs.session_id && targetArgs.session_id !== 'hidden' && !existingSession)) {
+    const targetArgs = normalizedArgs as {
+      task_id?: string;
+      session_id?: string;
+      agent_id?: string;
+    };
+    const existingSession =
+      targetArgs.session_id && targetArgs.session_id !== 'hidden'
+        ? this.resolveExistingSession(
+            this.resolveAgentId(targetArgs.agent_id, context)!,
+            targetArgs.session_id
+          )
+        : null;
+    if (
+      'task_id' in normalizedArgs ||
+      (targetArgs.session_id && targetArgs.session_id !== 'hidden' && !existingSession)
+    ) {
       try {
         const taskService = this.resolveTaskService();
         if (!taskService && 'task_id' in normalizedArgs)
-          return this.createErrorResult('Task chat lookup is unavailable. No chat action was performed.');
+          return this.createErrorResult(
+            'Task chat lookup is unavailable. No chat action was performed.'
+          );
         if (taskService) {
           const resolvedArgs = await resolveChatTaskInput(
             normalizedArgs,
@@ -558,7 +570,9 @@ export class ChatTool extends ChatInvocationTool {
           normalizedArgs = resolvedArgs;
         }
       } catch (error) {
-        return this.createErrorResult(error instanceof Error ? error.message : 'Task chat unavailable.');
+        return this.createErrorResult(
+          error instanceof Error ? error.message : 'Task chat unavailable.'
+        );
       }
     }
 
