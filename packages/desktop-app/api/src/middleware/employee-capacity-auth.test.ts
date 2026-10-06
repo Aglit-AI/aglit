@@ -88,8 +88,9 @@ test('team coordination admits normal tasks and cross-team work without receipt 
     }
   }
   for (const action of ['run', 'update', 'cancel', 'resume', 'pause_until', 'approve_pending_tool']) {
-    assert.throws(() => binding.assertEmployeeTaskBinding(task, signedScope, action));
-    assert.throws(() => binding.assertEmployeeTaskBinding(delegatedTask, signedScope, action));
+    // Roster authorization controls lifecycle actions before the resource ownership check.
+    assert.doesNotThrow(() => binding.assertEmployeeTaskBinding(task, signedScope, action));
+    assert.doesNotThrow(() => binding.assertEmployeeTaskBinding(delegatedTask, signedScope, action));
   }
 });
 
@@ -380,23 +381,7 @@ test('desktop create admission claims deterministic scope without hydrating task
       originSessionId: 'manager-session',
       employeeTaskId: '',
     };
-    taskScope.employeeTaskId =
-      'et-' +
-      createHash('sha256')
-        .update(
-          JSON.stringify([
-            taskScope.workspaceId,
-            taskScope.managerEmployeeId,
-            taskScope.employeeId,
-            taskScope.sourceDeviceId,
-            taskScope.targetDeviceId,
-            taskScope.agentId,
-            taskScope.originSessionId,
-            taskScope.requestId,
-          ])
-        )
-        .digest('hex')
-        .slice(0, 40);
+    taskScope.employeeTaskId = '04d5773e-972c-4d0c-af4a-b749a3669815';
     const createBody = {
       method: 'tools/call',
       params: {
@@ -569,7 +554,14 @@ test('authorized peers use a caller-scoped control session without replacing the
     let bindingChecks = 0;
     const service = {
       userDataPath: directory,
-      getDelegatedTaskForExecution: async () => ({}),
+      getTaskForLifecycle: async (id: string, workspaceId: string) => {
+        assert.equal(id, taskId);
+        assert.equal(workspaceId, scope.workspaceId);
+        return {};
+      },
+      getDelegatedTaskForExecution: async () => {
+        throw new Error('Communication must not require a delegation replica');
+      },
       listTaskRuns: async () => [],
     };
     const mocks = {

@@ -408,7 +408,8 @@ export async function executeEmployeeTaskOperation(
       args.task_id = top!.taskId;
     }
   }
-  if (peerCoordination && args.action !== 'create') {
+  const coordinationOnly = args.action !== 'create' && isEmployeePeerCoordinationAction(String(args.action));
+  if (coordinationOnly) {
     const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
     if (typeof taskId !== 'string')
       throw new Error('An exact task identifier is required to continue a teammate task');
@@ -521,23 +522,7 @@ export async function executeEmployeeTaskOperation(
         },
       };
     }
-    const employeeTaskId =
-      'et-' +
-      createHash('sha256')
-        .update(
-          JSON.stringify([
-            workspace.workspaceId,
-            delegationManagerEmployeeId,
-            employee.employeeId,
-            sourceDeviceId,
-            employee.primaryLaptopDeviceId,
-            employee.agentId,
-            context.sessionId,
-            requestId,
-          ])
-        )
-        .digest('hex')
-        .slice(0, 40);
+    const employeeTaskId = randomUUID();
     reference = {
       delegation: {
         version: 1,
@@ -636,7 +621,7 @@ export async function executeEmployeeTaskOperation(
       }
     }
   }
-  if (!peerCoordination && args.action !== 'create') {
+  if (!peerCoordination && !coordinationOnly && args.action !== 'create') {
     const canonicalTask = await ensureCanonicalManagerTask(
       taskService,
       reference,
@@ -649,7 +634,7 @@ export async function executeEmployeeTaskOperation(
       if (blocked.length) throw new Error('The canonical manager task has incomplete dependencies');
     }
   }
-  if (args.action === 'continue' && args.send_follow_up === false) {
+  if (!coordinationOnly && args.action === 'continue' && args.send_follow_up === false) {
     const canonicalTask = await ensureCanonicalManagerTask(
       taskService,
       reference,
@@ -941,7 +926,7 @@ export async function executeEmployeeTaskOperation(
   }
   reference.updatedAt = new Date().toISOString();
   let canonicalManagerTask: Task | undefined;
-  if (!peerCoordination || args.action === 'create') {
+  if ((!peerCoordination && !coordinationOnly) || args.action === 'create') {
     await saveEmployeeTaskReference(storage, context.agentId, reference);
     if (!peerCoordination && !result.isError)
       canonicalManagerTask = await syncCanonicalManagerTaskResult(

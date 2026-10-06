@@ -50,6 +50,13 @@ describe('employeeTaskIdFromResolvedTask', () => {
       })
     ).toBeNull();
   });
+
+  it('resolves a canonical delegated UUID without requiring an et prefix', () => {
+    const taskId = '04d5773e-972c-4d0c-af4a-b749a3669815';
+    expect(employeeTaskIdFromResolvedTask('AGLI-102', {
+      id: taskId, delegatedExecution: { taskId },
+    })).toBe(taskId);
+  });
 });
 
 describe('teammate ticket lookup', () => {

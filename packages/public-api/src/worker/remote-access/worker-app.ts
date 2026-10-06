@@ -6533,8 +6533,9 @@ const proxyEmployeeRequest = async (
   request: AuthenticatedEmployeeRequest
 ): Promise<Response> => {
   const env = getRemoteEnv(c);
+  const registeredOrigin = await resolveRegisteredDeviceTunnelOrigin(request.targetDeviceId, env);
   const origin =
-    (await resolveRegisteredDeviceTunnelOrigin(request.targetDeviceId, env)) ||
+    registeredOrigin ||
     resolveDeviceTunnelOrigin({ deviceId: request.targetDeviceId }, env).origin;
   if (!origin) return c.json({ error: 'Employee transport unavailable' }, 503);
   const pathname = new URL(c.req.url).pathname;
@@ -6605,7 +6606,7 @@ const proxyEmployeeRequest = async (
     // The authenticated public worker can dispatch through an internal service
     // URL, so incoming host detection does not identify the configured alias
     // transport. Match the same environment used by the canonical alias builder.
-    if (env.ENVIRONMENT !== 'production') {
+    if (env.ENVIRONMENT !== 'production' && !registeredOrigin) {
       headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, new URL(origin).host);
       transportOrigin = env.DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN?.trim() || 'http://127.0.0.1:8789';
     }
