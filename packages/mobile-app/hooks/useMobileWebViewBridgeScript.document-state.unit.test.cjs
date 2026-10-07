@@ -5,7 +5,7 @@ const test = require('node:test');
 const ts = require('typescript');
 const path = require('node:path');
 
-function report({ selector = true, mainDebug = null, diagnostics = null, route = null, repairDevices = null } = {}) {
+function report({ selector = true, mainDebug = null, diagnostics = null, route = null, repairDevices = null, sessions = null } = {}) {
   const module = { exports: {} };
   const source = fs.readFileSync(path.join(__dirname, 'useMobileWebViewBridgeScript.ts'), 'utf8');
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
@@ -17,12 +17,14 @@ function report({ selector = true, mainDebug = null, diagnostics = null, route =
       : { inferSigningAlgorithm: () => null },
   });
   const posted = [], timers = [], listeners = {};
+  const cookies = [];
   const document = {
     readyState: 'complete', title: 'Aglit', visibilityState: 'visible',
     documentElement: { style: { setProperty() {} } }, body: { style: {}, innerText: 'Select employee' },
     addEventListener() {}, querySelectorAll: () => [],
     querySelector: query => query === 'button[aria-label="Select employee"]' && selector ? {} : null,
   };
+  Object.defineProperty(document, 'cookie', { set: value => cookies.push(value), get: () => '' });
   const schedule = (fn, delay) => { timers.push({ fn, delay }); return timers.length; };
   const window = {
     location: { href: 'https://app.aglit.ai/', hostname: 'app.aglit.ai', origin: 'https://app.aglit.ai/' },
@@ -41,6 +43,14 @@ function report({ selector = true, mainDebug = null, diagnostics = null, route =
     CustomEvent: function () {}, URL, URLSearchParams, performance: { now: () => 0 },
   };
   vm.runInNewContext(script, context);
+  if (sessions) {
+    for (const session of sessions) {
+      vm.runInNewContext(module.exports.buildMobileWebViewBridgeScript({
+        surfaceMode: 'chat', parseCompositeAgentId: agentId => ({ agentId }), ...session,
+      }), context);
+    }
+    return { window, cookies };
+  }
   if (repairDevices) {
     for (const remoteDeviceId of repairDevices) {
       vm.runInNewContext(module.exports.buildMobileWebViewBridgeScript({
@@ -87,4 +97,27 @@ test('employee route bridge delivers device and chat identity without legacy wor
 
 test('repair after switching employees uses the latest bridge scope without restoring the previous employee', () => {
   assert.equal(report({ repairDevices: ['employee-A', 'employee-B'] }), 'employee-B');
+});
+
+test('uncached employee switch does not relabel previous document session or AES credentials', () => {
+  const { window } = report({ sessions: [
+    { remoteDeviceId: 'A', remoteSessionIdToRestore: 'session-A', remoteSessionTokenToRestore: 'token-A', derivedAesKeyBase64: 'aes-A' },
+    { remoteDeviceId: 'B', remoteSessionCookieResetKey: 1 },
+  ] });
+  assert.equal(window.__AGLIT_REMOTE_SESSION_DEVICE_ID__, 'B');
+  assert.equal(window.__AGLIT_REMOTE_SESSION_ID__, null);
+  assert.equal(window.__AGLIT_REMOTE_SESSION_TOKEN__, null);
+  assert.equal(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__, null);
+});
+
+test('cookie reset is consumed once before restoring fresh employee credentials', () => {
+  const { window, cookies } = report({ sessions: [
+    { remoteDeviceId: 'A', remoteSessionIdToRestore: 'session-A', remoteSessionTokenToRestore: 'token-A' },
+    { remoteDeviceId: 'B', remoteSessionCookieResetKey: 1 },
+    { remoteDeviceId: 'B', remoteSessionCookieResetKey: 1, remoteSessionIdToRestore: 'session-B', remoteSessionTokenToRestore: 'token-B' },
+    { remoteDeviceId: 'B', remoteSessionCookieResetKey: 1, remoteSessionIdToRestore: 'session-B', remoteSessionTokenToRestore: 'token-B' },
+  ] });
+  assert.equal(window.__AGLIT_REMOTE_SESSION_TOKEN__, 'token-B');
+  assert.equal(cookies.filter(value => value.includes('Max-Age=0')).length, 2);
+  assert.ok(cookies.findLastIndex(value => value.startsWith('aglit_remote_session=token-B')) > cookies.findLastIndex(value => value.includes('Max-Age=0')));
 });
