@@ -888,6 +888,11 @@ fi
 
 release_remote_lock() {
   run_host_shell "
+recovery_lock=\"\$HOME/.aglit-vm-recovery/operation.lock\"
+if [ -f \"\$recovery_lock/deploy_id\" ] && [ \"\$(cat \"\$recovery_lock/deploy_id\")\" = '$deploy_id' ]; then
+  rm -f \"\$recovery_lock/deploy_id\"
+  rmdir \"\$recovery_lock\"
+fi
 if [ ! -f '$remote_lock_dir/deploy_id' ] || [ \"\$(cat '$remote_lock_dir/deploy_id' 2>/dev/null || true)\" = '$deploy_id' ]; then
   rm -rf '$remote_lock_dir'
 fi
@@ -1284,6 +1289,8 @@ mkdir -p '$host_payload_cache_root'
 " >/dev/null
 acquire_remote_lock
 trap 'cleanup_remote_host_stage; release_remote_lock' EXIT INT TERM ERR
+# The minute poller and deployments share an atomic physical-host gate.
+run_host_shell "set -eu; umask 077; mkdir -p \"\$HOME/.aglit-vm-recovery\"; mkdir \"\$HOME/.aglit-vm-recovery/operation.lock\"; printf '%s' '$deploy_id' > \"\$HOME/.aglit-vm-recovery/operation.lock/deploy_id\""
 run_host_shell "rm -rf '$DEPLOY_ROOT/$deploy_id'" >/dev/null
 prune_remote_host_deploy_cache
 ensure_remote_host_disk_headroom
@@ -12562,6 +12569,11 @@ fi
 "
 fi
 
+if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
+  recovery_provision_code="$(cat "$ROOT_DIR/scripts/deploy/provision-managed-vm-recovery.py")"
+  printf '%s' "$GUEST_TARGETS_B64" | node "$ROOT_DIR/scripts/deploy/vm-recovery-install-payload.cjs" \
+    | run_host_shell "python3 -c $(shell_quote "$recovery_provision_code")"
+fi
 trap - ERR
 cleanup_remote_host_stage
 release_remote_lock

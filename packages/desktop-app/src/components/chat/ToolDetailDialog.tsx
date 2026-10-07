@@ -500,16 +500,7 @@ function ToolDetailDialogComponent({
   const headerDescriptionCandidate = isApprovalMode
     ? (proposalReason ?? fallbackToolReason ?? undefined)
     : summaryText;
-  const normalizedHeaderDescription = headerDescriptionCandidate?.trim().toLowerCase() ?? '';
-  const headerDescription = [
-    presentation.displayName,
-    presentation.operationLabel,
-    presentation.actionTitle,
-    presentation.label,
-    formatToolPresentationCaption({ ...presentation, reason: null }),
-  ].some(value => value?.trim().toLowerCase() === normalizedHeaderDescription)
-    ? undefined
-    : headerDescriptionCandidate;
+  const headerDescription = headerDescriptionCandidate;
   const dialogId = pendingApproval?.id ?? execution?.id ?? null;
   const pendingMetadataRecord =
     pendingApproval?.tool?.metadata && typeof pendingApproval.tool.metadata === 'object'
@@ -696,15 +687,17 @@ function ToolDetailDialogComponent({
     : undefined;
   const headerTitle = (
     <span className="inline-flex flex-col items-start gap-1 min-w-0">
-      {headerToolExecution ? (
-        <ToolPillDisplay
-          tool={headerToolExecution}
-          pendingToolApproval={isExecuteToolsBatch ? null : pendingApproval}
-          executeToolsChildren={visibleExecuteToolsChildren}
-          maxLabelLength={96}
-          presentationOverride={dialogHeaderPresentation}
-        />
-      ) : null}
+      <span className="inline-flex items-center gap-2 min-w-0">
+        {headerToolExecution ? (
+          <ToolPillDisplay
+            tool={headerToolExecution}
+            pendingToolApproval={isExecuteToolsBatch ? null : pendingApproval}
+            executeToolsChildren={visibleExecuteToolsChildren}
+            maxLabelLength={96}
+            presentationOverride={dialogHeaderPresentation}
+          />
+        ) : null}
+      </span>
       {approvalContext ? (
         <span className="text-[10px] font-normal text-neutral-500 break-words">
           {approvalContext}

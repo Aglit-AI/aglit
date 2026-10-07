@@ -9,6 +9,13 @@ This restores run controls after refresh even when the page's global activity
 stream belongs to another employee. A reconnect for the same locally stopped
 invocation does not resume it; a replacement invocation can resume the chat.
 
+Conversation hydration must also adopt changed waiting-for-user, approval,
+placeholder, and pagination state when the transcript row count stays the same.
+Snapshot equivalence compares every message's identity, text, send status, and
+verified speaker, plus tool execution/approval state. Keep this comparison bounded
+to declared fields; nested tool payloads may be large or cyclic. Cover cache-to-
+server transitions through the conversation store and the mounted hydration hook.
+
 An admitted queued follow-up clears the preceding turn's durable `completed`
 marker before launching its unlogged native continuation. That launch is not
 classified as an explicit logged user follow-up by the provider request handler.

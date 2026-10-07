@@ -39,7 +39,6 @@ describe('PersistentDesktopPublisherLifecycle', () => {
       streamId: 'desktop',
       streamType: 'desktop' as const,
       sessionId: 'chat-1',
-      workspaceId: 'workspace-1',
     };
     await lifecycle.reconcile(release('v1'));
     await lifecycle.orchestrate(request);
@@ -104,7 +103,6 @@ describe('PersistentDesktopPublisherLifecycle', () => {
       streamId: 'display-1',
       streamType: 'desktop' as const,
       sessionId: 'chat-1',
-      workspaceId: 'workspace-1',
     };
 
     await lifecycle.reconcile(release('publisher-v1'));
@@ -203,7 +201,6 @@ describe('PersistentDesktopPublisherLifecycle', () => {
       streamId: 'display-1',
       streamType: 'desktop',
       sessionId: 'chat-1',
-      workspaceId: 'workspace-1',
       forceRestart: true,
     });
 
@@ -237,7 +234,6 @@ describe('PersistentDesktopPublisherLifecycle', () => {
       streamId: 'display-1',
       streamType: 'desktop',
       sessionId: 'chat-1',
-      workspaceId: 'workspace-1',
     });
 
     expect(events).toEqual([
@@ -278,7 +274,6 @@ describe('PersistentDesktopPublisherLifecycle', () => {
       streamId: 'display-1',
       streamType: 'desktop' as const,
       sessionId: 'chat-1',
-      workspaceId: 'workspace-1',
       viewerSessionId: 'viewer-1',
     };
 
@@ -318,7 +313,6 @@ describe('PersistentDesktopPublisherLifecycle', () => {
       streamId: 'display-1',
       streamType: 'desktop',
       sessionId: 'chat-1',
-      workspaceId: 'workspace-1',
       viewerSessionId: 'viewer-current',
     });
 
@@ -348,7 +342,6 @@ describe('PersistentDesktopPublisherLifecycle', () => {
       streamId: 'display-1',
       streamType: 'desktop' as const,
       sessionId: 'chat-1',
-      workspaceId: 'workspace-1',
     };
 
     await lifecycle.reconcile(release('publisher-v1'));
@@ -380,7 +373,6 @@ describe('PersistentDesktopPublisherLifecycle', () => {
       deviceId: 'device-1',
       streamId: 'display-1',
       streamType: 'desktop' as const,
-      workspaceId: 'workspace-1',
     };
 
     const first = lifecycle.orchestrate({

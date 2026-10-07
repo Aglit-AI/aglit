@@ -9,6 +9,7 @@ import { resolveMessageSenderLabel } from '../components/chat/text/messageAuthor
 import {
   areConversationsEquivalent,
   mergeConversationPreservingLocalState,
+  useSessionConversationStore,
 } from './sessionConversationStore';
 
 const buildTool = (id: string, overrides: Partial<ToolExecutionRecord> = {}): ToolExecutionRecord =>
@@ -617,6 +618,48 @@ describe('mergeConversationPreservingLocalState anonymous thoughts', () => {
 });
 
 describe('areConversationsEquivalent', () => {
+  it('adopts refreshed awaiting-user state even when the transcript is unchanged', () => {
+    const cached = buildConversation([], { sessionContext: { awaitingUserMessage: false } });
+    const refreshed = buildConversation([], { sessionContext: { awaitingUserMessage: true } });
+    useSessionConversationStore.getState().clearConversation(cached.id);
+    useSessionConversationStore.getState().updateConversation(cached.id, cached);
+
+    useSessionConversationStore.getState().updateConversation(refreshed.id, refreshed);
+
+    expect(useSessionConversationStore.getState().getConversation(cached.id)?.sessionContext
+      .awaitingUserMessage).toBe(true);
+  });
+
+  it('adopts a completed tool after reconnect without adding another transcript row', () => {
+    const cached = buildConversation([buildTool('execution-1')]);
+    const refreshed = buildConversation([buildTool('execution-1', {
+      metadata: { isExecuting: false, status: 'completed' },
+    })]);
+    useSessionConversationStore.getState().clearConversation(cached.id);
+    useSessionConversationStore.getState().updateConversation(cached.id, cached);
+
+    useSessionConversationStore.getState().updateConversation(refreshed.id, refreshed);
+
+    const conversation = useSessionConversationStore.getState().getConversation(cached.id);
+    expect(conversation?.toolExecutions).toHaveLength(1);
+    expect(conversation?.toolExecutions[0].metadata?.isExecuting).toBe(false);
+  });
+
+  it('adopts corrected middle-message text of the same length during hydration', () => {
+    const messages = ['first', 'before', 'last'].map((content, index) => ({
+      id: `message-${index}`,
+      role: 'assistant' as const,
+      content,
+      timestamp: new Date('2026-09-01T18:01:00.000Z'),
+    }));
+    const cached = buildConversation([], { messages });
+    const refreshed = buildConversation([], {
+      messages: messages.map((message, index) => index === 1
+        ? { ...message, content: 'after!' } : message),
+    });
+    expect(areConversationsEquivalent(cached, refreshed)).toBe(false);
+  });
+
   it('refreshes an unchanged transcript when hydration supplies a middle message sender', () => {
     const messages = ['first', 'middle', 'last'].map(id => ({
       id,

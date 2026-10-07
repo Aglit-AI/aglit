@@ -1,0 +1,30 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false,
+    "types": ["node"],
+    "rootDir": "../..",
+    "baseUrl": "../..",
+    "paths": {
+      "@aglit-ai/types/generated/*": [
+        "packages/types/src/generated/*"
+      ],
+      "@aglit-ai/types/employee-task-delegation": [
+        "packages/types/src/employee-task-delegation.ts"
+      ],
+      "@aglit-ai/types/device-registration": [
+        "packages/types/src/device-registration.ts"
+      ]
+    }
+  },
+  "files": [
+    "src/worker/vm-restart-auth.ts",
+    "src/worker/vm-restart-state.ts",
+    "src/worker/employee-team-presentation.ts"
+  ],
+  "include": [],
+  "exclude": [
+    "node_modules"
+  ]
+}

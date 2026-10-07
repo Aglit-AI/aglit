@@ -53,7 +53,6 @@ export const isSamePersistentDesktopPublisherOrchestration = (
     current.streamId === next.streamId &&
     current.streamType === next.streamType &&
     current.sessionId === next.sessionId &&
-    current.workspaceId === next.workspaceId &&
     current.appId === next.appId &&
     current.appName === next.appName &&
     current.windowId === next.windowId &&
@@ -170,7 +169,6 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       ? `viewer:${request.viewerSessionId}`
       : `scope:${[
           request.deviceId,
-          request.workspaceId,
           request.sessionId,
           request.agentId,
           request.streamId,
@@ -204,9 +202,8 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       sessionId: request.sessionId,
       streamId: request.streamId,
       streamType: request.streamType,
-      workspaceId: request.workspaceId,
       reusesPublishedCapture,
-      scopeKey: [request.deviceId, request.workspaceId, request.agentId, request.streamId].join(
+      scopeKey: [request.deviceId, request.agentId, request.streamId].join(
         '\u001f'
       ),
       timestamp: new Date().toISOString(),

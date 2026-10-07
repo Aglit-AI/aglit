@@ -23,11 +23,13 @@ x-aglit-public-api-client:
     - /api/users/
     - /api/companies/
     - /api/models/
+    - /api/device-recovery/
     - /api/subdomains/
     - /api/subscriptions/
     - /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/
   includeExact:
     - /api/demo-requests
+    - /api/devices/heartbeat
   exclude:
     - /api/companies/aglits/proposals
     - /api/companies/aglits/proposals/{proposalId}/approve
@@ -43,6 +45,90 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /api/device-recovery/restarts:
+    post:
+      operationId: request_employee_vm_restart
+      security: [{ managedDeviceSignature: [] }]
+      summary: Queue a same-team employee VM restart using an enrolled device signature
+      description: Only an enrolled employee device in the target employee's explicit team may request recovery. No guest tunnel is contacted. Unknown inputs are rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [employee_id, request_id]
+              properties:
+                employee_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$' }
+                request_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$' }
+      responses:
+        '200':
+          description: Queued or previously recorded request; never proof that the guest recovered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiVmRestart' }
+        '400': { description: Invalid or unknown input }
+        '401': { description: Enrolled device signature required }
+        '403': { description: Same-team employee or managed VM binding denied }
+        '409': { description: Recovery already pending or cooling down }
+        '503': { description: Durable recovery queue unavailable }
+  /api/device-recovery/poll:
+    post:
+      operationId: poll_device_vm_restart
+      security: [{ managedDeviceSignature: [] }]
+      summary: Physical host checks its device's restart queue once per minute
+      description: Authenticate with the same device ID and key as the guest. No caller-selected target, host path or command. Delivery repeats until a result is recorded; the host must durably deduplicate before touching the hypervisor.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: At most one unexpired restart for this signed device
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [restart]
+                properties:
+                  restart:
+                    oneOf:
+                      - { $ref: '#/components/schemas/PublicApiVmRestart' }
+                      - { type: 'null' }
+        '400': { description: Invalid or unknown input }
+        '401': { description: Enrolled device signature required }
+        '403': { description: Managed VM binding denied }
+        '503': { description: Durable recovery queue unavailable }
+  /api/device-recovery/result:
+    post:
+      operationId: report_device_vm_restart
+      security: [{ managedDeviceSignature: [] }]
+      summary: Host reports hypervisor restart outcome for its signed device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id, status]
+              properties:
+                request_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$' }
+                status: { type: string, enum: [restart_started, failed] }
+      responses:
+        '200':
+          description: Recorded hypervisor outcome, not guest health
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiVmRestart' }
+        '400': { description: Invalid or unknown input }
+        '401': { description: Enrolled device signature required }
+        '403': { description: Managed VM binding denied }
+        '409': { description: Request mismatch or expired request }
+        '503': { description: Durable recovery queue unavailable }
   /api/companies/email-access:
     post:
       operationId: check_managed_employee_email_access
@@ -1514,6 +1600,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/devices/heartbeat:
+    post:
+      operationId: post_api_devices_heartbeat
+      summary: Publish this managed device's current telemetry
+      description: Authenticates the registered device signing key at the consolidated boundary. Updates only telemetry for that signing device; grants no viewer access and changes no registry identity, ownership, or permissions. The signed request timestamp is the last-seen time, so replay cannot extend presence.
+      security:
+        - managedDeviceSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiDeviceHeartbeatRequest'
+      responses:
+        '200':
+          description: Telemetry accepted, or a newer sample already exists
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties:
+                  success: { type: boolean }
+        '400':
+          description: Invalid or unknown telemetry fields
+        '401':
+          description: Missing or invalid device signature
+        '503':
+          description: Telemetry persistence unavailable
   /api/users/me/devices:
     get:
       operationId: get_api_users_me_devices
@@ -2636,6 +2752,16 @@ components:
         type: string
         minLength: 1
   schemas:
+    PublicApiVmRestart:
+      type: object
+      additionalProperties: false
+      required: [request_id, device_id, status, expires_at, poll_interval_seconds]
+      properties:
+        request_id: { type: string }
+        device_id: { type: string }
+        status: { type: string, enum: [queued, restart_started, failed, expired] }
+        expires_at: { type: string, format: date-time }
+        poll_interval_seconds: { type: integer, const: 60 }
     PublicApiTeamAccess:
       type: object
       required: [teamId, teamName, managerName, managerEmail, members, patterns]
@@ -3341,6 +3467,44 @@ components:
         mcpServerInfo:
           type: object
           additionalProperties: true
+    PublicApiDeviceHeartbeatRequest:
+      type: object
+      additionalProperties: false
+      required: [platform, specs]
+      properties:
+        platform:
+          type: string
+          enum: [mac, win, linux]
+        specs:
+          $ref: '#/components/schemas/PublicApiDeviceSpecs'
+    PublicApiDeviceSpecs:
+      type: object
+      additionalProperties: false
+      properties:
+        modelName: { type: string }
+        model: { type: string }
+        hardwareModel: { type: string }
+        productName: { type: string }
+        marketingName: { type: string }
+        architecture: { type: string }
+        osVersion: { type: string }
+        cpuModel: { type: string }
+        cpuCores: { type: integer, minimum: 1 }
+        memoryGb: { type: number, exclusiveMinimum: 0 }
+        storageGb: { type: number, exclusiveMinimum: 0 }
+        storageFreeGb:
+          type: number
+          minimum: 0
+          description: Space available to the runtime on its data volume, in GiB. Zero means full; absence means the probe failed.
+        battery:
+          type: object
+          additionalProperties: false
+          properties:
+            available: { type: boolean }
+            status: { type: string, enum: [unknown, not_supported] }
+            percentage: { type: number, minimum: 0, maximum: 100 }
+            charging: { type: boolean }
+            powerSource: { type: string }
     PublicApiRemoteDesktopDevice:
       type: object
       required:
@@ -3358,6 +3522,15 @@ components:
               deviceId: { type: string }
               displayName: { type: string }
               platform: { type: string }
+        vmRecovery:
+          type: object
+          additionalProperties: false
+          required: [employeeId, agentId, pollIntervalSeconds]
+          description: Restart-capable enrolled managed VM; presentation never grants execution authority.
+          properties:
+            employeeId: { type: string }
+            agentId: { type: string }
+            pollIntervalSeconds: { type: integer, const: 60 }
         employeeTeam:
           type: object
           additionalProperties: false
@@ -3432,8 +3605,7 @@ components:
             - win
             - linux
         specs:
-          type: object
-          additionalProperties: true
+          $ref: '#/components/schemas/PublicApiDeviceSpecs'
     PublicApiManagedWorkspace:
       type: object
       properties:

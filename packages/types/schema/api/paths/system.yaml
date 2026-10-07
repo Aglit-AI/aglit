@@ -59,16 +59,17 @@
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: true
+              $ref: runtime-api.openapi.yaml#/paths/~1system~1remote-desktop~1realtime~1publisher~1orchestrate/post/requestBody/content/application~1json/schema
       responses:
-        '200':
-          description: Authenticated control result
+        '202':
+          description: Authenticated publisher orchestration accepted
           content:
             application/json:
               schema:
                 type: object
                 additionalProperties: true
+        '400':
+          description: Invalid publisher orchestration; no publisher side effects
         '401':
           description: Missing or invalid local SDK authorization; no control metadata exposed
         '409':
