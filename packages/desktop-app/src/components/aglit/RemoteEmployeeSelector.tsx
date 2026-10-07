@@ -1,25 +1,20 @@
 /* eslint-disable max-lines */
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { isDeviceLatestFrameRequest } from '@/components/shared/deviceLatestFrame';
-import { buildRemoteAccessViewPath, resolveWorkspaceIconUrl } from '@/config/api';
+import { buildRemoteAccessViewPath } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { type MouseEvent, memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Faker, en } from '@faker-js/faker';
 import {
-  Check,
   ChevronDown,
   ChevronRight,
-  Cpu,
-  HardDrive,
   Mail,
-  MemoryStick,
   MonitorSmartphone,
   RefreshCw,
   Settings,
   Trash2,
-  User,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -32,19 +27,15 @@ import {
 } from './EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 
-interface RemoteWorkspaceDeviceSelectorProps {
+interface RemoteEmployeeSelectorProps {
   devices: readonly RemoteHeaderDeviceOption[];
   selectedDeviceId: string;
   onRefreshDevices?: () => Promise<void> | void;
   onSelectDevice: (deviceId: string) => void;
   onDeleteDevice?: (deviceId: string) => void | Promise<void>;
   workspaces: readonly AglitWorkspace[];
-  selectedWorkspaceId: string;
-  onSelectWorkspace: (workspaceId: string) => void;
-  onSelectDeviceWorkspace?: (deviceId: string, workspaceId: string) => void;
   onRefresh?: () => Promise<void> | void;
   refreshing?: boolean;
-  flattenWorkspaces?: boolean;
   workspaceDeviceLabels?: Record<string, string>;
   workspaceDeviceDescriptions?: Record<string, string>;
   workspaceDeviceEmails?: Record<string, string>;
@@ -59,25 +50,8 @@ interface RemoteWorkspaceDeviceSelectorProps {
   }) => void;
 }
 
-type WorkspaceSectionKey = 'company' | 'organization' | 'team' | 'personal';
-
-type WorkspaceSection = {
-  key: WorkspaceSectionKey;
-  label: string;
-  options: readonly AglitWorkspace[];
-};
-
-type DeviceSectionKey = 'demo' | 'company' | 'organization' | 'team' | 'personal';
-
-type DeviceSection = {
-  key: DeviceSectionKey;
-  label: string;
-  options: readonly RemoteHeaderDeviceOption[];
-};
-
 type PendingEmployeeSelection = {
   deviceId: string;
-  workspaceId: string;
   label: string;
 };
 
@@ -164,116 +138,12 @@ const mergeCanonicalDeviceOptions = (
   return Array.from(devicesById.values());
 };
 
-const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
-  const normalized = value?.trim().toLowerCase() || '';
-  return (
-    normalized === 'default' ||
-    normalized === 'default team' ||
-    normalized === 'default org' ||
-    normalized === 'default organization' ||
-    normalized === 'default-team' ||
-    normalized === 'default-org' ||
-    normalized === 'default-organization'
-  );
-};
-
-const toMeaningfulScopePart = (...values: Array<string | undefined>): string | null => {
-  for (const value of values) {
-    const normalized = value?.trim();
-    if (normalized && !isDefaultScopePlaceholder(normalized)) {
-      return normalized;
-    }
-  }
-  return null;
-};
-
 const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => workspace.label;
 const toWorkspaceEmployeeName = (workspace: AglitWorkspace): string =>
   workspace.primaryAssistantName?.trim() || toPrimaryWorkspaceName(workspace);
 
 const isDeviceLatestFramePreviewSrc = (src: string | null | undefined): boolean =>
   typeof src === 'string' && isDeviceLatestFrameRequest(src);
-
-const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
-  const scopeParts: string[] = [];
-  const companyLabel = toMeaningfulScopePart(workspace.companyName, workspace.companyId);
-  const organizationLabel = toMeaningfulScopePart(
-    workspace.organizationName,
-    workspace.organizationId
-  );
-  const teamLabel = toMeaningfulScopePart(workspace.teamName, workspace.teamId);
-
-  if (companyLabel) {
-    scopeParts.push(companyLabel);
-  }
-  if (organizationLabel) {
-    scopeParts.push(organizationLabel);
-  }
-  if (teamLabel) {
-    scopeParts.push(teamLabel);
-  }
-
-  const normalizedScopeParts = scopeParts.filter(
-    (part): part is string => typeof part === 'string' && part.trim().length > 0
-  );
-
-  if (normalizedScopeParts.length === 0) {
-    return null;
-  }
-
-  const scopeLine = normalizedScopeParts.join(' > ');
-  return scopeLine !== toPrimaryWorkspaceName(workspace) ? scopeLine : null;
-};
-
-const getWorkspaceScopeFallback = (workspace: AglitWorkspace): string =>
-  toMeaningfulScopePart(
-    workspace.companyName,
-    workspace.companyId,
-    workspace.organizationName,
-    workspace.organizationId,
-    workspace.slug
-  ) || 'Managed workspace';
-
-const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey => {
-  if (isDefaultWorkspace(workspace)) {
-    return 'personal';
-  }
-  if (workspace.teamName || workspace.teamId || workspace.scopeType === 'team') {
-    return 'team';
-  }
-  if (
-    workspace.organizationName ||
-    workspace.organizationId ||
-    workspace.scopeType === 'organization'
-  ) {
-    return 'organization';
-  }
-  return 'company';
-};
-
-const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
-  if (isDefaultWorkspace(workspace)) {
-    return null;
-  }
-  return resolveWorkspaceIconUrl(workspace.id, workspace.companyLogoUrl);
-};
-
-const DefaultWorkspaceIcon = ({ className }: { className: string }) => (
-  <span
-    aria-hidden="true"
-    className={className}
-    style={{
-      WebkitMaskImage: 'url(/logo-icon.png)',
-      maskImage: 'url(/logo-icon.png)',
-      WebkitMaskRepeat: 'no-repeat',
-      maskRepeat: 'no-repeat',
-      WebkitMaskPosition: 'center',
-      maskPosition: 'center',
-      WebkitMaskSize: 'contain',
-      maskSize: 'contain',
-    }}
-  />
-);
 
 const toFallbackDeviceLabel = (deviceId?: string): string => {
   const normalized = deviceId?.trim();
@@ -557,34 +427,6 @@ const getDeviceTooltip = (
     .join('\n');
 };
 
-const getDeviceSectionKey = (device: RemoteHeaderDeviceOption): DeviceSectionKey => {
-  const normalizedName = device.deviceName.trim().toLowerCase();
-  if (
-    normalizedName === 'demo mac' ||
-    normalizedName === 'demo windows' ||
-    normalizedName === 'demo linux' ||
-    normalizedName.startsWith('demo ')
-  ) {
-    return 'demo';
-  }
-  if (device.scopeType === 'team' || device.teamId) {
-    return 'team';
-  }
-  if (device.scopeType === 'organization' || device.organizationId) {
-    return 'organization';
-  }
-  if (
-    device.scopeType === 'company' ||
-    device.companyId ||
-    device.registrationType === 'shared' ||
-    device.registrationType === 'managed' ||
-    device.shared === true
-  ) {
-    return 'company';
-  }
-  return 'personal';
-};
-
 const canDeleteDevice = (device: RemoteHeaderDeviceOption): boolean =>
   device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
 
@@ -657,43 +499,12 @@ const DevicePlatformBrandIcon = ({
   return <MonitorSmartphone className={className} aria-hidden="true" />;
 };
 
-const getDeviceHealthClasses = (
-  isHealthy: boolean | undefined
-): {
-  icon: string;
-  ring: string;
-} => {
-  if (isHealthy === true) {
-    return {
-      icon: 'text-emerald-300',
-      ring: 'ring-emerald-300/25',
-    };
-  }
-  if (isHealthy === false) {
-    return {
-      icon: 'text-neutral-500',
-      ring: 'ring-neutral-300/80',
-    };
-  }
-  return {
-    icon: 'text-neutral-500',
-    ring: 'ring-neutral-300/80',
-  };
-};
-
-const getDeviceIconClasses = (device: RemoteHeaderDeviceOption): string => {
-  if (isDeviceOffline(device)) {
-    return 'text-neutral-500';
-  }
-  return 'text-neutral-800';
-};
-
-const getEmployeeOptionHref = (deviceId: string, workspaceId: string): string => {
+const getEmployeeOptionHref = (deviceId: string): string => {
   const currentPath =
     typeof window !== 'undefined' && typeof window.location?.pathname === 'string'
       ? window.location.pathname
       : '';
-  return buildRemoteAccessViewPath(deviceId, workspaceId, {
+  return buildRemoteAccessViewPath(deviceId, {
     page: currentPath.includes('/tasks') ? 'tasks' : 'new-chat',
   });
 };
@@ -705,19 +516,14 @@ const shouldHandleEmployeeOptionClickInApp = (event: MouseEvent<HTMLAnchorElemen
   return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 };
 
-export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDeviceSelector({
+export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   devices,
   selectedDeviceId,
   onRefreshDevices,
   onSelectDevice,
   onDeleteDevice,
   workspaces,
-  selectedWorkspaceId,
-  onSelectWorkspace,
-  onSelectDeviceWorkspace,
   onRefresh,
-  refreshing = false,
-  flattenWorkspaces = false,
   workspaceDeviceLabels,
   workspaceDeviceDescriptions,
   workspaceDeviceEmails,
@@ -725,10 +531,8 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
   deferOpenUntilOptionsReady = false,
   selectionPending = false,
   onOpenAgentSettings,
-}: RemoteWorkspaceDeviceSelectorProps) {
+}: RemoteEmployeeSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [activePanel, setActivePanel] = useState<'device' | 'workspace'>('device');
-  const [deviceStepCompleted, setDeviceStepCompleted] = useState(false);
   const [newHireDialogOpen, setNewHireDialogOpen] = useState(false);
   const [openingSelectorRefresh, setOpeningSelectorRefresh] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
@@ -787,22 +591,6 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
 
   const normalizedDevices = useMemo(() => mergeCanonicalDeviceOptions(devices), [devices]);
 
-  const deviceSections = useMemo<DeviceSection[]>(() => {
-    const definitions: Array<Pick<DeviceSection, 'key' | 'label'>> = [
-      { key: 'demo', label: 'Demo' },
-      { key: 'company', label: 'Company' },
-      { key: 'organization', label: 'Org' },
-      { key: 'team', label: 'Team ID' },
-      { key: 'personal', label: 'Personal' },
-    ];
-    return definitions
-      .map(definition => ({
-        ...definition,
-        options: normalizedDevices.filter(device => getDeviceSectionKey(device) === definition.key),
-      }))
-      .filter(section => section.options.length > 0);
-  }, [normalizedDevices]);
-
   const selectedDevice =
     normalizedDevices.find(device => device.deviceId === selectedDeviceId) ??
     (!selectedDeviceId ? normalizedDevices[0] : undefined);
@@ -813,40 +601,14 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     [selectedDevice, workspaces]
   );
 
-  const sections = useMemo<WorkspaceSection[]>(() => {
-    const definitions: Array<Pick<WorkspaceSection, 'key' | 'label'>> = [
-      { key: 'company', label: 'Company' },
-      { key: 'organization', label: 'Org' },
-      { key: 'team', label: 'Team ID' },
-      { key: 'personal', label: 'Personal' },
-    ];
-
-    return definitions
-      .map(definition => ({
-        ...definition,
-        options: compatibleWorkspaces.filter(
-          workspace => getWorkspaceSectionKey(workspace) === definition.key
-        ),
-      }))
-      .filter(section => section.options.length > 0);
-  }, [compatibleWorkspaces]);
-
   const toDeviceLabel = (device: RemoteHeaderDeviceOption): string =>
     typeof device.deviceName === 'string' && device.deviceName.trim().length > 0
       ? device.deviceName
       : toFallbackDeviceLabel(device.deviceId);
   const selectedDeviceLabel = selectedDevice ? toDeviceLabel(selectedDevice) : 'Loading computer';
   const selectedWorkspace =
-    compatibleWorkspaces.find(workspace => workspace.id === selectedWorkspaceId) ??
     compatibleWorkspaces[0] ??
     workspaces[0];
-  const selectedWorkspaceIconSrc = selectedWorkspace
-    ? resolveWorkspaceIconSrc(selectedWorkspace)
-    : null;
-  const selectedWorkspaceIsPersonal = selectedWorkspace
-    ? isDefaultWorkspace(selectedWorkspace)
-    : false;
-  const shouldRequireDeviceStep = normalizedDevices.length > 1;
   const flattenedWorkspaceOptions = useMemo(() => {
     const options: Array<{
       workspace: AglitWorkspace;
@@ -881,10 +643,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     normalizedDevices.forEach(device => {
       const isEnterpriseDevice = isManagedWorkspaceDevice(device);
       const optionWorkspaces = getOptionWorkspaces(device);
-      const workspace =
-        (device.deviceId === selectedDeviceId
-          ? optionWorkspaces.find(candidate => candidate.id === selectedWorkspaceId)
-          : undefined) ?? optionWorkspaces[0];
+      const workspace = optionWorkspaces[0];
       if (workspace) {
         const managedWorkspace = getManagedWorkspaceEntry(device, workspace);
         const employeeName = toEmployeeNameFromDevice(device);
@@ -900,7 +659,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
           : toEmailLocalPart(employeeName);
         options.push({
           workspace,
-          workspaceChoices: optionWorkspaces,
+          workspaceChoices: [workspace],
           device,
           label: employeeName,
           agentId:
@@ -928,7 +687,6 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
   }, [
     normalizedDevices,
     selectedDeviceId,
-    selectedWorkspaceId,
     workspaceDeviceDescriptions,
     workspaceDeviceEmails,
     workspaceDeviceLabels,
@@ -976,7 +734,6 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     }));
   const exactFlattenedSelectedOption = visibleFlattenedWorkspaceOptions.find(
     option =>
-      option.workspace.id === selectedWorkspace?.id &&
       option.device.deviceId === selectedDevice?.deviceId
   );
   const flattenedSelectedOption =
@@ -1011,8 +768,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     pendingEmployeeSelectionTimerRef.current = window.setTimeout(() => {
       pendingEmployeeSelectionTimerRef.current = null;
       setPendingEmployeeSelection(current =>
-        current?.deviceId === nextSelection.deviceId &&
-        current.workspaceId === nextSelection.workspaceId
+        current?.deviceId === nextSelection.deviceId
           ? null
           : current
       );
@@ -1066,32 +822,22 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     if (
       selectionPending ||
       !pendingEmployeeSelection ||
-      selectedDevice?.deviceId !== pendingEmployeeSelection.deviceId ||
-      selectedWorkspace?.id !== pendingEmployeeSelection.workspaceId
+      selectedDevice?.deviceId !== pendingEmployeeSelection.deviceId
     ) {
       return;
     }
     beginPendingEmployeeSelection(null);
   }, [pendingEmployeeSelection, selectedDevice?.deviceId, selectedWorkspace?.id, selectionPending]);
 
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    const nextDeviceStepCompleted = !shouldRequireDeviceStep;
-    setDeviceStepCompleted(nextDeviceStepCompleted);
-    setActivePanel(nextDeviceStepCompleted ? 'workspace' : 'device');
-  }, [isOpen, shouldRequireDeviceStep]);
-
   if (
     !selectedDevice &&
     !selectedWorkspace &&
-    !(flattenWorkspaces && visibleFlattenedWorkspaceOptions.length > 0)
+    visibleFlattenedWorkspaceOptions.length === 0
   ) {
     return null;
   }
 
-  if (flattenWorkspaces) {
+  {
     const visibleSelectedLabel = openingSelectedLabel ?? visibleEmployeeSelectionLabel;
     const selectedTooltip = flattenedSelectedOption?.device
       ? getDeviceTooltip(
@@ -1226,13 +972,10 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                     const workspace = option.workspace;
                     const device = option.device;
                     const isSelected =
-                      workspace.id === selectedWorkspace?.id &&
                       device.deviceId === selectedDevice?.deviceId;
                     const isPendingSelection =
-                      pendingEmployeeSelection?.workspaceId === workspace.id &&
-                      pendingEmployeeSelection.deviceId === device.deviceId;
+                      pendingEmployeeSelection?.deviceId === device.deviceId;
                     const metaLine = option.description.trim();
-                    const deviceWorkspaceId = workspace.id || selectedWorkspaceId;
                     const rawDevicePreviewSrc =
                       devicePreviewSrcs?.[device.deviceId] || device.lastDesktopFrameUrl;
                     const normalizedDevicePreviewSrc =
@@ -1240,7 +983,6 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                       rawDevicePreviewSrc.trim().length > 0
                         ? normalizeDevicePreviewSrc(rawDevicePreviewSrc, {
                             deviceId: device.deviceId,
-                            workspaceId: deviceWorkspaceId,
                           })
                         : null;
                     const devicePreviewSrc = normalizedDevicePreviewSrc
@@ -1275,7 +1017,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                       .join(' · ');
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const isDeletable = canDeleteDevice(device);
-                    const href = getEmployeeOptionHref(device.deviceId, workspace.id);
+                    const href = getEmployeeOptionHref(device.deviceId);
                     return (
                       <div key={`${device.deviceId}:${workspace.id}`} className="group relative">
                         <a
@@ -1288,15 +1030,9 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                             event.preventDefault();
                             beginPendingEmployeeSelection({
                               deviceId: device.deviceId,
-                              workspaceId: workspace.id,
                               label: option.label,
                             });
-                            if (onSelectDeviceWorkspace) {
-                              onSelectDeviceWorkspace(device.deviceId, workspace.id);
-                            } else {
-                              onSelectDevice(device.deviceId);
-                              onSelectWorkspace(workspace.id);
-                            }
+                            onSelectDevice(device.deviceId);
                             setIsOpen(false);
                           }}
                           className={`flex w-full min-w-0 items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
@@ -1386,40 +1122,6 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                             <Settings size={14} aria-hidden="true" />
                           </button>
                         ) : null}
-                        {option.workspaceChoices.length > 1 ? (
-                          <div
-                            className="flex flex-wrap gap-1 px-3 pb-2"
-                            aria-label={`${option.label} workspaces`}
-                          >
-                            {option.workspaceChoices.map(choice => (
-                              <button
-                                key={choice.id}
-                                type="button"
-                                className={`rounded-full border px-2 py-1 text-[10px] font-medium transition ${
-                                  choice.id === workspace.id
-                                    ? 'border-neutral-400 bg-neutral-100 text-neutral-900'
-                                    : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300 hover:text-neutral-900'
-                                }`}
-                                onClick={() => {
-                                  beginPendingEmployeeSelection({
-                                    deviceId: device.deviceId,
-                                    workspaceId: choice.id,
-                                    label: option.label,
-                                  });
-                                  if (onSelectDeviceWorkspace) {
-                                    onSelectDeviceWorkspace(device.deviceId, choice.id);
-                                  } else {
-                                    onSelectDevice(device.deviceId);
-                                    onSelectWorkspace(choice.id);
-                                  }
-                                  setIsOpen(false);
-                                }}
-                              >
-                                {toPrimaryWorkspaceName(choice)}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
                         {onDeleteDevice && isDeletable ? (
                           <button
                             type="button"
@@ -1504,316 +1206,4 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     );
   }
 
-  return (
-    <div ref={containerRef} className="relative w-full max-w-[18rem] shrink-0">
-      <button
-        type="button"
-        onClick={() => {
-          const nextOpen = !isOpen;
-          setIsOpen(nextOpen);
-        }}
-        className="flex w-full items-center gap-2 rounded-[18px] border border-neutral-200 bg-white px-3 py-2 text-left shadow-sm transition hover:border-neutral-300 hover:bg-white focus:outline-none focus-visible:border-neutral-300 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
-        aria-haspopup="dialog"
-        aria-expanded={isOpen}
-        aria-label="Select computer and workspace"
-      >
-        {selectedWorkspaceIconSrc ? (
-          <img
-            src={selectedWorkspaceIconSrc}
-            alt=""
-            className="h-[18px] w-[18px] shrink-0 rounded object-contain"
-          />
-        ) : selectedWorkspaceIsPersonal ? (
-          <User
-            size={18}
-            className="h-[18px] w-[18px] shrink-0 text-neutral-800"
-            aria-hidden="true"
-          />
-        ) : (
-          <DefaultWorkspaceIcon className="h-[18px] w-[18px] shrink-0 bg-white" />
-        )}
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-1.5">
-            {selectedDeviceNameLoading ? (
-              <RefreshCw size={11} className="shrink-0 animate-spin text-neutral-700" />
-            ) : null}
-            <span className="block truncate text-[11px] font-semibold leading-[1.2] text-neutral-950">
-              {selectedDeviceLabel}
-            </span>
-          </span>
-          <span className="mt-0.5 block truncate text-[9px] font-semibold uppercase tracking-[0.1em] text-neutral-500">
-            {selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : 'Workspace'}
-          </span>
-        </span>
-        <ChevronDown
-          size={15}
-          className={`shrink-0 text-neutral-600 transition ${isOpen ? 'rotate-180' : ''}`}
-        />
-      </button>
-
-      {isOpen ? (
-        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-neutral-200 bg-white p-2 text-neutral-950 shadow-xl">
-          <div className="relative px-2 pb-2 pt-1">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-                <button
-                  type="button"
-                  onClick={() => setActivePanel('device')}
-                  className={`rounded-full px-2 py-1 transition ${
-                    activePanel === 'device'
-                      ? 'bg-neutral-100 text-neutral-950'
-                      : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900'
-                  }`}
-                >
-                  Computer
-                </button>
-                <ChevronRight size={12} className="text-neutral-400" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!deviceStepCompleted) {
-                      return;
-                    }
-                    setActivePanel('workspace');
-                  }}
-                  disabled={!deviceStepCompleted}
-                  className={`rounded-full px-2 py-1 transition ${
-                    activePanel === 'workspace'
-                      ? 'bg-neutral-100 text-neutral-950'
-                      : deviceStepCompleted
-                        ? 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900'
-                        : 'cursor-not-allowed text-neutral-400'
-                  }`}
-                >
-                  Workspace
-                </button>
-              </div>
-              {onRefresh ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void onRefreshDevices?.();
-                    void onRefresh();
-                  }}
-                  disabled={refreshing}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-950 disabled:cursor-wait disabled:opacity-70"
-                  aria-label="Refresh remote workspaces"
-                >
-                  <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
-                  Refresh
-                </button>
-              ) : null}
-            </div>
-            <p className="mt-2 text-[11px] leading-4 text-neutral-500">
-              {activePanel === 'device'
-                ? 'Choose the computer for this remote session first.'
-                : 'Choose the workspace for the selected computer.'}
-            </p>
-          </div>
-          <div className="relative min-h-0 overflow-y-auto overscroll-contain pr-1">
-            {activePanel === 'device' && normalizedDevices.length > 0 ? (
-              <section className="pb-2">
-                {deviceSections.map(section => (
-                  <div key={section.key} className="pb-2 last:pb-0">
-                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-                      {section.label}
-                    </div>
-                    <div className="space-y-1">
-                      {section.options.map(device => {
-                        const isSelected = device.deviceId === selectedDevice?.deviceId;
-                        const healthClasses = getDeviceHealthClasses(device.isHealthy);
-                        const isDeletable = canDeleteDevice(device);
-                        const iconClasses = getDeviceIconClasses(device);
-                        return (
-                          <div key={device.deviceId} className="group relative">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSelectDevice(device.deviceId);
-                                setDeviceStepCompleted(true);
-                                if (workspaces.length > 0) {
-                                  setActivePanel('workspace');
-                                  return;
-                                }
-                                setIsOpen(false);
-                              }}
-                              className={`flex w-full items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left shadow-[inset_0_1px_0_rgba(148,163,184,0.06)] transition ${
-                                isSelected
-                                  ? 'border-neutral-300 bg-neutral-100'
-                                  : 'border-neutral-200 bg-white hover:border-neutral-300 hover:bg-neutral-50'
-                              } ${onDeleteDevice && isDeletable ? 'pr-12' : 'pr-3'}`}
-                            >
-                              <span
-                                className={`inline-grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-white ring-1 ${healthClasses.ring}`}
-                              >
-                                <DevicePlatformBrandIcon
-                                  platform={device.platform}
-                                  className={`h-[18px] w-[18px] ${iconClasses}`}
-                                />
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="flex items-center justify-between gap-2">
-                                  <span className="truncate text-[12px] font-semibold text-neutral-950">
-                                    {toDeviceLabel(device)}
-                                  </span>
-                                  <span
-                                    aria-hidden="true"
-                                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${healthClasses.icon.replace('text-', 'bg-')}`}
-                                  />
-                                </span>
-                                {formatDeviceSpecsLine(device) ? (
-                                  <span className="mt-0.5 block truncate text-[10px] text-neutral-600">
-                                    {formatDeviceSpecsLine(device)}
-                                  </span>
-                                ) : null}
-                                {formatDeviceHardwareLine(device) ? (
-                                  <span className="mt-0.5 flex items-center gap-2 text-[10px] text-neutral-500">
-                                    {typeof device.specs?.memoryGb === 'number' ? (
-                                      <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                        <MemoryStick
-                                          size={12}
-                                          className="shrink-0 text-neutral-500"
-                                        />
-                                        <span className="truncate">{device.specs.memoryGb} GB</span>
-                                      </span>
-                                    ) : null}
-                                    {typeof device.specs?.storageGb === 'number' ? (
-                                      <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                        <HardDrive
-                                          size={12}
-                                          className="shrink-0 text-neutral-500"
-                                        />
-                                        <span className="truncate">
-                                          {device.specs.storageGb} GB
-                                        </span>
-                                      </span>
-                                    ) : null}
-                                    {typeof device.specs?.cpuCores === 'number' ? (
-                                      <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                        <Cpu size={12} className="shrink-0 text-neutral-500" />
-                                        <span className="truncate">
-                                          {device.specs.cpuCores} cores
-                                        </span>
-                                      </span>
-                                    ) : null}
-                                  </span>
-                                ) : null}
-                                <span className="block truncate text-[11px] text-neutral-500">
-                                  {toDeviceMetaLine(device)}
-                                </span>
-                              </span>
-                              <span className="flex shrink-0 items-center gap-2">
-                                {isSelected ? (
-                                  <Check size={15} className="shrink-0 text-neutral-950" />
-                                ) : null}
-                              </span>
-                            </button>
-                            {onDeleteDevice && isDeletable ? (
-                              <button
-                                type="button"
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  void onDeleteDevice(device.deviceId);
-                                }}
-                                className="absolute right-2 top-1/2 inline-grid h-7 w-7 -translate-y-1/2 place-items-center rounded-[8px] text-neutral-400 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 focus:bg-rose-50 focus:text-rose-600 focus:opacity-100 focus:outline-none group-hover:opacity-100"
-                                aria-label={`Remove ${toDeviceLabel(device)}`}
-                                title={`Remove ${toDeviceLabel(device)}`}
-                              >
-                                <Trash2 size={14} aria-hidden="true" />
-                              </button>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </section>
-            ) : null}
-            {activePanel === 'workspace'
-              ? sections.map(section => (
-                  <section key={section.key} className="pb-2 last:pb-0">
-                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-                      {section.label}
-                    </div>
-                    <div className="space-y-1">
-                      {section.options.map(workspace => {
-                        const isSelected = workspace.id === selectedWorkspace?.id;
-                        const isPersonalWorkspace = isDefaultWorkspace(workspace);
-                        const workspaceIconSrc = resolveWorkspaceIconSrc(workspace);
-                        return (
-                          <div key={workspace.id} className="group relative">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSelectWorkspace(workspace.id);
-                                setIsOpen(false);
-                              }}
-                              className={`flex w-full items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left shadow-[inset_0_1px_0_rgba(148,163,184,0.06)] transition ${
-                                isSelected
-                                  ? 'border-neutral-300 bg-neutral-100'
-                                  : 'border-neutral-200 bg-white hover:border-neutral-300 hover:bg-neutral-50'
-                              } ${onOpenAgentSettings ? 'pr-12' : 'pr-3'}`}
-                            >
-                              {workspaceIconSrc ? (
-                                <img
-                                  src={workspaceIconSrc}
-                                  alt=""
-                                  className="h-5 w-5 shrink-0 rounded object-contain"
-                                />
-                              ) : isPersonalWorkspace ? (
-                                <User
-                                  size={20}
-                                  className="h-5 w-5 shrink-0 text-neutral-800"
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <DefaultWorkspaceIcon className="h-5 w-5 shrink-0 bg-white" />
-                              )}
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-                                  {toWorkspaceScopeLine(workspace) ??
-                                    getWorkspaceScopeFallback(workspace)}
-                                </span>
-                                <span className="block truncate text-[13px] font-semibold text-neutral-950">
-                                  {toPrimaryWorkspaceName(workspace)}
-                                </span>
-                              </span>
-                              {isSelected ? (
-                                <Check size={16} className="shrink-0 text-neutral-950" />
-                              ) : null}
-                            </button>
-                            {onOpenAgentSettings ? (
-                              <button
-                                type="button"
-                                onClick={event => {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                  setIsOpen(false);
-                                  onOpenAgentSettings({
-                                    agentId: workspace.primaryAssistantAgentId,
-                                    agentName: toWorkspaceEmployeeName(workspace),
-                                    workspace,
-                                    device: selectedDevice,
-                                  });
-                                }}
-                                className="absolute right-2 top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-                                aria-label={`Agent settings for ${toWorkspaceEmployeeName(workspace)}`}
-                                title={`Agent settings for ${toWorkspaceEmployeeName(workspace)}`}
-                              >
-                                <Settings size={14} aria-hidden="true" />
-                              </button>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))
-              : null}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
 });

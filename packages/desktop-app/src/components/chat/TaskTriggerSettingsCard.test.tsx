@@ -106,7 +106,6 @@ describe('TaskTriggerSettingsCard', () => {
         sessionId="session-1"
         agentId="agent-1"
         deviceId="device-1"
-        workspaceId="workspace-1"
       />
     );
     fireEvent.click(screen.getByRole('button', { name: 'View task triggers' }));
@@ -120,7 +119,6 @@ describe('TaskTriggerSettingsCard', () => {
         agentId: 'agent-1',
         sessionId: 'session-1',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
       })
     );
     finish({ success: true, data: { success: true } });

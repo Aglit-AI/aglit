@@ -49,7 +49,6 @@ const item = (id: string): PendingApprovalItem => ({
   sessionId: 'chat',
   agentId: 'agent',
   deviceId: 'device',
-  workspaceId: 'workspace',
   taskId: 'task',
   approval: {
     id,
@@ -80,7 +79,7 @@ describe('grouped native approvals', () => {
       expect.objectContaining({
         toolExecutionId: 'second',
         sessionId: 'chat',
-        ownerScope: { deviceId: 'device', workspaceId: 'workspace', agentId: 'agent' },
+        ownerScope: { deviceId: 'device',  agentId: 'agent' },
       })
     );
     await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(1));

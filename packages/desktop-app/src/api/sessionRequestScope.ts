@@ -1,8 +1,8 @@
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
-type Binding = { deviceId?: string | null; workspaceId?: string | null; agentId?: string | null };
-export type ApprovalOwnerScope = { deviceId: string; workspaceId: string; agentId: string };
+type Binding = { deviceId?: string | null; agentId?: string | null };
+export type ApprovalOwnerScope = { deviceId: string; agentId: string };
 
 /** The persisted open-chat descriptor outlives the evictable transcript cache. */
 export const readSessionRequestBinding = (
@@ -16,7 +16,6 @@ export const readSessionRequestBinding = (
         chat.sessionId === sessionId &&
         (!scope ||
           (chat.deviceId === scope.deviceId &&
-            chat.workspaceId === scope.workspaceId &&
             chat.agentId === scope.agentId))
     );
   if (matches.length > 1)
@@ -29,7 +28,6 @@ export const readSessionRequestBinding = (
   if (typeof deviceId === 'string' && deviceId.trim()) {
     return {
       deviceId,
-      workspaceId: typeof context?.workspaceId === 'string' ? context.workspaceId : undefined,
       agentId: conversation?.agentId,
     };
   }
@@ -50,8 +48,6 @@ export const bindSessionRequestDevice = (
   const binding = readBinding(sessionId);
   if (!binding?.deviceId?.trim()) return path;
   target.searchParams.set('deviceId', binding.deviceId.trim());
-  if (binding.workspaceId?.trim())
-    target.searchParams.set('workspaceId', binding.workspaceId.trim());
   return /^https?:\/\//i.test(path)
     ? target.toString()
     : target.pathname + target.search + target.hash;

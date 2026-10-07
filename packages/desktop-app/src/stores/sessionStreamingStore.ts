@@ -36,7 +36,6 @@ export type { SessionActivityState } from './sessionActivityState';
 
 interface ActiveSessionMetadata {
   deviceId?: string;
-  workspaceId?: string;
   agentId?: string;
   agentName?: string;
   title?: string;
@@ -99,7 +98,7 @@ interface SessionStreamingState {
   reconcileHistorySummaries: (summaries: P1ChatConversationSummary[]) => void;
   reconcileSessionSnapshot: (
     snapshot: ActiveSessionSnapshot,
-    scope?: { deviceId: string; workspaceId: string }
+    scope?: { deviceId: string }
   ) => void;
 
   // Session lifecycle
@@ -363,7 +362,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           startedAt: metadata?.startedAt ?? existing?.startedAt ?? now,
           agentId: metadata?.agentId ?? existing?.agentId,
           deviceId: metadata?.deviceId ?? existing?.deviceId,
-          workspaceId: metadata?.workspaceId ?? existing?.workspaceId,
           agentName: metadata?.agentName ?? existing?.agentName,
           title: metadata?.title ?? existing?.title,
           provider: metadata?.provider ?? existing?.provider,
@@ -428,7 +426,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       if (
         existing?.deviceId &&
         scope &&
-        (existing.deviceId !== scope.deviceId || existing.workspaceId !== scope.workspaceId)
+        existing.deviceId !== scope.deviceId
       )
         return;
       // Reconnect is not an explicit resume. Preserve a local Stop for the same invocation.
@@ -552,7 +550,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         }
         const stoppedEntry: ActiveSessionEntry = {
           deviceId: existing?.deviceId,
-          workspaceId: existing?.workspaceId,
           startedAt: existing?.startedAt ?? Date.now(),
           agentId: existing?.agentId,
           agentName: existing?.agentName,
@@ -650,12 +647,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const remoteScope = useRemoteScopeStore.getState();
         const nextEnded = { ...currentState.endedSessions };
         const reconciledActiveSessions = { ...nextActiveSessions };
-        if (remoteScope.enabled && remoteScope.deviceId && remoteScope.workspaceId) {
+        if (remoteScope.enabled && remoteScope.deviceId) {
           for (const [sessionId, entry] of Object.entries(reconciledActiveSessions)) {
             reconciledActiveSessions[sessionId] = {
               ...entry,
               deviceId: remoteScope.deviceId,
-              workspaceId: remoteScope.workspaceId,
             };
           }
         }
@@ -832,7 +828,6 @@ const buildRemoteScopeSignature = (
     authReady: state.authReady,
     cacheEpoch: state.cacheEpoch,
     authenticatedEmail: state.activeContext?.authenticatedEmail ?? null,
-    workspaceId: state.workspaceId ?? state.activeContext?.workspaceId ?? null,
     deviceId: state.deviceId ?? state.activeContext?.deviceId ?? null,
   });
 
@@ -841,7 +836,6 @@ const subscribeRemoteScopeChanges = () => {
   let previousSignature = buildRemoteScopeSignature(initial);
   let previousEnabled = initial.enabled;
   let previousEpoch = initial.cacheEpoch;
-  let authenticatedWorkspace = initial.workspaceId ?? initial.activeContext?.workspaceId ?? null;
   let authenticatedEmail = initial.activeContext?.authenticatedEmail ?? null;
   return useRemoteScopeStore.subscribe(state => {
     const nextSignature = buildRemoteScopeSignature(state);
@@ -849,18 +843,15 @@ const subscribeRemoteScopeChanges = () => {
       return;
     }
     previousSignature = nextSignature;
-    const workspace = state.workspaceId ?? state.activeContext?.workspaceId ?? null;
     const email = state.activeContext?.authenticatedEmail ?? null;
     // Employee navigation temporarily removes resolved context. Only an actual
     // account/workspace boundary invalidates activity for all conversations.
     const invalidate =
       previousEnabled !== state.enabled ||
       previousEpoch !== state.cacheEpoch ||
-      Boolean(workspace && authenticatedWorkspace && workspace !== authenticatedWorkspace) ||
       Boolean(email && authenticatedEmail && email !== authenticatedEmail);
     previousEnabled = state.enabled;
     previousEpoch = state.cacheEpoch;
-    if (workspace) authenticatedWorkspace = workspace;
     if (email) authenticatedEmail = email;
     if (invalidate) useSessionStreamingStore.getState().clearAll();
     sseSubscriptionManager.forceReconnectForScopeChange(!invalidate);

@@ -13,7 +13,6 @@ const reference = (
 ): EmployeeTaskReferenceShape => ({
   delegation: {
     employeeId,
-    workspaceId: 'workspace',
     originSessionId: 'manager-session',
     employeeTaskId: taskId,
     requestId: 'request-1',
@@ -98,8 +97,7 @@ describe('employee task reference matching', () => {
     expect(
       findRecentDuplicateCreation([existing], {
         employeeId: 'employee',
-        workspaceId: 'workspace',
-        originSessionId: 'manager-session',
+            originSessionId: 'manager-session',
         requestId: 'request-1',
         name: 'Diagnose missing image assets',
         now: Date.parse('2026-09-21T04:50:14.000Z'),
@@ -116,8 +114,7 @@ describe('employee task reference matching', () => {
     expect(
       findRecentDuplicateCreation([abandoned], {
         employeeId: 'employee',
-        workspaceId: 'workspace',
-        originSessionId: 'manager-session',
+            originSessionId: 'manager-session',
         requestId: 'request-2',
         name: 'Confirm delegation delivery',
         now: Date.parse('2026-09-21T04:50:14.000Z'),

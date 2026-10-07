@@ -204,7 +204,6 @@ export interface ToolPreviewNavigation {
   sessionId: string;
   agentId: string;
   deviceId: string;
-  workspaceId: string;
 }
 
 /**

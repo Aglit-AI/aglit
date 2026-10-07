@@ -68,7 +68,6 @@ export interface components {
             recipientEmail: string;
             deviceId: string;
             agentId: string;
-            workspaceId: string;
             /** Format: uuid */
             sessionId: string;
             /** Format: uuid */

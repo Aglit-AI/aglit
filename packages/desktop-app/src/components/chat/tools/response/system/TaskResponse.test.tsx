@@ -100,14 +100,14 @@ describe('Task response previews', () => {
             name: 'Fix task preview',
             status: 'active',
             ticketId: 'AGLE-8',
-            chatTarget: { deviceId: 'device', sessionId: 'session', workspaceId: 'workspace' },
+            chatTarget: { deviceId: 'device', sessionId: 'session',  },
           },
         }}
       />
     );
 
     expect(markup).toContain('AGLE-8');
-    expect(markup).toContain('href="/employees/device/chats/session?workspaceId=workspace"');
+    expect(markup).toContain("href=\"/employees/device/chats/session");
     expect(markup).not.toContain('>807a5191-ac2e-401f-b813-274cc98c298b</span>');
   });
 

@@ -17,7 +17,6 @@ describe('persisted chat hydration contract', () => {
     const methodSource = runtimeApiSource.slice(methodStart, methodEnd);
     expect(methodSource).toContain('agentId === undefined ? (this.agentId ?? null) : agentId');
     expect(methodSource).toContain("queryParams.set('agentId', normalizedAgentId);");
-    expect(methodSource).toContain("queryParams.set('workspaceId', normalizedWorkspaceId);");
   });
 
   it('uses HTTP only when an explicit desktop direct URL overrides Electron IPC', () => {

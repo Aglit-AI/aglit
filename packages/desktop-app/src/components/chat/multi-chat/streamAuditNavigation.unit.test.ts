@@ -14,7 +14,6 @@ describe('stream audit thumbnail navigation', () => {
     agentId: 'mike-agent',
     sessionId: 'task-2568',
     deviceId: 'mike-device',
-    workspaceId: 'workspace',
     onOpening: jest.fn(),
     onFocused: jest.fn(),
     onOpenFrames: jest.fn(),
@@ -41,7 +40,6 @@ describe('stream audit thumbnail navigation', () => {
         agentId: props.agentId,
         sessionId: props.sessionId,
         deviceId: props.deviceId,
-        workspaceId: props.workspaceId,
       });
       expect(props.onFocused).toHaveBeenCalledTimes(1);
       expect(props.onOpening).toHaveBeenCalledTimes(1);

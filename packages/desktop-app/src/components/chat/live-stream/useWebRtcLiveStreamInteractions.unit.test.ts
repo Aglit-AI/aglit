@@ -25,7 +25,6 @@ jest.mock('../../../config/remote-route-paths', () => ({
     page: 'new-chat',
     sessionId: null,
     deviceId: null,
-    workspaceId: null,
   })),
 }));
 jest.mock('../../../config/remote-runtime', () => ({
@@ -140,7 +139,6 @@ const InteractionHarness = ({
   streamId = 'stream-1',
   webrtcSessionId = 'webrtc-1',
   desktopDisplayId = 1,
-  workspaceId,
   volatileBackpressure,
   isInteractive = true,
   onDeliveryFailureSubscription,
@@ -160,7 +158,6 @@ const InteractionHarness = ({
   streamId?: string;
   webrtcSessionId?: string;
   desktopDisplayId?: number;
-  workspaceId?: string;
   volatileBackpressure?: { bufferedAmount: number };
   isInteractive?: boolean;
   onDeliveryFailureSubscription?: (handler: (payload: Record<string, unknown>) => void) => void;
@@ -201,8 +198,7 @@ const InteractionHarness = ({
     webRtcInputVolatileChannelRef: volatileChannelRef,
     webRtcInputReady: inputHandshakeReady,
     webRtcVideoRef: videoRef,
-    workspaceId,
-  });
+    });
 
   return createElement(
     'div',
@@ -349,7 +345,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         payloads,
         directInputReady: false,
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
       })
     );
 
@@ -373,7 +368,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           },
           query: {
             agentId: 'agent-1',
-            workspaceId: 'workspace-1',
             deviceId: 'device-1',
           },
           transport: 'http',
@@ -391,7 +385,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         directInputReady: true,
         inputHandshakeReady: false,
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
       })
     );
 
@@ -410,7 +403,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       createElement(InteractionHarness, {
         payloads,
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
         onDeliveryFailureSubscription: handler => {
           reportDeliveryFailure = handler;
         },
@@ -432,7 +424,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         },
         query: {
           agentId: 'agent-1',
-          workspaceId: 'workspace-1',
           deviceId: 'device-1',
         },
         transport: 'http',
@@ -448,7 +439,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       const { rerender } = render(
         createElement(InteractionHarness, {
           payloads,
-          workspaceId: 'workspace-1',
         })
       );
       const stream = screen.getByTestId('stream');
@@ -460,7 +450,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       rerender(
         createElement(InteractionHarness, {
           payloads,
-          workspaceId: 'workspace-2',
         })
       );
       for (const key of marker.slice(12)) {
@@ -550,7 +539,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         payloads,
         directInputReady: false,
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
       })
     );
     const stream = screen.getByTestId('stream');

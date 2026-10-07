@@ -22,7 +22,6 @@ const scope = {
   deviceId: 'mike',
   agentId: 'mike-agent',
   sessionId: 'original-manager-chat',
-  workspaceId: 'workspace',
 };
 
 afterEach(() => {

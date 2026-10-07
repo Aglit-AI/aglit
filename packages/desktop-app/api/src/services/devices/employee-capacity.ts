@@ -29,10 +29,9 @@ export async function readEmployeeCapacity(
   const tasks = [];
   // Resolve only current task definitions, never the UI's stale-while-revalidate list.
   for (const id of new Set(runs.map(run => run.taskId))) {
-    const task = await service.getTaskForExecution(id, scope.workspaceId);
+    const task = await service.getTaskForExecution(id);
     if (
       !task ||
-      task.workspaceId !== scope.workspaceId ||
       getTaskDefinitionAgentId(task) !== scope.agentId
     )
       continue;
@@ -155,7 +154,6 @@ export async function fetchEmployeeCapacity(
         employeeId,
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,
-        workspaceId,
         agentId: employee.agentId,
         requestId: randomUUID(),
       },

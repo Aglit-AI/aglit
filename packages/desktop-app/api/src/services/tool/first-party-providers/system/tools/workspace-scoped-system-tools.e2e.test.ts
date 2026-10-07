@@ -135,10 +135,9 @@ const resolveWorkspace = async (
   const packagePath = path.resolve(process.cwd(), packageRelativePath);
   const existing = findWorkspaceByPackagePath(await listWorkspaceReferences(harness), packagePath);
   if (existing?.id && existing.id.trim().length > 0) {
-    return { workspaceId: existing.id.trim(), created: false };
+    return {  created: false };
   }
   return {
-    workspaceId: await registerWorkspace(harness, packageRelativePath),
     created: true,
   };
 };
@@ -187,21 +186,21 @@ describe('Workspace-scoped system tools E2E', () => {
       if (createdTaskId && workspaceA) {
         await harness.executeTool(
           'p1_task',
-          { action: 'delete', workspaceId: workspaceA.id, taskId: createdTaskId },
+          { action: 'delete',  taskId: createdTaskId },
           'root-agent'
         );
       }
       if (createdAgentId && workspaceA) {
         await harness.executeTool(
           'p1_agent',
-          { action: 'delete', workspaceId: workspaceA.id, agentId: createdAgentId },
+          { action: 'delete',  agentId: createdAgentId },
           'root-agent'
         );
       }
       if (createdToolId && workspaceA) {
         await harness.executeTool(
           'p1_tool',
-          { action: 'delete', workspaceId: workspaceA.id, toolId: createdToolId },
+          { action: 'delete',  toolId: createdToolId },
           'root-agent'
         );
       }
@@ -225,7 +224,6 @@ describe('Workspace-scoped system tools E2E', () => {
         'p1_task',
         {
           action: 'create',
-          workspaceId: workspaceA.id,
           name: taskName,
           status: 'draft',
           trigger: [],
@@ -255,7 +253,7 @@ describe('Workspace-scoped system tools E2E', () => {
 
       const taskListA = await harness.executeTool(
         'p1_task',
-        { action: 'list', workspaceId: workspaceA.id },
+        { action: 'list',  },
         'root-agent'
       );
       expect(taskListA.success).toBe(true);
@@ -264,7 +262,7 @@ describe('Workspace-scoped system tools E2E', () => {
 
       const taskListB = await harness.executeTool(
         'p1_task',
-        { action: 'list', workspaceId: workspaceB.id },
+        { action: 'list',  },
         'root-agent'
       );
       expect(taskListB.success).toBe(true);
@@ -273,7 +271,7 @@ describe('Workspace-scoped system tools E2E', () => {
 
       const taskGetWrongWorkspace = await harness.executeTool(
         'p1_task',
-        { action: 'get', workspaceId: workspaceB.id, taskId },
+        { action: 'get',  taskId },
         'root-agent'
       );
       expect(isScopedGetDenied(taskGetWrongWorkspace)).toBe(true);
@@ -282,7 +280,6 @@ describe('Workspace-scoped system tools E2E', () => {
         'p1_agent',
         {
           action: 'create',
-          workspaceId: workspaceA.id,
           name: agentName,
           systemPrompt: 'You are a workspace-scoping test agent.',
           toolIds: ['p1_system'],
@@ -302,7 +299,7 @@ describe('Workspace-scoped system tools E2E', () => {
 
       const agentListA = await harness.executeTool(
         'p1_agent',
-        { action: 'list', workspaceId: workspaceA.id },
+        { action: 'list',  },
         'root-agent'
       );
       expect(agentListA.success).toBe(true);
@@ -311,7 +308,7 @@ describe('Workspace-scoped system tools E2E', () => {
 
       const agentListB = await harness.executeTool(
         'p1_agent',
-        { action: 'list', workspaceId: workspaceB.id },
+        { action: 'list',  },
         'root-agent'
       );
       expect(agentListB.success).toBe(true);
@@ -320,7 +317,7 @@ describe('Workspace-scoped system tools E2E', () => {
 
       const agentGetWrongWorkspace = await harness.executeTool(
         'p1_agent',
-        { action: 'get', workspaceId: workspaceB.id, agentId },
+        { action: 'get',  agentId },
         'root-agent'
       );
       expect(isScopedGetDenied(agentGetWrongWorkspace)).toBe(true);
@@ -329,7 +326,6 @@ describe('Workspace-scoped system tools E2E', () => {
         'p1_tool',
         {
           action: 'create',
-          workspaceId: workspaceA.id,
           name: toolName,
           description: 'Workspace-scoped E2E test tool',
           categories: ['Shell'],
@@ -372,7 +368,7 @@ describe('Workspace-scoped system tools E2E', () => {
 
       const toolListA = await harness.executeTool(
         'p1_tool',
-        { action: 'list', workspaceId: workspaceA.id },
+        { action: 'list',  },
         'root-agent'
       );
       expect(toolListA.success).toBe(true);
@@ -381,7 +377,7 @@ describe('Workspace-scoped system tools E2E', () => {
 
       const toolListB = await harness.executeTool(
         'p1_tool',
-        { action: 'list', workspaceId: workspaceB.id },
+        { action: 'list',  },
         'root-agent'
       );
       expect(toolListB.success).toBe(true);
@@ -390,7 +386,7 @@ describe('Workspace-scoped system tools E2E', () => {
 
       const toolGetWrongWorkspace = await harness.executeTool(
         'p1_tool',
-        { action: 'get', workspaceId: workspaceB.id, toolId },
+        { action: 'get',  toolId },
         'root-agent'
       );
       expect(isScopedGetDenied(toolGetWrongWorkspace)).toBe(true);

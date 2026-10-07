@@ -98,7 +98,6 @@ describe('TaskEmailRelayService', () => {
       mailboxEmail,
       replyAlias: 'milly@aglit.ai',
       agentName: 'Milly',
-      workspaceId: 'demo-workspace',
       emailTaskId: 'email-milly-task',
     });
     const createRecipientChat = (sessionId: string, userEmail: string) => {
@@ -109,7 +108,6 @@ describe('TaskEmailRelayService', () => {
         JSON.stringify({
           agentId,
           sessionId,
-          workspaceId: 'demo-workspace',
           remoteAuth: { authMode: 'email', userEmail },
         })
       );
@@ -402,7 +400,6 @@ describe('TaskEmailRelayService', () => {
         configPath,
         JSON.stringify({
           agentId,
-          workspaceId: 'demo-workspace',
           emailIntro: { recipientEmail: recipient, emailTaskId: 'email-milly-task' },
         })
       );
@@ -440,7 +437,7 @@ describe('TaskEmailRelayService', () => {
       for (const input of [
         { ...intro(), recipientEmail: 'other@example.com' },
         { ...intro(), agentId: 'aglit-agle-agent' },
-        { ...intro(), workspaceId: 'squad-workspace' },
+        { ...intro(),  },
       ]) {
         expect((await service.sendIntroEmail(input)).sent).toBe(false);
       }

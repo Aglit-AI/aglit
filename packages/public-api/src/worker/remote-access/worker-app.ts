@@ -7007,7 +7007,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       : null);
   const requestedWorkspaceId =
     requestedWorkspaceIdFromPageEntry ||
-    trimOptionalString(url.searchParams.get('workspaceId')) ||
     resolvedWorkspaceIdFromHeader ||
     // Canonical employee URLs intentionally omit workspace metadata. Resolve the
     // employee's single registered workspace before building its authenticated
@@ -7513,7 +7512,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               }
             : scopedPublishedWorkspaceAccess;
           enriched = {
-            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess),
+            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess, scopedPublishedWorkspaceAccess.workspaceId),
             aglitAccess: mergeWorkspaceAccessPayload(
               'aglitAccess' in enriched ? enriched.aglitAccess : null,
               authoritativeWorkspaceAccess,

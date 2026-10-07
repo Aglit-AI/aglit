@@ -34,7 +34,6 @@ type SessionPreludeEvent = {
 
 type UseSessionPreludeEventsParams = {
   deviceId?: string | null;
-  workspaceId?: string | null;
   agentId: string | null | undefined;
   sessionId: string | null;
   currentSession: SessionConversation | null;
@@ -66,7 +65,6 @@ type UseSessionPreludeEventsParams = {
 export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) => {
   const {
     deviceId,
-    workspaceId,
     agentId,
     sessionId,
     currentSession,
@@ -103,7 +101,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
             .getState()
             .reconcileSessionSnapshot(
               snapshot,
-              deviceId && workspaceId ? { deviceId, workspaceId } : undefined
+              deviceId ? { deviceId, } : undefined
             );
           if (useSessionStreamingStore.getState().getActivityState(trackedSessionId).isRunActive) {
             sessionEndedRef.current = false;
@@ -287,7 +285,6 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
     [
       agentId,
       deviceId,
-      workspaceId,
       currentSession?.id,
       sessionId,
       markSessionActive,

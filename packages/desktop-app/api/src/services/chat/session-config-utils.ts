@@ -17,7 +17,6 @@ const RETRYABLE_RENAME_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOENT']);
 const DURABLE_SESSION_LINK_FIELDS = [
   'invitationBootstrap',
   'deviceId',
-  'workspaceId',
   'taskId',
   'ticketId',
   'ticketNumber',
@@ -159,8 +158,9 @@ const writeSessionConfigFileUnlocked = async (
       throw error;
     }
   }
+  const { workspaceId: _retiredWorkspaceId, ...sessionConfig } = config;
   const payload = JSON.stringify(
-    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...config, ...protectedTitle },
+    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...sessionConfig, ...protectedTitle },
     null,
     2
   );
@@ -200,7 +200,7 @@ export const ensureSessionConfigFile = async (
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    const next = current ? { ...current, ...update(current) } : initial;
+    const { workspaceId: _retiredWorkspaceId, ...next } = current ? { ...current, ...update(current) } : initial;
     if (!current || JSON.stringify(current) !== JSON.stringify(next)) {
       await writeSessionConfigFileUnlocked(configPath, next);
     }
@@ -234,7 +234,8 @@ export const repairSessionConfigFileSync = (
   config: Record<string, unknown>
 ): void => {
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  const payload = JSON.stringify(config, null, 2);
+  const { workspaceId: _retiredWorkspaceId, ...sessionConfig } = config;
+  const payload = JSON.stringify(sessionConfig, null, 2);
   const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tempPath, payload, 'utf-8');
   try {

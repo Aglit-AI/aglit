@@ -23,7 +23,6 @@ import { AlertCircle, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from '
 
 import analyticsService from '../../../analytics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { getRemoteRuntime } from '../../../config/remote-runtime';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
@@ -61,6 +60,7 @@ import {
 } from '../timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { TaskAssignmentPreview } from '../tools/response/system/TaskAssignmentPreview';
+import { TaskMessagePreview } from '../tools/response/system/TaskMessagePreview';
 import { resolveToolPreviewMetadata } from '../utils/toolPreview';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import {
@@ -869,7 +869,7 @@ export function buildTimelineItems(
   if (sourceMessages.length > 0) {
     let hasSeenDisplayUserMessage = false;
     sourceMessages.forEach(message => {
-      if (message.role === 'system') return;
+      if (message.role === 'system' && message.metadata?.source !== 'task_lifecycle') return;
       if (hidePrewarmAssistant && message.role !== 'user') return;
 
       let displayMessage = normalizePersistedCompletedTodoMessage(message);
@@ -1609,7 +1609,7 @@ export function buildTimelineItems(
 }
 
 export interface TextChatTimelineItem {
-  type: 'message' | 'task-assignment';
+  type: 'message' | 'task-assignment' | 'task-message';
   timestamp: Date;
   data: any;
 }
@@ -3387,7 +3387,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                   ? Math.max(0, Math.trunc(requestedOffset))
                   : 0,
             },
-            getRemoteRuntime().workspaceId,
             deviceId
           );
 
@@ -3741,6 +3740,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     item: TextChatTimelineItem,
     index: number
   ): React.JSX.Element | null => {
+    if (item.type === 'task-message') {
+      const tool = item.data as ToolExecutionRecord;
+      return (
+        <div className="px-1 sm:px-3" data-task-message-entry>
+          <TaskMessagePreview args={tool.arguments} result={tool.result}
+            _meta={resolveToolPreviewMetadata(tool)} isError={tool.isError} />
+        </div>
+      );
+    }
     if (item.type === 'task-assignment') {
       const tool = item.data as ToolExecutionRecord;
       return (

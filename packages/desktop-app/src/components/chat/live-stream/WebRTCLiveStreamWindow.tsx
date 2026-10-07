@@ -187,7 +187,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     showAppPickerControl = true,
     isDemoComputer = false,
     onAskMillyAboutHiring,
-    workspaceId,
     deviceId,
     onRetryConnection,
     attachmentSessionId,
@@ -224,17 +223,15 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
   const deviceDesktop = isDeviceScopedRemoteDesktopStream({
-    workspaceId,
     deviceId,
     sessionId: webRtcSignalingSessionId,
     streamType,
   });
-  const deviceOwnerAgentId = useDeviceDesktopAgentId({ workspaceId, deviceId });
+  const deviceOwnerAgentId = useDeviceDesktopAgentId({ deviceId });
   const assignedDevices = useAssignedStreamDevices({
     enabled: streamType === 'desktop',
     sessionId: webRtcSignalingSessionId,
     agentId: deviceDesktop ? deviceOwnerAgentId : suppliedAgentId,
-    workspaceId,
     deviceId,
     initialDeviceId: event.registeredDeviceId,
   });
@@ -247,9 +244,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       : null;
   const webrtcStreamId = registeredDeviceId ? `device:${registeredDeviceId}` : streamId;
   const mediaScopeKey = JSON.stringify([
-    workspaceId,
     isDeviceScopedRemoteDesktopStream({
-      workspaceId,
       deviceId,
       sessionId: webRtcSignalingSessionId,
       streamType,
@@ -392,7 +387,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     Boolean(streamId);
   const remoteRuntimeState = getRemoteRuntime();
   const canAttachDedicatedWebRtcViewer =
-    remoteRuntimeState.enabled || Boolean(workspaceId) || shouldReconnectScopedRemoteDesktop;
+    remoteRuntimeState.enabled || shouldReconnectScopedRemoteDesktop;
   const shouldAttachDedicatedWebRtc =
     canAttachDedicatedWebRtcViewer &&
     shouldUseDedicatedWebRtc &&
@@ -749,7 +744,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcInputVolatileChannelRef,
     webRtcInputReady,
     webRtcVideoRef,
-    workspaceId,
   });
 
   const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
@@ -837,7 +831,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcStateKey,
     webRtcUnavailableMessage,
     webRtcVideoRef,
-    workspaceId,
     windowId,
     windowName,
   });
@@ -848,7 +841,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     }
     reportRemoteDeviceReachable({
       deviceId: deviceId?.trim() || null,
-      workspaceId: workspaceId?.trim() || null,
       source: 'desktop-video',
     });
     if (webRtcConnectTimeoutRef.current != null) {
@@ -871,7 +863,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
     webRtcStartingRef,
-    workspaceId,
   ]);
 
   const handleRetryWebRtcConnection = useCallback(async () => {
@@ -880,8 +871,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     try {
       if (isScopedRemoteChat() && webRtcSignalingSessionId) {
         const auth = await getRuntimeAPI().checkAuth(
-          webRtcSignalingSessionId,
-          workspaceId ?? undefined
+          webRtcSignalingSessionId
         );
         if (auth.authenticated === false) {
           const authMessage =
@@ -903,7 +893,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
     webRtcSignalingSessionId,
-    workspaceId,
   ]);
 
   useEffect(() => {
@@ -1203,7 +1192,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       onOpenStream,
       publishSelectedControlStream,
       sessionId,
-      workspaceId,
     ]
   );
 
@@ -1396,7 +1384,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   return (
     <>
       <WebRTCLiveStreamPlayer
-        key={JSON.stringify([workspaceId, webRtcSignalingSessionId, deviceId, webrtcStreamId])}
+        key={JSON.stringify([ webRtcSignalingSessionId, deviceId, webrtcStreamId])}
         mediaScopeKey={mediaScopeKey}
         deviceSelector={
           streamType === 'desktop' ? (
@@ -1521,7 +1509,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onClose={() => setAppControlPickerOpen(false)}
         onSelectTarget={handleSelectAppControlTarget}
         sessionId={sessionId}
-        workspaceId={workspaceId}
       />
     </>
   );

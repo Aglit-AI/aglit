@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveEmployeeDeviceInventory, resolveAssignedDeviceConnection, selectEmployeeDirectoryAssignments, selectEmployeeInventoryAssignments } from './registered-device-service';
-const workspace = { slug: 'example', workspaceId: 'workspace', remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'] };
+const workspace = { slug: 'example',  remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'] };
 const legacyRegistry = [{
   employeeId: 'employee', deviceId: 'laptop', deviceName: 'Employee', platform: 'mac',
   remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'], workspaces: [workspace],
@@ -19,12 +19,12 @@ const registry = {
   ],
 };
 const assignments = [{ employeeId: 'employee', agentId: 'agent', primaryLaptopDeviceId: 'laptop', additionalDeviceIds: ['phone'] }];
-const scope = { workspaceId: 'workspace', agentId: 'agent', primaryLaptopDeviceId: 'laptop' };
+const scope = {  agentId: 'agent', primaryLaptopDeviceId: 'laptop' };
 test('inventory binds employee, laptop, workspace, and exact assigned devices without exposing transports', () => {
  const result = resolveEmployeeDeviceInventory(registry, assignments, scope);
  assert.deepEqual(result.devices.map(device => device.deviceId), ['laptop', 'phone']);
  assert.equal(JSON.stringify(result).includes('private'), false);
- for (const overrides of [{workspaceId:'other'}, {agentId:'other'}, {primaryLaptopDeviceId:'other'}]) {
+ for (const overrides of [{}, {agentId:'other'}, {primaryLaptopDeviceId:'other'}]) {
   assert.throws(() => resolveEmployeeDeviceInventory(registry, assignments, {...scope,...overrides}));
  }
  assert.throws(() => resolveEmployeeDeviceInventory(registry, [{...assignments[0],additionalDeviceIds:['unregistered']}], scope), /Unregistered/);

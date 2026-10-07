@@ -18,7 +18,6 @@ type NotificationData = {
   taskName?: unknown;
   ticketId?: unknown;
   deviceId?: unknown;
-  workspaceId?: unknown;
   id?: unknown;
   taskRunId?: unknown;
   attentionKind?: unknown;
@@ -62,13 +61,12 @@ const buildEventKey = (
 ): string => {
   const eventId = readString(data.eventId);
   if (eventId) {
-    return [readString(data.deviceId), readString(data.workspaceId), eventId].join(':');
+    return [readString(data.deviceId), eventId].join(':');
   }
   if (notification.type === 'task_chat_ready') {
     return [
       'task_chat_ready',
       readString(data.deviceId),
-      readString(data.workspaceId),
       readString(data.taskRunId),
       readString(data.sessionId),
       String(occurredAt),
@@ -87,7 +85,6 @@ const buildEventKey = (
 export function useWebChatAttentionNotifications(options: {
   enabled: boolean;
   deviceId?: string | null;
-  workspaceId?: string | null;
 }): void {
   useEffect(() => {
     if (!options.enabled || typeof window === 'undefined') return;
@@ -110,15 +107,13 @@ export function useWebChatAttentionNotifications(options: {
       const sessionId = readString(data.sessionId);
       const agentId = readString(data.agentId);
       const deviceId = readString(data.deviceId);
-      const workspaceId = readString(data.workspaceId);
-      if (!sessionId || !agentId || !deviceId || !workspaceId) {
+      if (!sessionId || !agentId || !deviceId) {
         console.warn('[WebChatAttention] Ignored notification without a chat identity', {
           notificationType,
         });
         return;
       }
-      const matchesCurrentScope =
-        deviceId === options.deviceId && workspaceId === options.workspaceId;
+      const matchesCurrentScope = deviceId === options.deviceId;
 
       const receivedAt = Date.now();
       const parsedOccurredAt = Date.parse(
@@ -154,7 +149,6 @@ export function useWebChatAttentionNotifications(options: {
           ],
           taskId,
           ticketLabel: readString(data.ticketId) || null,
-          workspaceId: workspaceId || null,
           deviceId: deviceId || null,
           hasExplicitTitle: false,
           returnView: taskId ? 'tasks' : 'new-chat',
@@ -172,11 +166,10 @@ export function useWebChatAttentionNotifications(options: {
         outcome,
         sessionId,
         deviceId,
-        workspaceId,
       });
     };
 
     window.addEventListener(ATTENTION_EVENT_NAME, handleAttentionNotification);
     return () => window.removeEventListener(ATTENTION_EVENT_NAME, handleAttentionNotification);
-  }, [options.deviceId, options.enabled, options.workspaceId]);
+  }, [options.deviceId, options.enabled]);
 }

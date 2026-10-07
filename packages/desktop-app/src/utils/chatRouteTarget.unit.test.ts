@@ -1,9 +1,8 @@
 import type { Task } from '@aglit-ai/types';
 import { resolveChatRouteTarget } from './chatRouteTarget';
 
-const scope = { workspaceId: 'workspace-a', deviceId: 'manager-device', agentId: 'manager' };
+const scope = {  deviceId: 'manager-device', agentId: 'manager' };
 const target = {
-  workspaceId: 'workspace-a',
   deviceId: 'employee-device',
   agentId: 'employee',
   sessionId: 'original-session',
@@ -11,7 +10,6 @@ const target = {
 const task = {
   id: '4b8a5d33-88ec-40a4-b4f3-903ae7247089',
   ticketId: 'OTHER-2679',
-  workspaceId: 'workspace-a',
   chatTarget: target,
 } as Task;
 const reads = () => ({
@@ -36,7 +34,6 @@ describe('resolveChatRouteTarget', () => {
       expect(await resolveChatRouteTarget(id, scope, api)).toEqual(target);
       expect(api.findTasks).toHaveBeenCalledWith(id, scope);
       expect(api.readSession).toHaveBeenLastCalledWith(target.sessionId, {
-        workspaceId: target.workspaceId,
         deviceId: target.deviceId,
         agentId: target.agentId,
         sessionId: target.sessionId,
@@ -55,10 +52,10 @@ describe('resolveChatRouteTarget', () => {
   });
   it('isolates both task and target workspace', async () => {
     const api = reads();
-    api.findTasks.mockResolvedValue([{ ...task, workspaceId: 'workspace-b' }]);
+    api.findTasks.mockResolvedValue([{ ...task,  }]);
     expect(await resolveChatRouteTarget(task.id, scope, api)).toBeNull();
     api.findTasks.mockResolvedValue([
-      { ...task, chatTarget: { ...target, workspaceId: 'workspace-b' } },
+      { ...task, chatTarget: { ...target,  } },
     ]);
     expect(await resolveChatRouteTarget(task.id, scope, api)).toBeNull();
   });

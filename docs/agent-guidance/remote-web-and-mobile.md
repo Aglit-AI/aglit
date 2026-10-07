@@ -118,6 +118,12 @@ persisted task state. Configure triggers again from task settings to restore the
 
 ### Open-chat identity
 
+Unmodified internal chat and message-attribution links open or restore the source
+windowed chat through the authenticated dock. An identity-scoped reveal request
+scrolls that window into view after mount. If the source is currently expanded,
+return it to its windowed layout rather than opening the legacy drawer. Modified
+clicks and unsupported or external URLs retain normal browser link behavior.
+
 An opened web chat belongs to the complete `(deviceId, workspaceId, agentId, sessionId)` tuple.
 Dock merging, presentation state, attention dismissals, React keys and transcript reads must use
 that identity. Session-only actions may resolve a unique saved chat; collisions require an

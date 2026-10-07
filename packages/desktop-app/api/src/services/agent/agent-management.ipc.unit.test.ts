@@ -267,7 +267,6 @@ describe('Desktop IPC Harness - Agent Management', () => {
               },
             } as any,
             source: {
-              workspaceId: '1234567890abcdef',
               slug: 'meridian-ai-aglit',
               sourcePath: '/tmp/meridian-ai-aglit',
               deepLink: 'aglit-ai://aglits/1234567890abcdef',
@@ -335,11 +334,9 @@ describe('Desktop IPC Harness - Agent Management', () => {
               managedSource: {
                 slug: 'meridian-ai-aglit',
                 resourceId: '123abcdef-persisted-meridian-agent',
-                workspaceId: '1234567890abcdef',
               },
             } as any,
             source: {
-              workspaceId: '1234567890abcdef',
               slug: 'meridian-ai-aglit',
               sourcePath: '/tmp/meridian-ai-aglit',
               deepLink: 'aglit-ai://aglits/1234567890abcdef',

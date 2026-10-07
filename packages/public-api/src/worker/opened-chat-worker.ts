@@ -13,13 +13,14 @@ export function parseOpenedChats(value: unknown): Chat[] | null {
   )
     return null;
   const keys = new Set<string>();
+  const chats: Chat[] = [];
   for (const raw of record.chats) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const chat = raw as Record<string, unknown>;
+    const { workspaceId: _legacyWorkspaceId, ...chat } = raw as Record<string, unknown>;
     if (
       Object.keys(chat).some(
         key =>
-          !['sessionId', 'agentId', 'deviceId', 'workspaceId', 'title', 'minimized'].includes(key)
+          !['sessionId', 'agentId', 'deviceId', 'title', 'minimized'].includes(key)
       )
     )
       return null;
@@ -33,23 +34,17 @@ export function parseOpenedChats(value: unknown): Chat[] | null {
     )
       return null;
     if (
-      chat.workspaceId !== null &&
-      (typeof chat.workspaceId !== 'string' ||
-        !chat.workspaceId.trim() ||
-        chat.workspaceId.length > 256)
-    )
-      return null;
-    if (
       typeof chat.title !== 'string' ||
       chat.title.length > 500 ||
       typeof chat.minimized !== 'boolean'
     )
       return null;
-    const key = JSON.stringify([chat.deviceId, chat.workspaceId, chat.agentId, chat.sessionId]);
+    const key = JSON.stringify([chat.deviceId, chat.agentId, chat.sessionId]);
     if (keys.has(key)) return null;
     keys.add(key);
+    chats.push(chat as Chat);
   }
-  return record.chats as Chat[];
+  return chats;
 }
 
 /** Layout is a private preference, never an authorization grant or a notification receipt. */
@@ -62,7 +57,15 @@ export function createOpenedChatWorker(requireAuth: MiddlewareHandler) {
     if (!c.env.USER_OPENED_CHATS) return c.json({ error: 'Layout storage unavailable' }, 503);
     try {
       const saved = await c.env.USER_OPENED_CHATS.get('layout:v1:' + user.id, 'json');
-      const chats = saved === null ? null : parseOpenedChats(saved);
+      const legacy = saved as { chats?: unknown[] } | null;
+      const normalized = legacy && Array.isArray(legacy.chats)
+        ? { ...legacy, chats: legacy.chats.map(raw => {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+            const { workspaceId: _legacyWorkspaceId, ...chat } = raw as Record<string, unknown>;
+            return chat;
+          }) }
+        : saved;
+      const chats = saved === null ? null : parseOpenedChats(normalized);
       if (saved !== null && chats === null) return c.json({ error: 'Invalid saved layout' }, 503);
       c.header('Cache-Control', 'private, no-store');
       return c.json({ chats });

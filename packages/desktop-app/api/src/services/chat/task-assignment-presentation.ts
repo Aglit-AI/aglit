@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { projectEmployeeRosterPresentation } from './employee-roster-presentation';
+import { projectTaskMessagePresentation } from './task-message-presentation';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -16,7 +17,7 @@ const strings = (value: unknown, keys: string[]) =>
 
 /** Bounded backend presentation, excluding nested results, task prompts, and requester data. */
 export function projectTaskAssignmentPresentation(meta: unknown): Record<string, unknown> {
-  const roster = projectEmployeeRosterPresentation(meta);
+  const roster = { ...projectEmployeeRosterPresentation(meta), ...projectTaskMessagePresentation(meta) };
   const employeeTask = record(record(meta).employeeTask);
   const handoff = strings(employeeTask.handoff, [
     'task_id',
@@ -29,7 +30,6 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     'chatPath',
     'agentId',
     'deviceId',
-    'workspaceId',
     'sessionId',
   ]);
   // Older canonical receipts kept the session inside the employee result. Require
@@ -39,7 +39,6 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     !employee.sessionId &&
     legacySessionId &&
     employee.deviceId &&
-    employee.workspaceId &&
     employee.chatPath ===
       `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(legacySessionId)}`
   ) {
@@ -50,18 +49,14 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     employee.sessionId &&
     employee.agentId &&
     employee.deviceId &&
-    employee.workspaceId &&
-    (employee.chatPath ===
-      `/devices/${encodeURIComponent(employee.deviceId)}/workspaces/${encodeURIComponent(employee.workspaceId)}/chats/${encodeURIComponent(employee.sessionId)}` ||
-      employee.chatPath ===
-        `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(employee.sessionId)}`)
+    employee.chatPath ===
+      `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(employee.sessionId)}`
       ? {
           kind: 'chat' as const,
           path: employee.chatPath,
           sessionId: employee.sessionId,
           agentId: employee.agentId,
           deviceId: employee.deviceId,
-          workspaceId: employee.workspaceId,
         }
       : undefined;
   return {

@@ -78,7 +78,6 @@ export type UseWebRtcLiveStreamViewerOptions = {
   webRtcStateKey: string | null;
   webRtcUnavailableMessage: string | null;
   webRtcVideoRef: React.RefObject<HTMLVideoElement | null>;
-  workspaceId?: string | null;
   windowId?: string | null;
   windowName?: string | null;
 };
@@ -209,16 +208,14 @@ export const shouldUseCloudflareRealtimeDesktopFanout = ({
   streamId,
   streamType,
   viewerMicrophoneEnabled,
-  workspaceId,
 }: {
   captureSpeakerAudio: boolean;
   deviceId?: string | null;
   streamId?: string | null;
   streamType: VisualStreamType;
   viewerMicrophoneEnabled: boolean;
-  workspaceId?: string | null;
 }): boolean =>
-  Boolean(deviceId?.trim() && workspaceId?.trim() && streamId?.trim()) &&
+  Boolean(deviceId?.trim() && streamId?.trim()) &&
   streamType === 'desktop' &&
   !captureSpeakerAudio &&
   !viewerMicrophoneEnabled;
@@ -249,7 +246,6 @@ export const shouldPrimeRemoteSessionAuth = ({
 
 export const buildWebRtcViewerTargetKey = ({
   agentId,
-  workspaceId,
   browserInteractionWindowId,
   browserTabId,
   deviceId,
@@ -264,7 +260,6 @@ export const buildWebRtcViewerTargetKey = ({
   windowId,
 }: {
   agentId?: string | null;
-  workspaceId?: string | null;
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
   deviceId?: string | null;
@@ -290,8 +285,7 @@ export const buildWebRtcViewerTargetKey = ({
   void speakerAudioEnabled;
   void windowId;
   return [
-    workspaceId ?? '',
-    isDeviceScopedRemoteDesktopStream({ workspaceId, deviceId, sessionId, streamType })
+    isDeviceScopedRemoteDesktopStream({ deviceId, sessionId, streamType })
       ? ''
       : (agentId ?? ''),
     deviceId ?? '',

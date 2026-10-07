@@ -1,7 +1,7 @@
 import type { CallToolResult } from '@aglit-ai/types';
 import { confirmsEmployeeProjectAssociation, employeeProjectAssociationFailure } from './employee-project-association-result';
 
-const expected = { taskId: 'et-owner', workspaceId: 'workspace',
+const expected = { taskId: 'et-owner',
   parentTaskId: 'project', action: 'update' as const };
 const response = (outcome: Record<string, unknown>, isError = false): CallToolResult => ({
   content: [{ type: 'text', text: 'owner response' }], isError,
@@ -10,7 +10,7 @@ const response = (outcome: Record<string, unknown>, isError = false): CallToolRe
 
 describe('employee Project association acknowledgement', () => {
   const success = { success: true, action: 'update', task: {
-    id: 'et-owner', workspaceId: 'workspace', parentTaskId: 'project',
+    id: 'et-owner',  parentTaskId: 'project',
   } };
 
   it('requires an exact successful owner task, not merely a non-error envelope', () => {
@@ -18,7 +18,7 @@ describe('employee Project association acknowledgement', () => {
     expect(confirmsEmployeeProjectAssociation(response({ ...success, success: false }), expected)).toBe(false);
     expect(confirmsEmployeeProjectAssociation(response({ ...success, task: undefined }), expected)).toBe(false);
     expect(confirmsEmployeeProjectAssociation(response(success, true), expected)).toBe(false);
-    for (const mismatch of [{ id: 'other' }, { workspaceId: 'other' }, { parentTaskId: 'other' }]) {
+    for (const mismatch of [{ id: 'other' }, { parentTaskId: 'other' }]) {
       expect(confirmsEmployeeProjectAssociation(response({ ...success,
         task: { ...success.task, ...mismatch } }), expected)).toBe(false);
     }
@@ -34,8 +34,8 @@ describe('employee Project association acknowledgement', () => {
       ...success.task, parentTaskId: undefined,
     } }), expected)).toBe('parent_mismatch');
     expect(employeeProjectAssociationFailure(response({ ...success, task: {
-      ...success.task, workspaceId: 'other',
-    } }), expected)).toBe('workspace_mismatch');
+      ...success.task, id: 'other',
+    } }), expected)).toBe('task_mismatch');
   });
 
   it('accepts an exact readback after ambiguous delivery and verifies clearing', () => {

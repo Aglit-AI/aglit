@@ -47,7 +47,6 @@ describe('buildRemoteDesktopStreamSessionId', () => {
         agentId,
         deviceId: AGLE_DEVICE_ID,
         remoteScoped: true,
-        workspaceId: WORKSPACE_ID,
       });
 
     expect(build('root-agent')).toBe(build('aglit-agle-agent'));
@@ -60,7 +59,6 @@ describe('buildRemoteDesktopStreamSessionId', () => {
         agentId: 'root-agent',
         deviceId: 'default-device',
         remoteScoped: false,
-        workspaceId: 'workspace',
       })
     ).toBe('stream-only-workspace-default-device-root-agent');
   });

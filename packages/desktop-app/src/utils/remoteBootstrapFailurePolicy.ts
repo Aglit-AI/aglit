@@ -11,7 +11,6 @@ export type RemoteBootstrapFailureDisposition = 'authenticate' | 'device-unavail
 
 export type AuthorizedRemoteScope = {
   deviceId: string | null;
-  workspaceId: string | null;
 };
 
 // A retained shell is only safe for the exact scope that passed remote auth.
@@ -23,8 +22,7 @@ export const isAuthorizedRemoteScope = (
   Boolean(
     authorized?.deviceId &&
     selected.deviceId &&
-    authorized.deviceId === selected.deviceId &&
-    authorized.workspaceId === selected.workspaceId
+    authorized.deviceId === selected.deviceId
   );
 
 export const canRenderRemoteAuthenticatedScope = (options: {
@@ -41,7 +39,7 @@ export const canRenderRemoteAuthenticatedScope = (options: {
     options.optimisticContext ||
     options.authorizedUnavailableScope);
 
-type BootstrapScope = { deviceId: string | null; workspaceId: string | null };
+type BootstrapScope = AuthorizedRemoteScope;
 
 /** Preserve UI readiness during revalidation, never across an employee/workspace change.
  * Requests remain authorized by the backend; failed auth still clears readiness.
@@ -58,9 +56,7 @@ export const shouldRetainRemoteBootstrapAuth = (input: {
     input.runtimeAuthReady &&
     input.hasSessionCredentials &&
     input.currentScope.deviceId &&
-    input.currentScope.workspaceId &&
-    input.authenticatedScope?.deviceId === input.currentScope.deviceId &&
-    input.authenticatedScope?.workspaceId === input.currentScope.workspaceId
+    input.authenticatedScope?.deviceId === input.currentScope.deviceId
   );
 
 const TRANSIENT_DEVICE_STATUSES = new Set([404, 408, 425, 429, 502, 503, 504, 524, 530]);

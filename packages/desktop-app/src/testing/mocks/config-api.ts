@@ -145,10 +145,6 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const fromQuery = new URLSearchParams(window.location.search).get('workspaceId');
-  if (fromQuery) {
-    return fromQuery;
-  }
   const match = window.location.pathname.match(/^\/devices\/[^/]+\/workspaces\/([^/]+)(?:\/.*)?$/);
   return match?.[1] ? decodeURIComponent(match[1]) : null;
 };

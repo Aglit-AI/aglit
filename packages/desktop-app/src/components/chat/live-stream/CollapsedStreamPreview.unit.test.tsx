@@ -1107,7 +1107,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'web-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
     });
@@ -1141,7 +1140,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'web-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
     });
@@ -1194,7 +1192,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'desktop-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
     });
 
@@ -1217,7 +1214,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'desktop-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
     });
@@ -1241,7 +1237,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'desktop-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
       allowLiveWebRtcPreview: false,
@@ -1287,7 +1282,6 @@ describe('CollapsedStreamPreview', () => {
       sessionId: 'session-1',
       streamId: 'desktop-stream',
       stream: backendStream,
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
     });

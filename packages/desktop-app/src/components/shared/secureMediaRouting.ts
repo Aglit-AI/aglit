@@ -40,7 +40,7 @@ export const shouldUseAuthenticatedSessionAssetFetch = (
 /** Pin proof requests to their source device; never replace an explicit asset scope. */
 export const appendSessionAssetDeviceScope = (
   value: string,
-  scope: { deviceId?: string | null; workspaceId?: string | null }
+  scope: { deviceId?: string | null; }
 ): string => {
   if (!value.includes('/session-assets/')) return value;
   try {
@@ -49,13 +49,7 @@ export const appendSessionAssetDeviceScope = (
     if (!explicitDevice && scope.deviceId?.trim()) {
       target.searchParams.set('deviceId', scope.deviceId.trim());
     }
-    if (
-      (!explicitDevice || explicitDevice === scope.deviceId) &&
-      !target.searchParams.has('workspaceId') &&
-      scope.workspaceId?.trim()
-    ) {
-      target.searchParams.set('workspaceId', scope.workspaceId.trim());
-    }
+    target.searchParams.delete('workspaceId');
     return /^https?:\/\//i.test(value)
       ? target.toString()
       : target.pathname + target.search + target.hash;
@@ -67,7 +61,7 @@ export const appendSessionAssetDeviceScope = (
 export const scopeSessionAssetCacheKey = (
   key: string | undefined,
   url: string | undefined,
-  scope: { deviceId?: string | null; workspaceId?: string | null }
+  scope: { deviceId?: string | null; }
 ): string | undefined => {
   if (!key || !url?.includes('/session-assets/')) return key;
   try {
@@ -75,7 +69,6 @@ export const scopeSessionAssetCacheKey = (
     return JSON.stringify([
       target.origin,
       target.searchParams.get('deviceId'),
-      target.searchParams.get('workspaceId'),
       key,
     ]);
   } catch {
@@ -86,15 +79,15 @@ export const scopeSessionAssetCacheKey = (
 /** Resolve ownership from the asset's conversation, not the selected desktop. */
 export const sessionAssetSourceScope = (
   value: string,
-  fallback: { deviceId?: string | null; workspaceId?: string | null },
+  fallback: { deviceId?: string | null; },
   readConversation: (sessionId: string) =>
     | {
         agentId?: string | null;
-        sessionContext?: { deviceId?: unknown; workspaceId?: unknown } | null;
+        sessionContext?: { deviceId?: unknown; } | null;
       }
     | null
     | undefined
-): { deviceId?: string | null; workspaceId?: string | null } => {
+): { deviceId?: string | null; } => {
   try {
     const path = new URL(value, URL_FALLBACK_BASE).pathname;
     const match = path.match(/\/session-assets\/([^/]+)\/([^/]+)(?:\/|$)/);
@@ -108,10 +101,8 @@ export const sessionAssetSourceScope = (
       return fallback;
     const device = conversation.sessionContext?.deviceId;
     if (typeof device !== 'string' || !device.trim()) return fallback;
-    const workspace = conversation.sessionContext?.workspaceId;
     return {
       deviceId: device.trim(),
-      workspaceId: typeof workspace === 'string' ? workspace : undefined,
     };
   } catch {
     return fallback;

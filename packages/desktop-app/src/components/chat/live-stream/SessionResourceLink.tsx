@@ -26,7 +26,6 @@ const TerminalMirroringDialog = lazy(() =>
 export interface SessionResourceScope {
   agentId: string;
   sessionId: string;
-  workspaceId?: string;
   deviceId?: string;
 }
 
@@ -60,7 +59,7 @@ export function SessionResourceLink({
       reference.sessionId !== scope.sessionId ||
       (reference.deviceId !== undefined && reference.deviceId !== scope.deviceId)
     ) {
-      if (!scope.deviceId || !scope.workspaceId) {
+      if (!scope.deviceId) {
         busy.current = false;
         setStatus('This resource is not available without the chat device scope.');
         return;
@@ -108,7 +107,6 @@ export function SessionResourceLink({
         const snapshots = await getRuntimeAPI().getLiveStreamState(
           targetScope.sessionId,
           targetScope.agentId,
-          targetScope.workspaceId,
           targetScope.deviceId
         );
         const snapshot = snapshots?.[reference.streamId];
@@ -155,17 +153,16 @@ export function SessionResourceLink({
       busy.current = false;
       return;
     }
-    if (scope.deviceId && scope.workspaceId && targetScope.deviceId) {
+    if (scope.deviceId && targetScope.deviceId) {
       useParticipantDesktopSelectionStore
         .getState()
         .select(
-          JSON.stringify([scope.sessionId, scope.agentId, scope.workspaceId, scope.deviceId]),
+          JSON.stringify([scope.sessionId, scope.agentId, scope.deviceId]),
           targetScope.deviceId
         );
     }
     if (
       targetScope.deviceId &&
-      targetScope.workspaceId &&
       useRemoteRouteStore.getState().sessionId !== scope.sessionId
     ) {
       selectMiniChatDesktop(targetScope);
@@ -223,7 +220,6 @@ export function SessionResourceLink({
             isPublicLayout={Boolean(terminalTarget.scope.deviceId)}
             targetSessionId={terminalTarget.scope.sessionId}
             agentId={terminalTarget.scope.agentId}
-            workspaceId={terminalTarget.scope.workspaceId}
             deviceId={terminalTarget.scope.deviceId}
             allowSessionActions={false}
             showInfo={setStatus}

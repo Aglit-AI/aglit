@@ -5,7 +5,6 @@ const identity = { agentId: 'agle', sessionId: 'source-chat', deviceId: 'agle-de
 const config = {
   agentId: 'agle',
   taskId: 'source-task',
-  workspaceId: 'workspace',
   title: 'Source conversation',
 };
 const task = {
@@ -13,7 +12,6 @@ const task = {
   name: 'Review branches',
   kind: 'task',
   ticketId: 'AGLI-2657',
-  workspaceId: 'workspace',
   chatSessionId: 'source-chat',
 } as Task;
 
@@ -24,7 +22,6 @@ it.each(['task', 'project'] as const)('retains the sending %s and its exact chat
     title: 'Review branches',
     taskId: 'source-task',
     ticketId: 'AGLI-2657',
-    workspaceId: 'workspace',
   });
 });
 it('labels an ordinary sending chat using its own title', () => {
@@ -32,7 +29,6 @@ it('labels an ordinary sending chat using its own title', () => {
     ...identity,
     kind: 'chat',
     title: 'Source conversation',
-    workspaceId: 'workspace',
   });
 });
 it('does not mislabel an unrelated or receiving task as the source', () => {
@@ -43,7 +39,7 @@ it('does not mislabel an unrelated or receiving task as the source', () => {
     buildMessageOrigin(identity, config, { ...task, id: 'receiving-task' })?.taskId
   ).toBeUndefined();
 });
-it('does not expose an origin for a different owner or unknown workspace', () => {
+it('does not expose an origin for a different owner or unknown conversation', () => {
   expect(buildMessageOrigin(identity, { ...config, agentId: 'mike' }, task)).toBeUndefined();
   expect(buildMessageOrigin(identity, { agentId: 'agle' })).toBeUndefined();
   expect(buildMessageOrigin(identity, { agentId: 'agle' }, task)).toBeUndefined();

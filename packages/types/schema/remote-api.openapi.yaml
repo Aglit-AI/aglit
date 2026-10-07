@@ -145,13 +145,6 @@ components:
         schema:
           type: string
         description: Canonical remote device identifier for machine-scoped remote access routes.
-      RemoteWorkspaceIdQuery:
-        name: workspaceId
-        in: query
-        required: false
-        schema:
-          type: string
-        description: Workspace reference identifier used to scope remote workspace session history.
   schemas:
     EmployeeFileTransferReceipt:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeFileTransferReceipt
@@ -541,7 +534,6 @@ paths:
                   recipientEmail,
                   deviceId,
                   agentId,
-                  workspaceId,
                   sessionId,
                   invitationId,
                   inviterEmail,
@@ -555,7 +547,6 @@ paths:
                 recipientEmail: { type: string, format: email }
                 deviceId: { type: string }
                 agentId: { type: string }
-                workspaceId: { type: string }
                 sessionId: { type: string, format: uuid }
                 invitationId: { type: string, format: uuid }
                 inviterEmail: { type: string, format: email }
@@ -578,7 +569,6 @@ paths:
                       recipientEmail: { type: string }
                       deviceId: { type: string }
                       agentId: { type: string }
-                      workspaceId: { type: string }
                       sessionId: { type: string }
                       taskId: { type: string }
                       ticketId: { type: string }
@@ -614,7 +604,6 @@ paths:
           schema:
             type: string
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
       responses:
         '200':
           description: Device-encrypted notification attachment envelope
@@ -1845,7 +1834,6 @@ paths:
         - Streaming
       parameters:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
       responses:
         '200':
           description: SSE stream
@@ -1863,7 +1851,6 @@ paths:
         - Management
       parameters:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
         - name: agentId
           in: query
           schema:
@@ -1940,14 +1927,6 @@ paths:
       summary: List available agents
       tags:
         - Agents
-      parameters:
-        - name: workspaceId
-          in: query
-          required: true
-          description: Workspace scope to list agents for. Use a concrete workspace ID, or reserved scopes `personal` and `all`.
-          schema:
-            type: string
-            minLength: 1
       responses:
         '200':
           description: List of agents
