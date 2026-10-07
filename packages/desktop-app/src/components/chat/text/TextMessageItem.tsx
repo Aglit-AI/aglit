@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { TaskLifecycleCard } from '../shared/TaskLifecycleCard';
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -719,7 +720,16 @@ const AttachmentList = ({
   );
 };
 
-export const MessageItem = memo(function MessageItem({
+export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
+  if (props.item.data.metadata?.source === 'task_lifecycle') {
+    return <div className="flex justify-start px-1 sm:px-3">
+      <TaskLifecycleCard metadata={props.item.data.metadata} />
+    </div>;
+  }
+  return <ConversationMessageItem {...props} />;
+});
+
+const ConversationMessageItem = memo(function ConversationMessageItem({
   deviceId,
   item,
   index: _index,

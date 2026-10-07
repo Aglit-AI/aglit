@@ -870,7 +870,7 @@ export function buildTimelineItems(
   if (sourceMessages.length > 0) {
     let hasSeenDisplayUserMessage = false;
     sourceMessages.forEach(message => {
-      if (message.role === 'system') return;
+      if (message.role === 'system' && message.metadata?.source !== 'task_lifecycle') return;
       if (hidePrewarmAssistant && message.role !== 'user') return;
 
       let displayMessage = normalizePersistedCompletedTodoMessage(message);

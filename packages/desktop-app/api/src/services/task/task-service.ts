@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { persistTaskLifecycleEvent } from '../chat/task-lifecycle-presentation';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
@@ -18,7 +19,7 @@ import {
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
-import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
+import { broadcastSessionEventGlobally, emitEventToSession } from '../chat/chat-orchestrator-service';
 import { ensureCanonicalStandupChat, stableStandupTitle } from '../chat/canonical-standup-chat';
 import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
 import {
@@ -2060,6 +2061,7 @@ export class TaskService {
     }
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
     this.clearTaskListCache();
+    this.recordTaskLifecycle(nextTask, task.status);
     return nextTask;
   }
 
@@ -3816,7 +3818,32 @@ export class TaskService {
       await this.ensureTaskChatSession(provisionedTask);
     }
     this.clearTaskListCache();
+    this.recordTaskLifecycle(provisionedTask);
     return provisionedTask;
+  }
+
+  private recordTaskLifecycle(task: Task, previousStatus?: TaskStatus): void {
+    try {
+      const entry = persistTaskLifecycleEvent(task, previousStatus, (agentId, sessionId) =>
+        getAgentSessionPath(this.storageManager, agentId, sessionId, { ensureDirectory: true })
+      );
+      const agentId = task.sequence?.tool?.config?.agentId;
+      if (!entry || !agentId || !task.chatSessionId) return;
+      emitEventToSession(task.chatSessionId, {
+        type: 'message_added',
+        message: {
+          id: `${task.chatSessionId}:${agentId}:message:${entry.sequence}`,
+          role: 'system',
+          content: entry.content,
+          timestamp: entry.timestamp,
+          messageType: 'message',
+          metadata: { ...entry.metadata, timelineSequence: entry.sequence },
+        },
+      });
+    } catch (error) {
+      // The canonical transition already committed; a receipt failure must not report it as rejected.
+      console.warn('[TaskService] Failed to record task lifecycle receipt:', error);
+    }
   }
 
   private async provisionHourlyReportChat(task: Task): Promise<Task> {
@@ -4439,7 +4466,9 @@ export class TaskService {
       }
       await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
       this.clearTaskListCache();
-      return this.applyManagedTaskRuntimeState(existing, nextRuntime);
+      const committedTask = this.applyManagedTaskRuntimeState(existing, nextRuntime);
+      this.recordTaskLifecycle(committedTask, existing.status);
+      return committedTask;
     }
 
     const existing = await this.getTaskForLifecycle(canonicalTaskId);
@@ -4642,6 +4671,7 @@ export class TaskService {
       await this.ensureTaskChatSession(ready);
     }
     this.clearTaskListCache();
+    this.recordTaskLifecycle(ready, existing.status);
     return ready;
   }
 

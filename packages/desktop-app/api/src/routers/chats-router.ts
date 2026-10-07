@@ -62,6 +62,7 @@ import {
   parseExplicitChatStopSource,
 } from '../services/chat/chat-stop-request-policy';
 import { persistSessionTerminalState } from '../services/chat/session-lifecycle-state-service';
+import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
@@ -1412,11 +1413,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
       // Persist the task pause independently of in-memory provider ownership. Recovered
       // providers may be stopped below without killProcessBySessionId finding an entry.
-      await taskService.applyChatSessionTaskLifecycleEvent(
+      await withTaskLifecycleActor({ kind: 'user', label: 'User' }, () => taskService.applyChatSessionTaskLifecycleEvent(
         sessionId,
         'session_stopped',
         'Session stopped by user before completion.'
-      );
+      ));
       const cancelledTools = agentManagementService.cancelActiveToolExecutions(
         sessionId,
         'Tool execution cancelled due to session stop'
