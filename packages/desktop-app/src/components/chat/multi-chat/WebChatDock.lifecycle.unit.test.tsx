@@ -248,7 +248,6 @@ describe('WebChatDock runtime lifecycle and workload', () => {
         'session-1',
         'agent-1',
         expect.objectContaining({ includeMessages: true }),
-        'workspace-1',
         'device-1'
       );
     } finally {

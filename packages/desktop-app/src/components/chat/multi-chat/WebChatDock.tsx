@@ -607,7 +607,7 @@ const MiniChat = memo(function MiniChat({
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
         minimized
           ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
-          : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
+          : 'h-[min(480px,calc(100dvh-96px))] w-[min(360px,calc(100vw-16px))]'
       } ${attention ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''}`}
       aria-label={renderedChat.title || 'Open chat'}
     >
@@ -704,6 +704,11 @@ export function WebChatDock({
   const [floatingChatViewport, setFloatingChatViewport] = useState(
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
   );
+  const [mobileChatIdentity, setMobileChatIdentity] = useState<string | null>(null);
+  const mobileChats = chats.filter(
+    chat =>
+      miniChatIdentityKey(chat) === (chatRevealRequest?.identityKey ?? mobileChatIdentity)
+  );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const hasPresentedChatsRef = useRef(false);
   const hasUserScrollIntentRef = useRef(false);
@@ -760,8 +765,20 @@ export function WebChatDock({
     );
 
     const scrollContainer = scrollContainerRef.current;
+    if (!floatingChatViewport) {
+      // Phone layouts present the explicitly selected, authorized window. Silent
+      // restoration must not cover New Chat with every saved desktop window.
+      if (
+        chatRevealRequest &&
+        chats.some(chat => miniChatIdentityKey(chat) === chatRevealRequest.identityKey)
+      ) {
+        setMobileChatIdentity(chatRevealRequest.identityKey);
+        acknowledgeChatReveal(chatRevealRequest);
+      }
+      hasPresentedChatsRef.current = false;
+      return;
+    }
     if (
-      !floatingChatViewport ||
       !scrollContainer ||
       (chats.length === 0 && !reservePendingPositions)
     ) {
@@ -844,14 +861,17 @@ export function WebChatDock({
   ]);
 
   if (
-    (chats.length === 0 && (!reservePendingPositions || layoutChats.length === 0)) ||
-    !floatingChatViewport
+    floatingChatViewport
+      ? chats.length === 0 && (!reservePendingPositions || layoutChats.length === 0)
+      : mobileChats.length === 0
   ) {
     return null;
   }
 
   const visibleKeys = new Set(chats.map(miniChatIdentityKey));
-  const positionedChats = reservePendingPositions
+  const positionedChats = !floatingChatViewport
+    ? mobileChats
+    : reservePendingPositions
     ? [
         ...layoutChats,
         ...chats.filter(
