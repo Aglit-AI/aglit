@@ -176,3 +176,14 @@ it('keeps the saved conversation authoritative over stream context', () => {
     { agentId: 'stream-agent', sessionId: 'history-chat' }))
     .toEqual({ agentId: 'saved-agent', deviceId: 'saved-device' });
 });
+
+it('fills a device-only dock binding from the exact stream conversation', () => {
+  const reference = '/session-assets/sessions/history-chat/browser/frame.png';
+  const read = () => ({ sessionContext: { deviceId: 'agle' } });
+  const scope = sessionAssetSourceScope(reference, { deviceId: 'other' }, read,
+    { agentId: 'aglit-agle-agent', sessionId: 'history-chat' });
+  expect(privateAssetRequest('GET', appendSessionAssetDeviceScope(reference, scope)).body)
+    .toMatchObject({ agentId: 'aglit-agle-agent', sessionId: 'history-chat' });
+  expect(sessionAssetSourceScope(reference, { deviceId: 'other' }, read,
+    { agentId: 'another', sessionId: 'different' })).not.toHaveProperty('agentId');
+});
