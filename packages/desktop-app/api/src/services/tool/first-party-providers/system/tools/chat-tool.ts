@@ -1,4 +1,5 @@
 import { omitRetiredWorkspaceSelectors } from './workspace-scope';
+import { NATIVE_MAILBOX_CONTINUATION_PROMPT } from '../../../../chat/native-mailbox-continuation';
 import {
   createAuthenticatedUserAuthor,
   withMessageSenderContext,
@@ -1811,9 +1812,7 @@ export class ChatTool extends ChatInvocationTool {
     const nativeMessage = this.buildNativeFollowUpPrompt(deliveryMessage, attachments);
     const useDurableMailbox =
       passiveCoordination || context?.metadata?.completionProofVerifier !== true;
-    const prompt = useDurableMailbox
-      ? 'Continue this existing native conversation. New follow-ups are waiting in the durable mailbox. Call p1_system wait with seconds=1 to receive them before any other action. Handle every message in arrival order and distinguish agent feedback from human direction.'
-      : nativeMessage;
+    const prompt = useDurableMailbox ? NATIVE_MAILBOX_CONTINUATION_PROMPT : nativeMessage;
 
     // Process image attachment if provided explicitly, otherwise use the first image attachment.
     let imageAttachment: { path: string; mimeType: string } | undefined =

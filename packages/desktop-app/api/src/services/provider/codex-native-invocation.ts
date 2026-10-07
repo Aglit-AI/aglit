@@ -13,6 +13,7 @@ import type { CodexNativeGuard } from './codex-native-hooks';
 import { writeCodexPendingMcpCalls } from './codex-pending-mcp-guard';
 import { codexNativeErrorSummary } from './codex-native-error-summary';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
+import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
 
 export interface NativeUserMailbox {
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[];
@@ -152,6 +153,7 @@ export class CodexNativeConversation {
         }
       if (
         resumed &&
+        isNativeMailboxContinuation(this.options.input.prompt) &&
         !this.options.input.imagePath &&
         this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length
       ) {

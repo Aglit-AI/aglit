@@ -6,6 +6,7 @@ import path from 'path';
 
 import { DurablePendingUserMessageStore } from '../chat/durable-pending-user-message-store';
 import { CodexNativeConversation } from './codex-native-invocation';
+import { FOLLOW_UP_CONTINUATION_PROMPT } from '../chat/native-mailbox-continuation';
 
 jest.mock('../../utils/path-manager', () => ({ PathManager: {} }));
 
@@ -51,7 +52,7 @@ describe('durable native submission recovery', () => {
     const finish = jest.fn();
     const conversation = new CodexNativeConversation({
       sessionId: session,
-      input: { prompt: 'Continue', resumeSessionId: 'same-thread' },
+      input: { prompt: FOLLOW_UP_CONTINUATION_PROMPT, resumeSessionId: 'same-thread' },
       mailbox: store,
       history: {
         capture: () => {
