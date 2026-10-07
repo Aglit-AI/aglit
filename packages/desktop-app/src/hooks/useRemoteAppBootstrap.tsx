@@ -1041,6 +1041,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
           desktopLabel: readTrimmedString(device.desktopLabel) ?? undefined,
           ...(device.isDemoComputer === true ? { isDemoComputer: true } : {}),
           ...(device.employeeTeam ? { employeeTeam: device.employeeTeam } : {}),
+          ...(device.vmRecovery ? { vmRecovery: device.vmRecovery } : {}),
           ...(device.attachedDevices ? { attachedDevices: device.attachedDevices } : {}),
           ...(device.shared === true ? { shared: true } : {}),
           ...(Array.isArray(extendedDevice.agentEmailBoxes) &&

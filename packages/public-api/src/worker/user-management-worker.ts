@@ -65,6 +65,7 @@ import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.jso
 import { getEmployeeDesktopLabel } from '@aglit-ai/types/device-registration';
 import {
   employeeTeamForDevice,
+  vmRecoveryForDevice,
   employeeProfileForWorkspace,
   isRetiredEmployeeDevice,
 } from './employee-team-presentation';
@@ -7108,6 +7109,7 @@ app.get('/me/devices', requireAuth, async c => {
       devices: devices.map(d => ({
         deviceId: d.deviceId,
         employeeTeam: employeeTeamForDevice(d.deviceId),
+        vmRecovery: vmRecoveryForDevice(d.deviceId),
         attachedDevices: MANAGED_DEVICE_REGISTRY.find(
           device => device.deviceId === d.deviceId
         )?.registeredDevices?.map(device => ({

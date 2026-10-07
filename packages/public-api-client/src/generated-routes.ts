@@ -70,6 +70,26 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiDemoRequest'];
     output: components['schemas']['PublicApiDemoRequestResponse'];
   };
+  '/device-recovery/poll': {
+    input: Record<string, unknown>;
+    output: {
+  "restart": components['schemas']['PublicApiVmRestart'] | unknown;
+};
+  };
+  '/device-recovery/restarts': {
+    input: {
+  "employee_id": string;
+  "request_id": string;
+};
+    output: components['schemas']['PublicApiVmRestart'];
+  };
+  '/device-recovery/result': {
+    input: {
+  "request_id": string;
+  "status": "restart_started" | "failed";
+};
+    output: components['schemas']['PublicApiVmRestart'];
+  };
   '/devices/heartbeat': {
     input: components['schemas']['PublicApiDeviceHeartbeatRequest'];
     output: {
@@ -592,6 +612,30 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["email","requestType","maxAnnualCommitUsd","computerCount","workflowDescription","workflowFrequency"],
+  },
+  '/device-recovery/poll': {
+    pathTemplate: '/device-recovery/poll',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
+  '/device-recovery/restarts': {
+    pathTemplate: '/device-recovery/restarts',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["employee_id","request_id"],
+  },
+  '/device-recovery/result': {
+    pathTemplate: '/device-recovery/result',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["request_id","status"],
   },
   '/devices/heartbeat': {
     pathTemplate: '/devices/heartbeat',

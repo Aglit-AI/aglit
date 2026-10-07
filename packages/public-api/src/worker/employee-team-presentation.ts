@@ -1,9 +1,11 @@
 import generatedWorkspaces from './generated-enterprise-workspaces.json';
+import managedRegistry from './managed-device-registry.json';
+import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 type Team = { id: string; name: string; managerDeviceId: string; icDeviceIds: string[] };
 type WorkspaceTeams = {
   workspaceId?: string;
-  deviceAssignments?: Array<{ agentId: string; primaryLaptopDeviceId: string }>;
+  deviceAssignments?: Array<{ employeeId: string; agentId: string; primaryLaptopDeviceId: string }>;
   employeeProfiles?: Array<{ id: string; shortDescription?: string; examplePhrases?: string[] }>;
  employeeTeams?: Team[]; retiredEmployeeDeviceIds?: string[] };
 const workspaces = generatedWorkspaces.workspaces as WorkspaceTeams[];
@@ -16,6 +18,17 @@ export function employeeTeamForDevice(deviceId: string) {
   const team = matches[0];
   return { id: team.id, name: team.name,
     role: team.managerDeviceId === deviceId ? 'Manager' as const : 'IC' as const };
+}
+
+/** Apply only after the caller's existing device visibility filter. */
+export function vmRecoveryForDevice(deviceId: string) {
+  if (!employeeTeamForDevice(deviceId)) return undefined;
+  const device = normalizeManagedDeviceRegistry(managedRegistry).find(entry => entry.deviceId === deviceId);
+  const assignments = workspaces.flatMap(workspace => workspace.deviceAssignments ?? [])
+    .filter(entry => entry.primaryLaptopDeviceId === deviceId);
+  if (!device || device.runtimeTarget === 'host' || !device.vmName || !['mac', 'win'].includes(device.platform) ||
+      device.remoteAccess?.enabled === false || assignments.length !== 1) return undefined;
+  return { employeeId: assignments[0].employeeId, agentId: assignments[0].agentId, pollIntervalSeconds: 60 as const };
 }
 
 export function isRetiredEmployeeDevice(deviceId: string): boolean {
