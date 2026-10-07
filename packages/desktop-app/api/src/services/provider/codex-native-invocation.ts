@@ -5,14 +5,25 @@ import path from 'path';
 
 import { withWindowsHideSpawn } from '../../utils/subprocess';
 import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
-import type { PendingUserMessageEntry } from '../chat/pending-user-message-service';
+import type {
+  PendingUserMessageEntry,
+  NativeUserSubmissionBoundary,
+} from '../chat/pending-user-message-service';
 import type { CodexNativeGuard } from './codex-native-hooks';
 import { writeCodexPendingMcpCalls } from './codex-pending-mcp-guard';
 import { codexNativeErrorSummary } from './codex-native-error-summary';
+import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
 
 export interface NativeUserMailbox {
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[];
   acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void;
+  registerNativeUserDelivery?(sessionId: string): void;
+  recordNativeUserSubmission?(
+    sessionId: string,
+    key: string,
+    message: string,
+    boundary: NativeUserSubmissionBoundary
+  ): boolean;
 }
 export interface CodexNativeInput {
   prompt: string;
@@ -40,12 +51,15 @@ export class CodexNativeConversation {
     }
   >();
   private threadId: string | null = null;
+  private rolloutPath: string | null = null;
   private turnId: string | null = null;
   private sending = false;
   private submitted = new Map<string, string>();
+  private reconciled = new Map<string, string>();
   private finalMessage: string | null = null;
   private usage: Record<string, number> | undefined;
   private stopped = false;
+  private historyAbort = new AbortController();
   private retryNotificationCount = 0;
   private pendingMcpCalls = new Set<string>();
   private completedTurns = new Set<string>();
@@ -60,6 +74,7 @@ export class CodexNativeConversation {
       guard?: CodexNativeGuard;
       input: CodexNativeInput;
       mailbox: NativeUserMailbox;
+      history?: NativeUserHistory;
       write: (message: RpcMessage) => void;
       emit: (event: Record<string, unknown>) => void;
       finish: (failed: boolean) => void;
@@ -120,13 +135,21 @@ export class CodexNativeConversation {
           : { experimentalRawEvents: true }
       );
       this.threadId = response.thread.id;
+      this.rolloutPath = response.thread.path ?? null;
       this.options.emit({ type: 'thread.started', thread_id: this.threadId });
+      this.options.mailbox.registerNativeUserDelivery?.(this.options.sessionId);
       // Recover the crash window between native persistence and outbox acknowledgement.
       // Compare both identity and full content; matching a preview is never delivery.
       for (const turn of response.thread.turns ?? []) {
         for (const item of turn.items ?? []) this.confirmUserItem(item);
       }
       if (resumed) await this.reconcilePendingUserHistory();
+      else
+        for (const entry of this.options.mailbox.peekNativeUserEntries(this.options.sessionId)) {
+          if (entry.nativeDelivery?.state === 'submitted')
+            throw new Error('Pending native user input belongs to a different thread');
+          this.reconciled.set(entry.idempotencyKey!, entry.message);
+        }
       const input: any[] = [{ type: 'text', text: this.options.input.prompt, text_elements: [] }];
       if (this.options.input.imagePath) {
         input.push({ type: 'localImage', path: this.options.input.imagePath });
@@ -145,32 +168,60 @@ export class CodexNativeConversation {
   }
 
   private async reconcilePendingUserHistory(): Promise<void> {
-    // Only delivery recovery needs history. Keep it paginated and compare complete
-    // native user items before replaying anything from the durable outbox.
-    if (!this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) return;
-    const cursors = new Set<string>();
-    let cursor: string | undefined;
-    // Bound each page request, not the size or total duration of a healthy scan.
-    // A long-lived thread can exceed either former total budget while advancing
-    // normally. Stopping there strands pending input on every subsequent resume.
-    while (!this.stopped) {
-      const response = await this.request(
-        'thread/items/list',
-        {
-          threadId: this.threadId,
-          limit: 100,
-          sortDirection: 'desc',
-          ...(cursor ? { cursor } : {}),
-        },
-        30_000
+    // Snapshot only uncertain deliveries. Newly queued input cannot have appeared
+    // in native history, and must never cause a historical scan.
+    const entries = this.options.mailbox
+      .peekNativeUserEntries(this.options.sessionId)
+      .filter(
+        entry =>
+          entry.nativeDelivery?.state !== 'unsubmitted' &&
+          !this.submitted.has(entry.idempotencyKey!) &&
+          this.reconciled.get(entry.idempotencyKey!) !== entry.message
       );
+    const scopes = new Map<
+      string,
+      { boundary?: NativeUserSubmissionBoundary; entries: PendingUserMessageEntry[] }
+    >();
+    for (const entry of entries) {
+      const boundary =
+        entry.nativeDelivery?.state === 'submitted' ? entry.nativeDelivery.boundary : undefined;
+      if (boundary && boundary.threadId !== this.threadId)
+        throw new Error('Pending native user input belongs to a different thread');
+      const scope = JSON.stringify(boundary ?? null);
+      if (!scopes.has(scope)) scopes.set(scope, { boundary, entries: [] });
+      scopes.get(scope)!.entries.push(entry);
+    }
+    for (const { boundary, entries } of scopes.values()) {
+      await this.reconcileNativeUserScope(entries, boundary);
+      for (const entry of entries) this.reconciled.set(entry.idempotencyKey!, entry.message);
+    }
+  }
+
+  private async reconcileNativeUserScope(
+    entries: PendingUserMessageEntry[],
+    boundary?: NativeUserSubmissionBoundary
+  ): Promise<void> {
+    const remaining = new Map(entries.map(entry => [entry.idempotencyKey, entry]));
+    const cursors = new Set<string>();
+    let cursor = boundary?.cursor ?? undefined;
+    if (cursor) cursors.add(cursor);
+    // Tracked attempts read only after their before-send boundary. Legacy entries
+    // lack that evidence and require one conservative migration scan.
+    while (!this.stopped) {
+      if (!this.rolloutPath) throw new Error('Native thread has no persisted rollout path');
+      const response = await this.readNativeUserHistory(cursor, boundary);
       if (!Array.isArray(response.data)) throw new Error('Invalid Codex native history page');
       for (const entry of response.data) {
         if (typeof entry?.item?.type !== 'string')
           throw new Error('Invalid Codex native history item');
-        this.confirmUserItem(entry.item);
+        const pending =
+          entry.item.type === 'userMessage' ? remaining.get(entry.item.clientId) : undefined;
+        if (pending) {
+          this.confirmUserItem(entry.item, pending);
+          remaining.delete(entry.item.clientId);
+        }
       }
-      if (!this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) return;
+      if (!remaining.size) return;
       const next = response.nextCursor;
       if (next === null) return;
       if (typeof next !== 'string' || !next || cursors.has(next)) {
@@ -183,6 +234,50 @@ export class CodexNativeConversation {
       await new Promise<void>(resolve => setImmediate(resolve));
     }
     throw new Error('Native conversation closed');
+  }
+
+  private readNativeUserHistory(
+    cursor: string | undefined,
+    boundary?: NativeUserSubmissionBoundary
+  ): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const signal = this.historyAbort.signal;
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', cancel);
+      };
+      const cancel = () => {
+        cleanup();
+        reject(new Error('Native conversation closed'));
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error('Codex native history read timed out'));
+      }, 30_000);
+      signal.addEventListener('abort', cancel, { once: true });
+      if (signal.aborted) {
+        cancel();
+        return;
+      }
+      (this.options.history ?? nativeUserHistory)
+        .read(
+          this.threadId!,
+          this.rolloutPath!,
+          cursor,
+          boundary,
+          () => this.stopped || signal.aborted
+        )
+        .then(
+          result => {
+            cleanup();
+            resolve(result);
+          },
+          error => {
+            cleanup();
+            reject(error);
+          }
+        );
+    });
   }
 
   private async prepareGuard(): Promise<void> {
@@ -257,11 +352,13 @@ export class CodexNativeConversation {
     }
   }
 
-  private confirmUserItem(item: any): void {
+  private confirmUserItem(item: any, pending?: PendingUserMessageEntry): void {
     if (item?.type !== 'userMessage' || typeof item.clientId !== 'string') return;
-    const entry = this.options.mailbox
-      .peekNativeUserEntries(this.options.sessionId)
-      .find(entry => entry.idempotencyKey === item.clientId);
+    const entry =
+      pending ??
+      this.options.mailbox
+        .peekNativeUserEntries(this.options.sessionId)
+        .find(entry => entry.idempotencyKey === item.clientId);
     if (!entry) return;
     const parts = Array.isArray(item.content) ? item.content : [];
     // Aglit sent one text block. Extra or modified blocks fail closed.
@@ -280,13 +377,36 @@ export class CodexNativeConversation {
     if (this.stopped || !this.threadId || this.sending || this.completingTurn) return;
     this.sending = true;
     try {
+      await this.reconcilePendingUserHistory();
       for (const entry of this.options.mailbox.peekNativeUserEntries(this.options.sessionId)) {
         const key = entry.idempotencyKey;
         if (!key) throw new Error('Native user input requires a durable message identity');
         if (this.submitted.has(key)) continue;
+        const activeTurnId = this.turnId;
+        if (this.options.mailbox.recordNativeUserSubmission) {
+          // Persist the exclusive before-send position before the RPC can reach
+          // Codex. A crash after native persistence can then recover this window.
+          if (!this.rolloutPath) throw new Error('Native thread has no persisted rollout path');
+          const boundary = await (this.options.history ?? nativeUserHistory).capture(
+            this.threadId,
+            this.rolloutPath,
+            () => this.stopped
+          );
+          if (this.turnId !== activeTurnId) continue;
+          if (
+            !this.options.mailbox.recordNativeUserSubmission(
+              this.options.sessionId,
+              key,
+              entry.message,
+              boundary
+            )
+          )
+            continue;
+        } else if (entry.nativeDelivery?.state === 'unsubmitted') {
+          throw new Error('Native user submission requires durable tracking');
+        }
         this.submitted.set(key, entry.message);
         try {
-          const activeTurnId = this.turnId;
           const response = await this.request(activeTurnId ? 'turn/steer' : 'turn/start', {
             threadId: this.threadId,
             ...(activeTurnId ? { expectedTurnId: activeTurnId } : {}),
@@ -297,9 +417,8 @@ export class CodexNativeConversation {
           // until item/completed confirms the exact native user message.
           if (!activeTurnId) this.turnId = response.turn.id;
         } catch (error) {
-          this.submitted.delete(key);
-          // A completed-turn race is resolved with turn/start on the next pass.
-          if (!this.turnId) continue;
+          // A transport failure may occur after acceptance. Keep the persisted
+          // attempt and do not retry until a new owner reconciles its window.
           throw error;
         }
       }
@@ -526,6 +645,7 @@ export class CodexNativeConversation {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.historyAbort.abort();
     if (this.poll) clearInterval(this.poll);
     for (const request of this.pending.values()) {
       clearTimeout(request.timeout);

@@ -1,23 +1,31 @@
 # Native Codex pending-message recovery
 
-On resume, `CodexNativeConversation` first reconciles pending human outbox messages
-against paginated native history. A message is acknowledged only when its native
-`clientId` and complete text match the durable entry. An absent message may be sent
-only after the scan reaches the end of history. Pending entries survive failures.
+The durable outbox distinguishes never-submitted human input from uncertain native
+submissions. Fresh input needs no historical scan. Before sending, the native
+conversation persists the thread ID, exact native rollout path, file identity and
+last complete byte position. Recovery reads only records after that position and
+acknowledges only a completed native UserMessage with the exact client ID and full
+text. A transport failure retains the receipt; it cannot cause a blind retry.
 
-History reads use 100 items per page and a 30-second timeout per request. The scan
-continues while cursors advance; it has no cumulative page or elapsed-time cutoff.
-The former 100-page/two-minute cutoff could repeatedly strand input on a healthy
-long-lived thread. Each page yields to the event loop to preserve cancellation and
-other sessions. Repeated or invalid cursors and malformed or modified user items
-still fail closed. Stop cancels pending RPCs and preserves unconfirmed input.
+Read only the rollout path returned by thread/start or thread/resume; never search
+other sessions. Codex 0.159.2 advertises thread/items/list and thread/turns/list in
+its generated schema but returns unsupported-operation errors. The implementation
+therefore streams its actual persisted item_completed events in 64 KiB chunks,
+returning at most 100 user items per read. It skips parsing unrelated tool output.
+Each read has a 30-second deadline and checks cancellation between chunks. File
+replacement, truncation, partial final records, malformed identity, changed text,
+and invalid/repeated positions fail closed. Native startup may return before the
+rollout identity record is flushed; capture waits within its own bounded deadline.
 
-Large histories can still take time to scan. The outbox currently does not durably
-distinguish never-submitted messages from messages submitted before a crash, so
-skipping the scan or deleting pending entries is not a safe recovery procedure.
-Diagnose a stalled read separately from a progressing scan; do not infer delivery
-from text previews or compaction, and preserve the original native thread.
+Protocol-v2 human entries live in native-queue-v2, inaccessible to old provider
+generations that cannot persist submission receipts. Legacy queue entries without
+receipts stay uncertain and require one conservative streaming migration scan.
+Fresh entries cannot extend that scan: recovery uses a fixed snapshot of uncertain
+messages. Preserve the original thread and all unconfirmed bytes. Compaction and
+text previews are not evidence of delivery.
 
-Focused regression coverage: `codex-native-resume.unit.test.ts` verifies recovery
-beyond 100 pages and two minutes, confirmation without replay, replay after a
-complete absent-message scan, malformed history, hung reads, and cancellation.
+Focused tests cover durable crash windows, old-generation isolation, exact content,
+legacy scans beyond the former cutoff, bounded hangs and cancellation. The bundled
+native protocol fixture uses a synthetic response endpoint (no model inference),
+restarts the real Codex process and proves recovery after the saved byte position.
+Live deployed chat recovery is a separate release acceptance check.

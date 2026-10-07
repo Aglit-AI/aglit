@@ -49,6 +49,15 @@ describe('native user-message delivery', () => {
         developerInstructions: options.developerInstructions,
       },
       mailbox: store,
+      history: {
+        capture: () => ({
+          threadId: 'thread-1',
+          rolloutPath: '/synthetic/thread-1.jsonl',
+          cursor: '0',
+          fileIdentity: { dev: 1, ino: 1 },
+        }),
+        read: async () => ({ data: [], nextCursor: null }),
+      },
       emit: event => events.push(event),
       finish,
       write: request => {
@@ -58,7 +67,13 @@ describe('native user-message delivery', () => {
         if (request.method === 'thread/items/list') {
           result = { data: [], nextCursor: null };
         } else if (request.method.startsWith('thread/')) {
-          result = { thread: { id: 'thread-1', turns: options.history ?? [] } };
+          result = {
+            thread: {
+              id: 'thread-1',
+              path: '/synthetic/thread-1.jsonl',
+              turns: options.history ?? [],
+            },
+          };
         } else if (request.method === 'turn/start') result = { turn: { id: 'turn-1' } };
         else if (request.method === 'turn/steer') result = { turnId: 'turn-1' };
         queueMicrotask(() => conversation.receive({ id: request.id, result }));
@@ -75,7 +90,10 @@ describe('native user-message delivery', () => {
       method: 'error',
       params: {
         willRetry: true,
-        error: { message: 'stream disconnected before completion: Internal server error private-request-secret' },
+        error: {
+          message:
+            'stream disconnected before completion: Internal server error private-request-secret',
+        },
       },
     });
     conversation.receive({

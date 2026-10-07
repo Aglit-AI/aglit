@@ -23,7 +23,18 @@ export interface PendingUserMessageEntry {
   source?: string;
   idempotencyKey?: string;
   queuedAt?: number;
+  nativeDelivery?: NativeUserDelivery;
 }
+
+export type NativeUserSubmissionBoundary = {
+  threadId: string;
+  rolloutPath: string;
+  cursor: string;
+  fileIdentity: { dev: number; ino: number };
+};
+export type NativeUserDelivery =
+  | { state: 'unsubmitted' }
+  | { state: 'submitted'; boundary: NativeUserSubmissionBoundary };
 
 const DURABLE_POLL_INTERVAL_MS = 100;
 const NATIVE_INPUT_NOTICE = 'A user message is awaiting native conversation delivery.';
@@ -149,6 +160,25 @@ export class PendingUserMessageService {
       : (this.pendingMessages.get(sessionId) ?? []).filter(
           entry => !isInternalQueuedMessageSource(entry.source)
         );
+  }
+
+  registerNativeUserDelivery(sessionId: string): void {
+    this.durableStore.registerNativeUserDelivery(sessionId);
+  }
+
+  recordNativeUserSubmission(
+    sessionId: string,
+    key: string,
+    message: string,
+    boundary: NativeUserSubmissionBoundary
+  ): boolean {
+    if (this.durableStore.enabled)
+      return this.durableStore.recordNativeUserSubmission(sessionId, key, message, boundary);
+    const entry = this.peekNativeUserEntries(sessionId).find(entry => entry.idempotencyKey === key);
+    if (!entry) return false;
+    if (entry.message !== message) throw new Error('Native user-message content mismatch');
+    entry.nativeDelivery = { state: 'submitted', boundary };
+    return true;
   }
 
   acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void {
@@ -587,9 +617,7 @@ export class PendingUserMessageService {
     return { deliveredAt, messageChars };
   }
 
-  takeLastDeliveredMeta(
-    sessionId: string
-  ): { displayMessage?: string } | null {
+  takeLastDeliveredMeta(sessionId: string): { displayMessage?: string } | null {
     if (!sessionId) {
       return null;
     }

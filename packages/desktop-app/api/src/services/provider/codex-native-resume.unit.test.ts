@@ -43,6 +43,28 @@ describe('bounded native resume', () => {
           pending = [];
         },
       },
+      history: {
+        capture: () => {
+          throw new Error('Unexpected submission capture');
+        },
+        read: async (_thread, _path, cursor) => {
+          requests.push({
+            method: 'native-history/read',
+            params: {
+              threadId: 'original-thread',
+              limit: 100,
+              sortDirection: 'desc',
+              ...(cursor ? { cursor } : {}),
+            },
+          });
+          const result = options.pages?.[page++] ?? { data: [], nextCursor: null };
+          if (options.hangHistory) return new Promise(() => {});
+          if (options.stopAfterHistoryPage) setImmediate(() => conversation.stop());
+          if (options.historyDelay)
+            await new Promise(resolve => setTimeout(resolve, options.historyDelay));
+          return result;
+        },
+      },
       emit: event => events.push(event),
       finish,
       write: request => {
@@ -50,18 +72,24 @@ describe('bounded native resume', () => {
         if (!request.id) return;
         const result =
           request.method === 'thread/resume'
-            ? { thread: { id: 'original-thread', turns: [] } }
-            : request.method === 'thread/items/list'
+            ? {
+                thread: {
+                  id: 'original-thread',
+                  path: '/synthetic/original-thread.jsonl',
+                  turns: [],
+                },
+              }
+            : request.method === 'native-history/read'
               ? (options.pages?.[page++] ?? { data: [], nextCursor: null })
               : request.method === 'turn/start'
                 ? { turn: { id: 'new-turn' } }
                 : {};
         if (request.method === 'thread/resume' && options.hang) return;
-        if (request.method === 'thread/items/list' && options.hangHistory) return;
-        if (request.method === 'thread/items/list' && options.stopAfterHistoryPage) {
+        if (request.method === 'native-history/read' && options.hangHistory) return;
+        if (request.method === 'native-history/read' && options.stopAfterHistoryPage) {
           setImmediate(() => conversation.stop());
         }
-        if (request.method === 'thread/items/list' && options.historyDelay) {
+        if (request.method === 'native-history/read' && options.historyDelay) {
           setTimeout(() => conversation.receive({ id: request.id, result }), options.historyDelay);
           return;
         }
@@ -88,7 +116,7 @@ describe('bounded native resume', () => {
       threadId: 'original-thread',
       excludeTurns: true,
     });
-    expect(requests.some(request => request.method === 'thread/items/list')).toBe(false);
+    expect(requests.some(request => request.method === 'native-history/read')).toBe(false);
     expect(requests.some(request => request.method === 'thread/start')).toBe(false);
     expect(finish).not.toHaveBeenCalled();
   });
@@ -146,7 +174,7 @@ describe('bounded native resume', () => {
       ],
     });
     await conversation.start();
-    const pages = requests.filter(request => request.method === 'thread/items/list');
+    const pages = requests.filter(request => request.method === 'native-history/read');
     expect(pages).toHaveLength(2);
     expect(pages[1].params).toEqual({
       threadId: 'original-thread',
@@ -161,7 +189,7 @@ describe('bounded native resume', () => {
   it('replays only after a complete scan proves the pending message is absent', async () => {
     const { conversation, requests, pending } = setup({ pending: true });
     await conversation.start();
-    expect(requests.findIndex(request => request.method === 'thread/items/list')).toBeLessThan(
+    expect(requests.findIndex(request => request.method === 'native-history/read')).toBeLessThan(
       requests.findIndex(request => request.method === 'turn/steer')
     );
     expect(pending()).toHaveLength(1);
@@ -217,7 +245,7 @@ describe('bounded native resume', () => {
     });
     const { conversation, requests, finish, pending } = setup({ pending: true, pages });
     await conversation.start();
-    expect(requests.filter(request => request.method === 'thread/items/list')).toHaveLength(121);
+    expect(requests.filter(request => request.method === 'native-history/read')).toHaveLength(121);
     expect(finish).not.toHaveBeenCalled();
     expect(pending()).toEqual([]);
     expect(requests.filter(request => request.method === 'turn/start')).toHaveLength(1);
@@ -231,10 +259,10 @@ describe('bounded native resume', () => {
     }));
     const { conversation, requests, finish, pending } = setup({ pending: true, pages });
     await conversation.start();
-    expect(requests.filter(request => request.method === 'thread/items/list')).toHaveLength(121);
+    expect(requests.filter(request => request.method === 'native-history/read')).toHaveLength(121);
     expect(finish).not.toHaveBeenCalled();
     expect(pending()).toHaveLength(1);
-    const lastPage = requests.map(request => request.method).lastIndexOf('thread/items/list');
+    const lastPage = requests.map(request => request.method).lastIndexOf('native-history/read');
     expect(requests.findIndex(request => request.method === 'turn/steer')).toBeGreaterThan(
       lastPage
     );
@@ -258,7 +286,7 @@ describe('bounded native resume', () => {
       await jest.advanceTimersByTimeAsync(25_000);
     }
     await started;
-    expect(requests.filter(request => request.method === 'thread/items/list')).toHaveLength(6);
+    expect(requests.filter(request => request.method === 'native-history/read')).toHaveLength(6);
     expect(finish).not.toHaveBeenCalled();
     expect(requests.some(request => request.method === 'turn/steer')).toBe(true);
   });
@@ -279,7 +307,7 @@ describe('bounded native resume', () => {
     const { conversation, requests, finish, pending } = setup({ pending: true, hangHistory: true });
     const started = conversation.start();
     await new Promise(resolve => setImmediate(resolve));
-    expect(requests.some(request => request.method === 'thread/items/list')).toBe(true);
+    expect(requests.some(request => request.method === 'native-history/read')).toBe(true);
     conversation.stop();
     await started;
     expect(finish).not.toHaveBeenCalled();
@@ -298,7 +326,7 @@ describe('bounded native resume', () => {
       stopAfterHistoryPage: true,
     });
     await conversation.start();
-    expect(requests.filter(request => request.method === 'thread/items/list')).toHaveLength(1);
+    expect(requests.filter(request => request.method === 'native-history/read')).toHaveLength(1);
     expect(finish).not.toHaveBeenCalled();
     expect(pending()).toHaveLength(1);
     expect(requests.some(request => request.method === 'turn/start')).toBe(false);

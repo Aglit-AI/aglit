@@ -1,0 +1,160 @@
+import fs from 'fs';
+import type { NativeUserSubmissionBoundary } from '../chat/pending-user-message-service';
+
+export interface NativeUserHistory {
+  capture(
+    threadId: string,
+    rolloutPath: string,
+    stopped?: () => boolean
+  ): NativeUserSubmissionBoundary | Promise<NativeUserSubmissionBoundary>;
+  read(
+    threadId: string,
+    rolloutPath: string,
+    cursor: string | undefined,
+    boundary: NativeUserSubmissionBoundary | undefined,
+    stopped: () => boolean
+  ): Promise<{ data: Array<{ item: unknown }>; nextCursor: string | null }>;
+}
+
+const verifyThread = (fd: number, threadId: string): void => {
+  const stat = fs.fstatSync(fd);
+  if (!stat.isFile()) throw new Error('Native rollout is not a regular file');
+  const head = Buffer.alloc(Math.min(stat.size, 1024 * 1024));
+  fs.readSync(fd, head, 0, head.length, 0);
+  const newline = head.indexOf(10);
+  if (newline < 0) throw new Error('Native rollout has no complete identity record');
+  const record = JSON.parse(head.subarray(0, newline).toString('utf8'));
+  if (
+    record.type !== 'session_meta' ||
+    (record.payload?.id ?? record.payload?.session_id) !== threadId
+  )
+    throw new Error('Native rollout thread identity mismatch');
+};
+
+/** Read only the rollout returned by the native thread RPC, never discover other chats. */
+export const nativeUserHistory: NativeUserHistory = {
+  async capture(threadId, rolloutPath, stopped = () => false) {
+    const deadline = Date.now() + 30_000;
+    while (!stopped()) {
+      let fd: number | undefined;
+      try {
+        fd = fs.openSync(rolloutPath, 'r');
+        verifyThread(fd, threadId);
+        const stat = fs.fstatSync(fd);
+        let end = stat.size;
+        while (end > 0 && !stopped()) {
+          const tail = Buffer.alloc(Math.min(end, 64 * 1024));
+          fs.readSync(fd, tail, 0, tail.length, end - tail.length);
+          // Include an incomplete last record rather than starting mid-JSON.
+          const newline = tail.lastIndexOf(10);
+          if (newline >= 0)
+            return {
+              threadId,
+              rolloutPath,
+              cursor: String(end - tail.length + newline + 1),
+              fileIdentity: { dev: stat.dev, ino: stat.ino },
+            };
+          end -= tail.length;
+          if (Date.now() >= deadline) throw new Error('Codex native submission boundary timed out');
+          await new Promise<void>(resolve => setImmediate(resolve));
+        }
+        throw new Error('Native conversation closed');
+      } catch (error) {
+        if (
+          (error as NodeJS.ErrnoException).code !== 'ENOENT' &&
+          (error as Error).message !== 'Native rollout has no complete identity record'
+        )
+          throw error;
+        if (Date.now() >= deadline) throw new Error('Codex native submission boundary timed out');
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+      }
+      // thread/start responds before the new rollout is necessarily flushed.
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error('Native conversation closed');
+  },
+  async read(threadId, rolloutPath, cursor, boundary, stopped) {
+    if (boundary && (boundary.threadId !== threadId || boundary.rolloutPath !== rolloutPath))
+      throw new Error('Pending native user input belongs to a different rollout');
+    const offset = Number(cursor ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0)
+      throw new Error('Invalid native rollout cursor');
+    const handle = await fs.promises.open(rolloutPath, 'r');
+    try {
+      verifyThread(handle.fd, threadId);
+      const stat = await handle.stat();
+      if (
+        offset > stat.size ||
+        (boundary &&
+          (stat.dev !== boundary.fileIdentity.dev || stat.ino !== boundary.fileIdentity.ino))
+      )
+        throw new Error('Native rollout was replaced or truncated');
+      const data: Array<{ item: unknown }> = [];
+      const buffer = Buffer.alloc(64 * 1024);
+      let position = offset;
+      let fragments: Buffer[] = [];
+      let skipLine = false;
+      while (position < stat.size) {
+        if (stopped()) throw new Error('Native conversation closed');
+        const { bytesRead } = await handle.read(
+          buffer,
+          0,
+          Math.min(buffer.length, stat.size - position),
+          position
+        );
+        if (!bytesRead) throw new Error('Native rollout was truncated during recovery');
+        let begin = 0;
+        for (let index = 0; index < bytesRead; index++) {
+          if (buffer[index] !== 10) continue;
+          if (!skipLine) fragments.push(Buffer.from(buffer.subarray(begin, index)));
+          const line = skipLine ? '' : Buffer.concat(fragments).toString('utf8');
+          fragments = [];
+          skipLine = false;
+          const end = position + index + 1;
+          if (line.includes('"item_completed"') && line.includes('"UserMessage"')) {
+            const record = JSON.parse(line);
+            const event = record.payload;
+            if (
+              record.type === 'event_msg' &&
+              event?.type === 'item_completed' &&
+              event.item?.type === 'UserMessage'
+            ) {
+              if (event.thread_id !== threadId)
+                throw new Error('Native rollout user identity mismatch');
+              data.push({
+                item: {
+                  type: 'userMessage',
+                  clientId: event.item.client_id,
+                  content: event.item.content,
+                },
+              });
+            }
+          }
+          begin = index + 1;
+          if (data.length === 100)
+            return { data, nextCursor: end < stat.size ? String(end) : null };
+        }
+        if (begin < bytesRead && !skipLine) {
+          fragments.push(Buffer.from(buffer.subarray(begin, bytesRead)));
+          // Discard long tool/output records once their native type is known,
+          // instead of retaining a whole old tool payload in memory.
+          const prefix = fragments[0].toString('utf8');
+          const type = prefix.match(/"type"\s*:\s*"([^"]+)"/)?.[1];
+          const itemType = prefix.match(/"item"\s*:\s*\{\s*"type"\s*:\s*"([^"]+)"/)?.[1];
+          if ((type && type !== 'event_msg') || (itemType && itemType !== 'UserMessage')) {
+            skipLine = true;
+            fragments = [];
+          }
+        }
+        position += bytesRead;
+      }
+      // A partial record cannot establish absence: keep the original pending.
+      if (fragments.length || skipLine)
+        throw new Error('Native rollout ends in an incomplete record');
+      return { data, nextCursor: null };
+    } finally {
+      await handle.close();
+    }
+  },
+};
