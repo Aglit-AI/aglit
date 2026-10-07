@@ -1,3 +1,7 @@
+jest.mock('../../../stores/webChatDockStore', () => ({
+  useWebChatDockStore: { getState: () => ({ chats: [] }) },
+}));
+
 import type { SessionConversation } from '@aglit-ai/types';
 import { renderHook } from '@testing-library/react';
 
@@ -82,5 +86,17 @@ describe('useChatDialogOpenHydration', () => {
 
     expect(initializeSessionFromConversation).toHaveBeenCalledTimes(2);
     expect(setHistoryPaginationBySession).toHaveBeenCalledTimes(2);
+
+    // A reload can refresh lifecycle state while returning the same transcript.
+    const awaitingReply = makeConversation('Updated result');
+    awaitingReply.sessionContext.awaitingUserMessage = true;
+    rerender({ initialSession: awaitingReply });
+
+    expect(initializeSessionFromConversation).toHaveBeenCalledTimes(3);
+    expect(initializeSessionFromConversation).toHaveBeenLastCalledWith(awaitingReply, {
+      fromServer: true,
+    });
+    rerender({ initialSession: { ...awaitingReply } });
+    expect(initializeSessionFromConversation).toHaveBeenCalledTimes(3);
   });
 });

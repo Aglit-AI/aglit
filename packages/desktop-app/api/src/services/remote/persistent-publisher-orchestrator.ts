@@ -8,7 +8,6 @@ export type PersistentPublisherOrchestrationRequest = {
   streamId: string;
   streamType: 'desktop' | 'app' | 'browser';
   sessionId: string;
-  workspaceId: string;
   appId?: string;
   appName?: string;
   windowId?: string;
@@ -45,7 +44,6 @@ const PUBLISHER_REQUEST_KEYS = new Set<keyof PersistentPublisherOrchestrationReq
   'streamId',
   'streamType',
   'sessionId',
-  'workspaceId',
   'appId',
   'appName',
   'windowId',
@@ -67,7 +65,7 @@ export const parsePersistentPublisherOrchestrationRequest = (
   ) {
     return null;
   }
-  for (const key of ['agentId', 'deviceId', 'streamId', 'sessionId', 'workspaceId'] as const) {
+  for (const key of ['agentId', 'deviceId', 'streamId', 'sessionId'] as const) {
     if (typeof candidate[key] !== 'string' || !candidate[key].trim()) return null;
   }
   if (!['desktop', 'app', 'browser'].includes(String(candidate.streamType))) return null;

@@ -12,6 +12,10 @@ import {
   getProductionAppOrigin,
   isCloudflareTunnelTransportText,
 } from '@aglit-ai/types';
+import {
+  areDeviceTelemetryEqual,
+  createDeviceMetadataRefresher,
+} from '@aglit-ai/types/device-metadata-refresh';
 import { Smartphone } from 'lucide-react';
 
 import analyticsService from '../analytics';
@@ -1257,6 +1261,7 @@ const areRemoteHeaderDeviceListsEquivalent = (
       device.lastDesktopFrameUrl === other.lastDesktopFrameUrl &&
       device.lastDesktopFrameUpdatedAt === other.lastDesktopFrameUpdatedAt &&
       device.isHealthy === other.isHealthy &&
+      areDeviceTelemetryEqual(device, other) &&
       device.platform === other.platform &&
       currentWorkspaces.length === nextWorkspaces.length &&
       currentWorkspaces.every((workspace, workspaceIndex) => {
@@ -1491,9 +1496,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     []
   );
   const isVanityRootRemoteBootstrap = Boolean(
-    localVanityRemoteWorkspaceHost &&
-    !routeDeviceId &&
-    !scopedWorkspaceIdFromAgent
+    localVanityRemoteWorkspaceHost && !routeDeviceId && !scopedWorkspaceIdFromAgent
   );
   const canPromptForRemoteLogin = Boolean(
     effectiveRouteDeviceId ||
@@ -1893,9 +1896,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       const liveRoute =
         typeof window !== 'undefined' ? matchRemoteRoute(window.location.pathname ?? '') : null;
-      if (
-        liveRoute?.deviceId === selectedDevice.deviceId
-      ) {
+      if (liveRoute?.deviceId === selectedDevice.deviceId) {
         console.info('[RemoteSurface] Skipped no-op accessible-device route', {
           reason,
           deviceId: selectedDevice.deviceId,
@@ -1962,9 +1963,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setShowTwoFactorPage(false);
       setError(
         message ??
-          (canPromptForRemoteLogin
-            ? null
-            : 'Unable to resolve remote access for this account.')
+          (canPromptForRemoteLogin ? null : 'Unable to resolve remote access for this account.')
       );
     };
 
@@ -2043,9 +2042,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       getRemoteSessionToken()
     ) {
       const lastAuthenticatedScope = lastAuthenticatedScopeRef.current;
-      if (
-        lastAuthenticatedScope?.deviceId === effectiveDeviceId
-      ) {
+      if (lastAuthenticatedScope?.deviceId === effectiveDeviceId) {
         setIsInitializing(false);
         setError(null);
         setTransientBootstrapError(null);
@@ -2071,8 +2068,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     const isCurrentAuthCheck = () => {
       const currentRoute = useRemoteRouteStore.getState();
       return (
-        authCheckId === latestAuthCheckIdRef.current &&
-        currentRoute.deviceId === routeDeviceId
+        authCheckId === latestAuthCheckIdRef.current && currentRoute.deviceId === routeDeviceId
       );
     };
 
@@ -2670,9 +2666,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setShowLoginDialog(false);
       setShowTwoFactorPage(false);
       setError(
-        typeof payload?.message === 'string'
-          ? payload.message
-          : 'Unable to validate remote access.'
+        typeof payload?.message === 'string' ? payload.message : 'Unable to validate remote access.'
       );
     } catch (authError) {
       if (!isCurrentAuthCheck()) return;
@@ -3213,6 +3207,18 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     workspaceReferenceId,
   ]);
 
+  useEffect(() => {
+    if (!isAuthenticated || showLoginDialog) return;
+    const refresher = createDeviceMetadataRefresher(refreshRemoteHeaderDevices);
+    const updateVisibility = () => refresher.setActive(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', updateVisibility);
+    updateVisibility();
+    return () => {
+      document.removeEventListener('visibilitychange', updateVisibility);
+      refresher.stop();
+    };
+  }, [isAuthenticated, showLoginDialog, refreshRemoteHeaderDevices]);
+
   const handleRemoteHeaderDeviceDelete = useCallback(
     async (targetDeviceId: string) => {
       const normalized = targetDeviceId.trim();
@@ -3263,9 +3269,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (!normalizedDeviceId) {
         return;
       }
-      if (
-        normalizedDeviceId === remoteHeaderSelectedDeviceId
-      ) {
+      if (normalizedDeviceId === remoteHeaderSelectedDeviceId) {
         return;
       }
       setError(null);

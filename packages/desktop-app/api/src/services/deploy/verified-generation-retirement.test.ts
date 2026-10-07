@@ -5,10 +5,35 @@ import * as net from 'net';
 import {
   assertGenerationPathDeleted,
   assertGenerationPortClosed,
+  assertGenerationPortRetired,
   waitForVerifiedGenerationRetirement,
 } from './verified-generation-retirement';
 
 describe('verified deployment retirement', () => {
+  it('accepts a reused listener only after fresh replacement verification', async () => {
+    const server = net.createServer(socket => socket.end());
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as net.AddressInfo).port;
+    try {
+      await expect(assertGenerationPortRetired(port, async () => false)).rejects.toThrow(
+        'still listens'
+      );
+      await assertGenerationPortRetired(port, async () => true);
+      await expect(
+        assertGenerationPortRetired(port, async () => {
+          throw new Error('ownership unavailable');
+        })
+      ).rejects.toThrow('ownership unavailable');
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close(error => (error ? reject(error) : resolve()))
+      );
+    }
+    const verifyReplacement = jest.fn(async () => false);
+    await assertGenerationPortRetired(port, verifyReplacement);
+    expect(verifyReplacement).not.toHaveBeenCalled();
+  });
+
   it('keeps deployment pending while old work drains; rechecks active ownership before success', async () => {
     let time = 0;
     let live = true;

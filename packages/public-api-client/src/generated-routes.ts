@@ -90,6 +90,12 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['PublicApiVmRestart'];
   };
+  '/devices/heartbeat': {
+    input: components['schemas']['PublicApiDeviceHeartbeatRequest'];
+    output: {
+  "success": boolean;
+};
+  };
   '/models/:proxyPath': {
     input: {
   "proxyPath": string;
@@ -630,6 +636,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["request_id","status"],
+  },
+  '/devices/heartbeat': {
+    pathTemplate: '/devices/heartbeat',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["platform","specs"],
   },
   '/models/:proxyPath': {
     pathTemplate: '/models/:proxyPath',

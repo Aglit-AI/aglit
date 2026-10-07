@@ -31,6 +31,11 @@
       "import": "./dist/device-registration.js",
       "require": "./dist/device-registration.js"
     },
+    "./device-metadata-refresh": {
+      "types": "./dist/device-metadata-refresh.d.ts",
+      "import": "./dist/device-metadata-refresh.js",
+      "require": "./dist/device-metadata-refresh.js"
+    },
     "./task-email-template": {
       "types": "./dist/task-email-template.d.ts",
       "import": "./dist/task-email-template.js",

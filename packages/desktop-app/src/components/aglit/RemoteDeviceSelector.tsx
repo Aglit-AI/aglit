@@ -61,6 +61,7 @@ export interface RemoteHeaderDeviceOption {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
+    storageFreeGb?: number;
     battery?: {
       available?: boolean;
       status?: 'unknown' | 'not_supported';
@@ -167,6 +168,9 @@ const formatDeviceSpecsLine = (device: RemoteHeaderDeviceOption): string | null 
   if (device.specs?.architecture) {
     parts.push(device.specs.architecture);
   }
+  if (device.specs?.cpuModel) {
+    parts.push(device.specs.cpuModel);
+  }
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 
@@ -176,7 +180,11 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
     parts.push(`${device.specs.memoryGb} GB RAM`);
   }
   if (typeof device.specs?.storageGb === 'number' && device.specs.storageGb > 0) {
-    parts.push(`${device.specs.storageGb} GB storage`);
+    parts.push(
+      typeof device.specs.storageFreeGb === 'number'
+        ? `${device.specs.storageFreeGb} GB free / ${device.specs.storageGb} GB`
+        : `${device.specs.storageGb} GB storage`
+    );
   }
   if (typeof device.specs?.cpuCores === 'number' && device.specs.cpuCores > 0) {
     parts.push(`${device.specs.cpuCores} CPU cores`);
@@ -413,7 +421,14 @@ export function RemoteDeviceSelector({
                               {typeof device.specs?.storageGb === 'number' ? (
                                 <span className="inline-flex min-w-0 items-center gap-1 truncate">
                                   <HardDrive size={12} className="shrink-0 text-sky-300/80" />
-                                  <span className="truncate">{device.specs.storageGb} GB</span>
+                                  <span
+                                    className="truncate"
+                                    title={formatDeviceHardwareLine(device) ?? undefined}
+                                  >
+                                    {typeof device.specs.storageFreeGb === 'number'
+                                      ? `${device.specs.storageFreeGb} GB free`
+                                      : `${device.specs.storageGb} GB`}
+                                  </span>
                                 </span>
                               ) : null}
                               {typeof device.specs?.cpuCores === 'number' ? (
