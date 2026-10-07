@@ -9,6 +9,7 @@ import {
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+import { ChatGroupAvatar } from '../shared/ChatGroupAvatar';
 import { ChatHeaderStar } from '../shared/ChatHeaderStar';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
@@ -26,6 +27,10 @@ function ParticipantStack({
   inverted?: boolean;
 }) {
   const isMini = density === 'mini';
+
+  if (participants.length > 1) {
+    return <ChatGroupAvatar participants={participants} compact={isMini} inverted={inverted} />;
+  }
 
   return (
     <div
