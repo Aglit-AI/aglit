@@ -26,6 +26,8 @@ class SparseWorktreeTests(unittest.TestCase):
             "src/.env.local", ".env.local", "src/dist/bundle.js",
             "src/node_modules/dependency/index.js",
             "src/.build/compiler-cache.bin",
+            "src/.swift-cache/compiler.pcm", "QA_OK_fixture/Default/Cache/data",
+            "release-proof/iphone/after.png",
             "packages/public-api/src/server.ts",
             "packages/public-api/remote-access-dev-dist/assets/bundle.js",
         ]
@@ -57,7 +59,8 @@ class SparseWorktreeTests(unittest.TestCase):
         )
 
     def test_narrow_source_materializes_without_media_or_dependencies(self):
-        result = self.invoke("--include", "src", "--include", "packages/public-api")
+        result = self.invoke("--include", "src", "--include", "packages/public-api",
+                             "--include", "QA_OK_fixture", "--include", "release-proof")
         self.assertEqual(result.returncode, 0, result.stderr)
         receipt = json.loads(result.stdout)
         self.assertTrue(receipt["excludedFilesVerified"])
@@ -69,7 +72,8 @@ class SparseWorktreeTests(unittest.TestCase):
         self.assertTrue((self.destination / "packages/public-api/src/server.ts").is_file())
         for name in ["docs/remote-access", "other", "proof", "src/.env.local",
                      "src/dist", "src/node_modules", ".env.local", "src/.build",
-                     "packages/public-api/remote-access-dev-dist"]:
+                     "packages/public-api/remote-access-dev-dist", "src/.swift-cache",
+                     "QA_OK_fixture", "release-proof"]:
             self.assertFalse((self.destination / name).exists(), name)
         self.assertEqual((self.repo / ".git/config").read_bytes(), self.original_config)
         self.assertTrue((self.repo / "docs/remote-access/screenshots/proof.png").exists())
@@ -83,6 +87,7 @@ class SparseWorktreeTests(unittest.TestCase):
     def test_explicit_media_opt_in_does_not_allow_secrets_or_dependencies(self):
         result = self.invoke("--include", "docs", "--include", "src",
                              "--include", "packages/public-api",
+                             "--include", "QA_OK_fixture", "--include", "release-proof",
                              "--include", "test-coverage-reports", "--with-proof-media")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.destination / "docs/remote-access/screenshots/proof.png").exists())
@@ -90,6 +95,9 @@ class SparseWorktreeTests(unittest.TestCase):
         self.assertFalse((self.destination / "src/node_modules").exists())
         self.assertFalse((self.destination / "test-coverage-reports/report.json").exists())
         self.assertFalse((self.destination / "src/.build/compiler-cache.bin").exists())
+        self.assertFalse((self.destination / "src/.swift-cache/compiler.pcm").exists())
+        self.assertFalse((self.destination / "QA_OK_fixture").exists())
+        self.assertFalse((self.destination / "release-proof").exists())
         self.assertFalse((self.destination / "packages/public-api/remote-access-dev-dist/assets/bundle.js").exists())
 
     def test_existing_destination_is_preserved(self):

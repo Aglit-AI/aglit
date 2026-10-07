@@ -3,7 +3,7 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
 const captureRoots = [
-  'docs/remote-access/screenshots/', '.agents/proofs/', 'proof/', 'AGLE-417/',
+  'docs/remote-access/screenshots/', '.agents/proofs/', 'proof/', 'AGLE-417/', 'release-proof/',
 ];
 const authoredExtensions = new Set(['.md', '.mdx', '.rst']);
 const mediaExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mov']);
@@ -14,6 +14,11 @@ function artifactReason(name) {
     return 'task/session capture';
   if (name.startsWith('docs/web-mock-reference/') && mediaExtensions.has(extension))
     return 'archived mock capture';
+  if (name === 'agle2028-task-chat-proof.png') return 'task/session capture';
+  if (name.startsWith('.swift-cache/')) return 'native compiler cache';
+  if (name.startsWith('test-coverage-reports/') || /(?:^|\/)coverage\//.test(name))
+    return 'generated coverage output';
+  if (/^QA_OK_[^/]+\//.test(name)) return 'temporary QA browser profile';
   if (name.startsWith('packages/desktop-app/native/') && name.includes('/.build/'))
     return 'native compiler cache';
   if (name.startsWith('packages/public-api/remote-access-dev-dist/'))

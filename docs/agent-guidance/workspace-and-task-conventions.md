@@ -88,7 +88,8 @@ task/session workspace or external artifact storage. Do not commit copies under
 Preserve authored documentation and link its original session evidence. QA scripts
 default to temporary artifact storage; set their output directory to the owning session
 when the evidence must persist. Generated development bundles and native `.build`
-caches are local outputs, not source files. Do not copy them between task checkouts.
+caches, `.swift-cache`, coverage reports and temporary QA browser profiles are local
+outputs, not source files. Do not copy them between task checkouts.
 The pre-commit artifact check rejects staged captures and caches even when force-added;
 functional application assets and authored Markdown remain allowed. Run
 `node scripts/git/check-no-generated-artifacts.js` for the same focused staged-file check.

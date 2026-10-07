@@ -22,6 +22,9 @@
     "**/dist-*/**",
     "**/.cache/**",
     "**/.build/**",
+    "**/.swift-cache/**",
+    "QA_OK_*/**",
+    "release-proof/**",
     "packages/public-api/remote-access-dev-dist/**",
     "**/.nx/**"
   ]

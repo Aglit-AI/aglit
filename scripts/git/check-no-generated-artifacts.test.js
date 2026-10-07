@@ -25,6 +25,9 @@ test('rejects real staged captures and compiler outputs even after forced stagin
     'docs/remote-access/screenshots/proof.png',
     '.agents/proofs/result.json', 'proof/recording.webm', 'AGLE-417/after.png',
     'docs/web-mock-reference/mock.jpg',
+    'release-proof/iphone/after.jpg', 'agle2028-task-chat-proof.png',
+    '.swift-cache/clang/cache.pcm', 'test-coverage-reports/unit/report.html',
+    'packages/tool/coverage/report.json', 'QA_OK_fixture/Default/Cache/data',
     'packages/desktop-app/native/helper/.build/cache.bin',
     'packages/public-api/remote-access-dev-dist/assets/bundle.js',
     'proof/odd name\nwith newline.png',
@@ -36,7 +39,8 @@ test('rejects real staged captures and compiler outputs even after forced stagin
 test('permits functional app assets, authored docs and source files', t => {
   const { root, git, write } = fixture(t);
   for (const name of ['packages/web-app/src/assets/logo.png', 'docs/guide.md',
-    'docs/remote-access/screenshots/report.md', 'packages/desktop-app/native/helper/main.swift']) {
+    'docs/remote-access/screenshots/report.md', 'release-proof/report.md',
+    'packages/desktop-app/native/helper/main.swift']) {
     write(name); git('add', '--', name);
   }
   assert.deepEqual(stagedArtifacts(root), []);
