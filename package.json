@@ -15,7 +15,7 @@
     "test:mcp-lifecycle": "tsx --test scripts/test/mcp-stdio-lifecycle.test.ts",
     "test:office-retirement": "node scripts/test/verify-office-retirement.mjs",
     "test:focused": "node scripts/test/run-focused-jest.mjs",
-    "deploy": "pnpm run deploy:desktop:managed",
+    "deploy": "npm exec --yes --package=pnpm@12.6.0 -- pnpm run deploy:desktop:managed",
     "deploy:desktop:managed": "pnpm --filter @aglit-ai/desktop-app run deploy:managed",
     "deploy:desktop:managed:fast": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast",
     "deploy:desktop:managed:fast:canary": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags canary",
