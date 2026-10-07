@@ -3,6 +3,7 @@ import { projectTaskAssignmentPresentation } from './task-assignment-presentatio
 import {
   buildTaskMessagePresentation,
   projectTaskMessagePresentation,
+  projectTaskMessageTimelineEntry,
 } from './task-message-presentation';
 
 const destination = {
@@ -37,6 +38,41 @@ it('preserves same-agent cross-chat identity and the canonical destination', () 
     }
   );
 });
+
+it('projects a delivered receipt into a stable primary history card, never from send arguments', () => {
+  const entry = {
+    role: 'tool',
+    tool_name: 'p1_employee',
+    tool_use_id: 'send-one',
+    timestamp: '2026-10-07T17:00:00.000Z',
+    content: 'sent',
+    arguments: { action: 'continue', message: 'Untrusted request body' },
+    metadata: {
+      isExecuting: false,
+      ...buildTaskMessagePresentation(sender, destination, 'Accepted message', 'Agle'),
+    },
+  } as any;
+  expect(projectTaskMessageTimelineEntry(entry, 'source', 'agle')).toMatchObject({
+    id: 'source:agle:task-message:send-one',
+    role: 'system',
+    toolUseId: 'send-one',
+    metadata: {
+      source: 'task_message',
+      taskMessage: { message: 'Accepted message', destinationLabel: 'Agle (AGLI-21)' },
+    },
+  });
+  expect(
+    projectTaskMessageTimelineEntry({ ...entry, metadata: {} }, 'source', 'agle')
+  ).toBeUndefined();
+  expect(
+    projectTaskMessageTimelineEntry(
+      { ...entry, metadata: { ...entry.metadata, isExecuting: true } },
+      'source',
+      'agle'
+    )
+  ).toBeUndefined();
+});
+
 it('does not invent a receipt for human, operator, self-chat, or unresolved delivery', () => {
   for (const author of [
     { ...sender, kind: 'user' },

@@ -39,7 +39,7 @@ import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
 import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
 import { TaskSprintFilter } from '../components/tasks/TaskSprintFilter';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
-import { projectMatchesUser } from '../components/tasks/projectUserFilter';
+import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
 import { matchesTaskCycle } from '../components/tasks/taskCycleFilter';
 import {
   pickDistinctTaskUpdate,
@@ -89,7 +89,11 @@ import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { DEFAULT_TASK_FILTER, taskFilterScopeKey } from '../stores/taskFilterPreference';
+import {
+  DEFAULT_TASK_FILTER,
+  taskCycleSelections,
+  taskFilterScopeKey,
+} from '../stores/taskFilterPreference';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import { resolveMiniChatTitle, useWebChatDockStore } from '../stores/webChatDockStore';
@@ -2163,8 +2167,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
 
 export const TasksPage = React.memo(function TasksPage() {
   const tasksView = useTasksSurfaceStore(state => state.view);
-  const organizeByProjects = useTasksSurfaceStore(state => state.organizeByProjects);
-  const setOrganizeByProjects = useTasksSurfaceStore(state => state.setOrganizeByProjects);
+  const organizeByProjects = false;
   const setTasksView = useTasksSurfaceStore(state => state.setView);
   const focusedTaskId = useTasksSurfaceStore(state => state.focusedTaskId);
   const setFocusedTaskId = useTasksSurfaceStore(state => state.setFocusedTaskId);
@@ -2207,11 +2210,7 @@ export const TasksPage = React.memo(function TasksPage() {
   );
   const taskDeviceId = employeeDirectory.collectionScope.deviceId || routeTaskDeviceId;
   const taskAgentId = employeeDirectory.collectionScope.agentId || routeTaskAgentId;
-  const employeeSelectionKey = JSON.stringify([
-    taskDeviceId,
-    teamConfigurationId,
-    taskAgentId,
-  ]);
+  const employeeSelectionKey = JSON.stringify([taskDeviceId, teamConfigurationId, taskAgentId]);
   const employeeSelection = useTasksSurfaceStore(state => state.employeeSelection);
   const setEmployeeSelection = useTasksSurfaceStore(state => state.setEmployeeSelection);
   const userPickedEmployeeRef = React.useRef(false);
@@ -2270,8 +2269,6 @@ export const TasksPage = React.memo(function TasksPage() {
   };
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
-  const [selectedProjectId, setSelectedProjectId] = React.useState('all');
-  const [projectUserScope, setProjectUserScope] = React.useState<'mine' | 'all'>('mine');
   const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
   const remoteAccountEmail = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
@@ -2284,9 +2281,22 @@ export const TasksPage = React.memo(function TasksPage() {
       (filterScopeKey ? state.filtersByScope[filterScopeKey] : undefined) ?? DEFAULT_TASK_FILTER
   );
   const setCycleFilter = useTasksSurfaceStore(state => state.setCycleFilter);
-  const { cycleStartDate: selectedCycleStartDate } = cycleFilter;
+  const selectedProjectId = cycleFilter.projectId ?? 'all';
+  const setSelectedProjectId = (projectId: string) => setCycleFilter(filterScopeKey, { projectId });
+  const creatorScope = cycleFilter.creatorScope ?? 'mine';
+  const setCreatorScope = (creatorScope: 'mine' | 'all') =>
+    setCycleFilter(filterScopeKey, { creatorScope });
+  const selectedCycleStartDate =
+    taskCycleSelections(cycleFilter).find(date => date !== 'backlog' && date !== 'all') ??
+    'current';
   const setSelectedCycleStartDate = (cycleStartDate: string) =>
-    setCycleFilter(filterScopeKey, { cycleStartDate });
+    setCycleFilter(filterScopeKey, {
+      cycleStartDate,
+      cycleStartDates: [
+        cycleStartDate,
+        ...taskCycleSelections(cycleFilter).filter(date => date === 'backlog'),
+      ],
+    });
   const [planningClock, setPlanningClock] = React.useState(() => Date.now());
   React.useEffect(() => {
     const timer = window.setInterval(() => setPlanningClock(Date.now()), 60_000);
@@ -2586,13 +2596,7 @@ export const TasksPage = React.memo(function TasksPage() {
       },
       ...(taskEmployeeScopes ?? []),
     ];
-  }, [
-    isRemoteScopedPage,
-    teamConfigurationId,
-    taskAgentId,
-    taskDeviceId,
-    taskEmployeeScopes,
-  ]);
+  }, [isRemoteScopedPage, teamConfigurationId, taskAgentId, taskDeviceId, taskEmployeeScopes]);
   const projectsQuery = useTasks({
     enabled: shouldLoadTasks,
     live: true,
@@ -2608,21 +2612,24 @@ export const TasksPage = React.memo(function TasksPage() {
     }
     return [...unique.values()].sort((first, second) => first.name.localeCompare(second.name));
   }, [projectsQuery.data]);
-  const projects = React.useMemo(
-    () =>
-      allProjects.filter(
-        project => projectUserScope === 'all' || projectMatchesUser(project, currentUserEmail)
-      ),
-    [allProjects, projectUserScope, currentUserEmail]
-  );
+  const projects = allProjects;
   React.useEffect(() => {
     if (
       selectedProjectId !== 'all' &&
       selectedProjectId !== 'unassigned' &&
+      !projectsQuery.isLoading &&
+      !projectsQuery.error &&
       !projects.some(project => project.id === selectedProjectId)
     )
       setSelectedProjectId('all');
-  }, [projects, selectedProjectId]);
+  }, [
+    projects,
+    projectsQuery.isLoading,
+    projectsQuery.error,
+    selectedProjectId,
+    filterScopeKey,
+    setCycleFilter,
+  ]);
   const projectLabels = React.useMemo(
     () =>
       new Map<string, { name: string; color: string }>(
@@ -2719,7 +2726,7 @@ export const TasksPage = React.memo(function TasksPage() {
       );
   }, [employeeDirectory.ready, tasksAgentName, shouldLoadTasks, taskAgentId, tasksQuery.data]);
   const workspaceSessionSummaries = React.useMemo(
-    () => sessionHistoryMatchesCollection ? taskSummaries : [],
+    () => (sessionHistoryMatchesCollection ? taskSummaries : []),
     [sessionHistoryMatchesCollection, taskSummaries]
   );
   const sessionSummaryByTaskId = React.useMemo(
@@ -2974,7 +2981,7 @@ export const TasksPage = React.memo(function TasksPage() {
           .initSession({
             agentId: taskAgentId,
             ...(taskDeviceId ? { deviceId: taskDeviceId } : {}),
-            ...(teamConfigurationId ? { } : {}),
+            ...(teamConfigurationId ? {} : {}),
             userInitiated: true,
             focus: false,
           })
@@ -3303,14 +3310,8 @@ export const TasksPage = React.memo(function TasksPage() {
           });
     return source.filter(
       summary =>
-        (projectUserScope === 'all' ||
-          (() => {
-            const groupId = groupTasksByProject([summary], allProjects, true)[0]?.id;
-            return (
-              !allProjects.some(project => project.id === groupId) ||
-              projects.some(project => project.id === groupId)
-            );
-          })()) &&
+        (creatorScope === 'all' ||
+          taskMatchesCreator(getTaskSettingsRecord(summary), currentUserEmail)) &&
         summaryMatchesSearch(summary, taskSearch) &&
         (selectedTaskTag === 'all' ||
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
@@ -3324,8 +3325,8 @@ export const TasksPage = React.memo(function TasksPage() {
     currentCycleStartDate,
     projects,
     cycleFilter,
-    allProjects,
-    projectUserScope,
+    creatorScope,
+    currentUserEmail,
     selectedProjectId,
     selectedTaskTag,
     taskSearch,
@@ -3383,7 +3384,14 @@ export const TasksPage = React.memo(function TasksPage() {
     (deviceId: string) => {
       const normalizedDeviceId = deviceId.trim();
       if (!normalizedDeviceId) return;
-      pushRemoteRoute({ deviceId: normalizedDeviceId, view: 'tasks', sessionId: null, mode: 'text', agentId: null, sessionInitAgentId: null });
+      pushRemoteRoute({
+        deviceId: normalizedDeviceId,
+        view: 'tasks',
+        sessionId: null,
+        mode: 'text',
+        agentId: null,
+        sessionInitAgentId: null,
+      });
       setCurrentView('tasks');
     },
     [pushRemoteRoute, setCurrentView]
@@ -3596,15 +3604,6 @@ export const TasksPage = React.memo(function TasksPage() {
                   if (event.key === 'Escape') setTaskFiltersOpen(false);
                 }}
               >
-                <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
-                  <input
-                    type="checkbox"
-                    checked={organizeByProjects}
-                    onChange={event => setOrganizeByProjects(event.target.checked)}
-                    className="h-4 w-4 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
-                  />
-                  Organize by projects
-                </label>
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
                   Status
                   <select
@@ -3621,19 +3620,19 @@ export const TasksPage = React.memo(function TasksPage() {
                   </select>
                 </label>
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-                  Projects
+                  Created by
                   <select
-                    aria-label="Project ownership filter"
-                    value={projectUserScope}
-                    onChange={event => setProjectUserScope(event.target.value as 'mine' | 'all')}
+                    aria-label="Filter tasks by creator"
+                    value={creatorScope}
+                    onChange={event => setCreatorScope(event.target.value as 'mine' | 'all')}
                     className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
                   >
-                    <option value="mine">My projects</option>
-                    <option value="all">All projects</option>
+                    <option value="mine">Me</option>
+                    <option value="all">All</option>
                   </select>
                 </label>
                 <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
-                  Project
+                  Projects
                   <select
                     aria-label="Filter tasks by Project"
                     value={selectedProjectId}
@@ -3644,7 +3643,7 @@ export const TasksPage = React.memo(function TasksPage() {
                     onChange={event => setSelectedProjectId(event.target.value)}
                     className="h-9 max-w-52 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
                   >
-                    <option value="all">All tasks</option>
+                    <option value="all">All</option>
                     <option value="unassigned">No project</option>
                     {projects.map(project => (
                       <option key={project.id} value={project.id}>

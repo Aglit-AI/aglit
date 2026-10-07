@@ -19,6 +19,46 @@ const makeSummary = (sessionContext: Record<string, unknown>): P1ChatConversatio
   }) as P1ChatConversationSummary;
 
 describe('TaskChecklistProgress', () => {
+  it.each([0, 37.5, 100])(
+    'shows only canonical %s percent on compact cards',
+    percentageComplete => {
+      render(
+        <TaskChecklistProgress
+          compact
+          summary={makeSummary({
+            task: {
+              percentageComplete,
+              progress: { completed: 2, total: 5, implementation: { percentageComplete: 20 } },
+            },
+            todoSummary: { total: 4, completed: 4 },
+          })}
+        />
+      );
+      expect(screen.getByText(`${percentageComplete}%`)).toBeTruthy();
+      expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe(
+        String(percentageComplete)
+      );
+      expect(screen.queryByText(/Checklist:|Implementation:|unavailable/)).toBeNull();
+    }
+  );
+
+  it.each([undefined, null, -1, 101, NaN, Infinity, '50'])(
+    'omits compact unknown or invalid progress %s',
+    percentageComplete => {
+      const view = render(
+        <TaskChecklistProgress
+          compact
+          loading
+          summary={makeSummary({
+            task: { percentageComplete },
+            todoSummary: { total: 4, completed: 4 },
+          })}
+        />
+      );
+      expect(view.container.textContent).toBe('');
+      expect(screen.queryByRole('progressbar')).toBeNull();
+    }
+  );
   it('does not infer a percentage from a running task', () => {
     render(
       <TaskChecklistProgress
