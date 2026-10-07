@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { areDeviceTelemetryEqual, createDeviceMetadataRefresher } from './device-metadata-refresh';
 
-afterEach(() => jest.useRealTimers());
+afterEach(() => {
+  jest.useRealTimers();
+});
 describe('device metadata refresh', () => {
   it('refreshes immediately and every minute only while active, then releases its timer', async () => {
     jest.useFakeTimers();
