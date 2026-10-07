@@ -310,7 +310,7 @@ describe('CompactChatHeader', () => {
     expect(getByText('allen@aglit.ai')).toBeTruthy();
   });
 
-  it('renders every confirmed participant beyond the former three-agent limit', () => {
+  it('announces every confirmed participant in one group avatar', () => {
     const names = ['Agle', 'Miki', 'Brian', 'Mike'];
     const { getAllByRole } = render(
       <CompactChatHeader
@@ -322,7 +322,9 @@ describe('CompactChatHeader', () => {
         }}
       />
     );
-    expect(getAllByRole('img').map(element => element.getAttribute('aria-label'))).toEqual(names);
+    expect(getAllByRole('img').map(element => element.getAttribute('aria-label'))).toEqual([
+      `Chat participants: ${names.join(', ')}`,
+    ]);
   });
 
   it('keeps the employee identity when the manager is the first participant', () => {
@@ -343,8 +345,7 @@ describe('CompactChatHeader', () => {
     expect(getByText('AGLI-17 • Agle')).toBeTruthy();
     expect(queryByText('AGLI-17 • Mike')).toBeNull();
     expect(getAllByRole('img').map(element => element.getAttribute('aria-label'))).toEqual([
-      'Mike',
-      'Agle',
+      'Chat participants: Mike, Agle',
     ]);
   });
 });
