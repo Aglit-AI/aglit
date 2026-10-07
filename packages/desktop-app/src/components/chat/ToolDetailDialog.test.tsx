@@ -199,6 +199,23 @@ const renderDialog = async (element: ReactElement) => {
 };
 
 describe('ToolDetailDialog', () => {
+  it('shows the permission question below the title when supplied', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={{
+          toolName: 'p1_desktop', displayName: 'Desktop',
+          arguments: { action: 'list', x_aglit_ai_tool_reason: 'Inspecting Chrome availability' },
+          result: { success: true },
+        } as any}
+        approvalRequest="May I inspect the open apps?"
+        onClose={jest.fn()}
+      />
+    );
+    const title = host.querySelector('[data-testid="anchored-dialog-title"]');
+    expect(title?.textContent).toBe('Desktop (List)');
+    expect(title?.nextSibling?.textContent).toBe('May I inspect the open apps?');
+    await cleanup();
+  });
   it('keeps the tool action in the title and the reason below it', async () => {
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog

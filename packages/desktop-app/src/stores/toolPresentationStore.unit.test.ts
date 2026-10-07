@@ -30,6 +30,19 @@ const execution = (overrides: Record<string, unknown> = {}) =>
   }) as any;
 
 describe('resolveToolPresentationModel', () => {
+  it('preserves the permission question on completed executions separately from the reason', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        arguments: {
+          action: 'list',
+          x_aglit_ai_approval_request: 'May I inspect the open apps?',
+        },
+        result: { success: true },
+      }),
+    });
+    expect(model.approvalRequest).toBe('May I inspect the open apps?');
+    expect(model.reason).toBe('Canonical reason');
+  });
   it('renders canonical backend metadata without inferring from tool name or arguments', () => {
     const model = resolveToolPresentationModel({ execution: execution() });
 
