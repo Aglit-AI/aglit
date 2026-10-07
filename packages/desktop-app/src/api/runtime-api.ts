@@ -56,6 +56,7 @@
  */
 
 import {
+  privateAssetRequest,
   Chat,
   RuntimeApiEndpoint,
   buildRuntimeApiPath,
@@ -807,7 +808,8 @@ const isRetryableRemoteTunnelPath = (method: string, path: string): boolean => {
   }
   if (
     method === 'POST' &&
-    (routePath === '/chats/remote-desktop/webrtc/connect' ||
+    (routePath === '/assets/read' ||
+      routePath === '/chats/remote-desktop/webrtc/connect' ||
       routePath.endsWith('/remote-desktop/webrtc/sessions') ||
       routePath.endsWith('/remote-desktop/webrtc/ice') ||
       routePath === '/auth' ||
@@ -1144,7 +1146,8 @@ const buildUrlForContext = (
 const parseResponsePayload = async (
   response: Response,
   publicAuthSessionId: string | null,
-  remoteSessionAesKeyBase64?: string | null
+  remoteSessionAesKeyBase64?: string | null,
+  requireEncryptedResponse = false
 ): Promise<any> => {
   const decryptRemoteEnvelope = async (envelope: EncryptedPayloadEnvelope): Promise<any> => {
     try {
@@ -1173,6 +1176,11 @@ const parseResponsePayload = async (
 
   const contentType = response.headers.get('content-type') ?? '';
   const rawText = await response.text();
+  if (requireEncryptedResponse && response.ok) {
+    let envelope: unknown;
+    try { envelope = JSON.parse(rawText); } catch { throw new Error('Unencrypted asset response refused'); }
+    if (!isEncryptedEnvelope(envelope)) throw new Error('Unencrypted asset response refused');
+  }
   const trimmedText = rawText.trim();
   const shouldParseJson =
     contentType.includes('application/json') ||
@@ -1970,6 +1978,10 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
+  ({ method, path, body } = privateAssetRequest(method, path, body));
+  if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {
+    throw new Error('Asset requests require encryption');
+  }
   if (context === 'remote' && !isPublicAuthPath(path)) {
     path = bindSessionRequestDevice(
       path,
@@ -2223,6 +2235,10 @@ const makeRequest = async <T>(
   }
 
   // Capture the desktop's direct URL from the proxy origin header (for WebSocket connections)
+  if (isRemoteSessionContext && response.ok && path.split('?')[0].endsWith('/assets/read') &&
+      response.headers.get('x-aglit-encrypted') !== '1') {
+    throw new Error('Unencrypted asset response refused');
+  }
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
   if (proxiedOrigin) {
     setDesktopDirectUrl(proxiedOrigin);
@@ -2259,7 +2275,8 @@ const makeRequest = async <T>(
     parsedBody = await parseResponsePayload(
       response,
       requestPublicAuthSessionId,
-      remoteSessionAesKeyBase64
+      remoteSessionAesKeyBase64,
+      isRemoteSessionContext && path.split('?')[0].endsWith('/assets/read')
     );
   } catch (parseError) {
     const parseErrorCode =
@@ -2553,6 +2570,10 @@ const makeRawRequest = async (
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   throwIfRequestAborted(options?.signal);
+  ({ method, path, body } = privateAssetRequest(method, path, body));
+  if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {
+    throw new Error('Asset requests require encryption');
+  }
   if (context === 'remote' && !isPublicAuthPath(path)) {
     path = bindSessionRequestDevice(
       path,
@@ -2726,6 +2747,13 @@ const makeRawRequest = async (
     ...(options?.cache ? { cache: options.cache } : {}),
     ...(options?.signal ? { signal: options.signal } : {}),
   });
+
+  if (isRemoteSessionContext && response.ok && path.split('?')[0].endsWith('/assets/read')) {
+    const envelope = await response.clone().json().catch(() => null);
+    if (response.headers.get('x-aglit-encrypted') !== '1' || !isEncryptedEnvelope(envelope)) {
+      throw new Error('Unencrypted asset response refused');
+    }
+  }
 
   if (
     response.status === 401 &&
@@ -4718,6 +4746,9 @@ export const runtimeAPI = {
   },
 
   signSecurityUrl(url: string): ReturnType<typeof signUrl> {
+    if (url.includes('/session-assets/')) {
+      return Promise.reject(new Error('Asset URLs are retired; use encrypted asset reads'));
+    }
     return signUrl(url);
   },
 

@@ -406,6 +406,37 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     expect(body.originalPayload).toEqual({});
   });
 
+  it('uses a fixed encrypted POST for raw asset references', async () => {
+    const envelope = { _aglitEncrypted: true, nonce: 'nonce', ciphertext: 'ciphertext' };
+    (global.fetch as jest.Mock).mockImplementation(async () => {
+      const response = createMockResponse(200, envelope);
+      response.headers.get = (name: string) => name.toLowerCase() === 'x-aglit-encrypted' ? '1' : 'application/json';
+      response.json = async () => envelope;
+      return response;
+    });
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await api.fetchRaw('GET', '/session-assets/agent-test/session-test/private%20file.txt');
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(String(url)).toContain('/assets/read');
+    expect(String(url)).not.toContain('private');
+    expect(String(url)).not.toContain('/session-assets/');
+    expect(options.method).toBe('POST');
+    expect(JSON.parse(options.body)._aglitEncrypted).toBe(true);
+    expect(JSON.parse(options.body).originalPayload.reference).toContain('private%20file.txt');
+  });
+
+  it.each(['0', '1'])('refuses plaintext raw assets even with encryption header %s', async header => {
+    (global.fetch as jest.Mock).mockImplementation(async () => {
+      const response = createMockResponse(200, { data: 'private' });
+      response.headers.get = (name: string) => name.toLowerCase() === 'x-aglit-encrypted' ? header : 'application/json';
+      response.json = async () => ({ data: 'private' });
+      return response;
+    });
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(api.fetchRaw('GET', '/session-assets/agent-test/session-test/private.txt'))
+      .rejects.toThrow('Unencrypted asset response refused');
+  });
+
   it('does not encrypt unencrypted remote reads', async () => {
     (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
       if (String(url).includes('/remote-access/api/system/settings')) {
@@ -557,7 +588,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         });
       }
 
-      if (!String(url).includes('/remote-access/api/session-assets/sessions/session-test')) {
+      if (!String(url).includes('/remote-access/api/assets/read')) {
         throw new Error(`Unexpected fetch: ${url}`);
       }
 
@@ -568,7 +599,9 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
           message: 'We couldn’t reach the remote tunnel for this agent.',
         });
       }
-      return createMockResponse(200, { ok: true });
+      const response = createMockResponse(200, { _aglitEncrypted: true, decrypted: { ok: true } });
+      response.headers.get = (name: string) => name.toLowerCase() === 'x-aglit-encrypted' ? '1' : 'application/json';
+      return response;
     });
 
     try {
@@ -578,8 +611,8 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         "/session-assets/sessions/session-test/live-streams/state.json"
       );
 
-      await jest.advanceTimersByTimeAsync(1500);
-      await jest.advanceTimersByTimeAsync(4000);
+      // The device-wide cooldown also applies between fixed-route asset retries.
+      await jest.advanceTimersByTimeAsync(30_000);
 
       await expect(request).resolves.toEqual({ ok: true });
       expect(stateRequestCount).toBe(3);
@@ -628,7 +661,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         });
       }
 
-      if (String(url).includes('/session-assets/sessions/session-test/')) {
+      if (String(url).includes('/assets/read')) {
         assetRequestReturned = true;
         return createMockResponse(400, {
           error: 'Bad Request',
@@ -649,7 +682,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     expect(response.status).toBe(400);
     expect(postFailureAuthRequests).toBe(0);
     const assetCall = (global.fetch as jest.Mock).mock.calls.find(([url]) =>
-      String(url).includes('/session-assets/sessions/session-test/')
+      String(url).includes('/assets/read')
     );
     expect(assetCall?.[1].headers['X-Aglit-Runtime-Session-Id']).toBe('session-test');
   });

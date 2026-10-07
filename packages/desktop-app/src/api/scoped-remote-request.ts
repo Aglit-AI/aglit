@@ -1,4 +1,4 @@
-import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
 import { generateEncryptionKeyPair } from '@aglit-ai/crypto/browser-remote-session-encryption';
 import { generateKeyPair, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import {
@@ -115,6 +115,7 @@ async function requestScopedRemote<T>(
   },
   authRecoveryAttempted = false
 ): Promise<T> {
+  ({ method, path, body } = privateAssetRequest(method, path, body));
   const requestUrl = new URL(path, window.location.origin);
   requestUrl.searchParams.delete('workspaceId');
   path = /^https?:/i.test(path)
@@ -177,6 +178,10 @@ async function requestScopedRemote<T>(
     cache: options?.cache,
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
+  const assetRead = path.split('?')[0].endsWith('/assets/read');
+  if (assetRead && response.ok && !response.headers.get('content-type')?.includes('json')) {
+    throw new Error('Unencrypted asset response refused');
+  }
   if (response.status === 401) {
     if (sessions.get(key) === pending) sessions.delete(key);
     if (!authRecoveryAttempted) {
@@ -242,6 +247,9 @@ async function requestScopedRemote<T>(
   )
     return response as T;
   const result = await responsePayload(response);
+  if (assetRead && !isRemoteSessionEncryptedPayload(result)) {
+    throw new Error('Unencrypted asset response refused');
+  }
   const decoded = isRemoteSessionEncryptedPayload(result)
     ? decryptRemoteSessionPayload(session.aesKey, result)
     : result;

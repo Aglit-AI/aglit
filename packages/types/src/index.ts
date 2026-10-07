@@ -394,6 +394,7 @@ export * from './docs/docs-examples';
 export * from './root-agent-contexts';
 export * from './example-phrase-filterer';
 export * from './runtime-api-client';
+export * from './session-asset-reference';
 
 // Worker-safe exports (no Node.js dependencies)
 export type {

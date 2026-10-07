@@ -760,6 +760,8 @@ function urlNeedsSecureFetch(url: string): boolean {
   if (normalizedUrl.includes('/remote-access/assets/company-assets/')) {
     return false;
   }
+  // Local and remote session assets both require the private POST transport.
+  if (normalizedUrl.includes('/session-assets/')) return true;
 
   // Check if this is a session asset or API URL that might need signing
   const isSecurePath =
@@ -842,9 +844,14 @@ const fetchRemoteMediaResponse = async (
       return requestScopedRemoteRaw({ deviceId }, runtimePath, { headers, signal });
     }
     return runtimeAPI.fetchRaw('GET', runtimePath, undefined, {
+      signal,
       headers: getRuntimeMediaRequestHeaders(headers, targetUrl),
       remoteTunnelRetryLimit: 1,
     });
+  }
+  if (targetUrl.includes('/session-assets/')) {
+    const target = new URL(targetUrl, typeof window !== 'undefined' ? window.location.origin : URL_FALLBACK_BASE);
+    return runtimeAPI.fetchRaw('GET', `${target.pathname}${target.search}`, undefined, { headers, signal });
   }
   return fetch(targetUrl, {
     method: 'GET',
@@ -2050,6 +2057,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         getRemoteMediaRouting().isWorkspace
       );
       if (
+        !resolvedSrc.includes('/session-assets/') &&
         !useAuthenticatedSessionAssetFetch &&
         !isDeviceLatestFrameRequest(resolvedSrc) &&
         !signedUrlFailedSourcesRef.current.has(signedUrlRetryKey)
@@ -2856,7 +2864,7 @@ export function useSignedUrl(url: string | undefined): {
         console.warn('[useSignedUrl] fetch failed:', error);
         if (mountedRef.current && currentUrlRef.current === processingUrl) {
           // Keep last good URL on error
-          setSignedUrl(lastResolvedUrlRef.current ?? url);
+          setSignedUrl(lastResolvedUrlRef.current ?? (url.includes('/session-assets/') ? undefined : url));
           setIsLoading(false);
         }
       });
