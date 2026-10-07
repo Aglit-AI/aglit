@@ -206,9 +206,13 @@ for (const pattern of sqliteStorageWorkerPatterns) {
   }
 }
 
-// Native tools launch standalone Node, which cannot load the Chat SDK or its
-// HTTP transport through Electron's virtual app.asar filesystem.
-for (const pattern of ['node_modules/@aglit-ai/sdk/**', 'node_modules/undici/**']) {
+// Native tools and managed rollout probes launch standalone Node. Keep the SDK,
+// shared runtime contracts, and HTTP transport outside Electron's virtual app.asar.
+for (const pattern of [
+  'node_modules/@aglit-ai/sdk/**',
+  'node_modules/@aglit-ai/types/**',
+  'node_modules/undici/**',
+]) {
   if (!config.asarUnpack.includes(pattern)) config.asarUnpack.push(pattern);
 }
 
