@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   DEFAULT_TASK_FILTER,
   isTaskCycleSelection,
+  isTaskCycleSelections,
   isTaskStatusScope,
   persistTaskFilterPreferences,
   readTaskFilterPreferences,
@@ -105,6 +106,9 @@ export const useTasksSurfaceStore = create<TasksSurfaceState>(set => ({
     if (
       !scopeKey ||
       (update.cycleStartDate !== undefined && !isTaskCycleSelection(update.cycleStartDate)) ||
+      (update.cycleStartDates !== undefined && !isTaskCycleSelections(update.cycleStartDates)) ||
+      (update.creatorScope !== undefined && !['mine', 'all'].includes(update.creatorScope)) ||
+      (update.projectId !== undefined && !update.projectId.trim()) ||
       (update.status !== undefined && !isTaskStatusScope(update.status))
     )
       return;
