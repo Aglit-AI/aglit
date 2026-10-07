@@ -51,6 +51,7 @@ import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-clou
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { hasValidLocalSdkHttpAuthorization } from '../sdk/local-sdk-authorization';
+import { parsePersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
@@ -206,7 +207,6 @@ export type SupervisorOptions = {
       streamId: string;
       streamType: 'desktop' | 'app' | 'browser';
       sessionId: string;
-      workspaceId: string;
       appId?: string;
       appName?: string;
       windowId?: string;
@@ -6085,13 +6085,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/publisher/orchestrate`) {
-      const body = await readRequestBody(req);
-      const required = ['agentId', 'deviceId', 'streamId', 'sessionId', 'workspaceId'] as const;
-      if (
-        !this.options.persistentPublisherLifecycle?.orchestrate ||
-        required.some(key => typeof body[key] !== 'string' || !body[key].trim()) ||
-        !['desktop', 'app', 'browser'].includes(String(body.streamType))
-      ) {
+      const body = parsePersistentPublisherOrchestrationRequest(await readRequestBody(req));
+      if (!this.options.persistentPublisherLifecycle?.orchestrate || !body) {
         jsonResponse(res, 400, {
           success: false,
           error: 'Invalid publisher orchestration',
@@ -6120,36 +6115,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         return;
       }
-      const requestedWorkspaceId = String(body.workspaceId).trim();
-      const managedWorkspaceIds = new Set(
-        (process.env.AGLIT_MANAGED_WORKSPACE_IDS || '')
-          .split(',')
-          .map(value => value.trim())
-          .filter(Boolean)
-      );
-      if (managedWorkspaceIds.size > 0 && !managedWorkspaceIds.has(requestedWorkspaceId)) {
-        console.warn(
-          '[DeploySupervisor] Rejecting persistent publisher orchestration outside the managed workspace scope',
-          {
-            requestedWorkspaceId,
-            managedWorkspaceIds: Array.from(managedWorkspaceIds),
-          }
-        );
-        jsonResponse(res, 409, {
-          success: false,
-          error: 'publisher_workspace_scope_mismatch',
-          requestedWorkspaceId,
-          managedWorkspaceIds: Array.from(managedWorkspaceIds),
-        });
-        return;
-      }
       const orchestration = {
         agentId: String(body.agentId).trim(),
         deviceId: requestedDeviceId,
         streamId: String(body.streamId).trim(),
         streamType: body.streamType as 'desktop' | 'app' | 'browser',
         sessionId: String(body.sessionId).trim(),
-        workspaceId: requestedWorkspaceId,
         ...(typeof body.displayId === 'number' && Number.isFinite(body.displayId)
           ? { displayId: body.displayId }
           : {}),

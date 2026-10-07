@@ -1676,6 +1676,10 @@ paths:
                 streamId: { type: string }
                 streamType: { type: string, enum: [ desktop, app, browser ] }
                 displayId: { type: integer, nullable: true }
+                appId: { type: string }
+                appName: { type: string }
+                windowId: { type: string }
+                windowTitle: { type: string }
                 viewerSessionId:
                   type: string
                   description: Exact viewer control session to attach without eventually-consistent scope discovery.
