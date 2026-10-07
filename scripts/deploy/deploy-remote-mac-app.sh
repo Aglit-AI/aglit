@@ -5239,7 +5239,20 @@ print('managed controller LaunchAgent reloaded')
         time.sleep(2)
     raise RuntimeError('managed controller did not acquire the stable listener after restart')
 
+def prepare_guest_controller_app(vm_name, app_path):
+    # The stable Electron owner must never execute from a disposable serving generation.
+    result = supervisor_python(vm_name, [
+        '--deploy-root', deploy_root, '--prepare-controller-app', app_path,
+    ], base64.b64decode(managed_macos_retention_script_b64), timeout=900)
+    controller_app = json.loads(result.stdout.decode('utf-8'))['controllerAppPath']
+    relative = os.path.relpath(controller_app, os.path.join(deploy_root, 'controllers')).split(os.sep)
+    if (len(relative) != 2 or not re.fullmatch(r'[0-9a-f]{64}', relative[0])
+            or relative[1] != 'Aglit AI.app' or not os.path.isabs(controller_app)):
+        raise RuntimeError('Verified controller helper returned an invalid runtime path')
+    return controller_app
+
 def set_managed_supervisor_app_path(vm_name, app_path):
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     script = r'''
 import os
 import plistlib
@@ -6220,6 +6233,7 @@ def guest_model_proxy_env(vm_name):
     }
 
 def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, preserve_running_supervisor=False):
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
@@ -10319,7 +10333,20 @@ def restart_supervisor(vm_name, remote_port):
         )
     return reload_managed_supervisor_launch_agent(vm_name, remote_port)
 
+def prepare_guest_controller_app(vm_name, app_path):
+    # The stable Electron owner must never execute from a disposable serving generation.
+    result = supervisor_python(vm_name, [
+        '--deploy-root', deploy_root, '--prepare-controller-app', app_path,
+    ], base64.b64decode(managed_macos_retention_script_b64), timeout=900)
+    controller_app = json.loads(result.stdout.decode('utf-8'))['controllerAppPath']
+    relative = os.path.relpath(controller_app, os.path.join(deploy_root, 'controllers')).split(os.sep)
+    if (len(relative) != 2 or not re.fullmatch(r'[0-9a-f]{64}', relative[0])
+            or relative[1] != 'Aglit AI.app' or not os.path.isabs(controller_app)):
+        raise RuntimeError('Verified controller helper returned an invalid runtime path')
+    return controller_app
+
 def set_managed_supervisor_app_path(vm_name, app_path):
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     script = r'''
 import os
 import plistlib
@@ -11365,6 +11392,7 @@ def guest_model_proxy_env(vm_name):
     }
 
 def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, preserve_running_supervisor=False):
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
