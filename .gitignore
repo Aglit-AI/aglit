@@ -96,6 +96,21 @@ certs/
 .zsh_history
 
 # Temporary and debug files
+# Agent working files and retired artifact locations
+/agents/tmp/
+/agents/artifacts/
+/proof/
+/release-proof/
+/handoff/
+/evidence/
+/eviendence/
+/docs/evidence/
+/.agents/proofs/
+/.agle*
+/AGLE-*/
+/test-coverage-reports/
+/extracted-asar/
+/linux-artifacts/
 latest
 /tmp/
 tmp-*

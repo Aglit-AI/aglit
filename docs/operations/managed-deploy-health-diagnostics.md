@@ -11,5 +11,5 @@ later samples recover. A later healthy observation does not erase a failed deplo
 
 `packages/desktop-app/scripts/deploy-health-diagnostics.test.js` verifies that an HTTP 200
 degraded response retains its generation error and still causes the sampler to reject.
-Real-canary validation and the separate product check are recorded in
-`docs/evidence/r2-direct-deploy/`.
+Historical canary captures were removed during repository artifact cleanup. Keep
+new deployment and product-check evidence attached to the canonical task/chat.

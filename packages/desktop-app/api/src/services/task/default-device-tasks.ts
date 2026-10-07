@@ -2,6 +2,26 @@ import type { CreateTaskRequest, Task } from '@aglit-ai/types';
 
 export const DEVICE_MAINTENANCE_KEY_PREFIX = 'daily-device-maintenance:';
 
+export type DeviceMaintenanceOwner = {
+  deviceId: string;
+  workspaceId: string;
+  agentId: string;
+  agentName: string;
+};
+
+/** A code-owned identity, never a daily/hourly report policy or caller role claim. */
+export function isDeviceMaintenanceTask(
+  task: Pick<Task, 'source' | 'isSystemTask' | 'systemTaskKey'>
+): boolean {
+  return (
+    task.source === 'system' &&
+    task.isSystemTask === true &&
+    typeof task.systemTaskKey === 'string' &&
+    task.systemTaskKey.startsWith(DEVICE_MAINTENANCE_KEY_PREFIX) &&
+    task.systemTaskKey.length > DEVICE_MAINTENANCE_KEY_PREFIX.length
+  );
+}
+
 const maintenanceObjective = `Perform the daily computer cleanup on this owning desktop device. Read aglit-computer-cleanup when available. This task authorizes only routine, guarded maintenance; preserve native approvals and every user pause.
 
 Measure free bytes, CPU and swap before and after. Persist a timestamped nonsecret daily allocation ledger outside Git and compare the previous pass. Measure only bounded provenance-known worktrees/dependencies/build outputs, managed generations/pins, Git object statistics, known diagnostic logs/recording artifacts and supported OS staging/swap/APFS metadata. Missing categories remain unknown. Trace the largest newly growing allocation to its writer with bounded file-open/recent-log evidence, repair proven retention/lifecycle causes and report residual unexplained loss. An available update is not proof of a download; Git deletions retain historical objects. Do not scan all user data/caches or perform speculative purges/history rewriting. Verify the installed collector's latest marker/output instead of repeating stale failure claims.
@@ -12,7 +32,7 @@ First enumerate every registered worktree of the exact owning repository with re
 
 Clean only merged, Git-clean, inactive worktrees with completed canonical owners. Preserve dirty, staged, untracked, protected ignored content, paused/active/unknown owners and release sources. Use non-force Git operations, preserve recoverable commits and remote refs, and never rewrite history or delete remote branches. Use sparse worktrees and keep generated artifacts outside source.
 
-Use the supported generation-retention collector, including a fresh final ownership check. Preserve current and required rollback generations, active sessions/providers, peer pins, deployment/build leases and unknown pins. Never independently delete generation directories or runtime/session/user data.
+Count and measure the exact owning project's packages/desktop-app/dist-dev-electron/generations compiler payload with a bounded ledger even when the checkout is protected; report it separately from managed deployment bundles. Do not extrapolate partial file measurements into exclusive reclaim or a daily growth rate. Use the supported owning-platform generation-retention collector, including fresh final process/open-file/mapping/controller and durable-pin checks. Inspect actual failures instead of bypassing guards; prove native Windows file, mapping, exact cwd and junction protection before collection. Use small serial bounded batches and retain every deferred disposition. Preserve current and required rollback generations, active sessions/providers, peer pins, deployment/build leases and unknown pins. Never independently delete generation directories or runtime/session/user data; preserve the original release owner's genuine pause.
 
 Close only verified unused task-owned browser tabs and terminal PTYs through their exact native lifecycle controls. Preserve user/unknown tabs, profiles, credentials, unsaved edits, active commands and sessions with pending interaction. Stop only exact owned idle captures/dev tools through supported lifecycle; never broad pkill or foreground takeover.
 
@@ -23,11 +43,20 @@ Check OS update availability through the supported managed update path. Routine 
 Return a concise audit with before/after free bytes, net filesystem delta (not assumed reclaimed allocation), exact item counts, original evidence and skipped reasons. A clean exit is not proof of CPU recovery; report sustained-resource limits honestly.`;
 
 export function buildDefaultDeviceMaintenanceTask(
-  deviceId: string,
+  owner: DeviceMaintenanceOwner,
   timezone: string,
   now: Date = new Date()
 ): CreateTaskRequest {
-  if (!deviceId.trim()) throw new Error('Registered device identity required');
+  if (
+    !owner ||
+    ['deviceId', 'workspaceId', 'agentId', 'agentName'].some(
+      key =>
+        typeof owner[key as keyof DeviceMaintenanceOwner] !== 'string' ||
+        !owner[key as keyof DeviceMaintenanceOwner].trim()
+    )
+  ) {
+    throw new Error('Registered device and owning agent identity required');
+  }
   const localDate = new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone,
     year: 'numeric',
@@ -35,12 +64,13 @@ export function buildDefaultDeviceMaintenanceTask(
     day: '2-digit',
   }).format(now);
   return {
-    name: 'Maintain this computer daily',
+    name: `${owner.agentName.trim()} Device Cleanup`,
+    workspaceId: owner.workspaceId.trim(),
     description:
       'Guarded daily cleanup of inactive owned resources; check routine OS updates and install only at an authorized idle boundary.',
     source: 'system',
     isSystemTask: true,
-    systemTaskKey: `${DEVICE_MAINTENANCE_KEY_PREFIX}${deviceId.trim()}`,
+    systemTaskKey: `${DEVICE_MAINTENANCE_KEY_PREFIX}${owner.deviceId.trim()}`,
     status: 'active',
     priority: 'p2',
     complexity: 'low',
@@ -61,7 +91,7 @@ export function buildDefaultDeviceMaintenanceTask(
         label: 'Maintain this computer',
         config: {
           toolId: 'p1_chat',
-          agentId: 'root-agent',
+          agentId: owner.agentId.trim(),
           arguments: {
             action: 'send_message',
             message: maintenanceObjective,
@@ -87,11 +117,11 @@ const seedInFlight = new WeakMap<RegistryTaskService, Map<string, Promise<Task>>
 /** Invoke only under the existing elected scheduler lease. Never rewrites a user's task. */
 export async function ensureDefaultDeviceTasks(
   service: RegistryTaskService,
-  deviceId: string,
+  owner: DeviceMaintenanceOwner,
   timezone: string,
   now = new Date()
 ): Promise<Task> {
-  const definition = buildDefaultDeviceMaintenanceTask(deviceId, timezone, now);
+  const definition = buildDefaultDeviceMaintenanceTask(owner, timezone, now);
   const key = definition.systemTaskKey!;
   let seeds = seedInFlight.get(service);
   if (!seeds) {
