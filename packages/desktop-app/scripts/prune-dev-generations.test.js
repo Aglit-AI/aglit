@@ -9,7 +9,54 @@ const {
   runtimeStatePaths,
   assertNoCompilerLease,
   readDurableState,
+  legacyWindowsController,
 } = require('./prune-dev-generations');
+
+test('binds the observed legacy positional controller to exact live PID and creation time', () => {
+  const owner = {
+    pid: 2136,
+    watcherId: 'ae14fb50-7590-4c6a-9aa5-1214e2b4c1a7',
+    startedAt: '2026-09-25T18:08:31.629Z',
+  };
+  const script = 'C:/Users/User/Projects/aglit-ai/packages/desktop-app/scripts/launch-electron.js';
+  const controller =
+    'C:/Users/User/Projects/aglit-ai/packages/desktop-app/dist-dev-electron/generations/9fe37e45-6f1a-4589-bda8-eabfedc97d6d/desktop-app/electron/runtime-supervisor.js';
+  const executablePath = 'C:/Users/User/AppData/Roaming/Aglit AI (Dev)/runtime/node.exe';
+  const live = {
+    pid: 2136,
+    createdAt: '2026-09-25T18:08:31.5273660Z',
+    executablePath,
+    commandLine: `"${executablePath}" ${script} ${controller}`,
+  };
+  const exists = file => file === script || file === controller || file === executablePath;
+  assert.equal(legacyWindowsController(owner, live, exists), controller);
+  assert.equal(legacyWindowsController(owner, null, exists), '');
+  for (const changed of [
+    { ...live, pid: 2137 },
+    { ...live, createdAt: '2026-09-25T18:08:32Z' },
+    { ...live, createdAt: '2026-09-25T18:08:30Z' },
+    { ...live, createdAt: 'unknown' },
+    { ...live, executablePath: executablePath.replace('node.exe', 'other.exe') },
+    { ...live, commandLine: live.commandLine.replace('launch-electron.js', 'other.js') },
+    { ...live, commandLine: live.commandLine.replace(controller, 'relative/controller.js') },
+    {
+      ...live,
+      commandLine: live.commandLine.replace(controller, controller.replace('aglit-ai/', 'other/')),
+    },
+    { ...live, commandLine: `${live.commandLine} --controller other` },
+    { ...live, commandLine: `${live.commandLine}"` },
+  ])
+    assert.throws(() => legacyWindowsController(owner, changed, exists), /ownership unknown/);
+  assert.throws(() => legacyWindowsController(owner, live, () => false), /ownership unknown/);
+  assert.throws(
+    () => legacyWindowsController({ ...owner, unknown: true }, live, exists),
+    /ownership unknown/
+  );
+  assert.throws(
+    () => legacyWindowsController({ ...owner, watcherId: 'unknown' }, live, exists),
+    /ownership unknown/
+  );
+});
 
 test('collects unused builds but preserves open runtimes, rollback builds and embedded session data', () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dev-retention-')));

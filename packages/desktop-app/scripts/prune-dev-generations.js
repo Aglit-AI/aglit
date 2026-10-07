@@ -54,7 +54,7 @@ function assertNoCompilerLease(processes) {
     throw new Error('Compiler build lease is active; cleanup deferred');
 }
 
-function windowsInspection(action, candidate) {
+function windowsInspection(action, candidate, processId) {
   const result = spawnSync(
     'powershell.exe',
     [
@@ -66,6 +66,7 @@ function windowsInspection(action, candidate) {
       '-Action',
       action,
       ...(candidate ? ['-Candidate', candidate] : []),
+      ...(processId ? ['-ProcessId', String(processId)] : []),
     ],
     { encoding: 'utf8', timeout: 30000, maxBuffer: 64 * 1024 * 1024 }
   );
@@ -205,6 +206,82 @@ function launcherControllerReference() {
     .join('\n');
 }
 
+function legacyWindowsController(
+  owner,
+  live,
+  exists = file =>
+    fs.lstatSync(file).isFile() &&
+    path.win32.normalize(fs.realpathSync(file)).toLowerCase() ===
+      path.win32.normalize(file).toLowerCase()
+) {
+  const unknown = () => {
+    throw new Error('Legacy launcher ownership unknown; cleanup deferred');
+  };
+  if (
+    Object.keys(owner).some(key => !['pid', 'watcherId', 'startedAt'].includes(key)) ||
+    !Number.isInteger(owner.pid) ||
+    owner.pid <= 0 ||
+    !UUID.test(owner.watcherId) ||
+    typeof owner.startedAt !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(owner.startedAt) ||
+    !Number.isFinite(Date.parse(owner.startedAt))
+  )
+    unknown();
+  if (live === null) return '';
+  if (!live || live.pid !== owner.pid || typeof live.createdAt !== 'string') unknown();
+  const age = Date.parse(owner.startedAt) - Date.parse(live.createdAt);
+  // Lease is written just after spawning. Never adopt a reused PID or older process.
+  if (!Number.isFinite(age) || age < 0 || age > 1000) unknown();
+  const normalize = value => path.win32.normalize(value).toLowerCase();
+  if (
+    typeof live.executablePath !== 'string' ||
+    !path.win32.isAbsolute(live.executablePath) ||
+    path.win32.basename(live.executablePath).toLowerCase() !== 'node.exe' ||
+    typeof live.commandLine !== 'string' ||
+    live.commandLine.length > 32768 ||
+    /[\r\n]/.test(live.commandLine)
+  )
+    unknown();
+  // Accept only the observed three positional arguments. Escaped/embedded quotes,
+  // switches and malformed/ambiguous command lines remain protected.
+  const args = [];
+  let rest = live.commandLine.trim();
+  while (rest) {
+    const match = /^(?:"([^"\r\n]+)"|([^\s"]+))(?:\s+|$)/.exec(rest);
+    if (!match) unknown();
+    const arg = match[1] || match[2];
+    if (arg.endsWith('\\')) unknown();
+    args.push(arg);
+    if (args.length > 3) unknown();
+    rest = rest.slice(match[0].length);
+  }
+  if (
+    args.length !== 3 ||
+    normalize(args[0]) !== normalize(live.executablePath) ||
+    args.some(arg => !path.win32.isAbsolute(arg))
+  )
+    unknown();
+  const script = args[1];
+  if (
+    path.win32.basename(script).toLowerCase() !== 'launch-electron.js' ||
+    path.win32.basename(path.win32.dirname(script)).toLowerCase() !== 'scripts'
+  )
+    unknown();
+  const root = path.win32.dirname(path.win32.dirname(script));
+  const relative = path.win32.relative(root, args[2]).replace(/\\/g, '/');
+  if (
+    !/^dist-dev-electron\/generations\/[0-9a-f-]{36}\/desktop-app\/electron\/runtime-supervisor\.js$/i.test(
+      relative
+    ) ||
+    !UUID.test(relative.split('/')[2]) ||
+    !exists(live.executablePath) ||
+    !exists(script) ||
+    !exists(args[2])
+  )
+    unknown();
+  return args[2];
+}
+
 function readControllerReference(ownerPath) {
   let owner;
   try {
@@ -212,6 +289,11 @@ function readControllerReference(ownerPath) {
   } catch (error) {
     if (error.code === 'ENOENT') return '';
     throw error;
+  }
+  if (process.platform === 'win32' && owner && owner.controllerPath === undefined) {
+    const probe = windowsInspection('launcher', undefined, owner.pid);
+    if (!Object.hasOwn(probe, 'launcher')) throw new Error('Launcher inventory incomplete');
+    return legacyWindowsController(owner, probe.launcher);
   }
   if (
     !Number.isInteger(owner.pid) ||
@@ -338,6 +420,7 @@ module.exports = {
   runtimeStatePaths,
   assertNoCompilerLease,
   readDurableState,
+  legacyWindowsController,
 };
 if (require.main === module) {
   const stateRoots = [];
