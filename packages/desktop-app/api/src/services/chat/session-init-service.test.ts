@@ -360,7 +360,6 @@ describe('initializeAgentSession', () => {
 
     await writeSessionConfig(root, 'agent-remote-desktop', 'desktop-session-older', {
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
-      workspaceId: 'workspace-123',
       context: 'remote-desktop',
       remotelyInitiated: true,
       createdAt: '2026-05-11T10:00:00.000Z',
@@ -368,7 +367,6 @@ describe('initializeAgentSession', () => {
     });
     await writeSessionConfig(root, 'agent-remote-desktop', 'desktop-session-newer', {
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
-      workspaceId: 'workspace-123',
       context: 'remote-desktop',
       remotelyInitiated: true,
       createdAt: '2026-05-12T10:00:00.000Z',
@@ -377,7 +375,6 @@ describe('initializeAgentSession', () => {
     });
     await writeSessionConfig(root, 'agent-remote-desktop', 'ignored-non-desktop', {
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
-      workspaceId: 'workspace-123',
       context: 'write an email',
       remotelyInitiated: true,
       createdAt: '2026-05-12T12:00:00.000Z',
@@ -387,7 +384,6 @@ describe('initializeAgentSession', () => {
     const result = await initializeAgentSession(
       {
         agentId: 'agent-remote-desktop',
-        workspaceId: 'workspace-123',
         context: 'remote-desktop',
         remotelyInitiated: true,
       },
@@ -421,7 +417,6 @@ describe('initializeAgentSession', () => {
 
     await writeSessionConfig(root, 'agent-remote-desktop-tools', 'stale-desktop-session', {
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
-      workspaceId: 'workspace-tools',
       context: 'remote-desktop',
       remotelyInitiated: true,
       createdAt: '2026-05-12T10:00:00.000Z',
@@ -432,7 +427,6 @@ describe('initializeAgentSession', () => {
     const result = await initializeAgentSession(
       {
         agentId: 'agent-remote-desktop-tools',
-        workspaceId: 'workspace-tools',
         context: 'remote-desktop',
         remotelyInitiated: true,
       },
@@ -472,7 +466,6 @@ describe('initializeAgentSession', () => {
     const result = await initializeAgentSession(
       {
         agentId: 'agent-remote-desktop-cold',
-        workspaceId: 'workspace-456',
         context: 'remote-desktop',
         remotelyInitiated: true,
       },

@@ -137,7 +137,6 @@ export const useChatInputQueue = (runtime: any) => {
     resolvedAgent,
     conversationScope,
     deviceId,
-    workspaceId,
     currentSession,
     resolvedApiAgent,
     sessionId,
@@ -219,12 +218,10 @@ export const useChatInputQueue = (runtime: any) => {
         showError('Unable to send message because the session agent could not be resolved.');
         return false;
       }
-      const actionWorkspaceId = storeConversation?.sessionContext?.workspaceId ?? workspaceId;
       const actionCacheKey =
-        actionDeviceId && actionWorkspaceId
+        actionDeviceId
           ? scopedConversationKey(activeSessionId, {
               deviceId: actionDeviceId,
-              workspaceId: actionWorkspaceId,
               agentId: activeAgentId,
             })
           : activeSessionId;
@@ -300,7 +297,6 @@ export const useChatInputQueue = (runtime: any) => {
       storeState.appendMessage(activeSessionId, queuedMessage, {
         agentId: activeAgentId,
         deviceId: actionDeviceId,
-        workspaceId: storeConversation?.sessionContext?.workspaceId ?? workspaceId,
       });
       const voiceSessionState = useVoiceSessionStore.getState().sessions[activeSessionId];
       if (voiceSessionState?.isVoiceMode) {
@@ -415,7 +411,6 @@ export const useChatInputQueue = (runtime: any) => {
             activeSessionId,
             activeAgentId,
             { includeMessages: true, includeToolExecutions: false, messageLimit: 256 },
-            storeConversation?.sessionContext?.workspaceId ?? workspaceId,
             actionDeviceId
           );
           const conversation = resolveRuntimeChatConversation(receipt);
@@ -603,7 +598,6 @@ export const useChatInputQueue = (runtime: any) => {
     [
       deviceId,
       conversationScope,
-      workspaceId,
       appendMessageToSessionEvents,
       currentSession,
       info,
@@ -708,7 +702,6 @@ export const useChatInputQueue = (runtime: any) => {
       storeState.appendMessage(targetSessionId, queuedMessage, {
         agentId: targetAgentId,
         deviceId: conversation?.sessionContext?.deviceId ?? deviceId,
-        workspaceId: conversation?.sessionContext?.workspaceId ?? workspaceId,
       });
       pendingClientMessagesRef.current[targetSessionId] = [
         ...(pendingClientMessagesRef.current[targetSessionId] ?? []),
@@ -745,7 +738,6 @@ export const useChatInputQueue = (runtime: any) => {
       currentSession?.agentName,
       conversationScope,
       deviceId,
-      workspaceId,
       lastQueuedMessageRef,
       markSessionActive,
       pendingClientMessagesRef,

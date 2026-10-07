@@ -765,9 +765,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             !aid ||
             data.agentId !== aid ||
             data.sessionId !== sid ||
-            data.deviceId !== scope.deviceId ||
-            typeof data.workspaceId !== 'string' ||
-            !scope.workspaceIds.has(data.workspaceId)
+            data.deviceId !== scope.deviceId
           )
             return;
           if (evt.type === 'chat_attention') {
@@ -1905,7 +1903,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const result = await initializeAgentSession(
       {
         agentId: normalizedAgentId,
-        workspaceId,
         provider,
         model,
         context,

@@ -11,7 +11,6 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 
 export type NotificationSessionScope = {
   deviceId?: string;
-  workspaceId?: string;
   allowedNotificationRecipientEmails?: string[];
 };
 
@@ -143,11 +142,6 @@ export function resolveNotificationSessionScope(
   const config = readSessionConfig(sessionPath);
   const configRecord = asRecord(config);
   const linkedTaskRecord = readLinkedTaskRecord(storageManager, readLinkedTaskId(configRecord));
-  const workspaceId =
-    readNonEmptyString(configRecord?.workspaceId) ??
-    readNonEmptyString(linkedTaskRecord?.workspaceId) ??
-    readNonEmptyString(asRecord(linkedTaskRecord?.metadata)?.workspaceId) ??
-    readNonEmptyString(asRecord(linkedTaskRecord?.taskMetadata)?.workspaceId);
   const requestedByEmail =
     readRequestedByEmail(configRecord) ?? readRequestedByEmail(linkedTaskRecord) ??
     // Ordinary authenticated chats may not have been converted into tasks yet.
@@ -167,7 +161,6 @@ export function resolveNotificationSessionScope(
     undefined;
   return {
     ...(deviceId ? { deviceId } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
     ...(allowedNotificationRecipientEmails.length > 0
       ? { allowedNotificationRecipientEmails }
       : {}),
@@ -212,7 +205,6 @@ export function canReceiveSessionAttention(
     sessionId: string;
     viewerEmail: string;
     localOwnerEmail?: string;
-    workspaceIds: ReadonlySet<string>;
     recipientEmails: readonly string[];
   }
 ): boolean {
@@ -226,7 +218,6 @@ export function canReceiveSessionAttention(
   const config = asRecord(readSessionConfig(sessionPath));
   if (!config || (config.agentId && config.agentId !== input.agentId)) return false;
   const scope = resolveNotificationSessionScope(storageManager, input.agentId, input.sessionId);
-  if (!scope.workspaceId || !input.workspaceIds.has(scope.workspaceId)) return false;
 
   const publishedRecipients = normalizeNotificationRecipientEmails(input.recipientEmails);
   if (input.recipientEmails.length > 0 && !publishedRecipients.includes(viewer)) return false;

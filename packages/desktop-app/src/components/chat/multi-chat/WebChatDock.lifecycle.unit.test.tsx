@@ -31,7 +31,6 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: chat.sessionId,
       agentId: chat.agentId,
-      workspaceId: chat.workspaceId ?? null,
       message: 'send this once',
       attachments: null,
       clientMessageId: `remote-new-chat-${chat.sessionId}`,
@@ -72,7 +71,6 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     const persistedLaunch = {
       sessionId: chat.sessionId,
       agentId: chat.agentId,
-      workspaceId: chat.workspaceId ?? null,
       message: 'restore this once',
       attachments: null,
       clientMessageId: `remote-new-chat-${chat.sessionId}`,

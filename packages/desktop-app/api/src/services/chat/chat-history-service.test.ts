@@ -101,7 +101,6 @@ describe('ChatHistoryService', () => {
       const { appendSessionTimelineEntry } = await import('./session-timeline-log');
       const standup = await ensureCanonicalStandupChat({
         taskId: 'standup-task',
-        workspaceId: 'workspace-a',
         deviceId: 'device-a',
         agentId: owner,
         title: 'Team Stand-up',
@@ -116,7 +115,6 @@ describe('ChatHistoryService', () => {
           JSON.stringify({
             sessionId: 'recent-' + i,
             agentId: owner,
-            workspaceId: 'workspace-a',
             deviceId: 'device-a',
             taskId: 'recent-task-' + i,
             title: 'Recent task',
@@ -131,7 +129,6 @@ describe('ChatHistoryService', () => {
       const service = await createService(tmpRoot);
       const response = await (service as any)._getRecentConversationsImpl({
         agentId: owner,
-        workspaceId: 'workspace-a',
         limit: 2,
       });
       expect(response.defaultConversations.map((chat: any) => chat.id)).toEqual([
@@ -145,7 +142,6 @@ describe('ChatHistoryService', () => {
       expect(response.defaultConversations[0].toolExecutions).toEqual([]);
       const denied = await (service as any)._getRecentConversationsImpl({
         agentId: owner,
-        workspaceId: 'workspace-b',
         limit: 2,
       });
       expect(denied.defaultConversations).toEqual([]);
@@ -2100,7 +2096,6 @@ describe('ChatHistoryService', () => {
     const result = await service.getRecentConversations({
       agentId,
       limit: 10,
-      workspaceId: 'workspace-one',
     });
 
     expect(result.conversations.map(conversation => conversation.id).sort()).toEqual([
@@ -2896,7 +2891,6 @@ describe('ChatHistoryService', () => {
         path.join(sessionPath, 'session-config.json'),
         JSON.stringify({
           agentId,
-          workspaceId: 'workspace',
           agentName: agentId,
           hiddenUntilUserMessage: false,
         })
@@ -2910,7 +2904,7 @@ describe('ChatHistoryService', () => {
     }
     const read = jest.spyOn(fs.promises, 'readdir');
     try {
-      const result = await service.getRecentConversations({ workspaceId: 'workspace', limit: 10 });
+      const result = await service.getRecentConversations({  limit: 10 });
       expect(result.conversations.map(chat => chat.agentId).sort()).toEqual([
         'registered-agent',
         'root-agent',

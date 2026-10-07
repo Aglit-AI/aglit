@@ -91,7 +91,6 @@ describe('getCloudflareStreamFanout', () => {
         getCloudflareStreamFanout({
           streamType: 'desktop',
           registeredDeviceId,
-          workspaceId: 'workspace-1',
           primaryLaptopDeviceId: 'laptop-1',
         })
       ).toBeNull();

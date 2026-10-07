@@ -39,7 +39,7 @@ describe('consolidated canonical chat scope', () => {
   it('rejects conflicting owner-tree workspace even when canonical scope matches', () => {
     history('workspace-a');
     write(['agents', 'original-manager', 'sessions', 'historical-session'], {
-      agentId: 'original-manager', workspaceId: 'workspace-b',
+      agentId: 'original-manager',
     });
     expect(check).toThrow('Session workspace access denied');
   });

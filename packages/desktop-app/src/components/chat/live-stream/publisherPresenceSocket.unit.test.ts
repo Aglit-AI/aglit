@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { waitForSharedPublisherPresence } from './publisherPresenceSocket';
 
-const scope = { deviceId: 'agle', streamId: 'display-1', workspaceId: 'workspace' };
+const scope = { deviceId: 'agle', streamId: 'display-1',  };
 const record = {
   ...scope,
   realtimeSessionId: 'publisher',

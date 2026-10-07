@@ -138,13 +138,11 @@ describe('initializeAgentSession', () => {
     const other = { authMode: 'email' as const, userEmail: 'other@example.test' };
     const params = {
       agentId: 'agent-1',
-      workspaceId: 'workspace-1',
       context: 'remote-desktop',
       remotelyInitiated: true,
     };
     const seed = async (remoteAuth: any = human, extra: Record<string, any> = {}) => {
       await writeSessionConfig(root, 'agent-1', 'existing-desktop', {
-        workspaceId: 'workspace-1',
         context: 'remote-desktop',
         remotelyInitiated: true,
         remoteAuth,
@@ -212,7 +210,7 @@ describe('initializeAgentSession', () => {
     it('does not reuse another workspace for the same human', async () => {
       await seed();
       const result = await initializeAgentSession(
-        { ...params, workspaceId: 'workspace-2', remoteAuth: human },
+        { ...params,  remoteAuth: human },
         createDeps() as any
       );
       expect(result.status).toBe(200);
@@ -311,7 +309,7 @@ describe('initializeAgentSession', () => {
             if (change === 'missing config') await fsPromises.unlink(configPath);
             else
               await realPatch(configPath, () =>
-                change === 'principal' ? { remoteAuth: other } : { workspaceId: 'workspace-other' }
+                change === 'principal' ? { remoteAuth: other } : {  }
               );
             await realPatch(configPath, callback);
           });

@@ -18,7 +18,6 @@ describe('workspaceAccessStore', () => {
 
   it('does not update access state again when the payload is unchanged', () => {
     const payload = {
-      workspaceId: 'workspace-1',
       slug: 'workspace-one',
       displayName: 'Workspace One',
       primaryAssistantAgentId: 'agent-1',

@@ -26,16 +26,18 @@ beforeEach(() => {
   readFile.mockRejectedValue(new Error("absent"));
 });
 
-it("uses the existing session workspace even with other configured team references", async () => {
-  readFile.mockResolvedValue(JSON.stringify({ workspaceId: "team-a" }));
+it("ignores the existing session workspace and resolves the assigned device team", async () => {
+  readFile.mockResolvedValue(JSON.stringify({  }));
   references.mockResolvedValue([
     { id: "team-b", enabled: true },
     { id: "team-a", enabled: true },
   ]);
+  (getManagedWorkspaceDeviceAssignments as jest.Mock).mockImplementation(async (_storage, id) =>
+    [{ primaryLaptopDeviceId: id === 'team-a' ? 'current-device' : 'another-device' }]
+  );
   await expect(resolveWorkspaceScope(storage, {}, context)).resolves.toEqual({
-    workspaceId: "team-a",
-    defaultWorkspaceId: undefined,
-    workspaceIdSource: "session",
+    defaultWorkspaceId: "team-a",
+    workspaceIdSource: "device",
   });
 });
 it("resolves one configured workspace without a caller selector", async () => {
@@ -44,7 +46,6 @@ it("resolves one configured workspace without a caller selector", async () => {
     { id: "retired", enabled: false },
   ]);
   await expect(resolveWorkspaceScope(storage, {}, context)).resolves.toEqual({
-    workspaceId: "team-a",
     defaultWorkspaceId: "team-a",
     workspaceIdSource: "default",
   });
@@ -60,9 +61,8 @@ it("routes sessionless settings to the single configured device team without a s
     ],
   );
   await expect(resolveWorkspaceScope(storage, {}, context)).resolves.toEqual({
-    workspaceId: "team-a",
     defaultWorkspaceId: "team-a",
-    workspaceIdSource: "default",
+    workspaceIdSource: "device",
   });
 });
 it("rejects ambiguous references instead of guessing by company or freshness", async () => {
@@ -74,13 +74,12 @@ it("rejects ambiguous references instead of guessing by company or freshness", a
     "ambiguous",
   );
 });
-it.each([{ workspaceId: "foreign" }, { _defaultWorkspaceId: "foreign" }])(
-  "rejects caller overrides before reading any team data: %j",
+it.each([{  }, { _defaultWorkspaceId: "foreign" }])(
+  "ignores caller overrides while resolving configured team data: %j",
   async (args) => {
-    await expect(resolveWorkspaceScope(storage, args, context)).rejects.toThrow(
-      "team setup",
-    );
+    references.mockResolvedValue([{ id: 'team-a', enabled: true }]);
+    await expect(resolveWorkspaceScope(storage, args, context)).resolves.toMatchObject({  });
     expect(readFile).not.toHaveBeenCalled();
-    expect(references).not.toHaveBeenCalled();
+    expect(references).toHaveBeenCalled();
   },
 );

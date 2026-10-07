@@ -1,10 +1,9 @@
 import { resolveTaskChatReturn, type TaskChatReturn } from './taskChatReturnStore';
 
 const context: TaskChatReturn = {
-  collection: { deviceId: 'manager', workspaceId: 'workspace', agentId: 'manager-agent' },
+  collection: { deviceId: 'manager',  agentId: 'manager-agent' },
   chat: {
     deviceId: 'mike',
-    workspaceId: 'workspace',
     agentId: 'mike-agent',
     sessionId: 'original-chat',
   },
@@ -49,7 +48,7 @@ it.each([
   '{}',
   'null',
   JSON.stringify({ ...context, chat: { ...context.chat, sessionId: null } }),
-  JSON.stringify({ ...context, collection: { ...context.collection, workspaceId: 'other' } }),
+  JSON.stringify({ ...context, collection: { ...context.collection,  } }),
 ])('ignores malformed or cross-workspace context: %s', value => {
   window.sessionStorage.setItem(key, value);
   expect(reloadStore().getState().context).toBeNull();

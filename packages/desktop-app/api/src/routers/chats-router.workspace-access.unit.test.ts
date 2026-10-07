@@ -36,7 +36,6 @@ describe('resolveWorkspaceChatHistoryUserEmailFilter', () => {
     remoteAuthUserEmail => {
       expect(
         resolveWorkspaceChatHistoryUserEmailFilter({
-          workspaceId: 'workspace-1',
           remoteAuthUserEmail,
         })
       ).toBeUndefined();

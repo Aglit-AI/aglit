@@ -2419,11 +2419,6 @@ function FormattedToolRequestAndResponseComponent({
             response={showResponse}
             agentId={executionAgentId}
             sessionId={executionSessionId}
-            workspaceId={
-              typeof execution.metadata?.workspaceId === 'string'
-                ? execution.metadata.workspaceId
-                : undefined
-            }
             deviceId={
               typeof execution.metadata?.deviceId === 'string'
                 ? execution.metadata.deviceId
@@ -2478,11 +2473,6 @@ function FormattedToolRequestAndResponseComponent({
             response={showResponse}
             agentId={executionAgentId}
             sessionId={executionSessionId}
-            workspaceId={
-              typeof execution.metadata?.workspaceId === 'string'
-                ? execution.metadata.workspaceId
-                : undefined
-            }
             deviceId={
               typeof execution.metadata?.deviceId === 'string'
                 ? execution.metadata.deviceId

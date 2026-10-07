@@ -24,7 +24,6 @@ export type EmployeeTaskContinuationScope = {
   employeeId: string;
   sourceDeviceId: string;
   targetDeviceId: string;
-  workspaceId: string;
   agentId: string;
   managerSessionId: string;
   employeeTaskId: string;
@@ -121,7 +120,7 @@ function exact(
   optional: readonly string[] = [],
   fieldPath = '$'
 ): Record<string, unknown> {
-  const parsed = record(value, fieldPath);
+  const { workspaceId: _retiredWorkspaceId, workspace_id: _retiredWorkspaceSelector, ...parsed } = record(value, fieldPath);
   const missing = required.find(key => !Object.prototype.hasOwnProperty.call(parsed, key));
   if (missing)
     throw new EmployeeDelegationValidationError(
@@ -149,7 +148,6 @@ export function parseEmployeeCapacityRequest(value: unknown): EmployeeCapacityRe
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'workspaceId',
     'agentId',
     'requestId',
   ];
@@ -242,7 +240,6 @@ export function parseEmployeeTaskContinuationRequest(value: unknown): {
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'workspaceId',
     'agentId',
     'managerSessionId',
     'employeeTaskId',
@@ -265,7 +262,6 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'workspaceId',
     'agentId',
     'originSessionId',
     'employeeTaskId',
@@ -315,7 +311,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
   if (parsed.senderOrigin !== undefined) {
     const origin = exact(
       parsed.senderOrigin,
-      ['kind', 'title', 'agentId', 'sessionId', 'deviceId', 'workspaceId'],
+      ['kind', 'title', 'agentId', 'sessionId', 'deviceId'],
       ['taskId', 'ticketId'],
       '$.delegation.senderOrigin'
     );
@@ -324,11 +320,10 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
       typeof origin.title !== 'string' ||
       !origin.title.trim() ||
       origin.title.length > 300 ||
-      ['agentId', 'sessionId', 'deviceId', 'workspaceId'].some(
+      ['agentId', 'sessionId', 'deviceId'].some(
         key => !isEmployeeDelegationId(origin[key])
       ) ||
       origin.deviceId !== parsed.sourceDeviceId ||
-      origin.workspaceId !== parsed.workspaceId ||
       (origin.taskId !== undefined && !isEmployeeDelegationId(origin.taskId)) ||
       (origin.ticketId !== undefined &&
         (typeof origin.ticketId !== 'string' || origin.ticketId.length > 100))
@@ -339,6 +334,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
         '$.delegation.senderOrigin'
       );
     }
+    parsed.senderOrigin = origin;
   }
   if (
     hasTicket &&
@@ -439,10 +435,8 @@ export function assertEmployeeTaskArguments(
     'approve_pending_tool',
     'reject_pending_tool',
   ].includes(action);
-  const workspaceField = snakeScope ? 'workspace_id' : 'workspaceId';
   const allowed = [
     'action',
-    ...(action === 'pause_until' ? [] : [workspaceField]),
     'x_aglit_ai_tool_reason',
     'x_aglit_ai_risk_score',
     'x_aglit_ai_approval_request',
@@ -454,12 +448,6 @@ export function assertEmployeeTaskArguments(
       'Unsupported delegated task arguments',
       'unknown_field',
       '$.params.arguments.*'
-    );
-  if (args[workspaceField] !== undefined && args[workspaceField] !== scope.workspaceId)
-    throw new EmployeeDelegationValidationError(
-      'Delegated workspace mismatch',
-      'scope_mismatch',
-      `$.params.arguments.${workspaceField}`
     );
   if (action !== 'create' && args[snakeScope ? 'task_id' : 'taskId'] !== scope.employeeTaskId)
     throw new EmployeeDelegationValidationError(
@@ -534,7 +522,7 @@ export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {
       parsed.method !== 'tools/call' ? '$.method' : '$.params.name'
     );
   const delegation = parseEmployeeTaskDelegation(parsed.delegation);
-  const args = record(params.arguments, '$.params.arguments');
+  const { workspaceId: _retiredWorkspaceId, workspace_id: _retiredWorkspaceSelector, ...args } = record(params.arguments, '$.params.arguments');
   assertEmployeeTaskArguments(args, delegation);
   return {
     method: 'tools/call',

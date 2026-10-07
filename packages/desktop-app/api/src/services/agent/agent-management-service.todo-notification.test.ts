@@ -46,7 +46,7 @@ describe('todo completion notification ownership', () => {
     service.resolveNotificationAgentName = jest.fn().mockResolvedValue('Mike');
     service.resolveNotificationSessionScope = jest
       .fn()
-      .mockReturnValue({ deviceId: 'mike-device', workspaceId: 'team' });
+      .mockReturnValue({ deviceId: 'mike-device',  });
     const send = jest.fn().mockResolvedValue([{ success: true }]);
     service.pushNotificationService = { sendTodoCompletedNotification: send };
     await service.sendTodoCompletedPushNotification(
@@ -71,7 +71,6 @@ describe('todo completion notification ownership', () => {
         imageUrl: '/session-assets/aglit-mike-agent/existing-chat/proof.png',
         allowedNotificationRecipientEmails: ['owner@example.com'],
         deviceId: 'mike-device',
-        workspaceId: 'team',
         taskTicketId: taskContext.taskTicketId,
       })
     );
@@ -122,7 +121,7 @@ describe('nonvisual task completion notification', () => {
         .fn()
         .mockResolvedValue(['owner@example.com']);
       service.resolveNotificationAgentName = jest.fn().mockResolvedValue('Agent');
-      service.resolveNotificationSessionScope = jest.fn().mockReturnValue({ workspaceId: 'team' });
+      service.resolveNotificationSessionScope = jest.fn().mockReturnValue({  });
       const send = jest.fn().mockResolvedValue([{ success: true }]);
       service.pushNotificationService = { sendSessionCompletedNotification: send };
       await service.sendSessionCompletedPushNotification(
@@ -143,7 +142,6 @@ describe('nonvisual task completion notification', () => {
             imageUrl: undefined,
             allowedNotificationRecipientEmails: ['owner@example.com'],
             taskTicketId: 'AGLI-100',
-            workspaceId: 'team',
           })
         );
       }

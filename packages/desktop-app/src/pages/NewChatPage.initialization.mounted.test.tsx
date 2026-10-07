@@ -27,7 +27,6 @@ const state: any = {
   currentView: 'new-chat',
   isDemoComputer: false,
   activeContext: null,
-  workspaceId: null,
   deviceId: null,
   authReady: true,
   view: 'new-chat',
@@ -177,7 +176,7 @@ jest.doMock('../components/chat/live-stream/useAssignedStreamDevices', () => ({
   }),
 }));
 for (const path of [
-  '../components/aglit/RemoteWorkspaceDeviceSelector',
+  '../components/aglit/RemoteEmployeeSelector',
   '../components/aglit/RemoteWorkspaceHeader',
   '../components/aglit/RemoteWorkspaceLoadingState',
   '../components/chat/live-stream/CollapsedStreamPreview',

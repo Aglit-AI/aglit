@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 /**
  * Unified Agent Tool - Consolidated agent management operations
  * Combines: create_or_update_agent, get_agent, list_agents, test_agent
@@ -188,8 +189,7 @@ export class AgentTool extends BaseAgentBuilderTool {
     rawArgs: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (Object.keys(rawArgs).some(key => /workspace/i.test(key)))
-      return this.createErrorResult('Workspace selection is only available during team setup.');
+    rawArgs = omitRetiredWorkspaceSelectors(rawArgs);
     const initialArgs = rawArgs as AgentToolInput;
     const storageManager = container.resolve(FileStorageManager);
     const workspaceScope = await resolveWorkspaceScope(storageManager, rawArgs, context);

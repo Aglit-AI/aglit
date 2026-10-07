@@ -9,7 +9,6 @@ const target = {
   sessionId: 'chat',
   agentId: 'agent',
   deviceId: 'device',
-  workspaceId: 'workspace',
 };
 const approval = (id: string): SessionPausedAction =>
   ({
@@ -25,7 +24,7 @@ const conversation = (approvals: SessionPausedAction[]): SessionConversation =>
   ({
     id: 'chat',
     agentId: 'agent',
-    sessionContext: { deviceId: 'device', workspaceId: 'workspace' },
+    sessionContext: { deviceId: 'device',  },
     pendingApprovals: approvals,
   }) as SessionConversation;
 const item = (id: string): PendingApprovalItem => ({ ...target, approval: approval(id) });

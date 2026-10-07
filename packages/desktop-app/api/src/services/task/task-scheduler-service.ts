@@ -2435,10 +2435,7 @@ export class TaskSchedulerService {
 
     const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
     const agentId = task ? getConfiguredTaskAgentId(task) : undefined;
-    const workspaceId = task
-      ? coerceOptionalString((task as Task & { workspaceId?: unknown }).workspaceId)
-      : undefined;
-    if (!task || !agentId || !workspaceId) return false;
+    if (!task || !agentId) return false;
     const taskRecord = task as Task & {
       ticketId?: unknown;
       requestedByEmail?: unknown;
@@ -2477,7 +2474,7 @@ export class TaskSchedulerService {
 
       const missingSessionId = !coerceOptionalString(config.sessionId);
       const missingAgentId = !coerceOptionalString(config.agentId);
-      const missingWorkspaceId = !coerceOptionalString(config.workspaceId);
+      const hasRetiredRoutingField = 'workspaceId' in config;
       const missingTaskRunId = !coerceOptionalString(config.taskRunId);
       const missingTaskId = !coerceOptionalString(config.taskId);
       // A user can stop a chat before recovery backfills its task identity. That stop is still
@@ -2492,7 +2489,7 @@ export class TaskSchedulerService {
       if (
         !missingSessionId &&
         !missingAgentId &&
-        !missingWorkspaceId &&
+        !hasRetiredRoutingField &&
         !missingTaskRunId &&
         !missingTaskId &&
         !missingTicketId &&
@@ -2504,7 +2501,6 @@ export class TaskSchedulerService {
         ...config,
         ...(missingSessionId ? { sessionId: run.sessionId } : {}),
         ...(missingAgentId ? { agentId } : {}),
-        ...(missingWorkspaceId ? { workspaceId } : {}),
         ...(missingTaskRunId ? { taskRunId: run.id } : {}),
         ...(missingTaskId ? { taskId: task.id } : {}),
         ...(missingTicketId ? { ticketId } : {}),
@@ -2530,7 +2526,6 @@ export class TaskSchedulerService {
         runId: run.id,
         sessionId: run.sessionId,
         agentId,
-        workspaceId,
         repairedFiles,
       });
     }
@@ -5100,12 +5095,14 @@ export class TaskSchedulerService {
     let registeredAgent = await agentManagementService.getAgent(configuredAgentId, {
       skipProviderHydration: true,
     });
-    if (!registeredAgent && task.workspaceId) {
-      registeredAgent = await agentManagementService.getManagedAgentForWorkspace(
-        task.workspaceId,
-        configuredAgentId,
-        { skipProviderHydration: true }
-      );
+    if (!registeredAgent) {
+      const { resolveWorkspaceScope } = await import('../tool/first-party-providers/system/tools/workspace-scope');
+      const team = await resolveWorkspaceScope(container.resolve(FileStorageManager), {});
+      if (team.workspaceId) {
+        registeredAgent = await agentManagementService.getManagedAgentForWorkspace(
+          team.workspaceId, configuredAgentId, { skipProviderHydration: true }
+        );
+      }
     }
     if (!registeredAgent) {
       throw new TaskAgentUnavailableError(task.id, configuredAgentId);
@@ -9353,15 +9350,13 @@ export class TaskSchedulerService {
     continuationId?: string
   ): Promise<void> {
     try {
-      const workspaceId = coerceOptionalString(task.workspaceId);
       const deviceId =
         resolveNotificationRemoteDeviceId() ??
         coerceOptionalString(
           await container.resolve(SystemSettingsService).getSetting<string>('remoteAccessDeviceId')
         );
-      // Routing scope must come from the task and registered runtime identity. Missing scope
-      // never turns into a notification for an arbitrary currently selected workspace/device.
-      if (!workspaceId || !deviceId) return;
+      // Attention keeps the exact task/session owner and registered runtime device.
+      if (!deviceId) return;
       const data: TaskChatReadyData = {
         agentId,
         sessionId,
@@ -9369,7 +9364,6 @@ export class TaskSchedulerService {
         taskRunId: context.runId,
         taskName: task.name,
         ...(task.ticketId ? { ticketId: task.ticketId } : {}),
-        workspaceId,
         deviceId,
         createdAt: new Date().toISOString(),
       };
@@ -9413,7 +9407,6 @@ export class TaskSchedulerService {
           .resolve(AgentManagementService)
           .sendTaskCreatedPushNotification(agentId, agentId, task.id, task.name, {
             ticketId: task.ticketId,
-            workspaceId,
             sessionId,
             toolReason: task.name,
             assignedByName: assignmentAuthor?.displayName,

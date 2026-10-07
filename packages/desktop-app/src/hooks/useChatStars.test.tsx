@@ -44,7 +44,7 @@ jest.mock('../stores/remoteBootstrapStore', () => ({
     }),
 }));
 
-const scope = { workspaceId: 'workspace-a', deviceId: 'device-a' };
+const scope = {  deviceId: 'device-a' };
 const ref = { ...scope, agentId: 'manager', sessionId: 'standup' };
 const summary = {
   id: ref.sessionId,
@@ -191,14 +191,14 @@ it('retains an explicit unstar when the menu remounts with the default designati
   expect(isChatStarred(summary, ref, second.result.current.choices)).toBe(false);
 });
 
-it('hydrates authorized stars across workspaces/devices, retaining server activity', async () => {
+it('hydrates authorized stars across devices, retaining server activity', async () => {
   const summaries = [
-    { ...summary, sessionContext: { workspaceId: 'other', deviceId: 'other-device' } },
+    { ...summary, sessionContext: {  deviceId: 'other-device' } },
   ] as unknown as P1ChatConversationSummary[];
   mockInvoke.mockResolvedValue({
     choices: [
       { ...ref, starred: true },
-      { ...ref, workspaceId: 'other', starred: true },
+      { ...ref, deviceId: 'device-b', starred: true },
     ],
   });
   mockGetChat.mockResolvedValue({
@@ -217,7 +217,6 @@ it('hydrates authorized stars across workspaces/devices, retaining server activi
     'standup',
     'manager',
     { includeMessages: false, includeToolExecutions: false },
-    'workspace-a',
     'device-a'
   );
   expect(hook.result.current.hydrated[0]).toMatchObject({
@@ -231,7 +230,7 @@ it('hydrates authorized stars across workspaces/devices, retaining server activi
 it('does not treat another scoped session with the same ID as the same preference', () => {
   const other = {
     ...summary,
-    sessionContext: { workspaceId: 'other', deviceId: 'other-device', defaultStarred: true },
+    sessionContext: {  deviceId: 'other-device', defaultStarred: true },
   } as P1ChatConversationSummary;
   expect(isChatStarred(other, resolveChatStarRef(other, scope), [{ ...ref, starred: false }])).toBe(
     true
@@ -265,7 +264,6 @@ it('loads the signed-in user’s saved star from another employee while viewing 
   mockGetChat.mockResolvedValue({ conversation: summary });
   const hook = renderHook(() =>
     useChatStars(true, summaries, {
-      workspaceId: 'workspace-miki',
       deviceId: 'device-miki',
     })
   );
@@ -275,7 +273,6 @@ it('loads the signed-in user’s saved star from another employee while viewing 
     ref.sessionId,
     ref.agentId,
     { includeMessages: false, includeToolExecutions: false },
-    ref.workspaceId,
     ref.deviceId
   );
   expect(hook.result.current.hydrated[0].sessionContext).toMatchObject(scope);
@@ -287,7 +284,6 @@ it('does not surface a saved star when its scoped chat read is denied', async ()
   mockGetChat.mockRejectedValue(new Error('Forbidden'));
   const hook = renderHook(() =>
     useChatStars(true, summaries, {
-      workspaceId: 'workspace-miki',
       deviceId: 'device-miki',
     })
   );

@@ -10,7 +10,6 @@ import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 
 export type TaskCollectionScope = {
   deviceId: string;
-  workspaceId: string;
   agentId: string;
 };
 export type TaskDirectoryEmployee = {
@@ -41,7 +40,6 @@ async function loadDirectory(scope: TaskCollectionScope) {
     toolName: 'p1_employee',
     args: {
       action: 'list',
-      ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}),
     },
     ...scope,
     persistExecution: false,
@@ -65,7 +63,6 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
     'task-employees',
     identity.key,
     target.deviceId,
-    target.workspaceId,
     target.agentId,
   ];
   const source = useQuery({
@@ -79,7 +76,6 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
   const collectionScope = manager
     ? {
         deviceId: manager.deviceId,
-        workspaceId: scope.workspaceId,
         agentId: manager.agentId,
       }
     : scope;

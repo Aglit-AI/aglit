@@ -21,10 +21,10 @@ export function isTaskStatusScope(value: unknown): value is TaskStatusScope {
 
 export function taskFilterScopeKey(
   email: string | null | undefined,
-  workspaceId: string | null | undefined
+  deviceId: string | null | undefined
 ): string | null {
   const user = email?.trim().toLowerCase();
-  return user ? JSON.stringify([user, workspaceId?.trim() || 'default']) : null;
+  return user ? JSON.stringify([user, deviceId?.trim() || 'local']) : null;
 }
 
 export function isTaskCycleSelection(value: unknown): value is string {

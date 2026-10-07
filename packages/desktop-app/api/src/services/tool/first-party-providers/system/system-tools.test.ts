@@ -1804,7 +1804,7 @@ describe('SystemToolsProvider approval gating', () => {
       taskService: {
         resolveTaskBySessionId: jest
           .fn()
-          .mockResolvedValue({ id: 'parent', workspaceId: 'workspace' }),
+          .mockResolvedValue({ id: 'parent',  }),
         listTasks: jest.fn().mockResolvedValue([
           {
             id: 'child',
@@ -2206,7 +2206,7 @@ describe('SystemToolsProvider approval gating', () => {
         taskService: {
           resolveTaskBySessionId: jest
             .fn()
-            .mockResolvedValue({ id: 'manager-task', workspaceId: 'workspace' }),
+            .mockResolvedValue({ id: 'manager-task',  }),
           listTasks: jest.fn().mockResolvedValue([
             {
               id: 'employee-task',
@@ -2307,7 +2307,7 @@ describe('SystemToolsProvider approval gating', () => {
       const release = jest
         .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
         .mockResolvedValue({ success: true, errors: [] });
-      const task = { id: 'unfinished-task', status: taskStatus, workspaceId: 'workspace' };
+      const task = { id: 'unfinished-task', status: taskStatus,  };
       const checkCanFinalize = jest.fn().mockResolvedValue({ canFinalize: false });
       const listTasks = jest.fn().mockResolvedValue([{ id: 'unfinished-child', status: 'active' }]);
       const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(undefined);
@@ -3769,7 +3769,6 @@ describe('SystemToolsProvider approval gating', () => {
       taskId: 'task-explicit',
       ticketId: 'AGLE-42',
       ticketNumber: 42,
-      workspaceId: 'workspace-current',
     });
     const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
 
@@ -3777,7 +3776,7 @@ describe('SystemToolsProvider approval gating', () => {
       fs.mkdirSync(sessionDir, { recursive: true });
       fs.writeFileSync(
         path.join(sessionDir, 'session-config.json'),
-        JSON.stringify({ workspaceId: 'workspace-current' }),
+        JSON.stringify({  }),
         'utf-8'
       );
       const provider = createProviderWithStubs({
@@ -3805,7 +3804,6 @@ describe('SystemToolsProvider approval gating', () => {
           sessionId,
           agentId: 'root-agent',
           title: 'Ship notification repair',
-          workspaceId: 'workspace-current',
         })
       );
       expect(parseToolJson<any>(result)).toMatchObject({
@@ -3825,7 +3823,6 @@ describe('SystemToolsProvider approval gating', () => {
       expect(
         JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8'))
       ).toMatchObject({
-        workspaceId: 'workspace-current',
         taskId: 'task-explicit',
         ticketId: 'AGLE-42',
         ticketNumber: 42,

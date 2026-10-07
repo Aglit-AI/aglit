@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import {
   createAuthenticatedUserAuthor,
   withMessageSenderContext,
@@ -486,8 +487,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    if (Object.keys(args).some(key => /workspace/i.test(key)))
-      return this.createErrorResult('Workspace selection is only available during team setup.');
+    args = omitRetiredWorkspaceSelectors(args) as P1ChatInput;
     const rawAction = (args as any).action as unknown;
     if (typeof rawAction === 'string' && rawAction.trim().toLowerCase() === 'create') {
       return this.createErrorResult(
@@ -539,16 +539,14 @@ export class ChatTool extends ChatInvocationTool {
         if (!taskService && 'task_id' in normalizedArgs)
           return this.createErrorResult('Task chat lookup is unavailable. No chat action was performed.');
         if (taskService) {
+          const configuredTeamId = await this.resolveNewChatWorkspaceId({}, context);
           const resolvedArgs = await resolveChatTaskInput(
             normalizedArgs,
-            {
-              workspaceId: await this.resolveNewChatWorkspaceId({}, context),
-              deviceId: getLocalSessionDeviceId(),
-            },
-            async (identifier, workspaceId) =>
-              (await taskService.getTaskForLifecycle(identifier, workspaceId)) ??
+            { deviceId: getLocalSessionDeviceId() },
+            async identifier =>
+              (await taskService.getTaskForLifecycle(identifier, configuredTeamId)) ??
               (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(identifier)
-                ? taskService.resolveTaskByTicketId(identifier.toUpperCase(), workspaceId)
+                ? taskService.resolveTaskByTicketId(identifier.toUpperCase(), configuredTeamId)
                 : null)
           );
           if (resolvedArgs !== normalizedArgs) {

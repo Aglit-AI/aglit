@@ -2162,8 +2162,6 @@ components:
           type: string
         agentId:
           type: string
-        workspaceId:
-          type: string
     TaskRunExecution:
       type: object
       additionalProperties: false
@@ -2189,10 +2187,9 @@ components:
     CanonicalProgressScope:
       type: object
       additionalProperties: false
-      required: [taskId, workspaceId, revision, capturedAt, basis, itemIds]
+      required: [taskId, revision, capturedAt, basis, itemIds]
       properties:
         taskId: { type: string, minLength: 1 }
-        workspaceId: { type: string, minLength: 1 }
         revision: { type: string, minLength: 1 }
         capturedAt: { type: string, format: date-time }
         basis:
@@ -2210,10 +2207,9 @@ components:
     CanonicalDeliveryReview:
       type: object
       additionalProperties: false
-      required: [taskId, workspaceId, acceptedByAgentId, acceptedAt, evidenceId, decision]
+      required: [taskId, acceptedByAgentId, acceptedAt, evidenceId, decision]
       properties:
         taskId: { type: string, minLength: 1 }
-        workspaceId: { type: string, minLength: 1 }
         acceptedByAgentId: { type: string, minLength: 1 }
         acceptedAt: { type: string, format: date-time }
         evidenceId: { type: string, minLength: 1 }
@@ -2392,16 +2388,13 @@ components:
           type: string
         ticketId:
           type: string
-          description: Stable workspace ticket identifier for this task, for example AGLE-1.
+          description: Stable team ticket identifier for this task, for example AGLE-1.
         ticketNumber:
           type: integer
-          description: Monotonic workspace-local ticket number used to build ticketId.
+          description: Monotonic team-local ticket number used to build ticketId.
         delegatedExecution:
           readOnly: true
           $ref: '#/components/schemas/DelegatedTaskExecution'
-        workspaceId:
-          type: string
-          description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
@@ -2617,9 +2610,6 @@ components:
           type: boolean
         systemTaskKey:
           type: string
-        workspaceId:
-          type: string
-          description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
@@ -2712,9 +2702,6 @@ components:
           type: boolean
         systemTaskKey:
           type: string
-        workspaceId:
-          type: string
-          description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
           nullable: true

@@ -14,12 +14,14 @@ import {
 } from './canonical-work-progress';
 
 const asOf = '2026-10-03T02:00:00.000Z';
+jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({
+  resolveWorkspaceScope: jest.fn(async () => ({  })),
+}));
 const original = '2026-10-03T01:00:00.000Z';
 const task = (id = 'task-1', overrides: Partial<Task> = {}): Task =>
   ({
     id,
     name: id,
-    workspaceId: 'workspace-a',
     status: 'active',
     trigger: [],
     sequence: {
@@ -35,7 +37,6 @@ const task = (id = 'task-1', overrides: Partial<Task> = {}): Task =>
   }) as Task;
 const scope = (owner: Task, ids = ['a', 'b']): OriginalProgressScope => ({
   taskId: owner.id,
-  workspaceId: owner.workspaceId!,
   revision: 'original-v1',
   capturedAt: original,
   basis: owner.kind === 'project' ? 'accepted_canonical_deliverables' : 'original_acceptance_todos',
@@ -125,12 +126,12 @@ describe('canonical acceptance progress', () => {
       reason: 'original_items_missing',
     });
   });
-  it('rejects mismatched tenant scope, duplicate original records, and cancelled tasks', () => {
+  it('rejects mismatched task scope, duplicate original records, and cancelled tasks', () => {
     const owner = task();
     expect(
       projectAcceptanceTodos(
         owner,
-        { ...scope(owner), workspaceId: 'workspace-b' },
+        { ...scope(owner), taskId: 'other-task' },
         [completed('a'), completed('b')],
         asOf
       ).percentageComplete
@@ -161,7 +162,6 @@ describe('canonical project delivery', () => {
   });
   const accepted = {
     taskId: 'a',
-    workspaceId: project.workspaceId!,
     acceptedByAgentId: 'manager',
     acceptedAt: original,
     evidenceId: 'review-proof',
@@ -236,7 +236,7 @@ describe('canonical project delivery', () => {
   });
   it('returns unavailable for missing or foreign canonical items and incomplete review evidence', () => {
     for (const child of [
-      { ...managerChild, workspaceId: 'other' },
+      { ...managerChild, id: 'other-task' },
       { ...managerChild, parentTaskId: 'other' },
       { ...managerChild, delegatedExecution: { role: 'employee' } as Task['delegatedExecution'] },
     ])
@@ -294,6 +294,23 @@ describe('bounded canonical readback and persistence', () => {
       progress: { completed: 1, total: 2, scopeRevision: original },
     });
     expect(storage.put).toHaveBeenCalledTimes(2);
+    for (const value of records.values()) {
+      if (value && typeof value === 'object') expect(value).not.toHaveProperty('workspaceId');
+    }
+  });
+  it('reads legacy evidence through configured team keys without rewriting on GET', async () => {
+    const owner = task();
+    records.set(JSON.stringify(['workspace-a', owner.id]), {
+      ...scope(owner, ['a']),
+    });
+    records.set(JSON.stringify(['other-team', owner.id]), {
+      ...scope(owner, ['missing']),
+    });
+    await fs.writeFile(path.join(directory, 'todo-list.json'), JSON.stringify({ items: [completed('a')] }));
+    const result = await attachCanonicalProgress(storage, [owner], () => directory, jest.fn(), asOf);
+    expect(result[0].percentageComplete).toBe(100);
+    expect(storage.put).not.toHaveBeenCalled();
+    expect(storage.get).toHaveBeenCalledTimes(2);
   });
   it('does not backfill old mutable checklists or turn later tasks into owners of old evidence', async () => {
     const owner = task();
@@ -325,7 +342,7 @@ describe('bounded canonical readback and persistence', () => {
     const getter = jest.fn();
     await attachCanonicalProgress(storage, [task()], () => directory, getter, asOf);
     expect(getter).not.toHaveBeenCalled();
-    expect(storage.get).toHaveBeenCalledTimes(1);
+    expect(storage.get).toHaveBeenCalledTimes(2);
     await expect(
       attachCanonicalProgress(
         storage,
@@ -339,9 +356,7 @@ describe('bounded canonical readback and persistence', () => {
   it('records original project scope, review, revocation and deployment independently', async () => {
     const project = task('project', { kind: 'project' });
     const child = task('a', { parentTaskId: project.id });
-    const getter = jest.fn(async (id: string, workspace: string) =>
-      id === child.id && workspace === child.workspaceId ? child : null
-    );
+    const getter = jest.fn(async (id: string) => id === child.id ? child : null);
     const read = async () =>
       (await attachCanonicalProgress(storage, [project], () => directory, getter, asOf))[0]
         .progress!;
@@ -419,7 +434,7 @@ describe('bounded canonical readback and persistence', () => {
       recordProjectProgress(storage, project, 'employee', declare, jest.fn(), original)
     ).rejects.toThrow('authorization');
     for (const child of [
-      task('a', { parentTaskId: project.id, workspaceId: 'other' }),
+      task('a', { parentTaskId: 'other-project' }),
       task('a', {
         parentTaskId: project.id,
         delegatedExecution: { role: 'employee' } as Task['delegatedExecution'],

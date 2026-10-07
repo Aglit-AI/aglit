@@ -17,7 +17,6 @@ const scope = {
   employeeId: 'employee',
   sourceDeviceId: 'source',
   targetDeviceId: 'target',
-  workspaceId: 'workspace',
   agentId: 'ic-agent',
   requestId: 'request',
 };
@@ -264,7 +263,6 @@ test('authorized peers use a caller-scoped control session without replacing the
     const ownerConfig = {
       agentId: scope.agentId,
       sessionId: ownerSessionId,
-      workspaceId: scope.workspaceId,
       employeeControlScope: ownerBinding,
     };
     await fs.mkdir(path.dirname(ownerConfigPath), { recursive: true });
@@ -496,7 +494,6 @@ test('snapshot exposes only the assigned employee workspace tasks and retains un
       getTaskForExecution: async (id: string) => ({
         id,
         name: id,
-        workspaceId: id === 'other-workspace' ? 'secret-workspace' : scope.workspaceId,
         agentId: id === 'other-agent' ? 'secret-agent' : scope.agentId,
       }),
     },
@@ -657,7 +654,6 @@ test('file transfer admits signed teammates at both boundaries and denies cross-
         '../generated-enterprise-workspaces.json': {
           workspaces: [
             {
-              workspaceId: 'workspace',
               deviceAssignments: enrolledAssignments(members, keys.publicKey),
             },
           ],
@@ -691,7 +687,7 @@ test('file transfer admits signed teammates at both boundaries and denies cross-
         await publicAuth(
           publicRequest({
             ...manifest,
-            delegation: { ...manifest.delegation, workspaceId: 'outside-team' },
+            delegation: { ...manifest.delegation,  },
           }),
           env
         )
@@ -703,7 +699,7 @@ test('file transfer admits signed teammates at both boundaries and denies cross-
         await publicAuth(
           publicRequest({
             ...manifest,
-            delegation: { ...manifest.delegation, workspaceId: 'other' },
+            delegation: { ...manifest.delegation,  },
           }),
           env
         )

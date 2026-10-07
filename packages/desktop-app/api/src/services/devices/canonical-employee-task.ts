@@ -100,7 +100,6 @@ export async function ensureCanonicalManagerTask(
     : reference.projectTaskId ?? undefined;
   const key = JSON.stringify([
     scope.sourceDeviceId,
-    scope.workspaceId,
     scope.employeeTaskId,
     parentTaskId,
     managerAgentId,
@@ -127,7 +126,6 @@ export async function ensureCanonicalManagerTask(
       const parent = await tasks.getTaskForExecution(id);
       if (
         !parent ||
-        parent.workspaceId !== scope.workspaceId ||
         (parent.sequence.tool.config as { agentId?: string }).agentId !== managerAgentId
       ) {
         throw new Error('Canonical delegation parent does not belong to the manager');
@@ -140,7 +138,6 @@ export async function ensureCanonicalManagerTask(
     let task = await tasks.getTaskForExecution(scope.employeeTaskId);
     if (task) {
       if (
-        task.workspaceId !== scope.workspaceId ||
         !task.delegatedExecution ||
         Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
           ([field, value]) =>
@@ -170,7 +167,6 @@ export async function ensureCanonicalManagerTask(
           input.name ?? snapshot?.name ?? reference.handoff?.task_name ?? 'Delegated task'
         ),
         description: String(input.description ?? snapshot?.description ?? ''),
-        workspaceId: scope.workspaceId,
         ...(parentTaskId ? { parentTaskId } : {}),
         requestedByEmail: scope.requestedByEmail,
         categories: Array.isArray(input.categories)
@@ -341,7 +337,6 @@ export async function migrateCanonicalManagerTaskReceipts(
         );
         const scope = reference.delegation;
         if (
-          scope.workspaceId !== workspaceId ||
           scope.managerEmployeeId !== manager.employeeId ||
           scope.sourceDeviceId !== deviceId ||
           !reports.some(

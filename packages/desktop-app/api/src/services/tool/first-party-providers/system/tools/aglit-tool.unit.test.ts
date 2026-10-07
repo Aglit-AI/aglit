@@ -9,7 +9,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(container, "resolve").mockReturnValue({} as any);
   (resolveWorkspaceScope as jest.Mock).mockResolvedValue({
-    workspaceId: "team-workspace",
   });
   (callLocalSdkIpc as jest.Mock).mockResolvedValue({ success: true });
 });

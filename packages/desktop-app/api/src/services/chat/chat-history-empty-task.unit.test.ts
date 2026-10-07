@@ -40,7 +40,6 @@ it('opens an empty task project chat while leaving unrelated empty sessions abse
           agentId,
           sessionId,
           taskId,
-          workspaceId: 'ws-project',
           title: 'Notification center',
         })
       );
@@ -59,7 +58,7 @@ it('opens an empty task project chat while leaving unrelated empty sessions abse
     );
     expect(await service.getConversationById('project-chat', agentId)).toMatchObject({
       id: 'project-chat',
-      sessionContext: { taskId: 'project-task', workspaceId: 'ws-project' },
+      sessionContext: { taskId: 'project-task',  },
       messages: [],
       toolExecutions: [],
     });

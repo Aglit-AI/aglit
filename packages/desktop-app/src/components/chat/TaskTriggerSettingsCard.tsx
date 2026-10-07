@@ -13,7 +13,6 @@ type Props = {
   sessionId: string;
   agentId: string;
   deviceId?: string | null;
-  workspaceId?: string | null;
 };
 
 type Trigger = {
@@ -62,14 +61,12 @@ export function TaskTriggerSettingsCard({
   sessionId,
   agentId,
   deviceId,
-  workspaceId,
 }: Props) {
   const identity = useTaskQueryIdentity();
   const query = useQuery({
     queryKey: [
       'chat-task-triggers',
       identity.key,
-      workspaceId || 'local-workspace',
       deviceId || 'local-device',
       agentId,
       sessionId,
@@ -83,7 +80,6 @@ export function TaskTriggerSettingsCard({
         agentId,
         sessionId,
         ...(deviceId ? { deviceId } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
         persistExecution: false,
         x_aglit_ai_tool_reason: 'UI: Read task triggers',
         x_aglit_ai_risk_score: 10,
@@ -115,7 +111,6 @@ export function TaskTriggerSettingsCard({
         sessionId,
         agentId,
         deviceId,
-        workspaceId,
         query.data.triggers,
       ])}
       task={query.data}
@@ -126,7 +121,6 @@ export function TaskTriggerSettingsCard({
           agentId,
           sessionId,
           ...(deviceId ? { deviceId } : {}),
-          ...(workspaceId ? { workspaceId } : {}),
           x_aglit_ai_tool_reason: 'UI: Disable task triggers',
           x_aglit_ai_risk_score: 10,
         });

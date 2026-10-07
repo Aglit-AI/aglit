@@ -58,7 +58,7 @@ jest.mock('../../api/runtime-api', () => ({
 }));
 
 jest.mock('../../config/remote-runtime', () => ({
-  getRemoteRuntime: () => ({ workspaceId: null, deviceId: null }),
+  getRemoteRuntime: () => ({  deviceId: null }),
 }));
 
 jest.mock('../../i18n', () => ({

@@ -83,7 +83,6 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   /** Minted only by this consolidated middleware for participant receipt routes. */
   authorizedViewedUpdate?: {
     deviceId: string;
-    workspaceId: string;
     agentId: string;
     sessionId: string;
     participantEmail: string;
@@ -92,7 +91,6 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   /** Set only after consolidated remote authorization completes; never read routing input as proof. */
   authorizedSessionEventScope?: {
     deviceId: string;
-    workspaceIds: ReadonlySet<string>;
     /** Installed by consolidated session authorization; absent means deny attention. */
     canAccessAttention?: (input: {
       agentId: string;
@@ -2300,7 +2298,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               viewerEmail: participantEmail,
               localOwnerEmail,
               recipientEmails: [],
-              workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
             })
           ) {
             res.status(403).json({ error: 'Session access denied' });
@@ -2308,7 +2305,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
           req.authorizedViewedUpdate = Object.freeze({
             deviceId: requestedDeviceId,
-            workspaceId: requestedWorkspaceId,
             agentId,
             sessionId,
             participantEmail,
@@ -2324,14 +2320,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           ) {
             req.authorizedSessionEventScope = {
               deviceId: requestedDeviceId,
-              workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
               canAccessAttention: input => {
                 try {
                   return canReceiveSessionAttention(attentionStorage, {
                     ...input,
                     viewerEmail: req.remoteUser?.email ?? '',
                     localOwnerEmail,
-                    workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
                   });
                 } catch {
                   return false;

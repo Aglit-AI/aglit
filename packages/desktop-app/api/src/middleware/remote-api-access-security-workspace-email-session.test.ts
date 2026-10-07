@@ -101,7 +101,6 @@ describe('registered device request scope', () => {
     const { res, next } = await run({
       registeredDeviceId: 'phone',
       agentId: 'agle',
-      workspaceId: 'workspace',
       deviceId: 'laptop',
     });
     expect(res.statusCode).toBe(403);
@@ -118,7 +117,7 @@ describe('remote-api-access-security-middleware workspace email session identity
       body: {
         params: {
           name: 'p1_task',
-          arguments: { action: 'get_reviewers', workspace_id: 'workspace-a' },
+          arguments: { action: 'get_reviewers',  },
         },
       },
     };
@@ -127,19 +126,19 @@ describe('remote-api-access-security-middleware workspace email session identity
     expect(
       __testOnly__.hasConflictingToolWorkspace({
         ...request,
-        query: { workspaceId: 'workspace-b' },
+        query: {  },
       })
     ).toBe(true);
     expect(
       __testOnly__.hasConflictingToolWorkspace({
         ...request,
-        params: { workspaceId: 'workspace-b' },
+        params: {  },
       })
     ).toBe(true);
     expect(
       __testOnly__.hasConflictingToolWorkspace({
         ...request,
-        body: { ...request.body, workspaceId: 'workspace-b' },
+        body: { ...request.body,  },
       })
     ).toBe(true);
   });
@@ -170,7 +169,6 @@ describe('remote-api-access-security-middleware workspace email session identity
       )
     ).toEqual({
       deviceId: 'device_123',
-      workspaceId: null,
     });
   });
 
@@ -209,7 +207,6 @@ describe('remote-api-access-security-middleware workspace email session identity
           authMode: 'email',
           authenticatedEmail: 'Test@Anthropic.com',
           aglitAccess: {
-            workspaceId: 'ws_workspace_1',
           },
         },
         requestedWorkspaceId: 'ws_workspace_1',
@@ -226,7 +223,6 @@ describe('remote-api-access-security-middleware workspace email session identity
           authMode: 'email',
           authenticatedEmail: 'Test@Anthropic.com',
           aglitAccess: {
-            workspaceId: 'ws_workspace_1',
           },
         },
         requestedWorkspaceId: 'aglref_ws_workspace_1',
@@ -243,7 +239,6 @@ describe('remote-api-access-security-middleware workspace email session identity
           authMode: 'email',
           authenticatedEmail: 'test@anthropic.com',
           aglitAccess: {
-            workspaceId: 'ws_workspace_2',
           },
         },
         requestedWorkspaceId: 'ws_workspace_1',
@@ -260,7 +255,6 @@ describe('remote-api-access-security-middleware workspace email session identity
           authMode: 'email',
           authenticatedEmail: 'test@anthropic.com',
           aglitAccess: {
-            workspaceId: 'ws_workspace_1',
           },
         },
         requestedWorkspaceId: 'ws_workspace_1',
@@ -277,7 +271,6 @@ describe('remote-api-access-security-middleware workspace email session identity
           authMode: 'api_key',
           authenticatedEmail: 'test@anthropic.com',
           aglitAccess: {
-            workspaceId: 'ws_workspace_1',
           },
         },
         requestedWorkspaceId: 'ws_workspace_1',

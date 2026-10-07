@@ -83,7 +83,7 @@ const registeredDevices = {
 };
 function roster(
   deviceId: string,
-  workspaceIdSource = 'session',
+  workspaceIdSource = 'device',
   overrides: Record<string, unknown> = {}
 ) {
   const module = { exports: {} as any };
@@ -99,7 +99,6 @@ function roster(
     FileStorageManager: 'storage',
     RemoteAccessService: 'remote',
     resolveWorkspaceScope: async (_storage: unknown, input: any) => ({
-      workspaceId: input.workspaceId || 'workspace',
       workspaceIdSource,
     }),
     getDeviceId: () => { throw new Error('Hardware identity must not resolve roster routing'); },
@@ -197,19 +196,24 @@ test('employee sees self, manager, and teammate hardware without report inventor
   );
 });
 
-test('missing, default, mismatched agent/device and cross-workspace scopes fail closed', async () => {
+test('sessionless directory resolves the team but still requires a registered roster actor', async () => {
+  const result = normalize(await roster('worker-laptop', 'default')({ agentId: 'worker-agent' }));
+  assert.equal(result.self.employee_id, 'worker');
+  await assert.rejects(
+    roster('foreign', 'default')({ agentId: 'worker-agent' }),
+    /not assigned/
+  );
+});
+
+test('missing agents and devices outside the team fail closed', async () => {
   await assert.rejects(roster('worker-laptop')(), /requires/);
   await assert.rejects(
-    roster('worker-laptop', 'default')({ agentId: 'worker-agent', sessionId: 'existing' }),
-    /explicit or session/
-  );
-  await assert.rejects(
-    roster('worker-laptop')({ agentId: 'peer-agent', sessionId: 'existing' }),
+    roster('worker-laptop')({ agentId: 'foreign-agent', sessionId: 'existing' }),
     /not assigned/
   );
   await assert.rejects(
-    roster('worker-laptop')({ agentId: 'worker-agent', sessionId: 'existing' }, 'other'),
-    /primary laptop/
+    roster('foreign')({ agentId: 'worker-agent', sessionId: 'existing' }),
+    /not assigned/
   );
 });
 
@@ -235,7 +239,7 @@ test('fresh oversight reads only current capacity, without historical receipts o
           tasks: [{ task_id: 'current', name: 'Current work' }],
         };
       },
-    })({ agentId: 'manager-agent', sessionId: 'existing' }, undefined, true)
+    })({ agentId: 'manager-agent', sessionId: 'existing' }, true)
   );
   assert.deepEqual(observed.sort(), ['peer', 'worker']);
   for (const employee of result.employees) {
@@ -247,7 +251,6 @@ test('fresh oversight reads only current capacity, without historical receipts o
 test('cached roster is a bounded recent summary and does not create or update tasks', async () => {
   const references = Array.from({ length: 35 }, (_, i) => ({
     delegation: {
-      workspaceId: 'workspace',
       managerEmployeeId: 'manager',
       sourceDeviceId: 'manager-laptop',
       employeeId: 'worker',

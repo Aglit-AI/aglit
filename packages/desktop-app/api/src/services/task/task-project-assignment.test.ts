@@ -3,7 +3,7 @@ import type { Task } from '@aglit-ai/types';
 import { planTaskProjectAssignment } from './task-project-assignment';
 
 const now = '2026-10-01T10:00:00.000Z';
-const project = { id: 'mobile-project', kind: 'project', workspaceId: 'team-a' } as Task;
+const project = { id: 'mobile-project', kind: 'project' } as Task;
 const task = (id: string, fields: Partial<Task> = {}): Task =>
   ({
     id,
@@ -35,7 +35,7 @@ const task = (id: string, fields: Partial<Task> = {}): Task =>
 it('adopts a legacy root and its legacy descendants without flattening or normalizing history', () => {
   const root = task('root');
   const child = task('child', { parentTaskId: root.id, status: 'paused' });
-  const grandchild = task('grandchild', { parentTaskId: child.id, workspaceId: 'team-a' });
+  const grandchild = task('grandchild', { parentTaskId: child.id });
   const unrelated = task('unrelated');
   const updates = planTaskProjectAssignment(
     [root, child, grandchild, unrelated],
@@ -45,34 +45,31 @@ it('adopts a legacy root and its legacy descendants without flattening or normal
     now
   );
   expect(updates).toEqual([
-    { ...root, workspaceId: 'team-a', parentTaskId: project.id, updatedAt: now },
-    { ...child, workspaceId: 'team-a', updatedAt: now },
+    { ...root, parentTaskId: project.id, updatedAt: now },
   ]);
-  expect(updates[1].parentTaskId).toBe(root.id);
+  expect(child.parentTaskId).toBe(root.id);
   expect(root.workspaceId).toBeUndefined();
   expect(updates[0].sequence).toBe(root.sequence);
   expect(updates[0].delegatedExecution).toBe(root.delegatedExecution);
 });
 
-it('repairs a missing-scope child through an already assigned scoped root', () => {
-  const root = task('root', { workspaceId: 'team-a', parentTaskId: project.id });
+it('preserves an already assigned root and its descendants without metadata writes', () => {
+  const root = task('root', { parentTaskId: project.id });
   const child = task('child', { parentTaskId: root.id });
-  expect(planTaskProjectAssignment([root, child], root, project, 'team-a', now)).toEqual([
-    { ...child, workspaceId: 'team-a', updatedAt: now },
-  ]);
+  expect(planTaskProjectAssignment([root, child], root, project, 'team-a', now)).toEqual([]);
 });
 
-it.each([
-  [task('root', { workspaceId: 'team-b' }), []],
-  [task('root'), [task('child', { parentTaskId: 'root', workspaceId: 'team-b' })]],
-  [task('root', { source: 'workspace:team-b' }), []],
-])('rejects foreign tree scope before producing metadata writes', (root, descendants) => {
-  expect(() =>
-    planTaskProjectAssignment([root, ...descendants], root, project, 'team-a', now)
-  ).toThrow('same workspace');
+it('ignores and removes legacy selectors in an already authorized local tree', () => {
+  const root = task('root', {  });
+  const child = task('child', { parentTaskId: root.id,  });
+  const updates = planTaskProjectAssignment([root, child], root, project, 'team-a', now);
+  expect(updates).toHaveLength(2);
+  expect(updates[0]).toMatchObject({ id: root.id, parentTaskId: project.id });
+  expect(updates[1]).toMatchObject({ id: child.id, parentTaskId: root.id });
+  updates.forEach(update => expect(update).not.toHaveProperty('workspaceId'));
 });
 
-it.each(['', 'team-b'])('rejects a project outside authenticated scope: %s', scope => {
+it.each([''])('requires configured team authorization: %s', scope => {
   const root = task('root');
   expect(() => planTaskProjectAssignment([root], root, project, scope, now)).toThrow(
     'authorized workspace'
@@ -96,7 +93,7 @@ it.each(['root', 'child'])(
   managedId => {
     const root = task('root');
     const child = task('child', { parentTaskId: root.id });
-    const managed = { managedSource: { workspaceId: 'team-a' } };
+    const managed = { managedSource: {  } };
     const records = [root, child].map(t => (t.id === managedId ? { ...t, ...managed } : t));
     expect(() => planTaskProjectAssignment(records, records[0], project, 'team-a', now)).toThrow(
       'Managed pointer'
@@ -104,10 +101,9 @@ it.each(['root', 'child'])(
   }
 );
 
-it('does not move an unscoped legacy task out of a foreign workspace project', () => {
-  const foreignProject = { ...project, id: 'foreign', workspaceId: 'team-b' };
-  const root = task('root', { parentTaskId: foreignProject.id });
-  expect(() =>
-    planTaskProjectAssignment([root, foreignProject], root, project, 'team-a', now)
-  ).toThrow('same workspace');
+it('moves an authorized root between local projects while preserving its history', () => {
+  const previousProject = { ...project, id: 'previous' };
+  const root = task('root', { parentTaskId: previousProject.id });
+  expect(planTaskProjectAssignment([root, previousProject], root, project, 'team-a', now))
+    .toEqual([{ ...root, parentTaskId: project.id, updatedAt: now }]);
 });

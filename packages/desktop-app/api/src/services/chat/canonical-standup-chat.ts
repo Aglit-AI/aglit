@@ -6,7 +6,6 @@ import { ensureSessionTimeline } from './session-timeline-log';
 
 export type CanonicalStandupChatInput = {
   taskId: string;
-  workspaceId: string;
   deviceId: string;
   agentId: string;
   title: string;
@@ -39,17 +38,17 @@ export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInpu
   sessionPath: string;
   created: boolean;
 }> {
-  for (const field of ['taskId', 'workspaceId', 'deviceId', 'agentId'] as const) {
+  for (const field of ['taskId', 'deviceId', 'agentId'] as const) {
     assertIdentity(input[field], field);
   }
   if (input.canonicalSessionId !== undefined) assertIdentity(input.canonicalSessionId, 'sessionId');
   const bindingKey = createHash('sha256')
-    .update(JSON.stringify([input.workspaceId, input.deviceId, input.agentId, input.taskId]))
+    .update(JSON.stringify([input.deviceId, input.agentId, input.taskId]))
     .digest('hex');
   let sessionId =
     input.canonicalSessionId ??
     `standup-${createHash('sha256')
-      .update(JSON.stringify([input.workspaceId, input.deviceId, input.agentId, input.taskId]))
+      .update(JSON.stringify([input.deviceId, input.agentId, input.taskId]))
       .digest('hex')
       .slice(0, 40)}`;
   let sessionPath = input.resolveSessionPath(sessionId);
@@ -63,10 +62,14 @@ export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInpu
           'utf8'
         )
       );
-      const bound = index.bindings?.[bindingKey];
+      const bound = index.bindings?.[bindingKey] ?? Object.values(index.bindings ?? {})
+        .slice(0, 1000)
+        .find((entry: any) => entry && ['taskId', 'deviceId', 'agentId'].every(
+          field => entry[field] === input[field as keyof CanonicalStandupChatInput]
+        )) as Record<string, any> | undefined;
       if (
         bound &&
-        ['taskId', 'workspaceId', 'deviceId', 'agentId'].every(
+        ['taskId', 'deviceId', 'agentId'].every(
           field => bound[field] === input[field as keyof CanonicalStandupChatInput]
         )
       ) {
@@ -84,7 +87,6 @@ export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInpu
   await fs.promises.mkdir(sessionPath, { recursive: true });
   const identity = {
     taskId: input.taskId,
-    workspaceId: input.workspaceId,
     deviceId: input.deviceId,
     agentId: input.agentId,
     sessionId,
@@ -115,7 +117,13 @@ export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInpu
     { bindings: { [bindingKey]: identity } },
     current => ({
       bindings: {
-        ...((current.bindings as Record<string, unknown>) ?? {}),
+        ...Object.fromEntries(Object.entries((current.bindings as Record<string, unknown>) ?? {}).map(
+          ([key, entry]) => {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [key, entry];
+            const { workspaceId: _legacyWorkspaceId, ...binding } = entry as Record<string, unknown>;
+            return [key, binding];
+          }
+        )),
         [bindingKey]: identity,
       },
     })
@@ -141,7 +149,7 @@ export async function readCanonicalStandupSessionNames(parent: string): Promise<
     if (!reference || typeof reference !== 'object') continue;
     const ref = reference as Record<string, unknown>;
     try {
-      for (const field of ['taskId', 'workspaceId', 'deviceId', 'agentId', 'sessionId']) {
+      for (const field of ['taskId', 'deviceId', 'agentId', 'sessionId']) {
         if (typeof ref[field] !== 'string') throw new Error('Invalid reference');
         assertIdentity(ref[field] as string, field);
       }
@@ -153,7 +161,7 @@ export async function readCanonicalStandupSessionNames(parent: string): Promise<
       );
       if (
         config.defaultStarred === true &&
-        Object.entries(ref).every(([key, value]) => config[key] === value)
+        ['taskId', 'deviceId', 'agentId', 'sessionId'].every(key => config[key] === ref[key])
       )
         names.push(ref.sessionId as string);
     } catch {

@@ -31,7 +31,7 @@ describe('resolveNotificationSessionScope', () => {
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       path.join(sessionPath, 'session-config.json'),
-      JSON.stringify({ workspaceId: 'workspace-1' })
+      JSON.stringify({  })
     );
     const storageManager = {
       peek: () => undefined,
@@ -40,7 +40,7 @@ describe('resolveNotificationSessionScope', () => {
 
     expect(
       resolveNotificationSessionScope(storageManager as any, 'agent-1', 'session-1')
-    ).toEqual({ deviceId: 'device-1', workspaceId: 'workspace-1' });
+    ).toEqual({ deviceId: 'device-1',  });
   });
 
   it.each([
@@ -53,7 +53,7 @@ describe('resolveNotificationSessionScope', () => {
     const sessionPath = path.join(userData, 'agents', 'agent-1', 'sessions', 'session-1');
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(path.join(sessionPath, 'session-config.json'), JSON.stringify({
-      workspaceId: 'workspace-1', remoteAuth,
+       remoteAuth,
     }));
     try {
       const storage = { peek: () => undefined,
@@ -87,7 +87,7 @@ describe('resolveNotificationSessionScope', () => {
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       path.join(sessionPath, 'session-config.json'),
-      JSON.stringify({ workspaceId: 'workspace-1', taskId: 'task-1' })
+      JSON.stringify({  taskId: 'task-1' })
     );
     fs.writeFileSync(
       path.join(userData, 'tasks.json'),
@@ -108,7 +108,6 @@ describe('resolveNotificationSessionScope', () => {
       resolveNotificationSessionScope(storageManager as any, 'agent-1', 'session-1')
     ).toEqual({
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       allowedNotificationRecipientEmails: ['requester@example.com', 'teammate@example.com'],
     });
   });
@@ -128,7 +127,6 @@ describe('resolveNotificationSessionScope', () => {
       JSON.stringify({
         'task:task-1': {
           id: 'task-1',
-          workspaceId: 'workspace-from-task',
         },
       })
     );
@@ -139,7 +137,7 @@ describe('resolveNotificationSessionScope', () => {
 
     expect(
       resolveNotificationSessionScope(storageManager as any, 'agent-1', 'session-1')
-    ).toEqual({ deviceId: 'device-1', workspaceId: 'workspace-from-task' });
+    ).toEqual({ deviceId: 'device-1',  });
   });
 
   it('fails closed when explicit recipients exist without a requester identity', () => {
@@ -150,7 +148,7 @@ describe('resolveNotificationSessionScope', () => {
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       path.join(sessionPath, 'session-config.json'),
-      JSON.stringify({ workspaceId: 'workspace-1', taskId: 'task-1' })
+      JSON.stringify({  taskId: 'task-1' })
     );
     fs.writeFileSync(
       path.join(userData, 'tasks.json'),
@@ -168,6 +166,6 @@ describe('resolveNotificationSessionScope', () => {
 
     expect(
       resolveNotificationSessionScope(storageManager as any, 'agent-1', 'session-1')
-    ).toEqual({ deviceId: 'device-1', workspaceId: 'workspace-1' });
+    ).toEqual({ deviceId: 'device-1',  });
   });
 });

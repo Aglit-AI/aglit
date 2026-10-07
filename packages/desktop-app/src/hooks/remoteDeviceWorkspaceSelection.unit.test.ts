@@ -110,8 +110,8 @@ describe('selectRemoteDeviceMetadataCandidates', () => {
 describe('resolveRemoteManagedWorkspaceReference', () => {
   const device = {
     managedWorkspaces: [
-      { workspaceId: 'workspace-agle', slug: 'aglit-workspace' },
-      { workspaceId: 'workspace-other', slug: 'other-workspace' },
+      {  slug: 'aglit-workspace' },
+      {  slug: 'other-workspace' },
     ],
   };
 

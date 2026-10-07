@@ -685,7 +685,6 @@ describe('AgentManagementService approval resume handling', () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
     jest.spyOn(service, 'resolveNotificationSessionScope').mockReturnValue({
-      workspaceId: 'aglit-workspace',
     });
     jest.spyOn(service, 'getManagedSnapshotSafely').mockResolvedValue({
       references: [
@@ -708,12 +707,10 @@ describe('AgentManagementService approval resume handling', () => {
     ).resolves.toBe('Agle');
     await expect(
       service.resolveNotificationAgentName('aglit-agle-agent', 'Lucas', {
-        workspaceId: 'aglit-workspace',
       })
     ).resolves.toBe('Agle');
     await expect(
       service.resolveNotificationAgentName('lucas-specialist', 'Lucas', {
-        workspaceId: 'aglit-workspace',
       })
     ).resolves.toBe('Lucas');
     await expect(service.resolveNotificationAgentName('root-agent', 'Lucas')).resolves.toBe(
@@ -734,7 +731,6 @@ describe('AgentManagementService approval resume handling', () => {
       taskId: 'task-1',
       taskName: 'Validate stream input',
       taskTicketId: 'AGLE-1802',
-      workspaceId: 'aglit-workspace',
       assignedAgentId: 'root-agent',
     });
     jest.spyOn(service, 'resolveNotificationSessionOwner').mockReturnValue({
@@ -745,7 +741,6 @@ describe('AgentManagementService approval resume handling', () => {
       .spyOn(service, 'resolveNotificationRecipientEmails')
       .mockResolvedValue(['owner@example.com']);
     jest.spyOn(service, 'resolveNotificationSessionScope').mockReturnValue({
-      workspaceId: 'aglit-workspace',
       deviceId: 'device-1',
     });
     jest.spyOn(service, 'getManagedSnapshotSafely').mockResolvedValue({
@@ -778,7 +773,6 @@ describe('AgentManagementService approval resume handling', () => {
       'Need input',
       expect.objectContaining({
         agentName: 'Agle',
-        workspaceId: 'aglit-workspace',
         taskTicketId: 'AGLE-1802',
       })
     );
@@ -795,7 +789,6 @@ describe('AgentManagementService approval resume handling', () => {
     jest.spyOn(service, 'getCurrentUserAccessToken').mockResolvedValue(null);
     jest.spyOn(service, 'resolveNotificationTaskContext').mockResolvedValue({
       taskId: 'task-1',
-      workspaceId: 'aglit-workspace',
       assignedAgentId: 'root-agent',
     });
     jest.spyOn(service, 'resolveNotificationSessionOwner').mockReturnValue({
@@ -808,7 +801,6 @@ describe('AgentManagementService approval resume handling', () => {
     const resolveNotificationSessionScope = jest
       .spyOn(service, 'resolveNotificationSessionScope')
       .mockReturnValue({
-        workspaceId: 'aglit-workspace',
         deviceId: 'device-1',
       });
     jest.spyOn(service, 'getManagedSnapshotSafely').mockResolvedValue({

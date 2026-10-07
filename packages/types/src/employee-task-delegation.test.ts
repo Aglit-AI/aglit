@@ -15,7 +15,6 @@ const delegation = {
   employeeId: 'employee',
   sourceDeviceId: 'manager-device',
   targetDeviceId: 'employee-device',
-  workspaceId: 'workspace',
   agentId: 'employee-agent',
   originSessionId: 'origin-session',
   employeeTaskId: `et-${'a'.repeat(40)}`,
@@ -164,7 +163,6 @@ test('signed source origin survives transport without changing task ownership', 
     agentId: 'manager-agent',
     sessionId: 'sending-chat',
     deviceId: delegation.sourceDeviceId,
-    workspaceId: delegation.workspaceId,
     taskId: 'sending-task',
     ticketId: 'AGLI-2657',
   };
@@ -173,7 +171,7 @@ test('signed source origin survives transport without changing task ownership', 
   assert.deepEqual(employeeTaskOwnership(parsed), employeeTaskOwnership(delegation));
   for (const invalid of [
     { ...senderOrigin, deviceId: 'other-device' },
-    { ...senderOrigin, workspaceId: 'other-workspace' },
+    { ...senderOrigin, agentId: '' },
     { ...senderOrigin, sessionId: '../receiving-chat' },
     { ...senderOrigin, forged: true },
   ]) {

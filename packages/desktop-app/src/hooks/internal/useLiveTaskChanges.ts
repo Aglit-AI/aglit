@@ -4,7 +4,7 @@ import { subscribeTaskChanges } from './taskChangesSubscription';
 
 type LiveScope = {
   deviceId: string;
-  workspaceId: string;
+  workspaceId?: string;
   queryKey: readonly unknown[];
 };
 

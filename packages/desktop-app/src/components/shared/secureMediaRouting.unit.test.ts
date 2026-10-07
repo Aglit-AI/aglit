@@ -64,9 +64,9 @@ describe('shouldUseAuthenticatedSessionAssetFetch', () => {
 import { appendSessionAssetDeviceScope, scopeSessionAssetCacheKey } from './secureMediaRouting';
 it('pins proof media to its source scope across employee navigation', () => {
   const proof = '/session-assets/mike/shared-session/proof.png';
-  const pinned = appendSessionAssetDeviceScope(proof, { deviceId: 'mike', workspaceId: 'work' });
+  const pinned = appendSessionAssetDeviceScope(proof, { deviceId: 'mike',  });
   expect(pinned).toContain('deviceId=mike');
-  expect(appendSessionAssetDeviceScope(pinned, { deviceId: 'agle', workspaceId: 'other' })).toBe(
+  expect(appendSessionAssetDeviceScope(pinned, { deviceId: 'agle',  })).toBe(
     pinned
   );
   expect(scopeSessionAssetCacheKey('same-asset', proof, { deviceId: 'mike' })).not.toBe(
@@ -82,10 +82,10 @@ describe('proof ownership across selected device changes', () => {
   const proof = '/session-assets/aglit-mike-agent/manager-session/transfers/iphone.png';
   const read = (id: string) =>
     id === 'manager-session'
-      ? { agentId: 'aglit-mike-agent', sessionContext: { deviceId: 'mike', workspaceId: 'team' } }
+      ? { agentId: 'aglit-mike-agent', sessionContext: { deviceId: 'mike',  } }
       : null;
   it('loads Mike proof from Mike while the selected desktop is Agle', () => {
-    const scope = sessionAssetSourceScope(proof, { deviceId: 'agle', workspaceId: 'team' }, read);
+    const scope = sessionAssetSourceScope(proof, { deviceId: 'agle',  }, read);
     expect(appendSessionAssetDeviceScope(proof, scope)).toContain('deviceId=mike');
   });
   it('handles historical canonical session paths using the same saved owner', () => {

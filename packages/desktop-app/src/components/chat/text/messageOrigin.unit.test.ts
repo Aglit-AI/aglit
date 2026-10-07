@@ -6,7 +6,6 @@ const origin = {
   agentId: 'agle',
   sessionId: 'source-chat',
   deviceId: 'source-device',
-  workspaceId: 'source-workspace',
   taskId: 'source-task',
   ticketId: 'AGLI-2657',
 };
@@ -21,7 +20,7 @@ it.each([
 ])('links the sending %s to its exact chat', (kind, label) => {
   expect(getMessageOriginLink(message({ ...origin, kind }))).toEqual({
     label: `Sent from ${label} ${kind === 'task' ? 'AGLI-2657' : 'Review branches'}`,
-    href: '/employees/source-device/chats/source-chat?workspaceId=source-workspace',
+    href: "/employees/source-device/chats/source-chat",
   });
 });
 it('uses the persisted task ID when a public ticket is unavailable', () => {

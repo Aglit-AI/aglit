@@ -21,16 +21,16 @@ test('keeps another employee chat minimized without navigating away', () => {
   navigateToRemoteScopedChatSession.mockClear();
   setCurrentView.mockClear();
   const { unmount } = renderHook(() => useWebChatAttentionNotifications({
-    enabled: true, deviceId: 'manager', workspaceId: 'team',
+    enabled: true, deviceId: 'manager',
   }));
-  const dispatch = (workspaceId: string) => act(() => window.dispatchEvent(new CustomEvent('aglit:task-notification', {
+  const dispatch = () => act(() => window.dispatchEvent(new CustomEvent('aglit:task-notification', {
     detail: { type: 'task_created', data: { agentId: 'employee-agent', agentName: 'Employee',
-      sessionId: 'employee-chat', taskId: 'task', deviceId: 'employee', workspaceId,
+      sessionId: 'employee-chat', taskId: 'task', deviceId: 'employee',
       createdAt: new Date().toISOString() } },
   })));
-  dispatch('other-team');
+  dispatch();
   expect(openAttentionChat).toHaveBeenCalledWith(expect.objectContaining({
-    deviceId: 'employee', workspaceId: 'other-team', sessionId: 'employee-chat', agentId: 'employee-agent', minimized: true,
+    deviceId: 'employee',  sessionId: 'employee-chat', agentId: 'employee-agent', minimized: true,
   }), expect.anything());
   expect(navigateToRemoteScopedChatSession).not.toHaveBeenCalled();
   expect(setCurrentView).not.toHaveBeenCalled();
@@ -41,13 +41,13 @@ test('expands resumed task chats with a new event key while keeping replay keys 
   openAttentionChat.mockClear();
   openAttentionChat.mockReturnValue('opened');
   const { unmount } = renderHook(() => useWebChatAttentionNotifications({
-    enabled: true, deviceId: 'employee', workspaceId: 'team',
+    enabled: true, deviceId: 'employee',
   }));
   const now = Date.now();
   const dispatch = (createdAt: number) => act(() => window.dispatchEvent(new CustomEvent('aglit:task-notification', {
     detail: { type: 'task_chat_ready', data: {
       agentId: 'employee-agent', sessionId: 'existing-chat', taskRunId: 'existing-run',
-      taskId: 'task', deviceId: 'employee', workspaceId: 'team',
+      taskId: 'task', deviceId: 'employee',
       createdAt: new Date(createdAt).toISOString(),
     } },
   })));

@@ -77,7 +77,7 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
                     className="mt-5 block rounded-xl bg-neutral-900 px-4 py-3 text-center text-white"
                     href={
                       invitation.conversation
-                        ? `${buildRemoteBrowserRoutePath('deviceChatSession', { employeeId: invitation.conversation.deviceId, sessionId: invitation.conversation.sessionId })}?workspaceId=${encodeURIComponent(invitation.conversation.workspaceId)}&agentId=${encodeURIComponent(invitation.conversation.agentId)}`
+                        ? `${buildRemoteBrowserRoutePath('deviceChatSession', { employeeId: invitation.conversation.deviceId, sessionId: invitation.conversation.sessionId })}?agentId=${encodeURIComponent(invitation.conversation.agentId)}`
                         : '/'
                     }
                   >

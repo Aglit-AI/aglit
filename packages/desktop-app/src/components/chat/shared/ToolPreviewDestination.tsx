@@ -16,25 +16,23 @@ export function resolveToolPreviewNavigation(value: unknown): ToolPreviewNavigat
   const sessionId = readString(candidate.sessionId);
   const agentId = readString(candidate.agentId);
   const deviceId = readString(candidate.deviceId);
-  const workspaceId = readString(candidate.workspaceId);
   if (
     candidate.kind !== 'chat' ||
     !path ||
     !sessionId ||
     !agentId ||
-    !deviceId ||
-    !workspaceId ||
-    (path !==
-      `/devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(workspaceId)}/chats/${encodeURIComponent(sessionId)}` &&
-      path !== `/employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}`)
+    !deviceId
   ) {
     return null;
   }
-  const canonicalPath = path.startsWith('/devices/')
-    ? resolveTaskChatHref({ chatTarget: { deviceId, sessionId, workspaceId } })
-    : path;
+  const canonicalPath = resolveTaskChatHref({ chatTarget: { deviceId, sessionId } });
   if (!canonicalPath) return null;
-  return { kind: 'chat', path: canonicalPath, sessionId, agentId, deviceId, workspaceId };
+  const legacy = path.split('/');
+  const isLegacyPath = legacy.length === 7 && legacy[1] === 'devices' &&
+    legacy[2] === encodeURIComponent(deviceId) && legacy[3] === 'workspaces' &&
+    Boolean(legacy[4]) && legacy[5] === 'chats' && legacy[6] === encodeURIComponent(sessionId);
+  if (path !== canonicalPath && !isLegacyPath) return null;
+  return { kind: 'chat', path: canonicalPath, sessionId, agentId, deviceId };
 }
 
 export function ToolPreviewDestination({
@@ -68,7 +66,6 @@ export function ToolPreviewDestination({
         navigateToRemoteScopedChatSession(target.sessionId, {
           agentId: target.agentId,
           deviceId: target.deviceId,
-          workspaceId: target.workspaceId,
           mode: 'text',
         });
       }}

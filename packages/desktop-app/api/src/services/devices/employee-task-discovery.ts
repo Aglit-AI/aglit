@@ -84,9 +84,11 @@ const validTask = (task: Record<string, unknown>, workspaceId: string, agentId: 
 export async function readEmployeeTaskDiscovery(request: EmployeeTaskDiscoveryRequest) {
   const { delegation: scope, query } = parseEmployeeTaskDiscoveryRequest(request);
   const storage = container.resolve(FileStorageManager);
+  const configuredTeam = await resolveWorkspaceScope(storage, {});
+  if (!configuredTeam.workspaceId) throw new Error('Employee team is not configured');
   const assignments = await getManagedWorkspaceDeviceAssignments(
     storage,
-    scope.workspaceId,
+    configuredTeam.workspaceId,
     scope.sourceDeviceId
   );
   if (!isEmployeeTaskDiscoveryAuthorized(scope, assignments, catalog))
@@ -106,7 +108,7 @@ export async function readEmployeeTaskDiscovery(request: EmployeeTaskDiscoveryRe
     )
     .map(owner => owner.agentId);
   const page = await storage.queryTaskDiscovery({
-    workspaceId: scope.workspaceId,
+    workspaceId: configuredTeam.workspaceId,
     agentId: scope.agentId,
     authorizedAgentIds,
     query,
@@ -149,7 +151,7 @@ export async function listEmployeeTasks(
     throw new Error('Employee discovery requires the original authenticated agent session');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
-  if (!workspace.workspaceId || workspace.workspaceIdSource !== 'session')
+  if (!workspace.workspaceId)
     throw new Error('Employee discovery requires an authenticated workspace');
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(

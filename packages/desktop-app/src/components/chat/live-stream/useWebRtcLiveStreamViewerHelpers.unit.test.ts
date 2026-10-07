@@ -208,7 +208,6 @@ describe('Cloudflare desktop fanout selection', () => {
         streamId: 'display-1',
         streamType: 'desktop',
         viewerMicrophoneEnabled: false,
-        workspaceId: 'workspace_demo',
       })
     ).toBe(true);
   });
@@ -221,7 +220,6 @@ describe('Cloudflare desktop fanout selection', () => {
         streamId: 'display-1',
         streamType: 'desktop',
         viewerMicrophoneEnabled: false,
-        workspaceId: 'workspace_demo',
       })
     ).toBe(false);
   });
@@ -286,7 +284,6 @@ describe('buildWebRtcViewerTargetKey', () => {
   it.each(['workspaceId', 'agentId'] as const)('changes when only %s changes', field => {
     const scope = {
       shouldUseDedicatedWebRtc: true,
-      workspaceId: 'workspace_a',
       agentId: 'agent_a',
       deviceId: 'device_a',
       sessionId: 'session_a',
