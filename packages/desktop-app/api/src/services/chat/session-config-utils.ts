@@ -25,6 +25,32 @@ const DURABLE_SESSION_LINK_FIELDS = [
 ] as const;
 const DURABLE_SESSION_TITLE_FIELDS = ['title', 'titleSource'] as const;
 
+/** Only placeholder titles are eligible for automatic initial naming. */
+export const isGenericSessionTitle = (title?: string | null): boolean => {
+  const normalized = title?.trim() ?? '';
+  const lower = normalized.toLowerCase();
+  return (
+    !normalized ||
+    [
+      'session',
+      'untitled',
+      'untitled task',
+      'untitled chat',
+      'chat',
+      'new chat',
+      'chat session task',
+      'active session',
+      'rejected by user',
+    ].includes(lower) ||
+    lower.startsWith('chat with ') ||
+    /^(?:continue\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i.test(
+      normalized
+    ) ||
+    /^session\s+[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i.test(normalized) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized)
+  );
+};
+
 const isRetryableRenameError = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') {
     return false;
@@ -103,7 +129,7 @@ const writeSessionConfigFileUnlocked = async (
 ): Promise<void> => {
   await fs.promises.mkdir(path.dirname(configPath), { recursive: true });
   let durableLinkage: Record<string, unknown> = {};
-  let protectedUserTitle: Record<string, unknown> = {};
+  let protectedTitle: Record<string, unknown> = {};
   try {
     const raw = await fs.promises.readFile(configPath, 'utf-8');
     const { value: currentConfig } = parseSessionConfigPayload<Record<string, unknown>>(raw);
@@ -117,14 +143,14 @@ const writeSessionConfigFileUnlocked = async (
         )
       );
       if (
-        currentConfig.titleSource === 'user' &&
         typeof currentConfig.title === 'string' &&
         currentConfig.title.trim().length > 0 &&
+        (currentConfig.titleSource === 'user' || !isGenericSessionTitle(currentConfig.title)) &&
         config.titleSource !== 'user'
       ) {
-        protectedUserTitle = {
+        protectedTitle = {
           title: currentConfig.title,
-          titleSource: 'user',
+          titleSource: currentConfig.titleSource,
         };
       }
     }
@@ -134,7 +160,7 @@ const writeSessionConfigFileUnlocked = async (
     }
   }
   const payload = JSON.stringify(
-    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...config, ...protectedUserTitle },
+    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...config, ...protectedTitle },
     null,
     2
   );

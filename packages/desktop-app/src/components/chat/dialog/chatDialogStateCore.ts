@@ -416,8 +416,20 @@ export const hasAnyAssistantMessage = (
   );
 };
 
-// Legacy name retained for existing call sites/tests.
-export const hasAssistantThoughtAfterLastUser = hasAnyAssistantMessage;
+// Only current-turn output suppresses a waiting indicator. Earlier replies must
+// not make subsequent user turns appear idle.
+export const hasAssistantThoughtAfterLastUser = (
+  messages: Parameters<typeof hasAnyAssistantMessage>[0]
+): boolean => {
+  if (!Array.isArray(messages)) return false;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!message || message.hidden === true) continue;
+    if (message.role === 'user') return false;
+    if (message.role === 'assistant' && hasAssistantDisplayableContent(message)) return true;
+  }
+  return false;
+};
 
 type QueuedTodoSnapshot = {
   items: SessionTodoItem[];

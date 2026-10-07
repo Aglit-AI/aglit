@@ -1,4 +1,4 @@
 @echo off
-cd /d C:\Users\Allen\Projects\aglit-ai
+cd /d "%~dp0\..\.."
 node scripts/dev/dev-watch.js
 pause

@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -98,8 +99,7 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (Object.keys(args).some(key => /workspace/i.test(key)))
-      return this.createErrorResult('Workspace selection is only available during team setup.');
+    args = omitRetiredWorkspaceSelectors(args);
     const action = typeof args.action === 'string' ? args.action : '';
     if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid scoped employee approval input.');

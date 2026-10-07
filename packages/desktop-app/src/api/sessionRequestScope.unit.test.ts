@@ -1,17 +1,41 @@
 import { bindSessionRequestDevice, readSessionRequestBinding } from './sessionRequestScope';
 const mockChats: any[] = [];
 const mockConversations: Record<string, any> = {};
+const mockScopedConversationLookup = jest.fn();
 jest.mock('../stores/webChatDockStore', () => ({
   useWebChatDockStore: { getState: () => ({ chats: mockChats }) },
 }));
 jest.mock('../stores/sessionConversationStore', () => ({
   useSessionConversationStore: {
-    getState: () => ({ getConversation: (id: string) => mockConversations[id] }),
+    getState: () => ({
+      getConversation: (id: string, scope?: any) =>
+        scope ? mockScopedConversationLookup(id, scope) : mockConversations[id],
+    }),
   },
 }));
 beforeEach(() => {
+  mockScopedConversationLookup.mockReset();
   mockChats.length = 0;
   for (const key of Object.keys(mockConversations)) delete mockConversations[key];
+});
+it('reads a hydrated remote chat using its exact owner when it has no dock descriptor', () => {
+  const scope = { deviceId: 'owner-device', workspaceId: 'team', agentId: 'agle' };
+  mockScopedConversationLookup.mockImplementation((id, requestedScope) =>
+    id === 'chat' && JSON.stringify(requestedScope) === JSON.stringify(scope)
+      ? { id, agentId: 'agle', sessionContext: scope }
+      : null
+  );
+  expect(readSessionRequestBinding('chat')).toBeNull();
+  expect(readSessionRequestBinding('chat', scope)).toEqual(scope);
+  expect(readSessionRequestBinding('chat', { ...scope, deviceId: 'other-device' })).toBeNull();
+});
+it('selects only the explicit saved owner when session IDs collide', () => {
+  const scope = { deviceId: 'two', workspaceId: 'team', agentId: 'agle' };
+  mockChats.push(
+    { sessionId: 'chat', deviceId: 'one', workspaceId: 'team', agentId: 'agle' },
+    { sessionId: 'chat', ...scope }
+  );
+  expect(readSessionRequestBinding('chat', scope)).toMatchObject(scope);
 });
 it('pins messages, tool calls, history and assets to the upfront persisted binding', () => {
   mockChats.push({

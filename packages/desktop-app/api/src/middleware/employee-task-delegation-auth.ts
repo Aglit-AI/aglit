@@ -108,7 +108,11 @@ export async function authenticateEmployeeTaskDelegation(
     const storage = container.resolve(FileStorageManager);
     // The installed, owner-controlled workspace is the device's trusted team roster.
     // Authenticate the caller's signature directly, regardless of its transport.
-    const assignments = await getManagedWorkspaceDeviceAssignments(storage, authScope.workspaceId);
+    const assignments = await getManagedWorkspaceDeviceAssignments(
+      storage,
+      authScope.workspaceId,
+      authScope.sourceDeviceId
+    );
     const trustedPublicKeys = employeeTeamPublicKeys(assignments);
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers))

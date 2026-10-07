@@ -5,6 +5,9 @@ set -e
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
+# Reject renewed capture/cache tracking, including forced additions.
+node scripts/git/check-no-generated-artifacts.js
+
 run_pnpm() {
   if command -v corepack >/dev/null 2>&1; then
     corepack pnpm "$@"

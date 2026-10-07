@@ -187,6 +187,49 @@ beforeEach(() => {
 afterEach(() => clients.splice(0).forEach(client => client.clear()));
 
 describe('authenticated task cache boundaries', () => {
+  it('loads the requested employee without a client workspace ID and retains server scope', async () => {
+    mockRemote = true;
+    mockExecute.mockResolvedValue({
+      success: true,
+      data: {
+        tasks: [
+          {
+            id: 'team-task',
+            name: 'Team task',
+            workspaceId: 'server-team',
+            status: 'active',
+            trigger: [],
+            sequence: {},
+          },
+        ],
+      },
+    });
+    const { result } = renderHook(
+      () =>
+        useTasks({
+          scopes: [
+            {
+              deviceId: 'manager-device',
+              workspaceId: '',
+              agentId: 'manager-agent',
+            },
+          ],
+          live: true,
+        }),
+      { wrapper: wrapper() }
+    );
+    await waitFor(() => expect(result.current.data[0]?.id).toBe('team-task'));
+    expect(mockExecute.mock.calls[0][0].deviceId).toBe('manager-device');
+    expect(mockExecute.mock.calls[0][0].workspaceId).toBeUndefined();
+    expect(result.current.data[0]).toMatchObject({
+      __remoteWorkspaceId: 'server-team',
+    });
+    expect(subscribeTaskChanges).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ deviceId: 'manager-device', workspaceId: '' }),
+      expect.any(Function)
+    );
+  });
   const task = (id: string) => ({
     id,
     name: id,
@@ -201,17 +244,26 @@ describe('authenticated task cache boundaries', () => {
       change = callback;
       return release;
     });
-    mockExecute.mockResolvedValue({ success: true, data: { tasks: [task('before')] } });
+    mockExecute.mockResolvedValue({
+      success: true,
+      data: { tasks: [task('before')] },
+    });
     const { result, unmount } = renderHook(() => useTasks({ live: true, scopes: [managerScope] }), {
       wrapper: wrapper(),
     });
     await waitFor(() => expect(result.current.data[0]?.id).toBe('before'));
     expect(subscribeTaskChanges).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ deviceId: 'manager-device', workspaceId: 'workspace-a' }),
+      expect.objectContaining({
+        deviceId: 'manager-device',
+        workspaceId: 'workspace-a',
+      }),
       expect.any(Function)
     );
-    mockExecute.mockResolvedValue({ success: true, data: { tasks: [task('after')] } });
+    mockExecute.mockResolvedValue({
+      success: true,
+      data: { tasks: [task('after')] },
+    });
     act(() => change());
     await waitFor(() => expect(result.current.data[0]?.id).toBe('after'));
     unmount();
@@ -352,6 +404,51 @@ describe('authenticated task cache boundaries', () => {
   });
 });
 
+describe('task List contract', () => {
+  it('loads every page using only canonical List schema fields with legacy client scope', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const schema = require(
+      path.join(path.dirname(require.resolve('yaml/package.json')), 'dist/index.js')
+    ).parse(
+      fs.readFileSync(
+        path.resolve(__dirname, '../../../types/schema/tool-schemas/task/list.yaml'),
+        'utf8'
+      )
+    ).$defs.P1TaskListInput;
+    const validate = new (require('ajv'))({ strict: false, validateFormats: false }).compile(
+      schema
+    );
+    expect(validate({ action: 'list', strict_workspace_scope: true })).toBe(false);
+    mockExecute.mockImplementation(async request => {
+      if (!validate(request.args)) {
+        return { success: false, error: JSON.stringify(validate.errors) };
+      }
+      expect(request).toMatchObject({
+        deviceId: managerScope.deviceId,
+        agentId: managerScope.agentId,
+      });
+      const secondPage = request.args.cursor === 'next-page';
+      return {
+        success: true,
+        data: {
+          hasMore: !secondPage,
+          tasks: [
+            { id: secondPage ? 'second-task' : 'first-task', name: 'Task', status: 'active' },
+          ],
+          ...(secondPage ? {} : { nextCursor: 'next-page' }),
+        },
+      };
+    });
+    const { result } = renderHook(() => useTasks({ scopes: [managerScope], live: false }), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.data).toHaveLength(2));
+    expect(mockExecute).toHaveBeenCalledTimes(2);
+    expect(mockExecute.mock.calls[1][0].args.cursor).toBe('next-page');
+  });
+});
+
 describe('task Run contract', () => {
   it('starts a scoped task using only fields admitted by the strict Run schema', async () => {
     const fs = require('node:fs');
@@ -372,7 +469,7 @@ describe('task Run contract', () => {
       expect(request).toMatchObject({
         deviceId: managerScope.deviceId,
         agentId: managerScope.agentId,
-        args: { workspaceId: managerScope.workspaceId, strict_workspace_scope: true },
+        args: { action: 'run', taskId: 'canonical-task' },
       });
       return {
         success: true,
@@ -396,15 +493,20 @@ describe('task Run contract', () => {
   });
 
   it.each(['workspaceId', 'defaultWorkspaceId'])(
-    'rejects mismatched %s before dispatch',
+    'ignores retired %s and dispatches only Run schema fields',
     async field => {
+      mockExecute.mockResolvedValue({
+        success: true,
+        data: { runId: 'run-started', sessionId: 'chat-started', agentId: managerScope.agentId },
+      });
       const { result } = renderHook(() => useRunTask(managerScope), { wrapper: wrapper() });
       await act(async () => {
         await expect(
           result.current.mutateAsync({ taskId: 'canonical-task', [field]: 'workspace-b' })
-        ).rejects.toThrow('The task workspace changed');
+        ).resolves.toMatchObject({ runId: 'run-started' });
       });
-      expect(mockExecute).not.toHaveBeenCalled();
+      expect(mockExecute).toHaveBeenCalledTimes(1);
+      expect(mockExecute.mock.calls[0][0].args).not.toHaveProperty(field);
     }
   );
 });
@@ -516,7 +618,13 @@ describe('Tasks mutation directory readiness', () => {
       data:
         args.action === 'cancel'
           ? { action: 'cancel', cancelled: true }
-          : { task: { id: 'employee-task', name: 'Hourly Standup', status: 'completed' } },
+          : {
+              task: {
+                id: 'employee-task',
+                name: 'Hourly Standup',
+                status: 'completed',
+              },
+            },
     }));
     const { result } = renderHook(useActions, {
       initialProps: { scope: managerScope, ready: true },
@@ -561,7 +669,6 @@ describe('Tasks list request scope', () => {
       expect.objectContaining({
         action: 'list',
         kind: 'project',
-        strict_workspace_scope: true,
         limit: 100,
       })
     );
@@ -585,10 +692,10 @@ describe('Tasks list request scope', () => {
         workspaceId: 'workspace-a',
         args: expect.objectContaining({
           action: 'list',
-          strict_workspace_scope: true,
         }),
       })
     );
     expect(mockExecute.mock.calls[0]?.[0]?.args).not.toHaveProperty('workspaceId');
+    expect(mockExecute.mock.calls[0]?.[0]?.args).not.toHaveProperty('strict_workspace_scope');
   });
 });

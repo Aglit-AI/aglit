@@ -191,6 +191,82 @@ export async function getStoredEncryptionKeyPair(): Promise<{
   privateKey: CryptoKey;
   publicKeyBase64: string;
 } | null> {
+  // Mobile's secure vault owns the client identity. Auth bootstrap must use
+  // that same keypair as encrypt/decrypt, rather than an unrelated IndexedDB
+  // key which would register a different public key with the server.
+  const injected = getInjectedEncryptionKeys();
+  if (injected) {
+    try {
+      if (!injected.privateKeyBase64 || !injected.publicKeyBase64) {
+        throw new Error('Native encryption identity is incomplete.');
+      }
+      const privateKeyBase64 = injected.privateKeyBase64;
+      const publicKeyBase64 = injected.publicKeyBase64;
+      const privateBytes = remoteSessionBase64ToBytes(privateKeyBase64);
+      const publicKey = await crypto.subtle.importKey(
+        'spki',
+        base64ToArrayBuffer(publicKeyBase64),
+        { name: 'ECDH', namedCurve: 'P-256' },
+        true,
+        []
+      );
+      const publicJwk = await crypto.subtle.exportKey('jwk', publicKey);
+      const privateKey =
+        privateBytes.length === 32
+          ? await crypto.subtle.importKey(
+              'jwk',
+              {
+                ...publicJwk,
+                d: remoteSessionBytesToBase64(privateBytes)
+                  .replace(/\+/g, '-')
+                  .replace(/\//g, '_')
+                  .replace(/=+$/, ''),
+                key_ops: ['deriveKey', 'deriveBits'],
+                ext: false,
+              },
+              { name: 'ECDH', namedCurve: 'P-256' },
+              false,
+              ['deriveKey', 'deriveBits']
+            )
+          : await crypto.subtle.importKey(
+              'pkcs8',
+              ensureArrayBuffer(privateBytes),
+              { name: 'ECDH', namedCurve: 'P-256' },
+              false,
+              ['deriveKey', 'deriveBits']
+            );
+      // Validate that the advertised public key belongs to the vault private
+      // key without exporting it. Registering a mismatched pair would make
+      // every encrypted request fail immediately after successful authentication.
+      const probe = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, [
+        'deriveBits',
+      ]);
+      const [fromPrivate, fromPublic] = await Promise.all([
+        crypto.subtle.deriveBits({ name: 'ECDH', public: probe.publicKey }, privateKey, 256),
+        crypto.subtle.deriveBits({ name: 'ECDH', public: publicKey }, probe.privateKey, 256),
+      ]);
+      const left = new Uint8Array(fromPrivate);
+      const right = new Uint8Array(fromPublic);
+      if (left.length !== right.length || left.some((byte, index) => byte !== right[index])) {
+        throw new Error('Native encryption keypair does not match.');
+      }
+      // A document/device switch while WebCrypto was pending invalidates this
+      // snapshot; the caller's scope guard will retry the new binding.
+      const current = getInjectedEncryptionKeys();
+      if (
+        current?.privateKeyBase64 !== privateKeyBase64 ||
+        current.publicKeyBase64 !== publicKeyBase64
+      ) {
+        throw new Error('Remote encryption identity changed during bootstrap.');
+      }
+      return { privateKey, publicKeyBase64 };
+    } catch (cause) {
+      throw Object.assign(new Error('Native encryption identity is unavailable.'), {
+        code: 'no_encryption_key',
+        cause,
+      });
+    }
+  }
   const entry = await getDeviceEntry();
   if (!entry?.privateKey || !entry.publicKeyBase64) {
     return null;

@@ -76,7 +76,11 @@ import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { bindSessionRequestDevice, readSessionRequestBinding } from './sessionRequestScope';
+import {
+  bindSessionRequestDevice,
+  readSessionRequestBinding,
+  type ApprovalOwnerScope,
+} from './sessionRequestScope';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { extractSessionIdFromSessionAssetPath } from '../utils/sessionAssetPath';
 
@@ -305,6 +309,23 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
       : 'https://console.aglit.ai',
   credentials: 'include',
   security: {
+    onAuthenticatedBootstrapCommitted: (bootstrap, clientEncryptionPublicKey) => {
+      if (typeof window === 'undefined' || !isMobileRemoteEmbedContext()) return;
+      const bridge = (window as any).ReactNativeWebView;
+      bridge?.postMessage?.(
+        JSON.stringify({
+          type: 'remoteSessionCommitted',
+          version: 1,
+          scopeId: (window as any).__AGLIT_NATIVE_SESSION_SCOPE__,
+          deviceId: getRemoteDeviceId(),
+          authenticatedEmail: bootstrap.authenticatedEmail,
+          sessionId: bootstrap.sessionId,
+          sessionToken: bootstrap.sessionToken,
+          serverPublicKey: bootstrap.serverEncryptionPublicKey,
+          clientEncryptionPublicKey,
+        })
+      );
+    },
     setRemoteSessionToken,
     setRemoteSessionId,
     setRemoteUserEmail,
@@ -350,6 +371,9 @@ runtimePublicApiSecurity?.configureRuntimeSecurity({
     JSON.stringify([
       getRemoteDeviceId()?.trim() ?? null,
       getRemoteWorkspaceIdFromLocation()?.trim() ?? null,
+      typeof window !== 'undefined'
+        ? ((window as any).__AGLIT_NATIVE_SESSION_SCOPE__ ?? null)
+        : null,
     ]),
   getEncryptionStorageKey: () => {
     const deviceId = getRemoteDeviceId()?.trim();
@@ -1429,6 +1453,7 @@ const isRuntimeRemoteSessionSetupRequiredReason = (reason: string | null): boole
 };
 
 let remoteSessionRepairInflight: Promise<boolean> | null = null;
+let remoteSessionRepairInflightBindingKey: string | null = null;
 let remoteSessionFreshBindingInflight: Promise<boolean> | null = null;
 let remoteSessionRepairFailure: {
   bindingKey: string;
@@ -1551,13 +1576,14 @@ const runWithRemoteSessionRepairLock = async <T>(
 const repairRemoteSessionAuth = async (
   context: ChatContext,
   reason: string,
-  sourcePath: string
+  sourcePath: string,
+  fromNative = false
 ): Promise<boolean> => {
   if (context !== 'remote' || typeof window === 'undefined') {
     return false;
   }
 
-  if (isMobileRemoteEmbedContext()) {
+  if (isMobileRemoteEmbedContext() && !fromNative) {
     await requestMobileRemoteSessionMaterial();
     clearDerivedKeyCache();
     const shouldBootstrapMobileSession =
@@ -1572,7 +1598,14 @@ const repairRemoteSessionAuth = async (
   const workspaceId = getScopedAglitReferenceId();
   const deviceId = getRemoteDeviceId();
   const clientInstanceId = getRemoteSessionClientId();
-  const repairBindingKey = `${deviceId ?? ''}:${workspaceId ?? ''}:${clientInstanceId}`;
+  const getRepairBindingKey = () =>
+    JSON.stringify([
+      getRemoteDeviceId(),
+      getScopedAglitReferenceId(),
+      getRemoteSessionClientId(),
+      (window as any).__AGLIT_NATIVE_SESSION_SCOPE__ ?? null,
+    ]);
+  const repairBindingKey = getRepairBindingKey();
   const credentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
   if (
     remoteSessionRepairFailure?.bindingKey === repairBindingKey &&
@@ -1584,11 +1617,12 @@ const repairRemoteSessionAuth = async (
     remoteSessionRepairFailure = null;
   }
 
-  if (remoteSessionRepairInflight) {
+  if (remoteSessionRepairInflight && remoteSessionRepairInflightBindingKey === repairBindingKey) {
     return remoteSessionRepairInflight;
   }
 
-  remoteSessionRepairInflight = runWithRemoteSessionRepairLock(repairBindingKey, async () => {
+  const inflight = runWithRemoteSessionRepairLock(repairBindingKey, async () => {
+    if (getRepairBindingKey() !== repairBindingKey) return false;
     const currentCredentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
     if (currentCredentialSnapshot !== credentialSnapshot && hasCurrentRemoteSessionBinding()) {
       clearDerivedKeyCache();
@@ -1632,6 +1666,12 @@ const repairRemoteSessionAuth = async (
     const result = await requireRuntimePublicApiSecurity().authenticateAndCommitBootstrap({
       clientInstanceId,
       logPrefix: '[RuntimeAPI]',
+      externalSigningPublicKey: isMobileRemoteEmbedContext()
+        ? (window as any).__AGLIT_RESTORED_SIGNING_KEYS__?.publicKeyBase64
+        : null,
+      externalSigningKeyAlgorithm: isMobileRemoteEmbedContext()
+        ? (window as any).__AGLIT_RESTORED_SIGNING_KEYS__?.algorithm
+        : null,
       request: async authBody => {
         const response = await fetch(buildUrlForContext(context, authPath), {
           method: 'POST',
@@ -1657,6 +1697,7 @@ const repairRemoteSessionAuth = async (
       },
     });
 
+    if (getRepairBindingKey() !== repairBindingKey) return false;
     const repaired = Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken);
     if (repaired) {
       const committedSessionId = result?.bootstrap?.sessionId ?? null;
@@ -1709,11 +1750,24 @@ const repairRemoteSessionAuth = async (
       throw error;
     })
     .finally(() => {
-      remoteSessionRepairInflight = null;
+      if (remoteSessionRepairInflight === inflight) {
+        remoteSessionRepairInflight = null;
+        remoteSessionRepairInflightBindingKey = null;
+      }
     });
-
-  return remoteSessionRepairInflight;
+  remoteSessionRepairInflight = inflight;
+  remoteSessionRepairInflightBindingKey = repairBindingKey;
+  return inflight;
 };
+
+// Native audio uses the same coordinator as web requests. The shell only
+// falls back to native authentication when this shared runtime is unavailable.
+if (typeof window !== 'undefined' && isMobileRemoteEmbedContext()) {
+  (window as any).__aglitRepairRemoteSession = async (deviceId: string, reason: string) => {
+    if (!deviceId || deviceId !== getRemoteDeviceId()) return false;
+    return repairRemoteSessionAuth('remote', reason, '/remote-access/api', true);
+  };
+}
 
 const waitForStableRemoteSessionCredentials = async (
   context: ChatContext,
@@ -2074,7 +2128,7 @@ const makeRequest = async <T>(
       });
     } catch (encryptError) {
       console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);
-      if (!remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
+      if (!remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
           error => {
             console.warn(
@@ -2240,7 +2294,7 @@ const makeRequest = async <T>(
       parseErrorCode === 'encrypted_response_decrypt_failed' &&
       typeof window !== 'undefined'
     ) {
-      if (!remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
+      if (!remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'e2e_decrypt_failed', path).catch(
           error => {
             console.warn('[RuntimeAPI] Remote session repair after decrypt failure failed:', error);
@@ -2353,11 +2407,7 @@ const makeRequest = async <T>(
       reason === 'no_encryption_key' &&
       typeof parsedBody?.serverEncryptionPublicKey === 'string' &&
       parsedBody.serverEncryptionPublicKey.trim().length > 0;
-    if (
-      isRemoteEncryptionBootstrapRepair &&
-      !remoteDecryptRecoveryAttempted &&
-      !remoteSessionRepairInflight
-    ) {
+    if (isRemoteEncryptionBootstrapRepair && !remoteDecryptRecoveryAttempted) {
       const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
         error => {
           console.warn('[RuntimeAPI] Remote session repair after missing key failed:', error);
@@ -2378,7 +2428,7 @@ const makeRequest = async <T>(
         });
       }
     }
-    if (isRemoteDecryptFailure && !remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
+    if (isRemoteDecryptFailure && !remoteDecryptRecoveryAttempted) {
       const repaired = await repairRemoteSessionAuth(
         context,
         reason ?? 'e2e_decrypt_failed',
@@ -2973,10 +3023,14 @@ export class RuntimeAPI {
     return this.context === 'remote' ? rewriteRemotePathForRuntime(path) : path;
   }
 
-  private withRemoteApprovalScope(path: string, sessionId: string | undefined): string {
+  private withRemoteApprovalScope(
+    path: string,
+    sessionId: string | undefined,
+    scope?: ApprovalOwnerScope
+  ): string {
     if (this.context !== 'remote') return path;
     const targetSessionId = sessionId?.trim();
-    const binding = targetSessionId ? readSessionRequestBinding(targetSessionId) : null;
+    const binding = targetSessionId ? readSessionRequestBinding(targetSessionId, scope) : null;
     if (!binding?.deviceId?.trim()) {
       throw new Error('A saved chat owner is required for a remote tool approval decision');
     }
@@ -4215,6 +4269,7 @@ export class RuntimeAPI {
       sessionId?: string;
       reason?: string;
       manualActionId?: string;
+      ownerScope?: ApprovalOwnerScope;
     }
   ): Promise<PendingToolApprovalResponse> {
     const normalizedToolExecutionId = toolExecutionId.trim();
@@ -4233,7 +4288,8 @@ export class RuntimeAPI {
       this.getRoutePath(RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
       }),
-      options?.sessionId
+      options?.sessionId,
+      options?.ownerScope
     );
     return makeRequest<PendingToolApprovalResponse>(
       this.context,
@@ -4253,7 +4309,12 @@ export class RuntimeAPI {
 
   async rejectPendingTool(
     toolExecutionId: string,
-    options: { agentId?: string; sessionId?: string; reason: string }
+    options: {
+      agentId?: string;
+      sessionId?: string;
+      reason: string;
+      ownerScope?: ApprovalOwnerScope;
+    }
   ): Promise<{ success: boolean }> {
     const normalizedToolExecutionId = toolExecutionId.trim();
     if (!normalizedToolExecutionId) {
@@ -4271,7 +4332,8 @@ export class RuntimeAPI {
       this.getRoutePath(RuntimeApiEndpoint.REJECT_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
       }),
-      options.sessionId
+      options.sessionId,
+      options.ownerScope
     );
     return makeRequest<{ success: boolean }>(
       this.context,

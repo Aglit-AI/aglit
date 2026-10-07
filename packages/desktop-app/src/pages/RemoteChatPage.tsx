@@ -1221,16 +1221,8 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
         readSession: (sessionId, targetScope) =>
           readChatRouteSession(getRuntimeAPI(), sessionId, targetScope),
         findTasks: async (search, targetScope) => {
-          const result = await executeTool({
-            toolName: 'p1_task',
-            args: { action: 'list', search, strict_workspace_scope: true, limit: 100 },
-            ...targetScope,
-            persistExecution: false,
-            x_aglit_ai_tool_reason: 'UI: Resolve task chat',
-            x_aglit_ai_risk_score: 10,
-          });
-          if (!result.success) throw new Error('Chat unavailable');
-          return result.data?.tasks ?? [];
+          const { readChatRouteTasks } = await import('../utils/readChatRouteTasks');
+          return readChatRouteTasks(search, targetScope);
         },
       }
     );
@@ -5512,7 +5504,10 @@ function ResolvedRemoteChatPage({
             typeof error === 'object' && error !== null && 'status' in error
               ? Number((error as { status?: unknown }).status)
               : NaN;
-          if (status === 500 || status === 502 || status === 503 || status === 504) {
+          // A just-dispatched conversation can precede its readable snapshot.
+          // Retry the read within the existing budget; never retry auth denial
+          // or a permanently removed (410) conversation as eventual consistency.
+          if (status === 404 || status === 500 || status === 502 || status === 503 || status === 504) {
             return true;
           }
 

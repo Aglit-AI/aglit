@@ -450,12 +450,17 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
   const visualStreams = useMemo(() => {
     return orderedStreams.filter(stream => {
       if (isTerminalStream(stream) || isFileStream(stream)) return false;
-      return getVisualFrames(stream).length > 0;
+      return (
+        getVisualFrames(stream).length > 0 ||
+        Boolean(stream.registeredDeviceId && isStreamRunning(stream))
+      );
     });
   }, [orderedStreams]);
 
   const desktopStream = useMemo(() => {
-    const candidates = orderedStreams.filter(isDesktopStream);
+    const candidates = orderedStreams.filter(
+      stream => isDesktopStream(stream) && !stream.registeredDeviceId
+    );
     if (candidates.length === 0) return null;
     return candidates.find(isStreamRunning) ?? candidates[0];
   }, [orderedStreams]);

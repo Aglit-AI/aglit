@@ -43,7 +43,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
     syntheticFillerTextRef,
     activateStopLatch,
     refreshQueuedMessages,
-    appendFinalAssistantMessage,
   } = params as any;
 
   const handleToolStateEvent = useCallback(
@@ -310,7 +309,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           streamingOutputRef.current = '';
           syntheticFillerTextRef.current = null;
         } else if (isRespondToUser) {
-          const suppressRespondToUserFinalFallback =
+          const suppressReplyMetadata =
             hiddenFromConversation &&
             (currentSession?.sessionContext as { hiddenUntilUserMessage?: boolean } | undefined)
               ?.hiddenUntilUserMessage === true;
@@ -339,29 +338,11 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             toolMeta?.status === 'error';
           if (
             normalizedEventType === 'tool_complete' &&
-            !suppressRespondToUserFinalFallback &&
+            !suppressReplyMetadata &&
             !toolFailed
           ) {
-            const toolFinalMessage =
-              toolArgs &&
-              typeof toolArgs === 'object' &&
-              typeof (toolArgs as { finalMessage?: unknown }).finalMessage === 'string'
-                ? (toolArgs as { finalMessage: string }).finalMessage.trim()
-                : '';
-            const toolAttachments =
-              toolArgs &&
-              typeof toolArgs === 'object' &&
-              Array.isArray((toolArgs as { attachments?: unknown }).attachments)
-                ? ((toolArgs as { attachments: unknown[] }).attachments as any)
-                : undefined;
-            if (toolFinalMessage) {
-              appendFinalAssistantMessage(
-                trackedSessionId,
-                toolFinalMessage,
-                event.timestamp ?? toolData.timestamp ?? Date.now(),
-                toolAttachments
-              );
-            }
+            // Tool completion updates status and suggestions. Message delivery belongs
+            // to the persisted message_added event, never the tool's input arguments.
 
             const toolFollowUpSuggestionsRaw =
               toolArgs && typeof toolArgs === 'object'
@@ -415,7 +396,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
       SYSTEM_TOOL_NAME,
       activateStopLatch,
       agentId,
-      appendFinalAssistantMessage,
       awaitingUserMessageRef,
       clearPausedAction,
       currentSession?.lastActivity,

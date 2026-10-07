@@ -52,7 +52,7 @@ function useTaskMutationScope(scope: TaskActionScope | undefined, ready: boolean
   current.current = { scope, ready };
   return () => {
     const latest = current.current;
-    if (!latest.ready || (latest.scope && (!latest.scope.deviceId || !latest.scope.workspaceId))) {
+    if (!latest.ready || (latest.scope && !latest.scope.deviceId)) {
       throw new Error('Task employees must finish loading before changing tasks.');
     }
     // Reject stale dialogs and actions resumed after an authentication prompt.
@@ -368,7 +368,7 @@ export function useTasks(options?: {
         agentId: scope.agentId?.trim() || null,
         agentName: scope.agentName?.trim() || null,
       };
-      if (!normalized.deviceId || !normalized.workspaceId) continue;
+      if (!normalized.deviceId) continue;
       unique.set(
         `${normalized.deviceId}:${normalized.workspaceId}:${normalized.agentId || ''}`,
         normalized
@@ -461,7 +461,6 @@ export function useTasks(options?: {
                 ...(options?.kind ? { kind: options.kind } : {}),
                 limit: 100,
                 ...(cursor ? { cursor } : {}),
-                ...(scope.workspaceId ? { strict_workspace_scope: true } : {}),
               },
               // Reading the board must not write a tool-execution record on every poll.
               persistExecution: false,
@@ -497,7 +496,11 @@ export function useTasks(options?: {
               ...(page.tasks ?? []).map(task => ({
                 ...normalizeTask(task, scope),
                 ...(scope.deviceId ? { __remoteDeviceId: scope.deviceId } : {}),
-                ...(scope.workspaceId ? { __remoteWorkspaceId: scope.workspaceId } : {}),
+                ...(scope.workspaceId || task.workspaceId
+                  ? {
+                      __remoteWorkspaceId: scope.workspaceId || task.workspaceId,
+                    }
+                  : {}),
                 ...(scope.agentId ? { __remoteAgentId: scope.agentId } : {}),
                 ...(scope.agentName ? { __remoteAgentName: scope.agentName } : {}),
               }))
@@ -804,8 +807,6 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
       parameters,
       arguments: toolArguments,
       executionContext,
-      workspaceId,
-      defaultWorkspaceId,
     }: {
       taskId: string;
       triggerSource?: 'manual' | 'scenario';
@@ -816,13 +817,6 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
       defaultWorkspaceId?: string;
     }): Promise<RunTaskResponse> => {
       const mutationScope = requireMutationScope();
-      const targetWorkspaceId = mutationScope?.workspaceId ?? workspaceId;
-      if (
-        (workspaceId && targetWorkspaceId && workspaceId !== targetWorkspaceId) ||
-        (defaultWorkspaceId && targetWorkspaceId && defaultWorkspaceId !== targetWorkspaceId)
-      ) {
-        throw new Error('The task workspace changed. Reopen the task before changing it.');
-      }
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
@@ -832,9 +826,6 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
           ...(parameters ? { parameters } : {}),
           ...(toolArguments ? { arguments: toolArguments } : {}),
           ...(executionContext ? { executionContext } : {}),
-          ...(targetWorkspaceId
-            ? { workspaceId: targetWorkspaceId, strict_workspace_scope: true }
-            : {}),
         },
         ...mutationScope,
         x_aglit_ai_tool_reason: 'UI: Run task now',

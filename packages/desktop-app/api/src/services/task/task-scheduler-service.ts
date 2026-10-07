@@ -54,6 +54,7 @@ import {
   readRecentSessionTimelineEntries,
 } from '../chat/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import { withScheduledTaskDispatch } from '../chat/scheduled-task-dispatch';
 import {
   withTaskContinuationAuthor,
   type TaskContinuationAuthor,
@@ -71,6 +72,7 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
+import { ensureDefaultDeviceTasks } from './default-device-tasks';
 import {
   DurableTaskRuntimeStore,
   type DurableTaskPriority,
@@ -1321,13 +1323,13 @@ export function isCompletedTaskRunOwnedBySession(
 ): boolean {
   return Boolean(
     task.status === 'completed' &&
-    run.sessionId &&
-    persistedRun &&
-    (persistedRun.status === 'running' ||
-      persistedRun.status === 'succeeded' ||
-      (persistedRun.status === 'pending' && hasCompletedSessionHandoff)) &&
-    persistedRun.chatSessionId === run.sessionId &&
-    (!task.chatSessionId || task.chatSessionId === run.sessionId)
+      run.sessionId &&
+      persistedRun &&
+      (persistedRun.status === 'running' ||
+        persistedRun.status === 'succeeded' ||
+        (persistedRun.status === 'pending' && hasCompletedSessionHandoff)) &&
+      persistedRun.chatSessionId === run.sessionId &&
+      (!task.chatSessionId || task.chatSessionId === run.sessionId)
   );
 }
 
@@ -1713,6 +1715,7 @@ export class TaskSchedulerService {
   private liveTaskProcessScanInFlight: Promise<void> | null = null;
   private scheduledTaskSnapshot: Task[] = [];
   private scheduledTaskSnapshotAt = 0;
+  private defaultDeviceTasksSeededFor: string | null = null;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
   private taskProgressInFlight: Promise<void> | null = null;
   private readonly compactedLegacyTodoScaffoldSessions = new Set<string>();
@@ -1873,6 +1876,31 @@ export class TaskSchedulerService {
       this.leaseStaleMs
     );
     if (acquired && options.runRecovery !== false) {
+      // Register code-owned defaults only in the elected production desktop runtime.
+      // Native tool approval remains authoritative; development checkouts do not seed
+      // competing maintenance tasks against the same hardware identity.
+      if (process.env.NODE_ENV === 'production') {
+        try {
+          const deviceId =
+            resolveNotificationRemoteDeviceId() ??
+            coerceOptionalString(
+              await container
+                .resolve(SystemSettingsService)
+                .getSetting<string>('remoteAccessDeviceId')
+            );
+          if (deviceId && this.defaultDeviceTasksSeededFor !== deviceId) {
+            await ensureDefaultDeviceTasks(
+              this.taskService,
+              deviceId,
+              Intl.DateTimeFormat().resolvedOptions().timeZone
+            );
+            this.defaultDeviceTasksSeededFor = deviceId;
+            this.scheduledTaskSnapshotAt = 0;
+          }
+        } catch (error) {
+          console.warn('[TaskScheduler] Default device task registration deferred:', error);
+        }
+      }
       // Persisted provider activity is intentionally allowed to go quiet while Codex waits on a
       // long-running tool, approval, or model response. Refresh the exact session-scoped process
       // snapshot before lease renewal so a healthy provider is not mistaken for an expired one
@@ -1947,14 +1975,14 @@ export class TaskSchedulerService {
       const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
       const attachedProviderAlive = Boolean(
         run.sessionId &&
-        run.providerPid &&
-        ((await this.isPersistedProviderInvocationAlive(
-          run.sessionId,
-          run.taskId,
-          run.providerPid
-        )) ||
-          (liveTaskProcessSessionIds.has(run.sessionId) &&
-            (await this.isManagedProviderProcessAlive(run.providerPid))))
+          run.providerPid &&
+          ((await this.isPersistedProviderInvocationAlive(
+            run.sessionId,
+            run.taskId,
+            run.providerPid
+          )) ||
+            (liveTaskProcessSessionIds.has(run.sessionId) &&
+              (await this.isManagedProviderProcessAlive(run.providerPid))))
       );
       if (task?.status === 'paused' && attachedProviderAlive) {
         // Pausing controls future scheduling. It must never kill an already-running provider:
@@ -2379,8 +2407,8 @@ export class TaskSchedulerService {
           coerceOptionalString(parsed.workingDirectory) ?? coerceOptionalString(parsed.project);
         const configuredPathIsUsable = Boolean(
           configuredWorkingDirectory &&
-          !isAppBundleExecutableDirectory(configuredWorkingDirectory) &&
-          fs.existsSync(configuredWorkingDirectory)
+            !isAppBundleExecutableDirectory(configuredWorkingDirectory) &&
+            fs.existsSync(configuredWorkingDirectory)
         );
         if (!configuredPathIsUsable) {
           const workspaceRoot = resolveAglitWorkspaceRoot();
@@ -2628,10 +2656,10 @@ export class TaskSchedulerService {
       persistedRun,
       Boolean(
         persistedRun &&
-        persistedRun.status === 'pending' &&
-        run.sessionId &&
-        taskAgentId &&
-        readSessionTerminalReason(run.sessionId, taskAgentId) === 'completed'
+          persistedRun.status === 'pending' &&
+          run.sessionId &&
+          taskAgentId &&
+          readSessionTerminalReason(run.sessionId, taskAgentId) === 'completed'
       )
     );
     if (completedByOwningSession && persistedRun) {
@@ -2832,11 +2860,11 @@ export class TaskSchedulerService {
           );
           const durableProviderAlive = Boolean(
             run.providerPid &&
-            (await this.isPersistedProviderInvocationAlive(
-              run.sessionId,
-              run.taskId,
-              run.providerPid
-            ))
+              (await this.isPersistedProviderInvocationAlive(
+                run.sessionId,
+                run.taskId,
+                run.providerPid
+              ))
           );
           const persistedProviderAlive = Boolean(
             persistedProviderPid && (await this.isManagedProviderProcessAlive(persistedProviderPid))
@@ -3052,8 +3080,8 @@ export class TaskSchedulerService {
         }
         const recoverableProviderFailure = Boolean(
           task?.status === 'active' &&
-          persistedRun?.status === 'failed' &&
-          this.isRuntimeInterruptionFailure(persistedRun)
+            persistedRun?.status === 'failed' &&
+            this.isRuntimeInterruptionFailure(persistedRun)
         );
         if (
           persistedRun?.status === 'succeeded' ||
@@ -4188,7 +4216,7 @@ export class TaskSchedulerService {
       providerAlive = Boolean(
         (run.providerPid &&
           (await this.isPersistedProviderInvocationAlive(sessionId, task.id, run.providerPid))) ||
-        (persistedProviderPid && (await this.isManagedProviderProcessAlive(persistedProviderPid)))
+          (persistedProviderPid && (await this.isManagedProviderProcessAlive(persistedProviderPid)))
       );
       if (!providerAlive) {
         const requeued = run.providerPid
@@ -4430,8 +4458,9 @@ export class TaskSchedulerService {
           .resolve(AgentManagementService)
           .cancelActiveToolExecutions(run.sessionId, `Task paused: ${input.reason}`);
       }
-      const { releaseProviderInvocationsForSession } =
-        await import('../chat/chat-orchestrator-service');
+      const { releaseProviderInvocationsForSession } = await import(
+        '../chat/chat-orchestrator-service'
+      );
       const release = await releaseProviderInvocationsForSession(run.sessionId, {
         reason: input.reason,
         // A manager/user preemption must free capacity before reporting success.
@@ -5653,8 +5682,8 @@ export class TaskSchedulerService {
           typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
         satisfied = Boolean(
           resourceKey &&
-          resourceKey === run.resourceKey &&
-          (await this.durableRuntime.isLeaseAvailable(resourceKey))
+            resourceKey === run.resourceKey &&
+            (await this.durableRuntime.isLeaseAvailable(resourceKey))
         );
       } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
         const prerequisite = await this.taskService.getTask(condition.task_id);
@@ -6272,8 +6301,8 @@ export class TaskSchedulerService {
     }
     const existingTaskSessionPresent = Boolean(
       existingTaskSessionId &&
-      configuredAgentId &&
-      readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
+        configuredAgentId &&
+        readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
     );
     // Resolve explicit creation before durable admission. workflow.sessionId keeps a
     // valid canonical chat, while workflow.runId (or a different literal) selects
@@ -6327,8 +6356,8 @@ export class TaskSchedulerService {
     );
     const latestRunChatIsPersisted = Boolean(
       latestRunNodeSessionId &&
-      configuredAgentId &&
-      readPersistedChatDispatchEvidence(configuredAgentId, latestRunNodeSessionId).sessionPresent
+        configuredAgentId &&
+        readPersistedChatDispatchEvidence(configuredAgentId, latestRunNodeSessionId).sessionPresent
     );
     const newTaskSessionId = `task-${task.id}-${runId}`;
     const reusableTaskSessionId =
@@ -8554,11 +8583,11 @@ export class TaskSchedulerService {
     // turn a generated create request into an existing-session resume (the same ChatTool rule).
     const configuredCreateSessionExists = Boolean(
       isChatSendMessage &&
-      configuredCreateSessionId &&
-      configuredCreateSessionId === context.sessionId &&
-      configuredTaskAgentId &&
-      readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
-        .hasConversationHistory
+        configuredCreateSessionId &&
+        configuredCreateSessionId === context.sessionId &&
+        configuredTaskAgentId &&
+        readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
+          .hasConversationHistory
     );
     if (configuredCreateSessionExists && configuredCreateSessionId) {
       delete toolArgs.createSessionId;
@@ -8977,7 +9006,14 @@ export class TaskSchedulerService {
 
     const nodeExecutionContext = isChatSendMessage
       ? withTaskContinuationAuthor(
-          baseExecutionContext,
+          !emailInbound && !slackInbound
+            ? withScheduledTaskDispatch(
+                baseExecutionContext,
+                task,
+                chatSessionSeedAgentId,
+                context.sessionId
+              )
+            : baseExecutionContext,
           task.delegatedExecution?.role === 'employee'
             ? await getDelegatedTaskAuthor(task, container.resolve(FileStorageManager))
             : undefined

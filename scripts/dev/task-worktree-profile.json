@@ -11,17 +11,8 @@
     ".npmrc",
     ".nvmrc"
   ],
-  "include": [
-    "scripts/dev",
-    "docs/agent-guidance",
-    "codex-skills/aglit-development-validation"
-  ],
-  "mediaExcludes": [
-    "docs/remote-access",
-    "docs/web-mock-reference",
-    "proof",
-    ".agents/proofs"
-  ],
+  "include": ["scripts/dev", "docs/agent-guidance", "codex-skills/aglit-development-validation"],
+  "mediaExcludes": ["docs/remote-access", "docs/web-mock-reference", "proof", ".agents/proofs"],
   "alwaysExcludes": [
     "agents/tmp/**",
     "agents/artifacts/**",
@@ -33,6 +24,11 @@
     "**/dist/**",
     "**/dist-*/**",
     "**/.cache/**",
+    "**/.build/**",
+    "**/.swift-cache/**",
+    "QA_OK_*/**",
+    "release-proof/**",
+    "packages/public-api/remote-access-dev-dist/**",
     "**/.nx/**"
   ]
 }
