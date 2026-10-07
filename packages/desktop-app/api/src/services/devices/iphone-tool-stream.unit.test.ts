@@ -106,7 +106,7 @@ describe('iPhone stream publication', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env.AGLIT_MANAGED_DEVICE_ID = 'laptop';
-    mockScope.mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'session' });
+    mockScope.mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'device' });
     mockAssignments.mockResolvedValue(assignments);
   });
   afterAll(() => {
