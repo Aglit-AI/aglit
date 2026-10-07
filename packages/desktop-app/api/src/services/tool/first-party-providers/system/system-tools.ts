@@ -57,6 +57,7 @@ import {
   type NormalizedProofBoundingBox,
 } from '../../proof-image-quality';
 import { resolveProofMedia } from '../../proof-media-service';
+import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
 import type { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
@@ -2180,6 +2181,11 @@ export class SystemToolsProvider {
           ],
           isError: true,
         };
+      }
+
+      const markupError = await validateReplyMarkup(resolvedFinalMessage);
+      if (markupError) {
+        return this.createErrorResult(formatReplyMarkupError(markupError));
       }
 
       const normalizedAttachments = this.normalizeRespondToUserAttachments(

@@ -30,6 +30,19 @@ const execution = (overrides: Record<string, unknown> = {}) =>
   }) as any;
 
 describe('resolveToolPresentationModel', () => {
+  it('preserves the permission question on completed executions separately from the reason', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        arguments: {
+          action: 'list',
+          x_aglit_ai_approval_request: 'May I inspect the open apps?',
+        },
+        result: { success: true },
+      }),
+    });
+    expect(model.approvalRequest).toBe('May I inspect the open apps?');
+    expect(model.reason).toBe('Canonical reason');
+  });
   it('renders canonical backend metadata without inferring from tool name or arguments', () => {
     const model = resolveToolPresentationModel({ execution: execution() });
 
@@ -147,6 +160,24 @@ describe('resolveToolPresentationModel', () => {
 
     expect(model.operationLabel).toBe('Read File');
     expect(model.reason).toBe('Canonical reason');
+  });
+
+  it('recovers the desktop list action separately from its reason', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        toolName: 'p1_desktop',
+        arguments: { action: 'list' },
+        presentation: {
+          resolvedToolId: 'p1_desktop',
+          displayName: 'Desktop',
+          actionLabel: 'Canonical reason',
+          appIcon: 'chrome-icon',
+        },
+      }),
+    });
+    expect(model.operationLabel).toBe('List Apps');
+    expect(model.reason).toBe('Canonical reason');
+    expect(model.icon).toBe('chrome-icon');
   });
 
   it('uses the employee run action metadata when a persisted label repeated the reason', () => {

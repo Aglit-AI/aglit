@@ -124,6 +124,7 @@ export const validatePublicApiRouteSpecCoverage = (options: {
 
 export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
   topLevelRouteKeys: [
+    'POST /api/devices/heartbeat',
     'POST /api/demo-requests',
     'POST /auth/apple/callback',
     'GET /health',
