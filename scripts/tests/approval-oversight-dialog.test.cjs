@@ -67,6 +67,11 @@ test('mounted launcher loads the authorized chat page and clears rows when devic
   const { ApprovalOversightLauncher } = load('ApprovalOversightLauncher.tsx', {
     '../api/runtime-api': {
       runtimeAPI: {
+        listApprovalOversightTargets: async () => ({
+          success: true,
+          summaries: [{ id: 'session', agentId: 'agent' }],
+          hasMore: false,
+        }),
         listApprovalOversight: async (sessionId, agentId, scope) => {
           calls.push({ sessionId, agentId, scope });
           return { items: [row('mounted')] };
@@ -74,11 +79,12 @@ test('mounted launcher loads the authorized chat page and clears rows when devic
         decideApprovalOversight: async current => ({ id: current.id, status: 'approved' }),
       },
     },
+    './approvalOversightModel': model,
     './ApprovalOversightDialog': { ApprovalOversightDialog },
   });
   const view = render(
     React.createElement(ApprovalOversightLauncher, {
-      sessions: [{ sessionId: 'session', agentId: 'agent' }],
+      agentId: 'agent',
       deviceId: 'device',
     })
   );
@@ -91,7 +97,7 @@ test('mounted launcher loads the authorized chat page and clears rows when devic
   assert.ok(screen.getByRole('tab', { name: 'Clarification Needed' }));
   view.rerender(
     React.createElement(ApprovalOversightLauncher, {
-      sessions: [{ sessionId: 'other-session', agentId: 'other-agent' }],
+      agentId: 'other-agent',
       deviceId: 'other-device',
     })
   );
@@ -105,6 +111,121 @@ const props = items => ({
   onRefresh() {},
   onDecision: async current => ({ id: current.id, status: 'approved' }),
 });
+// Adapted from Mike's mounted 51-chat reproduction: discovery must not depend on
+// loaded/filtered recents and must never silently stop at the first fifty chats.
+test('fifty-first authorized chat is discoverable through a bounded next page with truthful completeness', async () => {
+  const pages = [],
+    reads = [];
+  const { ApprovalOversightLauncher } = load('ApprovalOversightLauncher.tsx', {
+    '../api/runtime-api': {
+      runtimeAPI: {
+        listApprovalOversightTargets: async (deviceId, offset, agentId) => {
+          pages.push({ deviceId, offset, agentId });
+          return {
+            success: true,
+            hasMore: offset === 0,
+            summaries: Array.from({ length: offset === 0 ? 50 : 1 }, (_, i) => ({
+              id: `session-${offset + i}`,
+              agentId: 'agent',
+            })),
+          };
+        },
+        listApprovalOversight: async sessionId => {
+          reads.push(sessionId);
+          return { items: sessionId === 'session-50' ? [row('fifty-first', { sessionId })] : [] };
+        },
+      },
+    },
+    './approvalOversightModel': model,
+    './ApprovalOversightDialog': { ApprovalOversightDialog },
+  });
+  render(
+    React.createElement(ApprovalOversightLauncher, {
+      deviceId: 'device',
+      agentId: 'agent',
+      sessions: [],
+    })
+  ); // An empty filtered recent-chat host cannot suppress discovery.
+  fireEvent.click(screen.getByRole('button', { name: 'Review pending requests' }));
+  await waitFor(() => assert.equal(reads.length, 50));
+  await waitFor(() => assert.ok(screen.getByText(/50 chats inspected; more authorized chats/)));
+  assert.ok(screen.getByText('No pending approvals in inspected chats.'));
+  assert.equal(screen.queryByText('No pending approvals.'), null);
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect next chats' }));
+  await waitFor(() => assert.ok(screen.getByText('Original reason fifty-first')));
+  assert.equal(reads.length, 51);
+  assert.deepEqual(
+    pages.map(page => page.offset),
+    [0, 50]
+  );
+  assert.ok(pages.every(page => page.deviceId === 'device' && page.agentId === 'agent'));
+  assert.ok(screen.getByText('51 authorized chats inspected.'));
+  assert.equal(screen.queryByRole('button', { name: 'Inspect next chats' }), null);
+});
+test('denied inventory remains explicitly incomplete after the final page', async () => {
+  const { ApprovalOversightLauncher } = load('ApprovalOversightLauncher.tsx', {
+    '../api/runtime-api': {
+      runtimeAPI: {
+        listApprovalOversightTargets: async () => ({
+          success: true,
+          hasMore: false,
+          summaries: [{ id: 'session', agentId: 'agent' }],
+        }),
+        listApprovalOversight: async () => {
+          throw new Error('denied');
+        },
+      },
+    },
+    './approvalOversightModel': model,
+    './ApprovalOversightDialog': { ApprovalOversightDialog },
+  });
+  render(React.createElement(ApprovalOversightLauncher, { deviceId: 'device' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review pending requests' }));
+  await waitFor(() =>
+    assert.ok(screen.getByText(/1 original chat inventories.*1 authorized chats inspected/))
+  );
+  assert.equal(screen.queryByText('No pending approvals.'), null);
+});
+test(
+  'failed next page keeps inspected rows and retries the original offset',
+  { timeout: 10000 },
+  async () => {
+    const offsets = [];
+    let fail = true;
+    const { ApprovalOversightLauncher } = load('ApprovalOversightLauncher.tsx', {
+      '../api/runtime-api': {
+        runtimeAPI: {
+          listApprovalOversightTargets: async (_device, offset) => {
+            offsets.push(offset);
+            if (offset && fail) {
+              fail = false;
+              throw new Error('unavailable');
+            }
+            return {
+              success: true,
+              hasMore: offset === 0,
+              summaries: offset === 0 ? [{ id: 'session', agentId: 'agent' }] : [],
+            };
+          },
+          listApprovalOversight: async () => ({ items: [row('kept')] }),
+        },
+      },
+      './approvalOversightModel': model,
+      './ApprovalOversightDialog': { ApprovalOversightDialog },
+    });
+    render(React.createElement(ApprovalOversightLauncher, { deviceId: 'device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review pending requests' }));
+    await waitFor(() => assert.ok(screen.getByText('Original reason kept')));
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect next chats' }));
+    await waitFor(() =>
+      assert.ok(screen.getByText(/Authorized chat page could not be read.*1 chats inspected/))
+    );
+    assert.ok(screen.getByText('Original reason kept'));
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect next chats' }));
+    await waitFor(() => assert.ok(!screen.queryByRole('button', { name: 'Inspect next chats' })));
+    assert.deepEqual(offsets, [0, 1, 1]);
+  }
+);
 test('table exposes requested columns, row actions and canonical original link', () => {
   render(React.createElement(ApprovalOversightDialog, props([row('one')])));
   assert.deepEqual(

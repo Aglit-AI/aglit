@@ -24,7 +24,9 @@ const declaration = source.statements.find(
 const methods = declaration.members.filter(
   node =>
     ts.isMethodDeclaration(node) &&
-    ['listApprovalOversight', 'decideApprovalOversight'].includes(node.name.getText(source))
+    ['listApprovalOversight', 'decideApprovalOversight', 'listApprovalOversightTargets'].includes(
+      node.name.getText(source)
+    )
 );
 const compiled = ts.transpileModule(
   'class Harness {' +
@@ -42,7 +44,12 @@ function fixture() {
   vm.runInNewContext('(function(module){' + compiled.outputText + '})(module)', {
     module,
     URL,
-    RuntimeApiEndpoint: { LIST_APPROVAL_OVERSIGHT: 'list', DECIDE_APPROVAL_OVERSIGHT: 'decide' },
+    URLSearchParams,
+    RuntimeApiEndpoint: {
+      LIST_APPROVAL_OVERSIGHT: 'list',
+      DECIDE_APPROVAL_OVERSIGHT: 'decide',
+      LIST_CHATS: 'chats',
+    },
     readSessionRequestBinding: () => binding,
     useRemoteScopeStore: { getState: () => selected },
     makeRequest: async (...args) => {
@@ -53,10 +60,12 @@ function fixture() {
   const api = new module.exports();
   api.context = 'remote';
   api.getRoutePath = (endpoint, params) =>
-    '/chats/' +
-    params.sessionId +
-    '/approval-oversight' +
-    (endpoint === 'decide' ? '/decision' : '');
+    endpoint === 'chats'
+      ? '/chats'
+      : '/chats/' +
+        params.sessionId +
+        '/approval-oversight' +
+        (endpoint === 'decide' ? '/decision' : '');
   return {
     api,
     calls,
@@ -83,6 +92,24 @@ test('inventory routes the original device and agent without selecting a caller 
   assert.equal(url.searchParams.get('agentId'), row.agentId);
   assert.equal(url.searchParams.has('workspaceId'), false);
 });
+test('target discovery uses the generated authorized chat endpoint and a bounded original-device page', async () => {
+  const f = fixture();
+  await f.api.listApprovalOversightTargets('original-device', 50, 'original-agent');
+  const url = new URL(f.calls[0][2], 'https://example.test/');
+  assert.equal(url.pathname, '/chats');
+  assert.equal(url.searchParams.get('deviceId'), 'original-device');
+  assert.equal(url.searchParams.get('agentId'), 'original-agent');
+  assert.equal(url.searchParams.get('offset'), '50');
+  assert.equal(url.searchParams.get('limit'), '50');
+  assert.equal(url.searchParams.get('includeHidden'), 'true');
+  assert.equal(url.searchParams.has('remoteAuthUserEmail'), false);
+  assert.equal(url.searchParams.has('workspaceId'), false);
+  for (const offset of [-1, NaN, 1.5])
+    await assert.rejects(() => f.api.listApprovalOversightTargets('original-device', offset));
+  f.api.context = 'desktop';
+  await assert.rejects(() => f.api.listApprovalOversightTargets('original-device', 0));
+  assert.equal(f.calls.length, 1);
+});
 test('scope drift denies before a POST; an exact saved original binding preserves routing', async () => {
   const f = fixture();
   f.select({ deviceId: 'other-device' });
@@ -100,4 +127,28 @@ test('scope drift denies before a POST; an exact saved original binding preserve
   f.api.context = 'desktop';
   assert.equal((await f.api.decideApprovalOversight(row, 'approve')).status, 'denied');
   assert.equal(f.calls.length, 1);
+});
+test('exported runtime shorthand forwards every mounted oversight operation to the singleton', async () => {
+  const variable = source.statements.flatMap(node => ts.isVariableStatement(node)
+    ? [...node.declarationList.declarations] : []).find(node => node.name.getText(source) === 'runtimeAPI');
+  assert.ok(variable && ts.isObjectLiteralExpression(variable.initializer));
+  const names = ['listApprovalOversightTargets', 'listApprovalOversight', 'decideApprovalOversight'];
+  const methods = variable.initializer.properties.filter(node => ts.isMethodDeclaration(node)
+    && names.includes(node.name.getText(source)));
+  assert.equal(methods.length, 3);
+  const compiled = ts.transpileModule('module.exports = {' + methods.map(node => node.getText(source)).join(',') + '}', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  const calls = [], module = { exports: {} };
+  const singleton = Object.fromEntries(names.map(name => [name, async (...args) => {
+    calls.push({ name, args }); return name;
+  }]));
+  vm.runInNewContext(compiled.outputText, { module, getRuntimeAPI: () => singleton });
+  assert.equal(await module.exports.listApprovalOversightTargets('device', 50, 'agent'), names[0]);
+  assert.equal(await module.exports.listApprovalOversight('session', 'agent', { deviceId: 'device' }), names[1]);
+  assert.equal(await module.exports.decideApprovalOversight(row, 'reject'), names[2]);
+  assert.deepEqual(calls.map(call => call.name), names);
+  assert.deepEqual(calls[0].args, ['device', 50, 'agent']);
+  assert.deepEqual(calls[1].args, ['session', 'agent', { deviceId: 'device' }]);
+  assert.deepEqual(calls[2].args, [row, 'reject']);
 });

@@ -3288,6 +3288,32 @@ export class RuntimeAPI {
     const basePath = this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS);
     return makeRequest<{ chats: Chat[] }>(this.context, 'GET', basePath);
   }
+  async listApprovalOversightTargets(
+    deviceId: string,
+    offset: number,
+    agentId?: string | null
+  ): Promise<RuntimeApiOutput<typeof RuntimeApiEndpoint.LIST_CHATS>> {
+    if (
+      this.context !== 'remote' ||
+      !deviceId.trim() ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0
+    )
+      throw new Error('Authorized remote chat page required');
+    const query: RuntimeApiInput<typeof RuntimeApiEndpoint.LIST_CHATS> = {
+      limit: 50,
+      offset,
+      includeHidden: true,
+      ...(agentId ? { agentId } : {}),
+    };
+    const params = new URLSearchParams({ deviceId });
+    for (const [key, value] of Object.entries(query)) params.set(key, String(value));
+    return makeRequest<RuntimeApiOutput<typeof RuntimeApiEndpoint.LIST_CHATS>>(
+      this.context,
+      'GET',
+      `${this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS)}?${params}`
+    );
+  }
 
   /**
    * Search chats.
@@ -4229,34 +4255,50 @@ export class RuntimeAPI {
     return this.fetchJson<T>('POST', path, requestWithAgentContext, options);
   }
 
-  async listApprovalOversight(sessionId: string, agentId: string, scope: { deviceId: string }): Promise<RuntimeApi.ListApprovalOversightOutput> {
-    const path = this.getRoutePath(
-      RuntimeApiEndpoint.LIST_APPROVAL_OVERSIGHT, { sessionId }
-    );
+  async listApprovalOversight(
+    sessionId: string,
+    agentId: string,
+    scope: { deviceId: string }
+  ): Promise<RuntimeApi.ListApprovalOversightOutput> {
+    const path = this.getRoutePath(RuntimeApiEndpoint.LIST_APPROVAL_OVERSIGHT, { sessionId });
     const url = new URL(path, 'https://aglit.invalid');
     url.searchParams.set('agentId', agentId);
     url.searchParams.set('deviceId', scope.deviceId);
     return makeRequest(this.context, 'GET', url.pathname + url.search, undefined, { sessionId });
   }
 
-  async decideApprovalOversight(row: RuntimeApi.ApprovalOversightApproval, action: 'approve' | 'reject'):
-    Promise<RuntimeApi.ApprovalOversightDecisionResult> {
-    const binding = readSessionRequestBinding(row.sessionId, { deviceId: row.deviceId, agentId: row.agentId });
+  async decideApprovalOversight(
+    row: RuntimeApi.ApprovalOversightApproval,
+    action: 'approve' | 'reject'
+  ): Promise<RuntimeApi.ApprovalOversightDecisionResult> {
+    const binding = readSessionRequestBinding(row.sessionId, {
+      deviceId: row.deviceId,
+      agentId: row.agentId,
+    });
     const selected = useRemoteScopeStore.getState();
-    const exactBinding = binding?.deviceId === row.deviceId &&
-      (!binding.agentId || binding.agentId === row.agentId);
+    const exactBinding =
+      binding?.deviceId === row.deviceId && (!binding.agentId || binding.agentId === row.agentId);
     const exactSelected = selected.deviceId === row.deviceId;
     if (this.context !== 'remote' || (!exactBinding && !exactSelected)) {
-      return { id: row.id, status: 'denied', message: 'Reopen the original chat on its owning device.' };
+      return {
+        id: row.id,
+        status: 'denied',
+        message: 'Reopen the original chat on its owning device.',
+      };
     }
-    const path = this.getRoutePath(
-      RuntimeApiEndpoint.DECIDE_APPROVAL_OVERSIGHT, { sessionId: row.sessionId }
-    );
+    const path = this.getRoutePath(RuntimeApiEndpoint.DECIDE_APPROVAL_OVERSIGHT, {
+      sessionId: row.sessionId,
+    });
     const url = new URL(path, 'https://aglit.invalid');
     url.searchParams.set('agentId', row.agentId);
     url.searchParams.set('deviceId', row.deviceId);
-    return makeRequest(this.context, 'POST', url.pathname + url.search,
-      { id: row.id, action }, { sessionId: row.sessionId });
+    return makeRequest(
+      this.context,
+      'POST',
+      url.pathname + url.search,
+      { id: row.id, action },
+      { sessionId: row.sessionId }
+    );
   }
 
   async approvePendingTool(
@@ -4597,6 +4639,10 @@ export const runtimeAPI = {
   },
 
   // Convenience methods that delegate to the singleton
+  listApprovalOversightTargets(deviceId: string, offset: number, agentId?: string | null) {
+    return getRuntimeAPI().listApprovalOversightTargets(deviceId, offset, agentId);
+  },
+
   getActiveSessionsStreamUrl(agentId?: string | null): string {
     return getRuntimeAPI().getActiveSessionsStreamUrl(agentId ?? null);
   },

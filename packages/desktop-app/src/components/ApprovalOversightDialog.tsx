@@ -16,6 +16,10 @@ export interface ApprovalOversightDialogProps {
   onClose: () => void;
   items: readonly OversightItem[];
   notice?: string;
+  inventoryScope?: string;
+  hasMoreChats?: boolean;
+  loadingChats?: boolean;
+  onLoadMoreChats?: () => void;
   // The caller uses the exact original device/session native approval flow, including
   // authentication, native prompts, hold checks and durable audit. This dialog grants none.
   onDecision: (row: OversightApproval, action: 'approve' | 'reject') => Promise<OversightResult>;
@@ -27,6 +31,10 @@ export function ApprovalOversightDialog({
   onClose,
   items,
   notice,
+  inventoryScope,
+  hasMoreChats,
+  loadingChats,
+  onLoadMoreChats,
   onDecision,
   onRefresh,
 }: ApprovalOversightDialogProps) {
@@ -36,9 +44,11 @@ export function ApprovalOversightDialog({
   const inFlight = useRef(false);
   const [details, setDetails] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, OversightResult>>({});
-  const scope = JSON.stringify(
-    [...new Set(items.map(row => JSON.stringify([row.workspaceId, row.deviceId])))].sort()
-  );
+  const scope =
+    inventoryScope ??
+    JSON.stringify(
+      [...new Set(items.map(row => JSON.stringify([row.workspaceId, row.deviceId])))].sort()
+    );
   useEffect(() => {
     setPage(0);
     setDetails(null);
@@ -75,6 +85,16 @@ export function ApprovalOversightDialog({
     >
       <div className="space-y-3 text-neutral-900">
         {notice && <p role="status">{notice}</p>}
+        {hasMoreChats && onLoadMoreChats && (
+          <button
+            type="button"
+            className={button}
+            disabled={busy || loadingChats}
+            onClick={onLoadMoreChats}
+          >
+            Inspect next chats
+          </button>
+        )}
         <div role="tablist" aria-label="Requests" className="flex gap-2">
           <button
             className={button}
@@ -152,7 +172,9 @@ export function ApprovalOversightDialog({
                           <div className="flex flex-wrap gap-1">
                             <button
                               className={button}
-                              disabled={busy || row.canApprove !== true || Boolean(resolved)}
+                              disabled={
+                                busy || loadingChats || row.canApprove !== true || Boolean(resolved)
+                              }
                               title={row.denialReason}
                               onClick={() => void decide([row], 'approve')}
                             >
@@ -160,7 +182,9 @@ export function ApprovalOversightDialog({
                             </button>
                             <button
                               className={button}
-                              disabled={busy || row.canApprove !== true || Boolean(resolved)}
+                              disabled={
+                                busy || loadingChats || row.canApprove !== true || Boolean(resolved)
+                              }
                               title={row.denialReason}
                               onClick={() => void decide([row], 'reject')}
                             >
@@ -181,12 +205,13 @@ export function ApprovalOversightDialog({
                 </tbody>
               </table>
             </div>
-            {rows.length === 0 && <p>No pending approvals.</p>}
+            {rows.length === 0 && <p>No pending approvals in inspected chats.</p>}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 className={button}
                 disabled={
                   busy ||
+                  loadingChats ||
                   !rows.some(
                     row =>
                       row.canApprove &&
@@ -244,7 +269,7 @@ export function ApprovalOversightDialog({
             aria-labelledby="oversight-clarifications-tab"
             className="space-y-3"
           >
-            {questions.length === 0 && <p>No clarification needed.</p>}
+            {questions.length === 0 && <p>No clarification needed in inspected chats.</p>}
             {questions.map(row => (
               <article
                 key={oversightKey(row)}

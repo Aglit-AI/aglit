@@ -46,6 +46,55 @@ const row = {
   riskScore: 40,
   tool: { name: 'p1_file', presentation: { displayName: 'File' }, arguments: { action: 'view' } },
 };
+function originalChatReader(conversation, task = null) {
+  // Execute the actual router reader, rather than reconstructing its actor logic.
+  const source = ts.createSourceFile(
+    'router.ts',
+    fs.readFileSync(
+      path.resolve(__dirname, '../../packages/desktop-app/api/src/routers/chats-router.ts'),
+      'utf8'
+    ),
+    ts.ScriptTarget.Latest,
+    true
+  );
+  let reader;
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'readOversight')
+      reader = node.initializer;
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.ok(reader);
+  const compiled = ts.transpileModule('module.exports = ' + reader.getText(source), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  const module = { exports: {} };
+  vm.runInNewContext(compiled.outputText, {
+    module,
+    Date,
+    toolApprovalService: {
+      ensureStorageLoaded: async () => {},
+      listPendingApprovalsForSession: () => [
+        {
+          id: row.id,
+          agentId: scope.agentId,
+          sessionId: scope.sessionId,
+          pausedType: 'tool',
+          status: 'pending',
+          requestedAt: row.createdAt.getTime(),
+          toolName: 'p1_file',
+          riskScore: 40,
+          presentation: { displayName: 'File' },
+          arguments: { action: 'view', x_aglit_ai_tool_reason: 'Read original file' },
+        },
+      ],
+    },
+    chatHistoryService: { getConversationById: async () => conversation },
+    taskService: { getTask: async () => task },
+    wasSessionUserCancelled: () => false,
+  });
+  return module.exports;
+}
 function fixture(extra = {}) {
   const state = { context, actions: [{ ...row }], hold: false, requesterEmail: scope.actorEmail };
   const calls = [];
@@ -116,6 +165,65 @@ test('peer actor, hold, and manual question cannot consume a request', async () 
     assert.equal(f.res.body.status, 'denied');
     assert.deepEqual(f.calls, ['read']);
   }
+});
+test('ordinary chat uses its canonical requester, preserves native decisions, and denies absent/peer identity', async () => {
+  for (const requester of [scope.actorEmail.toUpperCase(), 'peer@example.test', undefined]) {
+    const f = fixture({
+      read: originalChatReader({
+        agentId: 'agent',
+        sessionContext: {
+          requestedByEmail: requester,
+        },
+      }),
+    });
+    await f.handlers.inventory(f.req, f.res);
+    assert.equal(f.res.body.items[0].canApprove, requester === scope.actorEmail.toUpperCase());
+    await f.handlers.decision(f.req, f.res);
+    assert.equal(
+      f.res.body.status,
+      requester === scope.actorEmail.toUpperCase() ? 'approved' : 'denied'
+    );
+    assert.deepEqual(
+      f.calls,
+      requester === scope.actorEmail.toUpperCase() ? ['audit', 'confirm', 'native'] : []
+    );
+  }
+});
+test('linked task remains authoritative and an unavailable task cannot fall back to the chat requester', async () => {
+  const conversation = {
+    agentId: 'agent',
+    taskId: 'task',
+    sessionContext: { requestedByEmail: scope.actorEmail },
+  };
+  const f = fixture({
+    read: originalChatReader(conversation, {
+      id: 'task',
+      source: 'workspace:workspace',
+      status: 'active',
+      requestedByEmail: 'peer@example.test',
+    }),
+  });
+  await f.handlers.decision(f.req, f.res);
+  assert.equal(f.res.body.status, 'denied');
+  assert.deepEqual(f.calls, []);
+  const missing = fixture({ read: originalChatReader(conversation) });
+  await missing.handlers.inventory(missing.req, missing.res);
+  assert.equal(missing.res.code, 403);
+  await missing.handlers.decision(missing.req, missing.res);
+  assert.equal(missing.res.body.status, 'failed');
+  assert.deepEqual(missing.calls, []);
+});
+test('ordinary-chat requester drift during audit is denied before native confirmation', async () => {
+  const conversation = { agentId: 'agent', sessionContext: { requestedByEmail: scope.actorEmail } };
+  const f = fixture({
+    read: originalChatReader(conversation),
+    audit: async () => {
+      conversation.sessionContext.requestedByEmail = 'peer@example.test';
+    },
+  });
+  await f.handlers.decision(f.req, f.res);
+  assert.equal(f.res.body.status, 'denied');
+  assert.deepEqual(f.calls, []);
 });
 test('stale requests report resolved and a hold arriving during audit is rechecked', async () => {
   const stale = fixture();

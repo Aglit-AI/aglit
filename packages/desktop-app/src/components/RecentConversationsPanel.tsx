@@ -2775,10 +2775,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         <div className="flex shrink-0 justify-end px-3 py-1">
           <ApprovalOversightLauncher
             deviceId={selectedEmployeeScope.deviceId}
-            sessions={visibleDisplaySummaries.map(({ summary }) => ({
-              sessionId: summary.id,
-              agentId: summary.agentId,
-            }))}
+            agentId={selectedEmployeeScope.agentId}
           />
         </div>
       )}

@@ -2003,6 +2003,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (!conversation || conversation.agentId !== scope.agentId) throw new Error('Original chat unavailable');
       const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
       const task = taskId ? await taskService.getTask(taskId) : null;
+      if (taskId && !task) throw new Error('Original task unavailable');
       if (task && task.source !== `workspace:${scope.workspaceId}`) throw new Error('Original task workspace changed');
       const entries = toolApprovalService.listPendingApprovalsForSession(scope.sessionId)
         .filter(entry => entry.agentId === scope.agentId);
@@ -2024,7 +2025,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             arguments: { action: entry.arguments.action } },
         })),
         hold: wasSessionUserCancelled(scope.sessionId) || !!(task && task.status !== 'active'),
-        requesterEmail: task?.requestedByEmail,
+        // ChatHistoryService resolves this from canonical session config / remoteAuth.
+        // A linked task remains authoritative; an absent identity never grants approval.
+        requesterEmail: task ? task.requestedByEmail : conversation.sessionContext?.requestedByEmail,
       };
     };
   const oversight = createApprovalOversightHandlers({

@@ -1849,7 +1849,7 @@ paths:
   /chats:
     get:
       operationId: listChats
-      summary: List all chats
+      summary: List an authorized page of chats
       tags:
         - Management
       parameters:
@@ -1864,7 +1864,9 @@ paths:
           in: query
           schema:
             type: integer
-            default: 50
+            minimum: 1
+            maximum: 100
+            default: 20
         - name: offset
           in: query
           schema:
@@ -1876,6 +1878,11 @@ paths:
             type: string
             format: email
             description: Filter chats to sessions launched by this authenticated remote user email
+        - name: includeHidden
+          in: query
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: List of chats
@@ -1887,6 +1894,7 @@ paths:
                   success:
                     type: boolean
                   sessions:
+                    deprecated: true
                     type: array
                     items:
                       type: object
@@ -1921,9 +1929,28 @@ paths:
                         - agentId
                   total:
                     type: integer
+                    deprecated: true
+                  summaries:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, agentId]
+                      additionalProperties: true
+                      properties:
+                        id:
+                          type: string
+                        agentId:
+                          type: string
+                  totalCount:
+                    type: integer
+                    minimum: 0
+                  hasMore:
+                    type: boolean
                 required:
                   - success
-                  - sessions
+                  - summaries
+                  - totalCount
+                  - hasMore
   /agents:
     get:
       operationId: listAgents
