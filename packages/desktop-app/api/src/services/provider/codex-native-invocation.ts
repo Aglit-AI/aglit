@@ -148,11 +148,12 @@ export class CodexNativeConversation {
     // Only delivery recovery needs history. Keep it paginated and compare complete
     // native user items before replaying anything from the durable outbox.
     if (!this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) return;
-    const deadline = Date.now() + 120_000;
     const cursors = new Set<string>();
     let cursor: string | undefined;
-    for (let page = 0; page < 100; page++) {
-      if (Date.now() >= deadline) break;
+    // Bound each page request, not the size or total duration of a healthy scan.
+    // A long-lived thread can exceed either former total budget while advancing
+    // normally. Stopping there strands pending input on every subsequent resume.
+    while (!this.stopped) {
       const response = await this.request(
         'thread/items/list',
         {
@@ -161,7 +162,7 @@ export class CodexNativeConversation {
           sortDirection: 'desc',
           ...(cursor ? { cursor } : {}),
         },
-        Math.max(1, Math.min(30_000, deadline - Date.now()))
+        30_000
       );
       if (!Array.isArray(response.data)) throw new Error('Invalid Codex native history page');
       for (const entry of response.data) {
@@ -177,10 +178,11 @@ export class CodexNativeConversation {
       }
       cursors.add(next);
       cursor = next;
+      // Yield between pages so a fast native server cannot starve cancellation
+      // or other sessions with a chain of immediately resolved RPC promises.
+      await new Promise<void>(resolve => setImmediate(resolve));
     }
-    // An incomplete scan cannot prove that pending input was never delivered.
-    // Retain it for recovery rather than duplicate an uncertain side effect.
-    throw new Error('Codex native user history reconciliation exceeded its bounded budget');
+    throw new Error('Native conversation closed');
   }
 
   private async prepareGuard(): Promise<void> {

@@ -15,6 +15,9 @@ describe('bounded native resume', () => {
       pending?: boolean;
       delay?: number;
       hang?: boolean;
+      historyDelay?: number;
+      hangHistory?: boolean;
+      stopAfterHistoryPage?: boolean;
     } = {}
   ) => {
     const entry = {
@@ -54,6 +57,14 @@ describe('bounded native resume', () => {
                 ? { turn: { id: 'new-turn' } }
                 : {};
         if (request.method === 'thread/resume' && options.hang) return;
+        if (request.method === 'thread/items/list' && options.hangHistory) return;
+        if (request.method === 'thread/items/list' && options.stopAfterHistoryPage) {
+          setImmediate(() => conversation.stop());
+        }
+        if (request.method === 'thread/items/list' && options.historyDelay) {
+          setTimeout(() => conversation.receive({ id: request.id, result }), options.historyDelay);
+          return;
+        }
         if (request.method === 'thread/resume' && options.delay) {
           setTimeout(() => conversation.receive({ id: request.id, result }), options.delay);
         } else queueMicrotask(() => conversation.receive({ id: request.id, result }));
@@ -187,12 +198,108 @@ describe('bounded native resume', () => {
     expect(pending()).toHaveLength(1);
     expect(requests.some(request => request.method === 'turn/start')).toBe(false);
   });
-  it('bounds history scanning and retains unconfirmed input when the page budget is exhausted', async () => {
-    const pages = Array.from({ length: 100 }, (_, index) => ({ data: [], nextCursor: `page-${index}` }));
+  it('confirms a persisted message beyond the former 100-page limit without replaying it', async () => {
+    const pages: any[] = Array.from({ length: 120 }, (_, index) => ({
+      data: [{ item: { type: 'agentMessage', text: 'Old output' } }],
+      nextCursor: `page-${index}`,
+    }));
+    pages.push({
+      data: [
+        {
+          item: {
+            type: 'userMessage',
+            clientId: 'user-1',
+            content: [{ type: 'text', text: 'Keep the original full request' }],
+          },
+        },
+      ],
+      nextCursor: null,
+    });
     const { conversation, requests, finish, pending } = setup({ pending: true, pages });
     await conversation.start();
-    expect(requests.filter(request => request.method === 'thread/items/list')).toHaveLength(100);
+    expect(requests.filter(request => request.method === 'thread/items/list')).toHaveLength(121);
+    expect(finish).not.toHaveBeenCalled();
+    expect(pending()).toEqual([]);
+    expect(requests.filter(request => request.method === 'turn/start')).toHaveLength(1);
+    expect(requests.some(request => request.method === 'turn/steer')).toBe(false);
+  });
+
+  it('replays an absent message only after reaching the end beyond 100 pages', async () => {
+    const pages = Array.from({ length: 120 }, (_, index) => ({
+      data: [{ item: { type: 'agentMessage', text: 'Old output' } }],
+      nextCursor: `page-${index}`,
+    }));
+    const { conversation, requests, finish, pending } = setup({ pending: true, pages });
+    await conversation.start();
+    expect(requests.filter(request => request.method === 'thread/items/list')).toHaveLength(121);
+    expect(finish).not.toHaveBeenCalled();
+    expect(pending()).toHaveLength(1);
+    const lastPage = requests.map(request => request.method).lastIndexOf('thread/items/list');
+    expect(requests.findIndex(request => request.method === 'turn/steer')).toBeGreaterThan(
+      lastPage
+    );
+  });
+
+  it('continues responsive history pages past the former two-minute total deadline', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate'] });
+    const pages = Array.from({ length: 5 }, (_, index) => ({
+      data: [{ item: { type: 'agentMessage', text: 'Old output' } }],
+      nextCursor: `page-${index}`,
+    }));
+    const { conversation, requests, finish } = setup({
+      pending: true,
+      pages,
+      historyDelay: 25_000,
+    });
+    const started = conversation.start();
+    // Allow both promise continuations and event-loop yields between pages.
+    for (let page = 0; page < 6; page++) {
+      await new Promise(resolve => setImmediate(resolve));
+      await jest.advanceTimersByTimeAsync(25_000);
+    }
+    await started;
+    expect(requests.filter(request => request.method === 'thread/items/list')).toHaveLength(6);
+    expect(finish).not.toHaveBeenCalled();
+    expect(requests.some(request => request.method === 'turn/steer')).toBe(true);
+  });
+
+  it('still times out a stalled history page without replaying uncertain input', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate'] });
+    const { conversation, requests, finish, pending } = setup({ pending: true, hangHistory: true });
+    const started = conversation.start();
+    await new Promise(resolve => setImmediate(resolve));
+    await jest.advanceTimersByTimeAsync(30_000);
+    await started;
     expect(finish).toHaveBeenCalledWith(true);
+    expect(pending()).toHaveLength(1);
+    expect(requests.some(request => request.method === 'turn/start')).toBe(false);
+  });
+
+  it('stops a history scan immediately on cancellation and retains pending input', async () => {
+    const { conversation, requests, finish, pending } = setup({ pending: true, hangHistory: true });
+    const started = conversation.start();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(requests.some(request => request.method === 'thread/items/list')).toBe(true);
+    conversation.stop();
+    await started;
+    expect(finish).not.toHaveBeenCalled();
+    expect(pending()).toHaveLength(1);
+    expect(requests.some(request => request.method === 'turn/start')).toBe(false);
+  });
+
+  it('yields between responsive pages so cancellation is not starved', async () => {
+    const pages = Array.from({ length: 120 }, (_, index) => ({
+      data: [{ item: { type: 'agentMessage', text: 'Old output' } }],
+      nextCursor: `page-${index}`,
+    }));
+    const { conversation, requests, finish, pending } = setup({
+      pending: true,
+      pages,
+      stopAfterHistoryPage: true,
+    });
+    await conversation.start();
+    expect(requests.filter(request => request.method === 'thread/items/list')).toHaveLength(1);
+    expect(finish).not.toHaveBeenCalled();
     expect(pending()).toHaveLength(1);
     expect(requests.some(request => request.method === 'turn/start')).toBe(false);
   });
