@@ -587,6 +587,24 @@ const messageSpeakerSignature = (message: SessionMessage | undefined): string =>
   );
 };
 
+// Reload hydration can change readiness and pagination without adding transcript rows.
+// Compare only the scalar contract; never traverse arbitrary or cyclic tool payloads.
+const hydrationContextFields = [
+  'awaitingUserMessage',
+  'hiddenUntilUserMessage',
+  'hasPendingApproval',
+  'hasError',
+  '__aglitPlaceholderSnapshot',
+  'loadedMessageCount',
+  'totalMessages',
+  'hasOlderMessages',
+  'nextMessageOffset',
+  'loadedToolExecutionCount',
+  'totalToolCalls',
+  'hasOlderToolExecutions',
+  'nextToolExecutionOffset',
+] as const satisfies readonly (keyof SessionContext)[];
+
 export const areConversationsEquivalent = (
   left: SessionConversation | null | undefined,
   right: SessionConversation | null | undefined
@@ -597,18 +615,29 @@ export const areConversationsEquivalent = (
   if (!left || !right || left.id !== right.id) {
     return false;
   }
+  if (
+    hydrationContextFields.some(
+      field => left.sessionContext?.[field] !== right.sessionContext?.[field]
+    )
+  ) {
+    return false;
+  }
   const leftMessages = left.messages ?? [];
   const rightMessages = right.messages ?? [];
   if (leftMessages.length !== rightMessages.length) {
     return false;
   }
-  // Hydration can add verified sender identity without changing text, IDs or row count.
-  // Check every row, including older messages in the middle of the cached transcript.
+  // Equal row counts and text lengths do not imply equal hydrated messages.
   if (
-    leftMessages.some(
-      (message, index) =>
-        messageSpeakerSignature(message) !== messageSpeakerSignature(rightMessages[index])
-    )
+    leftMessages.some((message, index) => {
+      const other = rightMessages[index];
+      return (
+        conversationMessageKey(message) !== conversationMessageKey(other) ||
+        message.content !== other?.content ||
+        message.status !== other?.status ||
+        messageSpeakerSignature(message) !== messageSpeakerSignature(other)
+      );
+    })
   ) {
     return false;
   }
@@ -624,6 +653,9 @@ export const areConversationsEquivalent = (
         tool.id !== other?.id ||
         tool.isError !== other?.isError ||
         tool.toolExecutionContext?.status !== other?.toolExecutionContext?.status ||
+        tool.metadata?.isExecuting !== other?.metadata?.isExecuting ||
+        tool.metadata?.status !== other?.metadata?.status ||
+        tool.approvalStatus !== other?.approvalStatus ||
         taskAssignmentSignature(tool.metadata?.employeeTask) !==
           taskAssignmentSignature(other?.metadata?.employeeTask) ||
         taskMessageSignature(tool.metadata?.taskMessage, tool.metadata?.navigation) !==
