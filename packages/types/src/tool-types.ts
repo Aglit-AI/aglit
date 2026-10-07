@@ -64,7 +64,6 @@ export interface ToolResultMeta {
     manager?: {
       taskId: string;
       ticketId?: string;
-      workspaceId: string;
       deviceId: string;
       agentId: string;
       sessionId: string;
@@ -73,7 +72,6 @@ export interface ToolResultMeta {
     employee?: {
       employeeId: string;
       deviceId: string;
-      workspaceId: string;
       agentId: string;
       taskId: string;
       result: Record<string, unknown>;

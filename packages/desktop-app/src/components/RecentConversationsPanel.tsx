@@ -374,8 +374,7 @@ const chatsMatchAttention = (chats: MiniChatDescriptor[], data: unknown): boolea
     chat =>
       chat.sessionId === event.sessionId &&
       chat.agentId === event.agentId &&
-      chat.deviceId === event.deviceId &&
-      chat.workspaceId === event.workspaceId
+      chat.deviceId === event.deviceId
   );
 };
 
@@ -892,8 +891,7 @@ interface RecentConversationsPanelProps {
   compact?: boolean;
   employeeStreams?: readonly RemoteHeaderDeviceOption[];
   selectedEmployeeDeviceId?: string;
-  selectedEmployeeWorkspaceId?: string;
-  onEmployeeSelect?: (deviceId: string, workspaceId: string) => void;
+  onEmployeeSelect?: (deviceId: string, agentId: string) => void;
 }
 
 type ConversationSearchDeepLinkEventDetail = {
@@ -915,7 +913,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   hideHeader = false,
   compact = false,
   selectedEmployeeDeviceId,
-  selectedEmployeeWorkspaceId,
   onEmployeeSelect,
 }: RecentConversationsPanelProps) {
   const { t } = useTypedTranslation();
@@ -935,29 +932,19 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const isRemoteWorkspaceContext = React.useMemo(() => {
     return getRemoteRuntime().enabled;
   }, []);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
-  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const effectiveRemoteWorkspaceId = remoteScopeWorkspaceId || remoteRouteWorkspaceId;
   const effectiveRemoteDeviceId = remoteScopeDeviceId || remoteRouteDeviceId;
   const selectedEmployeeScope = React.useMemo(
     () => ({
       deviceId:
         selectedEmployeeDeviceId?.trim() ||
         (isRemoteWorkspaceContext ? effectiveRemoteDeviceId : null),
-      workspaceId:
-        selectedEmployeeWorkspaceId?.trim() === 'default'
-          ? null
-          : selectedEmployeeWorkspaceId?.trim() ||
-            (isRemoteWorkspaceContext ? effectiveRemoteWorkspaceId : null),
       agentId: agentId?.trim() || null,
     }),
     [
       selectedEmployeeDeviceId,
-      selectedEmployeeWorkspaceId,
       effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceId,
       isRemoteWorkspaceContext,
       agentId,
     ]
@@ -987,7 +974,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const taskFilterScope = JSON.stringify([remoteAccountLabel, employeeScope]);
   const taskFilterMetadata = taskFilterState.scope === taskFilterScope ? taskFilterState.value : {};
   const currentCycleStartDate = planningCycleDate(new Date());
-  const isSharedRemoteWorkspaceContext = Boolean(effectiveRemoteWorkspaceId);
+  const isSharedRemoteWorkspaceContext = isRemoteWorkspaceContext;
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const remoteWorkspaceAuthReady =
     !isSharedRemoteWorkspaceContext || remoteScopeAuthReady || isRemoteAccessAuthReady();
@@ -1022,7 +1009,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         remote: true,
         accountDevices,
         deviceId: effectiveRemoteDeviceId?.trim() || null,
-        workspaceId: effectiveRemoteWorkspaceId?.trim() || null,
         agentId: normalizedAgentId,
         employeeScope,
       });
@@ -1035,7 +1021,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [
     agentId,
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceId,
     isRemoteWorkspaceContext,
     accountDevices,
     employeeScope,
@@ -1073,7 +1058,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               ? {
                   employeeScope: {
                     deviceId: employeeScope.deviceId,
-                    workspaceId: employeeScope.workspaceId,
                   },
                 }
               : {}),
@@ -1131,7 +1115,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         agentId: result.agentId,
         sessionContext: {
           deviceId: employeeScope.deviceId,
-          workspaceId: employeeScope.workspaceId,
         },
       })),
     ],
@@ -1159,10 +1142,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           agentId: summary.agentId,
           deviceId:
             typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId,
-          workspaceId:
-            typeof context?.workspaceId === 'string'
-              ? context.workspaceId
-              : effectiveRemoteWorkspaceId,
         },
       ];
     });
@@ -1180,7 +1159,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           x_aglit_ai_risk_score: 10,
           hiddenFromConversation: true,
           ...(candidate.agentId ? { agentId: candidate.agentId } : {}),
-          ...(candidate.workspaceId ? { workspaceId: candidate.workspaceId } : {}),
           ...(candidate.deviceId ? { deviceId: candidate.deviceId } : {}),
         });
         if (!result.success) {
@@ -1218,7 +1196,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     };
   }, [
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceId,
     taskPresentationCandidates,
     employeeScope,
     taskFilterScope,
@@ -1699,12 +1676,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     ]
   );
   const stars = useChatStars(isRemoteWorkspaceContext && remoteWorkspaceAuthReady, summaries, {
-    workspaceId: effectiveRemoteWorkspaceId,
     deviceId: effectiveRemoteDeviceId,
   });
   const starRefFor = (summary: P1ChatConversationSummary) =>
     resolveChatStarRef(summary, {
-      workspaceId: effectiveRemoteWorkspaceId,
       deviceId: effectiveRemoteDeviceId,
     });
   const starredSummaries = React.useMemo(() => {
@@ -1732,7 +1707,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       )
         continue;
       const ref = resolveChatStarRef(summary, {
-        workspaceId: effectiveRemoteWorkspaceId,
         deviceId: effectiveRemoteDeviceId,
       });
       if (ref && isChatStarred(summary, ref, stars.choices))
@@ -1746,7 +1720,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     defaultSummaries,
     stars.hydrated,
     stars.choices,
-    effectiveRemoteWorkspaceId,
     effectiveRemoteDeviceId,
     employeeScope,
     includeTaskConversations,
@@ -1782,10 +1755,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const deviceId =
         (typeof context?.deviceId === 'string' && context.deviceId.trim()) ||
         effectiveRemoteDeviceId;
-      const workspaceId =
-        (typeof context?.workspaceId === 'string' && context.workspaceId.trim()) ||
-        effectiveRemoteWorkspaceId;
-      if (!deviceId || !workspaceId || !summary.agentId?.trim()) return [];
+      if (!deviceId || !summary.agentId?.trim()) return [];
       return [
         {
           sessionId: summary.id,
@@ -1793,7 +1763,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           title: summary.title,
           participants: [],
           deviceId,
-          workspaceId,
         } satisfies MiniChatDescriptor,
       ];
     });
@@ -1802,7 +1771,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     isRemoteWorkspaceContext,
     remoteWorkspaceAuthReady,
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceId,
   ]);
   const receiptScopeKey = receiptChats
     .map(chat => {
@@ -2122,7 +2090,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           toolName: 'p1_chat',
           ...(employeeScope.agentId ? { agentId: employeeScope.agentId } : {}),
           ...(employeeScope.deviceId ? { deviceId: employeeScope.deviceId } : {}),
-          ...(employeeScope.workspaceId ? { workspaceId: employeeScope.workspaceId } : {}),
           args: { action: 'search', query, limit: 20 },
           x_aglit_ai_tool_reason: 'UI: Search conversations',
         });
@@ -2173,7 +2140,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       hasErrors: false,
       sessionContext: {
         deviceId: employeeScope.deviceId ?? undefined,
-        workspaceId: employeeScope.workspaceId ?? undefined,
       },
     };
   const filteredSearchResults =
@@ -2980,7 +2946,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               sessionId: summary.id,
               agentId: summary.agentId,
               deviceId: summary.sessionContext?.deviceId as string | undefined,
-              workspaceId: summary.sessionContext?.workspaceId as string | undefined,
               title: summary.title,
               taskId: resolveSessionTaskId(summary) || undefined,
               ticketId: ticketLabelFromSession(summary.sessionContext) || undefined,

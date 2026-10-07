@@ -26,7 +26,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
     const env = createEnv();
     const scope = {
       deviceId: 'empty-device',
-      workspaceId: 'empty-workspace',
       chatSessionId: 'empty-chat',
       agentId: 'empty-agent',
     };
@@ -281,7 +280,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
       participantRole: 'viewer' as const,
       participantSubject: 'user-id',
       deviceId: 'device-id',
-      workspaceId: 'workspace-id',
       chatSessionId: 'chat-id',
       agentId: 'agent-id',
       createdAt: new Date().toISOString(),
@@ -310,7 +308,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
       participantRole: 'publisher' as const,
       participantSubject: 'device',
       deviceId: 'device',
-      workspaceId: 'workspace',
       chatSessionId: 'chat',
       agentId: 'agent',
       streamId: 'display',
@@ -337,7 +334,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
       participantId: 'participant-id',
       participantSubject: 'subject-id',
       deviceId: 'device-id',
-      workspaceId: 'workspace-id',
       chatSessionId: 'chat-id',
       agentId: 'agent-id',
       streamId: 'display-1',
@@ -386,7 +382,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
         participantRole: 'viewer',
         participantSubject: 'subject-id',
         deviceId: 'device-id',
-        workspaceId: 'workspace-id',
         chatSessionId: 'chat-id',
         agentId: 'agent-id',
         streamId: 'display-1',
@@ -398,7 +393,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
 
     const sessions = await listCloudflareRealtimeSessionsForScope(env, {
       deviceId: 'device-id',
-      workspaceId: 'workspace-id',
       chatSessionId: 'chat-id',
       agentId: 'agent-id',
       streamId: 'display-1',
@@ -418,7 +412,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
       participantRole: 'publisher',
       participantSubject: 'device-1',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       chatSessionId: 'chat-1',
       agentId: 'agent-1',
       streamId: 'display-1',
@@ -434,7 +427,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
         chatSessionId: 'chat-1',
         deviceId: 'device-1',
         streamId: 'display-1',
-        workspaceId: 'workspace-1',
       })
     ).resolves.toEqual([]);
   });
@@ -443,7 +435,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
     const env = createEnv();
     const scope = {
       deviceId: 'device-a',
-      workspaceId: 'workspace-a',
       chatSessionId: 'chat-a',
       agentId: 'agent-a',
     };

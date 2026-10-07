@@ -94,7 +94,6 @@ export const useChatInputStream = (
     activeStreamIdRef,
     retryBackoffSessionsRef,
     normalizeProviderInput,
-    workspaceId,
     deviceId,
     conversationScope,
   } = runtime;
@@ -411,7 +410,6 @@ export const useChatInputStream = (
                 agentId,
                 provider: invocationProvider,
                 ...(effectiveModel ? { model: effectiveModel } : {}),
-                ...(workspaceId ? { workspaceId } : {}),
                 ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
                 userInitiated: true,
                 remotelyInitiated: true,
@@ -473,7 +471,6 @@ export const useChatInputStream = (
             toolExecutions: [],
             sessionContext: {
               ...(deviceId ? { deviceId } : {}),
-              ...(workspaceId ? { workspaceId } : {}),
               providerSettings: {
                 chatProvider: sessionProvider,
                 chatModel: sessionModel,
@@ -664,7 +661,6 @@ export const useChatInputStream = (
             pausedAction: null,
             sessionContext: {
               ...(deviceId ? { deviceId } : {}),
-              ...(workspaceId ? { workspaceId } : {}),
               providerSettings: {
                 chatProvider: invocationProvider,
                 chatModel: effectiveModel ?? undefined,
@@ -1075,7 +1071,6 @@ export const useChatInputStream = (
       setMessage,
       setCurrentSession,
       removeMessageFromSessionEvents,
-      workspaceId,
       deviceId,
       conversationScope,
     ]

@@ -25,7 +25,6 @@ const a: MiniChatDescriptor = {
   sessionId: 'same',
   agentId: 'agent-a',
   deviceId: 'device-a',
-  workspaceId: 'team-a',
   title: 'A',
   participants: [],
 };
@@ -33,17 +32,16 @@ const b: MiniChatDescriptor = {
   ...a,
   agentId: 'agent-b',
   deviceId: 'device-b',
-  workspaceId: 'team-b',
   title: 'B',
 };
-const scopesA = [{ deviceId: a.deviceId!, workspaceId: a.workspaceId! }];
-const scopesB = [{ deviceId: b.deviceId!, workspaceId: b.workspaceId! }];
+const scopesA = [{ deviceId: a.deviceId! }];
+const scopesB = [{ deviceId: b.deviceId! }];
 const response = (chat: MiniChatDescriptor) => ({
   success: true,
   conversation: {
     id: chat.sessionId,
     agentId: chat.agentId,
-    sessionContext: { deviceId: chat.deviceId, workspaceId: chat.workspaceId },
+    sessionContext: { deviceId: chat.deviceId },
   },
 });
 beforeEach(() => {
@@ -75,7 +73,6 @@ it('restores persisted off-employee chats after reload without selecting their e
     b.sessionId,
     b.agentId,
     { includeMessages: false, includeToolExecutions: false },
-    b.workspaceId,
     b.deviceId,
     { revalidateAuthorization: true }
   );
@@ -129,7 +126,7 @@ it.each(['denied', 'owner-mismatch', 'workspace-mismatch', 'unsuccessful'])(
           ? { ...response(b), success: false }
           : response({
               ...b,
-              ...(failure === 'owner-mismatch' ? { agentId: 'other' } : { workspaceId: 'other' }),
+              ...(failure === 'owner-mismatch' ? { agentId: 'other' } : {  }),
             })
       );
     const hook = renderHook(() => useRestoredDockChats([a, b], account, scopesA));

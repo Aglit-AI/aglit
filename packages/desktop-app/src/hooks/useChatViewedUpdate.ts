@@ -19,7 +19,7 @@ export function useChatViewedUpdate(chat: MiniChatDescriptor | null) {
   const state = useWebChatDockStore(store => store.viewedUpdates[key]);
   const refresh = useWebChatDockStore(store => store.refreshViewedUpdate);
   useEffect(() => {
-    if (!visible || !chat?.deviceId || !chat.workspaceId) return;
+    if (!visible || !chat?.deviceId) return;
     const read = () => {
       void attentionRequests
         .run(JSON.stringify([key, getRemotePublicApiAuthHeaders()]), () => refresh(chat))
@@ -31,8 +31,7 @@ export function useChatViewedUpdate(chat: MiniChatDescriptor | null) {
       if (
         data?.sessionId === chat.sessionId &&
         data?.agentId === chat.agentId &&
-        data?.deviceId === chat.deviceId &&
-        data?.workspaceId === chat.workspaceId
+        data?.deviceId === chat.deviceId
       )
         read();
     };

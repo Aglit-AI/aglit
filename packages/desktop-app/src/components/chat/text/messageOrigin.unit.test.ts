@@ -7,7 +7,6 @@ const origin = {
   agentId: 'agle',
   sessionId: 'source-chat',
   deviceId: 'source-device',
-  workspaceId: 'source-workspace',
   taskId: 'source-task',
   ticketId: 'AGLI-2657',
 };
@@ -28,7 +27,7 @@ it('renders a scheduled launch with its persisted agent and public task subheade
   expect(resolveMessageSenderLabel({ message: launch, isAssistantMessage: false })).toBe('Agle');
   expect(getMessageOriginLink(launch)).toEqual({
     label: 'Sent from task AGLI-2717',
-    href: '/employees/source-device/chats/source-chat?workspaceId=source-workspace',
+    href: '/employees/source-device/chats/source-chat',
   });
 });
 
@@ -39,7 +38,7 @@ it.each([
 ])('links the sending %s to its exact chat', (kind, label) => {
   expect(getMessageOriginLink(message({ ...origin, kind }))).toEqual({
     label: `Sent from ${label} ${kind === 'task' ? 'AGLI-2657' : 'Review branches'}`,
-    href: '/employees/source-device/chats/source-chat?workspaceId=source-workspace',
+    href: "/employees/source-device/chats/source-chat",
   });
 });
 it('uses the persisted task ID when a public ticket is unavailable', () => {

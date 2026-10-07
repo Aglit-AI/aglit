@@ -49,7 +49,7 @@ function runtime(file: string, name: string, failure = false) {
     exports, container, RemoteAccessService: serviceToken, FileStorageManager: 'storage',
     process: { env: { AGLIT_REMOTE_ACCESS_DEVICE_ID: 'raw-override', AGLIT_MANAGED_DEVICE_ID: 'other-override' } },
     getDeviceId: () => { throw new Error('Legacy hardware resolver used'); },
-    resolveWorkspaceScope: async () => ({ workspaceId: 'workspace', workspaceIdSource: 'session' }),
+    resolveWorkspaceScope: async () => ({  workspaceIdSource: 'device' }),
     getManagedWorkspaceDeviceAssignments: async () => assignments,
     resolveEmployeeActor: (_entries: unknown, _agent: string, device: string) => {
       actorDevices.push(device);

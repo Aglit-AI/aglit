@@ -23,7 +23,6 @@ it('opens the sending chat when the source header is clicked and stops card prop
                 agentId: 'agle',
                 sessionId: 'source-chat',
                 deviceId: 'source-device',
-                workspaceId: 'workspace',
               },
             },
           },
@@ -34,7 +33,7 @@ it('opens the sending chat when the source header is clicked and stops card prop
   const link = screen.getByRole('link', { name: 'Sent from task AGLI-2657' });
   fireEvent.click(link);
   expect(navigateEmployeeChatLink).toHaveBeenCalledWith(
-    '/employees/source-device/chats/source-chat?workspaceId=workspace',
+    "/employees/source-device/chats/source-chat",
     expect.anything()
   );
   expect(cardClick).not.toHaveBeenCalled();

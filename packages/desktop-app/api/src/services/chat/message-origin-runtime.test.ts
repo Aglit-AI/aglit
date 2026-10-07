@@ -19,7 +19,6 @@ const scope = {
   employeeId: 'miki',
   sourceDeviceId: 'managed-device',
   targetDeviceId: 'recipient-device',
-  workspaceId: 'workspace',
   agentId: 'miki',
   originSessionId: 'source-chat',
   employeeTaskId: 'et-' + 'a'.repeat(40),
@@ -83,7 +82,6 @@ function resolver(
 }
 const config = {
   agentId: 'agle',
-  workspaceId: 'workspace',
   title: 'Source chat',
 };
 const request = (senderOrigin: unknown) => ({

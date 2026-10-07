@@ -165,22 +165,21 @@ describe('generated tool input validation', () => {
     ).toMatchObject({ ok: false, unknownFields: ['sequence.tool.bogus'] });
   });
 
-  it('accepts strict authenticated workspace task lists without a caller-supplied workspace', () => {
+  it('accepts canonical task lists and rejects unknown arguments', () => {
     expect(
       validateGeneratedToolInput('p1_task', {
         action: 'list',
-        strict_workspace_scope: true,
         prioritize_actionable: true,
       })
     ).toEqual({ ok: true });
     expect(
       validateGeneratedToolInput('p1_task', {
         action: 'list',
-        workspaceId: 'caller-controlled-workspace',
+        unsupported_argument: true,
       })
     ).toMatchObject({
       ok: false,
-      unknownFields: expect.arrayContaining(['workspaceId']),
+      unknownFields: expect.arrayContaining(['unsupported_argument']),
     });
   });
 

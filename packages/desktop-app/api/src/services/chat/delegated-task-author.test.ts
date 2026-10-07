@@ -25,7 +25,6 @@ const scope = {
   employeeId: "agle",
   sourceDeviceId: "manager-device",
   targetDeviceId: "employee-device",
-  workspaceId: "workspace",
   agentId: "agle-agent",
   originSessionId: "manager-chat",
   employeeTaskId: `et-${"a".repeat(40)}`,
@@ -53,7 +52,6 @@ const assignments = [
 function task(input = scope): Task {
   return {
     id: input.employeeTaskId,
-    workspaceId: input.workspaceId,
     delegatedExecution: delegatedTaskExecution(input, "mike-agent", "employee"),
     sequence: {
       tool: {
@@ -200,7 +198,6 @@ test("source chat provenance must belong to the authenticated sending employee",
     agentId: "peer-agent",
     sessionId: "peer-chat",
     deviceId: "peer-device",
-    workspaceId: "workspace",
   };
   const peerScope = {
     ...scope,

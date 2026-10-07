@@ -28,7 +28,7 @@ export const REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT = 'aglit:remote-session-cr
 export interface RemoteSessionBinding {
   version: 1;
   deviceId: string;
-  workspaceId: string;
+  /** Legacy metadata; team scope is resolved by the server. */
   clientInstanceId: string;
   sessionId: string;
   sessionToken: string;
@@ -48,21 +48,19 @@ export const getRemoteSessionBinding = (): RemoteSessionBinding | null => {
     }
     const candidate = JSON.parse(raw) as Partial<RemoteSessionBinding>;
     const deviceId = readRequiredBindingString(candidate.deviceId);
-    const workspaceId = readRequiredBindingString(candidate.workspaceId);
     const clientInstanceId = readRequiredBindingString(candidate.clientInstanceId);
     const sessionId = readRequiredBindingString(candidate.sessionId);
     const sessionToken = readRequiredBindingString(candidate.sessionToken);
     if (
       candidate.version !== 1 ||
       !deviceId ||
-      !workspaceId ||
       !clientInstanceId ||
       !sessionId ||
       !sessionToken
     ) {
       return null;
     }
-    return { version: 1, deviceId, workspaceId, clientInstanceId, sessionId, sessionToken };
+    return { version: 1, deviceId, clientInstanceId, sessionId, sessionToken };
   } catch {
     return null;
   }
@@ -259,14 +257,9 @@ const getPublicChatStorageScope = (): string | null => {
   }
 
   try {
-    const routeWorkspaceId = sanitizeToken(matchRemoteRoute(window.location.pathname).workspaceId);
-    if (routeWorkspaceId) {
-      return `workspace:${routeWorkspaceId}`;
-    }
-    const params = new URLSearchParams(window.location.search);
-    const workspaceId = sanitizeToken(params.get('workspaceId'));
-    if (workspaceId) {
-      return `workspace:${workspaceId}`;
+    const deviceId = sanitizeToken(matchRemoteRoute(window.location.pathname).deviceId);
+    if (deviceId) {
+      return `device:${deviceId}`;
     }
     const agentId = sanitizeToken(readMetaContent('aglit-remote-agent-id'));
     if (agentId) {

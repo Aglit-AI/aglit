@@ -89,7 +89,6 @@ export interface NotificationActionScope {
   taskId?: string;
   todoId?: string;
   deviceId?: string;
-  workspaceId?: string;
   toolExecutionId?: string;
 }
 interface StoredNotificationActionCredential {
@@ -263,8 +262,7 @@ function normalizeNotificationRecipientEmails(
 }
 
 export function resolveNotificationRemoteDeviceId(
-  explicitDeviceId?: string | null,
-  _workspaceId?: string | null
+  explicitDeviceId?: string | null
 ): string | undefined {
   const explicit = readNotificationString(explicitDeviceId);
   if (explicit) {
@@ -284,17 +282,15 @@ function buildSessionNotificationDeepLink(
   sessionId: string,
   options: {
     deviceId?: string | null;
-    workspaceId?: string | null;
     taskId?: string | null;
     ticketId?: string | null;
   } = {}
 ): string {
-  const workspaceId = readNotificationString(options.workspaceId);
-  const deviceId = resolveNotificationRemoteDeviceId(options.deviceId, workspaceId);
+  const deviceId = resolveNotificationRemoteDeviceId(options.deviceId);
   const taskId = readNotificationString(options.taskId);
   const ticketId = readNotificationString(options.ticketId);
 
-  if (deviceId && workspaceId) {
+  if (deviceId) {
     const params = new URLSearchParams();
     if (taskId) {
       params.set('taskId', taskId);
@@ -311,9 +307,6 @@ function buildSessionNotificationDeepLink(
   const params = new URLSearchParams();
   if (deviceId) {
     params.set('deviceId', deviceId);
-  }
-  if (workspaceId) {
-    params.set('workspaceId', workspaceId);
   }
   if (taskId) {
     params.set('taskId', taskId);
@@ -615,7 +608,6 @@ export class PushNotificationService {
       `${getNotificationCapabilityBaseUrl().replace(/\/+$/, '')}/remote-access/api/notification-actions`
     );
     if (scope.deviceId) endpoint.searchParams.set('deviceId', scope.deviceId);
-    if (scope.workspaceId) endpoint.searchParams.set('workspaceId', scope.workspaceId);
     return {
       endpoint: endpoint.toString(),
       token,
@@ -708,7 +700,6 @@ export class PushNotificationService {
         taskId: truncateAuditText((data as Record<string, unknown>).taskId),
         ticketId: truncateAuditText((data as Record<string, unknown>).ticketId),
         sessionId: truncateAuditText((data as Record<string, unknown>).sessionId),
-        workspaceId: truncateAuditText((data as Record<string, unknown>).workspaceId),
         remoteDeviceId: truncateAuditText((data as Record<string, unknown>).deviceId),
       },
       targets: (params.targets ?? []).map(target => ({
@@ -924,7 +915,7 @@ export class PushNotificationService {
 
   private resolveLocalImageSource(
     imageUrl: string,
-    routing?: { deviceId?: string; workspaceId?: string }
+    routing?: { deviceId?: string }
   ): ResolvedLocalImageSource | null {
     try {
       const normalizedImageUrl = imageUrl.trim();
@@ -933,7 +924,6 @@ export class PushNotificationService {
         : new URL(normalizedImageUrl);
       if (normalizedImageUrl.startsWith('/session-assets/')) {
         if (routing?.deviceId) parsed.searchParams.set('deviceId', routing.deviceId);
-        if (routing?.workspaceId) parsed.searchParams.set('workspaceId', routing.workspaceId);
       }
       const segments = parsed.pathname.split('/').filter(Boolean);
       const sessionAssetsIndex = segments.indexOf('session-assets');
@@ -983,7 +973,7 @@ export class PushNotificationService {
           .join('/')}`.replace(/\/$/, ''),
         notificationAssetRoutingQuery: (() => {
           const routing = new URLSearchParams();
-          for (const key of ['deviceId', 'workspaceId']) {
+          for (const key of ['deviceId']) {
             const value = parsed.searchParams.get(key)?.trim();
             if (value) routing.set(key, value);
           }
@@ -1496,8 +1486,6 @@ export class PushNotificationService {
         const resolvedLocalImageSource = resolvedProofImageUrl
           ? this.resolveLocalImageSource(resolvedProofImageUrl, {
               deviceId: typeof baseData.deviceId === 'string' ? baseData.deviceId : undefined,
-              workspaceId:
-                typeof baseData.workspaceId === 'string' ? baseData.workspaceId : undefined,
             })
           : null;
 
@@ -1739,8 +1727,7 @@ export class PushNotificationService {
       approvalImage?: string;
       toolArgs?: string;
       deviceId?: string;
-      workspaceId?: string;
-    }
+        }
   ): Promise<PushNotificationDeliveryResult[]> {
     const notificationKey = `${sessionId}:${toolExecutionId}`;
     const approvalDedupe = await this.reserveNotificationDedupe(
@@ -1777,18 +1764,15 @@ export class PushNotificationService {
     );
 
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
-      options?.deviceId,
-      options?.workspaceId
+      options?.deviceId
     );
     const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
       deviceId: notificationDeviceId,
-      workspaceId: options?.workspaceId,
     });
     const actionCredential = await this.issueNotificationActionCredential(['approve', 'reject'], {
       agentId,
       sessionId,
       deviceId: notificationDeviceId,
-      workspaceId: options?.workspaceId,
       toolExecutionId,
     });
     const sensitivePayload = {
@@ -1798,7 +1782,6 @@ export class PushNotificationService {
       agentId,
       sessionId,
       deviceId: notificationDeviceId,
-      workspaceId: options?.workspaceId,
       id: toolExecutionId,
       ...notificationActionCredentialPayload(actionCredential),
       displayName: toolLabel,
@@ -1830,8 +1813,7 @@ export class PushNotificationService {
         taskName: options?.taskName,
         ticketId: options?.taskTicketId,
         deviceId: notificationDeviceId,
-        workspaceId: options?.workspaceId,
-        deepLink,
+          deepLink,
         attentionKind: 'approval',
         preferenceCategory: 'approvals',
       },
@@ -1862,8 +1844,7 @@ export class PushNotificationService {
       taskName?: string;
       taskTicketId?: string;
       deviceId?: string;
-      workspaceId?: string;
-      imageUrl?: string;
+          imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
       followUpSuggestions?: string[];
     }
@@ -1889,8 +1870,7 @@ export class PushNotificationService {
       : taskName;
     const title = `⚠️ ${agentLabel} needs your input${taskContext ? ` (${taskContext})` : ''}`;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
-      options?.deviceId,
-      options?.workspaceId
+      options?.deviceId
     );
     const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
       ...options,
@@ -1909,7 +1889,6 @@ export class PushNotificationService {
       sessionId,
       taskId: options?.taskId,
       deviceId: notificationDeviceId,
-      workspaceId: options?.workspaceId,
     });
     const sensitivePayload = {
       type: 'task_clarification_required',
@@ -1922,7 +1901,6 @@ export class PushNotificationService {
       taskName: options?.taskName,
       taskTicketId: options?.taskTicketId,
       deviceId: notificationDeviceId,
-      workspaceId: options?.workspaceId,
       allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
       ...followUpData,
@@ -1946,8 +1924,7 @@ export class PushNotificationService {
           taskName: options?.taskName,
           ticketId: options?.taskTicketId,
           deviceId: notificationDeviceId,
-          workspaceId: options?.workspaceId,
-          deepLink,
+              deepLink,
           attentionKind: 'clarification',
           urgent: true,
           preferenceCategory: 'clarifications',
@@ -1979,8 +1956,7 @@ export class PushNotificationService {
       recipientName: string;
       message: string;
       deviceId?: string;
-      workspaceId?: string;
-      ticketId?: string;
+          ticketId?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
@@ -1988,17 +1964,15 @@ export class PushNotificationService {
     const recipientName = notificationFallbackBody(options.recipientName, 'Agent');
     const title = `${senderName} says to ${recipientName}${options.ticketId ? ` (${options.ticketId})` : ''}`;
     const body = notificationFallbackBody(options.message, 'Open the chat to read the message');
-    const deviceId = resolveNotificationRemoteDeviceId(options.deviceId, options.workspaceId);
+    const deviceId = resolveNotificationRemoteDeviceId(options.deviceId);
     const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
       deviceId,
-      workspaceId: options.workspaceId,
       ticketId: options.ticketId,
     });
     const data = {
       agentId,
       sessionId,
       deviceId,
-      workspaceId: options.workspaceId,
       ticketId: options.ticketId,
       deepLink,
       preferenceCategory: 'chatReplies' as const,
@@ -2020,8 +1994,7 @@ export class PushNotificationService {
       taskName: string;
       ticketId?: string;
       deviceId?: string;
-      workspaceId?: string;
-      sessionId?: string;
+          sessionId?: string;
       imageUrl?: string;
       toolReason?: string;
       assignedByName?: string;
@@ -2051,15 +2024,11 @@ export class PushNotificationService {
       ? taskLabel
       : notificationFallbackBody(options.toolReason, taskLabel);
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
-      options.deviceId,
-      options.workspaceId
+      options.deviceId
     );
     const deepLinkParams = new URLSearchParams();
     if (notificationDeviceId) {
       deepLinkParams.set('deviceId', notificationDeviceId);
-    }
-    if (options.workspaceId) {
-      deepLinkParams.set('workspaceId', options.workspaceId);
     }
     deepLinkParams.set('taskId', taskId);
     if (options.ticketId) {
@@ -2069,8 +2038,7 @@ export class PushNotificationService {
     const deepLink = options.sessionId
       ? buildSessionNotificationDeepLink(agentId, options.sessionId, {
           deviceId: notificationDeviceId,
-          workspaceId: options.workspaceId,
-          taskId,
+              taskId,
           ticketId: options.ticketId,
         })
       : `${APP_SCHEME}://dashboard${deepLinkQuery ? `?${deepLinkQuery}` : ''}`;
@@ -2081,8 +2049,7 @@ export class PushNotificationService {
           sessionId: options.sessionId,
           taskId,
           deviceId: notificationDeviceId,
-          workspaceId: options.workspaceId,
-        })
+            })
       : null;
     const sensitivePayload = {
       type: 'task_created',
@@ -2094,7 +2061,6 @@ export class PushNotificationService {
       taskName: options.taskName,
       ticketId: options.ticketId,
       deviceId: notificationDeviceId,
-      workspaceId: options.workspaceId,
       sessionId: options.sessionId,
       toolReason: options.toolReason,
       deepLink,
@@ -2114,8 +2080,7 @@ export class PushNotificationService {
         taskName: options.taskName,
         ticketId: options.ticketId,
         deviceId: notificationDeviceId,
-        workspaceId: options.workspaceId,
-        sessionId: options.sessionId,
+          sessionId: options.sessionId,
         deepLink,
         preferenceCategory: 'taskCreated',
         ...(options.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
@@ -2148,8 +2113,7 @@ export class PushNotificationService {
       ticketId?: string;
       status?: string;
       deviceId?: string;
-      workspaceId?: string;
-      sessionId?: string;
+          sessionId?: string;
       imageUrl?: string;
       finalMessage?: string;
       isRecurring?: boolean;
@@ -2189,19 +2153,16 @@ export class PushNotificationService {
       ? completionMessage
       : notificationFallbackBody(progressMessage, `${agentLabel} updated this task`);
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
-      options.deviceId,
-      options.workspaceId
+      options.deviceId
     );
     const deepLink = options.sessionId
       ? buildSessionNotificationDeepLink(agentId, options.sessionId, {
           deviceId: notificationDeviceId,
-          workspaceId: options.workspaceId,
-          taskId,
+              taskId,
           ticketId: options.ticketId,
         })
       : `${APP_SCHEME}://dashboard?${new URLSearchParams({
           ...(notificationDeviceId ? { deviceId: notificationDeviceId } : {}),
-          ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
           taskId,
           ...(options.ticketId ? { ticketId: options.ticketId } : {}),
         }).toString()}`;
@@ -2210,8 +2171,7 @@ export class PushNotificationService {
           agentId,
           sessionId: options.sessionId,
           deviceId: notificationDeviceId,
-          workspaceId: options.workspaceId,
-        })
+            })
       : null;
     const commonData = {
       type: 'task_updated',
@@ -2224,7 +2184,6 @@ export class PushNotificationService {
       ticketId: options.ticketId,
       status: options.status,
       deviceId: notificationDeviceId,
-      workspaceId: options.workspaceId,
       sessionId: options.sessionId,
       deepLink,
       preferenceCategory,
@@ -2266,8 +2225,7 @@ export class PushNotificationService {
       isRecurring?: boolean;
       attentionKind?: 'reply' | 'speak';
       deviceId?: string;
-      workspaceId?: string;
-      imageUrl?: string;
+          imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
       followUpSuggestions?: string[];
     }
@@ -2319,18 +2277,15 @@ export class PushNotificationService {
     );
     if (!completionDedupe.reserved) return [];
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
-      options?.deviceId,
-      options?.workspaceId
+      options?.deviceId
     );
     const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
       deviceId: notificationDeviceId,
-      workspaceId: options?.workspaceId,
     });
     const actionCredential = await this.issueNotificationActionCredential(['reply'], {
       agentId,
       sessionId,
       deviceId: notificationDeviceId,
-      workspaceId: options?.workspaceId,
     });
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
@@ -2346,7 +2301,6 @@ export class PushNotificationService {
       sessionId,
       ...(actionCredential ? notificationActionCredentialPayload(actionCredential) : {}),
       deviceId: notificationDeviceId,
-      workspaceId: options?.workspaceId,
       taskName: options?.taskName,
       taskTicketId: options?.taskTicketId,
       isRecurring: options?.isRecurring,
@@ -2376,8 +2330,7 @@ export class PushNotificationService {
         taskName: options?.taskName,
         ticketId: options?.taskTicketId,
         deviceId: notificationDeviceId,
-        workspaceId: options?.workspaceId,
-        deepLink,
+          deepLink,
         attentionKind: isSpeak ? 'speak' : 'reply',
         preferenceCategory: isSpeak
           ? options?.taskName
@@ -2419,8 +2372,7 @@ export class PushNotificationService {
       taskTicketId?: string;
       taskName?: string;
       deviceId?: string;
-      workspaceId?: string;
-      imageUrl?: string;
+          imageUrl?: string;
       toolExecutionId?: string;
       toolName?: string;
       allowedNotificationRecipientEmails?: string[];
@@ -2451,12 +2403,10 @@ export class PushNotificationService {
         ? todoLabel
         : `${todoLabel}: ${completionLabel}`;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
-      options.deviceId,
-      options.workspaceId
+      options.deviceId
     );
     const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
       deviceId: notificationDeviceId,
-      workspaceId: options.workspaceId,
       ticketId: options.taskTicketId,
     });
 
@@ -2467,8 +2417,7 @@ export class PushNotificationService {
         sessionId,
         todoId: options.todoId,
         deviceId: notificationDeviceId,
-        workspaceId: options.workspaceId,
-      }
+        }
     );
     const sensitivePayload = {
       type: 'todo_completed',
@@ -2481,7 +2430,6 @@ export class PushNotificationService {
       agentId,
       sessionId,
       deviceId: notificationDeviceId,
-      workspaceId: options.workspaceId,
       taskTicketId: options.taskTicketId,
       allowedNotificationRecipientEmails: options.allowedNotificationRecipientEmails,
       deepLink,
@@ -2499,8 +2447,7 @@ export class PushNotificationService {
         agentId,
         sessionId,
         deviceId: notificationDeviceId,
-        workspaceId: options.workspaceId,
-        deepLink,
+          deepLink,
         preferenceCategory: 'todoCompleted',
         toolExecutionId: options.toolExecutionId,
         toolName: options.toolName,
@@ -2530,8 +2477,7 @@ export class PushNotificationService {
       cancelledReason: string;
       cancelledType?: string;
       deviceId?: string;
-      workspaceId?: string;
-      allowedNotificationRecipientEmails?: string[];
+          allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
@@ -2542,12 +2488,10 @@ export class PushNotificationService {
     const title = `${agentLabel} cancelled todo`;
     const body = `${todoLabel}\nReason: ${reasonLabel}`;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
-      options.deviceId,
-      options.workspaceId
+      options.deviceId
     );
     const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
       deviceId: notificationDeviceId,
-      workspaceId: options.workspaceId,
     });
 
     const actionCredential = await this.issueNotificationActionCredential(
@@ -2557,8 +2501,7 @@ export class PushNotificationService {
         sessionId,
         todoId: options.todoId,
         deviceId: notificationDeviceId,
-        workspaceId: options.workspaceId,
-      }
+        }
     );
     const sensitivePayload = {
       type: 'todo_cancelled',
@@ -2569,7 +2512,6 @@ export class PushNotificationService {
       agentId,
       sessionId,
       deviceId: notificationDeviceId,
-      workspaceId: options.workspaceId,
       allowedNotificationRecipientEmails: options.allowedNotificationRecipientEmails,
       cancelledType: options.cancelledType,
       cancelledReason: reasonLabel,
@@ -2587,8 +2529,7 @@ export class PushNotificationService {
         agentId,
         sessionId,
         deviceId: notificationDeviceId,
-        workspaceId: options.workspaceId,
-        cancelledType: options.cancelledType,
+          cancelledType: options.cancelledType,
         cancelledReason: reasonLabel,
         deepLink,
         preferenceCategory: 'todoCancelled',

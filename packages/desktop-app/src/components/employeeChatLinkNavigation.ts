@@ -10,11 +10,7 @@ import type { GetChatResponse } from '../api/runtime-api';
 const openWindowedChat = (chat: MiniChatDescriptor): void => {
   useWebChatDockStore.getState().openChat(chat, { authenticatedOwner: true });
   const current = useRemoteRouteStore.getState();
-  if (
-    current.deviceId === chat.deviceId &&
-    current.workspaceId === chat.workspaceId &&
-    current.sessionId === chat.sessionId
-  ) {
+  if (current.deviceId === chat.deviceId && current.sessionId === chat.sessionId) {
     // The expanded route excludes this identity from the dock. Return it to
     // the windowed layout before the dock consumes the reveal request.
     current.pushRoute(buildRemoteChatReturnRoute(chat, chat.returnView ?? 'new-chat'));
@@ -25,7 +21,6 @@ const openWindowedChat = (chat: MiniChatDescriptor): void => {
 const openLinkedChat = async (
   deviceId: string,
   sessionId: string,
-  workspaceId: string | null,
   expectedSessionId?: string
 ): Promise<void> => {
   const dock = useWebChatDockStore.getState();
@@ -35,15 +30,12 @@ const openLinkedChat = async (
     chat =>
       chat.sessionId === sessionId &&
       chat.deviceId === deviceId &&
-      (!workspaceId || chat.workspaceId === workspaceId) &&
       (!expectedSessionId || chat.sessionId === expectedSessionId)
   );
   if (existing) {
     openWindowedChat(existing);
     return;
   }
-  const resolvedWorkspaceId = workspaceId ?? useRemoteRouteStore.getState().workspaceId;
-  if (!resolvedWorkspaceId) throw new Error('Select the chat’s workspace to open it.');
 
   // Resolve owner metadata through the authenticated read path. A URL is not an
   // authorization grant, and opening history must never initialize or run a chat.
@@ -53,7 +45,6 @@ const openLinkedChat = async (
   const target = await resolveChatRouteTarget(
     sessionId,
     {
-      workspaceId: resolvedWorkspaceId,
       deviceId,
       agentId: null,
     },
@@ -64,7 +55,6 @@ const openLinkedChat = async (
             identifier,
             null,
             { includeMessages: false, includeToolExecutions: false },
-            scope.workspaceId,
             scope.deviceId,
             { revalidateAuthorization: true }
           );
@@ -98,7 +88,6 @@ const openLinkedChat = async (
   openWindowedChat({
     sessionId: target.sessionId,
     deviceId: target.deviceId,
-    workspaceId: target.workspaceId,
     agentId,
     title: conversation.title,
     participants: [{ id: agentId, name: 'Assistant' }],
@@ -149,13 +138,11 @@ export const navigateEmployeeChatLink = (
 
   event.preventDefault();
   const taskId = url.searchParams.get('taskId')?.trim();
-  const workspaceId = route.workspaceId ?? url.searchParams.get('workspaceId');
   // Every internal link uses the dock, including links to the current route.
   // openChat queues an identity-scoped reveal which the dock consumes after mount.
   void openLinkedChat(
     route.deviceId,
     taskId || route.sessionId,
-    workspaceId,
     taskId && taskId !== route.sessionId ? route.sessionId : undefined
   ).catch(error => {
     useToastStore

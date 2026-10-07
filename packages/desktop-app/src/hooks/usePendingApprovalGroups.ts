@@ -48,7 +48,7 @@ export function usePendingApprovalGroups(
     const uniqueTargets = [
       ...new Map(
         snapshot.targets.map(target => [
-          JSON.stringify([target.deviceId, target.workspaceId, target.agentId, target.sessionId]),
+          JSON.stringify([target.deviceId, target.agentId, target.sessionId]),
           target,
         ])
       ).values(),
@@ -60,7 +60,6 @@ export function usePendingApprovalGroups(
           target.sessionId,
           target.agentId,
           { includeMessages: false, includeToolExecutions: false },
-          target.workspaceId,
           target.deviceId,
           { revalidateAuthorization: true }
         );
@@ -72,7 +71,6 @@ export function usePendingApprovalGroups(
         const rows = pendingApprovalItems(conversation, {
           ...target,
           deviceId: target.deviceId || conversation.sessionContext?.deviceId || undefined,
-          workspaceId: target.workspaceId || conversation.sessionContext?.workspaceId || undefined,
           title: target.title || conversation.title,
           ticketId:
             target.ticketId || ticketLabelFromSession(conversation.sessionContext) || undefined,

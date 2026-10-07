@@ -65,7 +65,6 @@ type AppControlPickerDialogProps = {
   onClose: () => void;
   onSelectTarget: (target: AppControlTarget) => Promise<void> | void;
   sessionId?: string | null;
-  workspaceId?: string | null;
 };
 
 const withTimeout = async <T,>(
@@ -123,16 +122,12 @@ const shouldUseRemoteRuntimeForPicker = (): boolean => {
 const fetchRemotePickerJson = async <T,>(
   path: string,
   sessionId?: string | null,
-  deviceId?: string | null,
-  workspaceId?: string | null
+  deviceId?: string | null
 ): Promise<T> => {
-  const runtime = getRemoteRuntime();
   const url = new URL(path, 'https://runtime.local');
   if (sessionId?.trim()) {
     url.searchParams.set('sessionId', sessionId.trim());
   }
-  void workspaceId;
-  void runtime.workspaceId;
   const scopedDeviceId = deviceId?.trim() || getRemoteDeviceId();
   if (scopedDeviceId) {
     url.searchParams.set('deviceId', scopedDeviceId);
@@ -146,15 +141,13 @@ const fetchRemotePickerJson = async <T,>(
 
 const fetchRunningApplications = async (
   sessionId?: string | null,
-  deviceId?: string | null,
-  workspaceId?: string | null
+  deviceId?: string | null
 ): Promise<{ applications?: unknown }> => {
   if (shouldUseRemoteRuntimeForPicker()) {
     return fetchRemotePickerJson<{ applications?: unknown }>(
       '/desktop-sessions/running-applications',
       sessionId,
-      deviceId,
-      workspaceId
+      deviceId
     );
   }
   return typedApi.get('/desktop-sessions/running-applications');
@@ -162,15 +155,13 @@ const fetchRunningApplications = async (
 
 const fetchBrowserTabs = async (
   sessionId?: string | null,
-  deviceId?: string | null,
-  workspaceId?: string | null
+  deviceId?: string | null
 ): Promise<{ tabs?: unknown }> => {
   if (shouldUseRemoteRuntimeForPicker()) {
     return fetchRemotePickerJson<{ tabs?: unknown }>(
       '/desktop-sessions/browser-tabs',
       sessionId,
-      deviceId,
-      workspaceId
+      deviceId
     );
   }
   return typedApi.get('/desktop-sessions/browser-tabs' as any) as Promise<{ tabs?: unknown }>;
@@ -384,7 +375,6 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
   onClose,
   onSelectTarget,
   sessionId,
-  workspaceId,
 }: AppControlPickerDialogProps) {
   const { t } = useTypedTranslation();
   const [applications, setApplications] = useState<AppControlApplicationInfo[]>([]);
@@ -426,7 +416,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     }
     const data = getToolPayload(result);
     return normalizeApplications(data?.applications ?? data?.apps);
-  }, [agentId, sessionId, t, workspaceId]);
+  }, [agentId, sessionId, t,]);
 
   const fetchBrowserTabsViaBrowserTool = useCallback(async () => {
     const result = await withTimeout(
@@ -450,7 +440,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     }
     const data = getToolPayload(result);
     return normalizeBrowserTabs(data?.tabs);
-  }, [agentId, sessionId, workspaceId]);
+  }, [agentId, sessionId,]);
 
   const fetchApplicationsViaEndpoint = useCallback(async () => {
     if (shouldUseRemoteRuntimeForPicker()) {
@@ -458,7 +448,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
       for (let attempt = 0; attempt < 4; attempt += 1) {
         try {
           const response = await withTimeout(
-            fetchRunningApplications(sessionId, deviceId, workspaceId),
+            fetchRunningApplications(sessionId, deviceId),
             8000,
             'Timed out loading applications from the remote desktop.'
           );
@@ -483,12 +473,12 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     }
 
     const response = await withTimeout(
-      fetchRunningApplications(sessionId, deviceId, workspaceId),
+      fetchRunningApplications(sessionId, deviceId),
       2500,
       'Timed out loading local applications.'
     );
     return normalizeApplications((response as { applications?: unknown }).applications);
-  }, [deviceId, sessionId, t, workspaceId]);
+  }, [deviceId, sessionId, t,]);
 
   const loadApplications = useCallback(async () => {
     try {
@@ -538,7 +528,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
       );
       try {
         const tabsResponse = await withTimeout(
-          fetchBrowserTabs(sessionId, deviceId, workspaceId),
+          fetchBrowserTabs(sessionId, deviceId),
           5000,
           'Timed out loading browser tabs.'
         );
@@ -550,7 +540,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
         };
       }
     }
-  }, [deviceId, fetchBrowserTabsViaBrowserTool, sessionId, workspaceId]);
+  }, [deviceId, fetchBrowserTabsViaBrowserTool, sessionId,]);
 
   const fetchApplications = useCallback(async () => {
     setLoading(true);

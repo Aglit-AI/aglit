@@ -39,7 +39,6 @@ describe('persisted task definition contract', () => {
   it('admits a workspace-neutral hourly report policy only for chat schedules', () => {
     const valid = {
       ...baseTask({ action: 'send_message', message: 'Report team progress.' }),
-      workspaceId: 'a-new-workspace',
       reportHandoffPolicy: 'hourly_persistent_chat',
       trigger: [
         {

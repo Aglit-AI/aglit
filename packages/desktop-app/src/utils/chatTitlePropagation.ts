@@ -7,26 +7,25 @@ export function propagateChatTitle(
   agentId: string,
   title: string,
   taskId?: string | null,
-  scope?: { deviceId?: string | null; workspaceId?: string | null }
+  scope?: { deviceId?: string | null }
 ) {
   const dock = useWebChatDockStore.getState();
   const owners = dock.chats.filter(
     chat =>
       chat.sessionId === sessionId &&
       chat.agentId === agentId &&
-      (!scope || (chat.deviceId === scope.deviceId && chat.workspaceId === scope.workspaceId))
+      (!scope || chat.deviceId === scope.deviceId)
   );
   if (owners.length > 1) return;
   const owner = owners[0];
   const targetScope =
-    scope ?? (owner ? { deviceId: owner.deviceId, workspaceId: owner.workspaceId } : undefined);
+    scope ?? (owner ? { deviceId: owner.deviceId } : undefined);
   const relatedChats =
-    taskId && targetScope?.deviceId && targetScope.workspaceId
+    taskId && targetScope?.deviceId
       ? dock.chats.filter(
           chat =>
             chat.taskId === taskId &&
-            chat.deviceId === targetScope.deviceId &&
-            chat.workspaceId === targetScope.workspaceId
+            chat.deviceId === targetScope.deviceId
         )
       : [];
   const targets = new Set([
@@ -36,12 +35,11 @@ export function propagateChatTitle(
   const matches = (
     id: string,
     ownerId: string,
-    context?: { deviceId?: unknown; workspaceId?: unknown }
+    context?: { deviceId?: unknown }
   ) =>
     targets.has(JSON.stringify([id, ownerId])) &&
     (!targetScope ||
-      ((context?.deviceId ?? null) === (targetScope.deviceId ?? null) &&
-        (context?.workspaceId ?? null) === (targetScope.workspaceId ?? null)));
+      (context?.deviceId ?? null) === (targetScope.deviceId ?? null));
   const patchContext = <T extends object>(context?: T) => ({
     ...context,
     titleSource: 'explicit' as const,

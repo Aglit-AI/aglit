@@ -226,7 +226,6 @@ export interface GeneratedPublicApiRoutes {
   "agentId": string;
   "sessionId": string;
   "deviceId": string;
-  "workspaceId": string;
   "taskId"?: string;
   "taskName"?: string;
   "ticketId"?: string;

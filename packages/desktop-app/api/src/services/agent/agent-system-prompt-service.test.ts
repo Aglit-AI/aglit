@@ -157,7 +157,6 @@ describe('agent system prompt tool approval guidance', () => {
       } as any,
       {
         workspaceStreams: {
-          workspaceId: 'aglit-workspace',
           workspaceName: 'Aglit',
           defaultFocusedStreamId: 'aglit-desktop',
           defaultStreams: [

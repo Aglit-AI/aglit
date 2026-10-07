@@ -3,7 +3,6 @@ export function buildRemoteChatReturnRoute(
   scope: {
     agentId?: string | null;
     deviceId?: string | null;
-    workspaceId?: string | null;
   },
   view: "new-chat" | "tasks" = "new-chat",
 ) {
@@ -14,6 +13,5 @@ export function buildRemoteChatReturnRoute(
     agentId,
     sessionInitAgentId: agentId,
     deviceId: scope.deviceId?.trim() || null,
-    workspaceId: scope.workspaceId?.trim() || null,
   };
 }

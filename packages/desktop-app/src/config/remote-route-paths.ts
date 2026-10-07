@@ -31,7 +31,6 @@ export type RemoteRouteMatch = {
   sessionId: string | null;
   employeeId: string | null;
   deviceId: string | null;
-  workspaceId: string | null;
 };
 
 const decodeRouteParam = (value: string | undefined): string | null => {
@@ -48,7 +47,6 @@ export const extractRemoteDeviceRouteParams = (
   pathname: string
 ): {
   deviceId: string | null;
-  workspaceId: string | null;
 } | null => {
   const route = matchRemoteBrowserRoute(pathname);
   const params = route ? (route.params as Record<string, string | undefined>) : null;
@@ -59,7 +57,6 @@ export const extractRemoteDeviceRouteParams = (
 
   return {
     deviceId: employeeId,
-    workspaceId: null,
   };
 };
 
@@ -111,7 +108,6 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
       sessionId: null,
       employeeId: null,
       deviceId: null,
-      workspaceId: null,
     };
   }
 
@@ -124,6 +120,5 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
     sessionId: decodeRouteParam(params.sessionId),
     employeeId,
     deviceId: employeeId,
-    workspaceId: null,
   };
 };

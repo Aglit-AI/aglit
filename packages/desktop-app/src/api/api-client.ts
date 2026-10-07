@@ -5,7 +5,6 @@ import {
   getRemoteAuthSessionId,
   getRemoteOwnerSessionContext,
   getRemoteDeviceId,
-  getRemoteWorkspaceIdFromLocation,
   REMOTE_API_PREFIX,
   getRemoteSessionClientId,
   getRemoteSessionToken,
@@ -99,45 +98,29 @@ class ApiClient {
       return false;
     }
 
-    const extractWorkspaceContextFromPath = (
+    const extractDeviceContextFromPath = (
       candidatePath?: string
-    ): { workspaceId: string | null; deviceId: string | null; isScopedRemote: boolean } => {
-      const fallbackWorkspaceId = getRemoteWorkspaceIdFromLocation();
+    ): string | null => {
       const fallbackDeviceId = getRemoteDeviceId();
       if (!candidatePath || typeof candidatePath !== 'string') {
-        return {
-          workspaceId: fallbackWorkspaceId,
-          deviceId: fallbackDeviceId,
-          isScopedRemote: Boolean(fallbackWorkspaceId),
-        };
+        return fallbackDeviceId;
       }
       try {
         const parsed = new URL(candidatePath, 'http://localhost');
-        const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || fallbackWorkspaceId;
         const deviceId = parsed.searchParams.get('deviceId')?.trim() || fallbackDeviceId;
-        const isCanonicalDeviceRoute = parsed.pathname.startsWith('/employees/');
-        const isScopedRemote = Boolean(workspaceId) && !isCanonicalDeviceRoute;
-        return {
-          workspaceId: workspaceId || null,
-          deviceId: deviceId || null,
-          isScopedRemote,
-        };
+        return deviceId || null;
       } catch {
-        return {
-          workspaceId: fallbackWorkspaceId,
-          deviceId: fallbackDeviceId,
-          isScopedRemote: Boolean(fallbackWorkspaceId),
-        };
+        return fallbackDeviceId;
       }
     };
-    const workspaceContext = extractWorkspaceContextFromPath(requestPath);
-    if (workspaceContext.isScopedRemote) {
+    const deviceId = extractDeviceContextFromPath(requestPath);
+    if (isUserRemoteRuntime(getRemoteRuntime())) {
       return false;
     }
     const authPath = (() => {
       const searchParams = new URLSearchParams();
-      if (workspaceContext.deviceId) {
-        searchParams.set('deviceId', workspaceContext.deviceId);
+      if (deviceId) {
+        searchParams.set('deviceId', deviceId);
       }
       const search = searchParams.toString();
       return `/auth?${search}`;
@@ -264,7 +247,7 @@ class ApiClient {
       return false;
     }
     const runtime = getRemoteRuntime();
-    if (!runtime.enabled || !runtime.workspaceId) {
+    if (!runtime.enabled) {
       return false;
     }
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
@@ -298,12 +281,8 @@ class ApiClient {
   private shouldAttachRemoteApiKey(resolvedPath: string): boolean {
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
     const runtime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
-    const isWorkspaceApiKeyMode = Boolean(runtime?.workspaceId);
-    const isRemoteChatMode = Boolean(runtime?.enabled && !runtime.workspaceId);
+    const isRemoteChatMode = Boolean(runtime?.enabled);
     if (isRemoteChatMode && !normalized.startsWith(REMOTE_API_PREFIX)) {
-      return true;
-    }
-    if (isWorkspaceApiKeyMode && !normalized.startsWith(REMOTE_API_PREFIX)) {
       return true;
     }
     return normalized.startsWith(REMOTE_API_PREFIX);
@@ -513,12 +492,10 @@ class ApiClient {
         : `/${resolvedPath}`;
       const isDeviceRemoteMode =
         typeof window !== 'undefined' &&
-        ((remoteRuntime?.enabled && Boolean(remoteRuntime.workspaceId) && isWorkspaceRemotePath) ||
-          isWorkspaceRemotePath);
+        isWorkspaceRemotePath;
       const isRemoteChatMode =
         typeof window !== 'undefined' &&
-        ((!remoteRuntime?.workspaceId && !isWorkspaceRemotePath) ||
-          Boolean(remoteRuntime?.enabled && !remoteRuntime.workspaceId));
+        (!isWorkspaceRemotePath || Boolean(remoteRuntime?.enabled));
       if (isRemoteSessionMode) {
         const clientInstanceId = getRemoteSessionClientId();
         if (clientInstanceId && !hasHeader(headers, 'x-aglit-client-instance')) {

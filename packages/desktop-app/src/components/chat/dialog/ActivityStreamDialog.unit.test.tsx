@@ -76,7 +76,6 @@ describe('ActivityStreamDialog', () => {
       <ActivityStreamDialog
         isOpen
         stream={buildStream()}
-        workspaceId="workspace-1"
         deviceId="device-1"
         onClose={jest.fn()}
       />
@@ -99,7 +98,6 @@ describe('ActivityStreamDialog', () => {
         stream={stream}
         sessionId="fallback-session"
         agentId="fallback-agent"
-        workspaceId="workspace-1"
         onClose={jest.fn()}
       />
     );
@@ -111,7 +109,6 @@ describe('ActivityStreamDialog', () => {
         stream,
         agentId: 'agent-stream',
         sessionId: 'session-stream',
-        workspaceId: 'workspace-1',
       })
     );
   });

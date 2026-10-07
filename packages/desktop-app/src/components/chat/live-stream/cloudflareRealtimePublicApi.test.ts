@@ -73,7 +73,6 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
         role: 'viewer',
         sessionId: 'chat-1',
         streamId: 'stream-1',
-        workspaceId: 'workspace-1',
         realtimeSessionId: 'closed-viewer',
       });
       if (complete) await expect(result).resolves.toEqual({});
@@ -112,7 +111,6 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       role: 'viewer',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
 
     expect(requests).toHaveLength(1);
@@ -143,7 +141,6 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       deviceId: 'device-1',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     };
     const bindings = createCloudflareRealtimeViewerBindings(
       client,
@@ -207,7 +204,6 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       deviceId: 'device-1',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
 
     try {
@@ -278,7 +274,6 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
         deviceId: 'device-1',
         sessionId: 'chat-1',
         streamId: 'stream-1',
-        workspaceId: 'workspace-1',
       },
       undefined,
       undefined
@@ -321,7 +316,6 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       deviceId: 'device-1',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
     const authRequired = jest.fn();
     window.addEventListener('remoteSessionAuthRequired', authRequired);
@@ -373,7 +367,6 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       deviceId: 'device-1',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
     const authRequired = jest.fn();
     window.addEventListener('remoteSessionAuthRequired', authRequired);
@@ -416,7 +409,6 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       deviceId: 'device-1',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
     const authRequired = jest.fn();
     window.addEventListener('remoteSessionAuthRequired', authRequired);
@@ -466,7 +458,6 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       deviceId: 'device-1',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
     window.addEventListener('remoteSessionAuthRequired', authRequired);
 
@@ -500,12 +491,11 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
       'https://dedicated-http-host.example/remote-access/api';
     (
       window as Window & {
-        __REMOTE_RUNTIME__?: { apiBasePath: string; enabled: boolean; workspaceId: string };
+        __REMOTE_RUNTIME__?: { apiBasePath: string; enabled: boolean };
       }
     ).__REMOTE_RUNTIME__ = {
       apiBasePath: '/remote-access/api',
       enabled: true,
-      workspaceId: 'workspace-1',
     };
     globalThis.fetch = (async (input, init) => {
       requests.push({ method: init?.method, url: String(input) });
@@ -532,7 +522,6 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
       deviceId: 'device-1',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     };
     const bindings = createDefaultCloudflareRealtimeViewerBindings(scope);
 

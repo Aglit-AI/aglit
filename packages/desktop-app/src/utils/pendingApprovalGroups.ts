@@ -6,17 +6,16 @@ export type ApprovalChatTarget = {
   sessionId: string;
   agentId: string;
   deviceId?: string;
-  workspaceId?: string;
   title?: string;
   ticketId?: string;
   taskId?: string;
 };
 export type PendingApprovalItem = ApprovalChatTarget & { approval: SessionPausedAction };
 export const approvalItemKey = (item: PendingApprovalItem): string =>
-  JSON.stringify([item.deviceId, item.workspaceId, item.agentId, item.sessionId, item.approval.id]);
+  JSON.stringify([item.deviceId, item.agentId, item.sessionId, item.approval.id]);
 export const approvalOwnerScope = (target: ApprovalChatTarget): ApprovalOwnerScope | undefined =>
-  target.deviceId && target.workspaceId && target.agentId
-    ? { deviceId: target.deviceId, workspaceId: target.workspaceId, agentId: target.agentId }
+  target.deviceId && target.agentId
+    ? { deviceId: target.deviceId, agentId: target.agentId }
     : undefined;
 
 export function pendingApprovalItems(
@@ -26,8 +25,7 @@ export function pendingApprovalItems(
   if (
     conversation.id !== target.sessionId ||
     conversation.agentId !== target.agentId ||
-    (target.deviceId && conversation.sessionContext?.deviceId !== target.deviceId) ||
-    (target.workspaceId && conversation.sessionContext?.workspaceId !== target.workspaceId)
+    (target.deviceId && conversation.sessionContext?.deviceId !== target.deviceId)
   ) {
     throw new Error('Approval chat owner changed. Refresh the list.');
   }

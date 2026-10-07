@@ -1243,7 +1243,6 @@ export const MessageItem = memo(function MessageItem({
                       deviceId: deviceId ?? undefined,
                       agentId: session.agentId,
                       sessionId: session.id,
-                      workspaceId: session.sessionContext?.workspaceId,
                     }}
                     inlineMediaExclusions={completedTodoProofItems
                       .map(item => item.proofAssetPath)

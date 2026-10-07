@@ -11,7 +11,6 @@ const task = {
   id: 'et-original',
   ticketId: 'AGLE-35',
   ticketNumber: 35,
-  workspaceId: 'workspace',
   delegatedExecution: { role: 'employee', employeeAgentId: 'employee-agent' },
 } as Task;
 const run = { id: 'original-run', taskId: task.id, chatSessionId: 'original-session' } as TaskRun;
@@ -30,7 +29,6 @@ test('canonical adoption updates existing scoped and legacy headers while preser
     const original = {
       taskId: task.id,
       agentId: 'employee-agent',
-      workspaceId: task.workspaceId,
       taskRunId: run.id,
       sessionId: run.chatSessionId,
       ticketId: 'AGLE-1',
@@ -65,7 +63,7 @@ test('canonical adoption updates existing scoped and legacy headers while preser
   }
 });
 
-test('canonical adoption never creates a session or alters another task, run, agent or workspace binding', async () => {
+test('canonical adoption never creates a session or alters another task, run or agent binding', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'employee-ticket-scope-'));
   try {
     assert.deepEqual(await adoptEmployeeTaskSessionTicket(root, task, [run]), []);
@@ -79,13 +77,11 @@ test('canonical adoption never creates a session or alters another task, run, ag
       { taskRunId: 'other-run' },
       { sessionId: 'other-session' },
       { agentId: 'other-agent' },
-      { workspaceId: 'other-workspace' },
     ]) {
       const config = {
         taskId: task.id,
         taskRunId: run.id,
         agentId: 'employee-agent',
-        workspaceId: task.workspaceId,
         ticketId: 'AGLE-1',
         ...mismatch,
       };

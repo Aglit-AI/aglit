@@ -50,7 +50,6 @@ jest.mock('../../stores/remoteScopeStore', () => ({
   useRemoteScopeStore: {
     getState: jest.fn(() => ({
       enabled: false,
-      workspaceId: null,
       deviceId: null,
     })),
   },

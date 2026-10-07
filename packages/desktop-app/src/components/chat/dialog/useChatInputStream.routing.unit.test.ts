@@ -148,7 +148,7 @@ describe('streamed follow-up with no owner binding', () => {
       id: 'miki-chat',
       agentId: 'aglit-miki-agent',
       messages: [],
-      sessionContext: { deviceId: 'miki-device', workspaceId: 'workspace' },
+      sessionContext: { deviceId: 'miki-device',  },
     };
     jest.mocked(useSessionConversationStore.getState).mockReturnValue({
       getConversation: () => conversation,
@@ -168,10 +168,8 @@ describe('streamed follow-up with no owner binding', () => {
       sessionIdRef: { current: 'miki-chat' },
       currentSession: conversation,
       deviceId: 'miki-device',
-      workspaceId: 'workspace',
       conversationScope: {
         deviceId: 'miki-device',
-        workspaceId: 'workspace',
         agentId: 'aglit-miki-agent',
       },
       endedSessionsMap: {},

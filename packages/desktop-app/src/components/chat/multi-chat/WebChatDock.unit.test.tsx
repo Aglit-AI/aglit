@@ -41,12 +41,7 @@ describe('WebChatDock presentation handoff', () => {
     composer.tabIndex = 0;
     document.body.appendChild(composer);
     const source = { ...chat, sessionId: 'session-source' };
-    const identityKey = JSON.stringify([
-      source.deviceId,
-      source.workspaceId,
-      source.agentId,
-      source.sessionId,
-    ]);
+    const identityKey = JSON.stringify([source.deviceId, source.agentId, source.sessionId]);
     mockDock.mockChatRevealRequest = { identityKey };
     try {
       composer.focus();
@@ -174,7 +169,6 @@ describe('WebChatDock presentation handoff', () => {
       expect.objectContaining({
         deviceId: 'device-2',
         agentId: 'agent-2',
-        workspaceId: chat.workspaceId,
       })
     );
   });
@@ -203,7 +197,6 @@ describe('WebChatDock presentation handoff', () => {
       chat.sessionId,
       'agent-1',
       expect.objectContaining({ includeMessages: true }),
-      'workspace-1',
       'device-1'
     );
   });
@@ -257,18 +250,16 @@ describe('WebChatDock presentation handoff', () => {
         'session-1',
         'agent-1',
         expect.objectContaining({ includeMessages: true }),
-        'workspace-1',
         'device-1'
       );
       expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith('session-1', {
         ...hydrated,
         sessionContext: {
           deviceId: chat.deviceId,
-          workspaceId: chat.workspaceId,
         },
       });
       expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith(
-        JSON.stringify([chat.deviceId, chat.workspaceId, chat.agentId, chat.sessionId])
+        JSON.stringify([chat.deviceId, chat.agentId, chat.sessionId])
       );
     });
   });
@@ -298,7 +289,6 @@ describe('WebChatDock presentation handoff', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: 'session-1',
       agentId: 'agent-1',
-      workspaceId: 'workspace-1',
       message: 'Start this chat',
       clientMessageId: 'client-message-1',
       dispatchState: 'retryable',
@@ -366,7 +356,7 @@ describe('WebChatDock presentation handoff', () => {
     fireEvent.click(view.getByRole('button', { name: 'Retry loading chat' }));
     await waitFor(() =>
       expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith(
-        JSON.stringify([chat.deviceId, chat.workspaceId, chat.agentId, chat.sessionId])
+        JSON.stringify([chat.deviceId, chat.agentId, chat.sessionId])
       )
     );
   });
@@ -380,7 +370,6 @@ describe('WebChatDock presentation handoff', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: chat.sessionId,
       agentId: chat.agentId,
-      workspaceId: chat.workspaceId ?? null,
       message: '',
       attachments: null,
       clientMessageId: null,
@@ -404,7 +393,6 @@ describe('WebChatDock presentation handoff', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: chat.sessionId,
       agentId: chat.agentId,
-      workspaceId: chat.workspaceId ?? null,
       message: '',
       attachments: null,
       clientMessageId: null,
@@ -435,7 +423,6 @@ describe('WebChatDock presentation handoff', () => {
       expect.objectContaining({
         sessionId: chat.sessionId,
         deviceId: chat.deviceId,
-        workspaceId: chat.workspaceId,
         agentId: chat.agentId,
       }),
       expect.objectContaining({
@@ -463,7 +450,6 @@ describe('WebChatDock presentation handoff', () => {
       expect.objectContaining({
         sessionId: chat.sessionId,
         deviceId: chat.deviceId,
-        workspaceId: chat.workspaceId,
         agentId: chat.agentId,
       }),
       expect.objectContaining({
@@ -501,7 +487,6 @@ describe('WebChatDock presentation handoff', () => {
       expect.objectContaining({
         sessionId: chat.sessionId,
         deviceId: chat.deviceId,
-        workspaceId: chat.workspaceId,
         agentId: chat.agentId,
       }),
       expect.objectContaining({
@@ -542,7 +527,6 @@ describe('WebChatDock presentation handoff', () => {
       expect.objectContaining({
         sessionId: chat.sessionId,
         deviceId: agleChat.deviceId,
-        workspaceId: agleChat.workspaceId,
         agentId: agleChat.agentId,
       }),
       expect.objectContaining({
@@ -614,15 +598,14 @@ it('hydrates colliding session IDs independently and drops a removed owner’s l
   const second = {
     ...chat,
     deviceId: 'device-2',
-    workspaceId: 'workspace-2',
     title: 'Second owner',
   };
   let resolveFirst!: (value: unknown) => void;
   let resolveSecond!: (value: unknown) => void;
   mockDock.mockGetChat.mockImplementation(
-    (_id, _agent, _options, workspaceId) =>
+    (_id, _agent, _options, deviceId) =>
       new Promise(resolve => {
-        if (workspaceId === chat.workspaceId) resolveFirst = resolve;
+        if (deviceId === chat.deviceId) resolveFirst = resolve;
         else resolveSecond = resolve;
       })
   );
@@ -653,10 +636,7 @@ it('hydrates colliding session IDs independently and drops a removed owner’s l
   expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith(
     chat.sessionId,
     expect.objectContaining({
-      sessionContext: {
-        deviceId: second.deviceId,
-        workspaceId: second.workspaceId,
-      },
+      sessionContext: { deviceId: second.deviceId },
       messages: [{ content: 'Second transcript' }],
     })
   );

@@ -14,8 +14,7 @@ jest.mock('../../../../workspace/workspace-service', () => ({
 }));
 jest.mock('./workspace-scope', () => ({
   resolveWorkspaceScope: jest.fn(async () => ({
-    workspaceId: 'workspace',
-    workspaceIdSource: 'session',
+    workspaceIdSource: 'device',
   })),
 }));
 jest.mock('../../../../../../../../public-api/src/worker/registered-device-catalog.json', () => ({
@@ -124,8 +123,7 @@ describe('PasswordsTool', () => {
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = deviceId;
     process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT = root;
     (resolveWorkspaceScope as jest.Mock).mockResolvedValue({
-      workspaceId: 'workspace',
-      workspaceIdSource: 'session',
+      workspaceIdSource: 'device',
     });
     assignedDevices([]);
     return { root, file };
@@ -195,7 +193,6 @@ describe('PasswordsTool', () => {
         expect((result._meta as any).result.success).toBe(false);
       }
       (resolveWorkspaceScope as jest.Mock).mockResolvedValue({
-        workspaceId: 'workspace',
         workspaceIdSource: 'default',
       });
       const result = await new PasswordsTool().execute({ website: 'system' }, iosContext);
@@ -251,8 +248,7 @@ describe('PasswordsTool', () => {
 
   afterEach(() => {
     (resolveWorkspaceScope as jest.Mock).mockResolvedValue({
-      workspaceId: 'workspace',
-      workspaceIdSource: 'session',
+      workspaceIdSource: 'device',
     });
     process.env = { ...ORIGINAL_ENV };
     jest.restoreAllMocks();

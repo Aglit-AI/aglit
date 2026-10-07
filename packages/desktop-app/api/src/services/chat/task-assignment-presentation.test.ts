@@ -11,7 +11,6 @@ it('retains explicit employee navigation scope and repairs only matching legacy 
   const employee = {
     agentId: 'agle',
     deviceId: 'device',
-    workspaceId: 'workspace',
     chatPath: '/employees/device/chats/session',
     result: { sessionId: 'session' },
   };
@@ -21,7 +20,6 @@ it('retains explicit employee navigation scope and repairs only matching legacy 
       employee: {
         agentId: 'agle',
         deviceId: 'device',
-        workspaceId: 'workspace',
         sessionId: 'session',
       },
     },
@@ -53,7 +51,6 @@ it('projects a scoped chat destination only when all identifiers match the path'
   const employee = {
     agentId: 'agle',
     deviceId: 'device',
-    workspaceId: 'workspace',
     sessionId: 'chat',
     chatPath: '/devices/device/workspaces/workspace/chats/chat',
   };
@@ -65,7 +62,6 @@ it('projects a scoped chat destination only when all identifiers match the path'
       sessionId: employee.sessionId,
       agentId: employee.agentId,
       deviceId: employee.deviceId,
-      workspaceId: employee.workspaceId,
     },
   });
   expect(

@@ -62,12 +62,6 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
           ? requestBody.autoApproveTools
           : undefined;
       const focus = typeof requestBody.focus === 'boolean' ? requestBody.focus : undefined;
-      const workspaceId =
-        typeof requestBody.workspaceId === 'string' && requestBody.workspaceId.trim().length > 0
-          ? requestBody.workspaceId.trim()
-          : typeof req.query?.workspaceId === 'string' && req.query.workspaceId.trim().length > 0
-            ? req.query.workspaceId.trim()
-            : undefined;
       const focusRequested = parseSessionFocusFlag(focus);
       const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
       const result = await initializeAgentSession(
@@ -76,7 +70,6 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
           provider,
           model,
           context,
-          workspaceId,
           userInitiated,
           remotelyInitiated,
           autoApproveTools,

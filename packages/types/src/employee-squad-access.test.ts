@@ -37,7 +37,6 @@ const scopeFor = (source: (typeof assignments)[number], target: typeof source) =
   employeeId: target.employeeId,
   sourceDeviceId: source.primaryLaptopDeviceId,
   targetDeviceId: target.primaryLaptopDeviceId,
-  workspaceId: 'shared-aglit-workspace',
   agentId: target.agentId,
   originSessionId: 'source-session',
   employeeTaskId: 'existing-task',

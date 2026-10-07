@@ -2,11 +2,10 @@ import type { Task } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 
 export const isTeamTaskDependency = (
-  task: Pick<Task, 'id' | 'workspaceId'>,
-  dependency: Pick<Task, 'id' | 'workspaceId'> | null,
-  workspaceId: string
+  task: Pick<Task, 'id'>,
+  dependency: Pick<Task, 'id'> | null
 ): boolean =>
-  Boolean(dependency && dependency.id !== task.id && dependency.workspaceId === workspaceId);
+  Boolean(dependency && dependency.id !== task.id);
 
 /** Reversible local scheduling controls; ownership is checked by TaskTool before mutation. */
 export const isTaskPauseAction = (args: { action?: unknown; status?: unknown }): boolean =>
@@ -106,10 +105,10 @@ export const authorizeTaskAction = ({
     return { allowed: true };
   }
 
-  if (authenticatedWorkspaceId && task) {
-    return task.workspaceId === authenticatedWorkspaceId
-      ? { allowed: true }
-      : { allowed: false, reason: 'Task is outside the authenticated team' };
+  if (authenticatedWorkspaceId && task && !requireLocalOwnership) {
+    // This membership was resolved from the configured roster on this device,
+    // and TaskTool loaded the task from the same authenticated local store.
+    return { allowed: true };
   }
 
   if (

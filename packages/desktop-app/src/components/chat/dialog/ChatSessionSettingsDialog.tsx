@@ -127,7 +127,6 @@ interface ChatSessionSettingsDialogProps {
   participants?: readonly ChatSettingsParticipant[];
   auditStreams?: readonly LiveStream[];
   onOpenAuditStream?: (stream: LiveStream) => void;
-  workspaceId?: string | null;
   deviceId?: string | null;
 }
 
@@ -172,7 +171,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   participants = [],
   auditStreams = [],
   onOpenAuditStream,
-  workspaceId,
   deviceId,
 }: ChatSessionSettingsDialogProps) {
   const { t } = useTypedTranslation();
@@ -180,7 +178,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     sessionId,
     agentId: analyticsContext?.agentId,
     deviceId,
-    workspaceId,
   });
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
@@ -535,7 +532,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                     displayName={
                       stream.displayName ?? stream.tabName ?? stream.windowName ?? stream.appName
                     }
-                    workspaceId={workspaceId}
                     deviceId={deviceId}
                     allowLiveWebRtcPreview={false}
                     onExpand={() => onOpenAuditStream?.(stream)}
@@ -555,7 +551,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             projectId={identity.taskId}
             agentId={identity.agentId || 'root-agent'}
             deviceId={deviceId}
-            workspaceId={workspaceId}
             onClose={onClose}
           />
         ) : null}
@@ -581,7 +576,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             onDeleteChat={onDeleteChat}
             deleteDisabled={deleteDisabled}
             deviceId={deviceId}
-            workspaceId={workspaceId}
           />
         ) : null}
         {activeTab === 'models' ? (

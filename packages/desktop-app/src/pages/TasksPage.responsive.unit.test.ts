@@ -124,7 +124,6 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).toContain('hiddenFromConversation: true');
     expect(tasksPageSource).toContain("toolName: 'p1_task'");
     expect(tasksPageSource).toContain("action: 'summarize_workspace'");
-    expect(tasksPageSource).toContain('workspaceId,');
     expect(tasksPageSource).toContain('rangeLabel: formatWeekRange(selectedWeekStartMs)');
     expect(tasksPageSource).toContain('setTaskReviewArtifactStatus(review?.status');
   });

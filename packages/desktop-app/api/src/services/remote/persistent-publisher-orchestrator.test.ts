@@ -9,7 +9,6 @@ const validRequest = {
   streamId: 'display-1',
   streamType: 'desktop',
   sessionId: 'session-1',
-  workspaceId: 'workspace-1',
 } as const;
 
 describe('parsePersistentPublisherOrchestrationRequest', () => {

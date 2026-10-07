@@ -11,7 +11,7 @@ import {
   recentChatTaskMetadata,
 } from './recentChatFilters';
 
-const chat = (deviceId = 'mike', workspaceId = 'squad'): P1ChatConversationSummary => ({
+const chat = (deviceId = 'mike'): P1ChatConversationSummary => ({
   id: 'chat-1',
   agentId: 'mike-agent',
   agentName: 'Mike',
@@ -21,7 +21,7 @@ const chat = (deviceId = 'mike', workspaceId = 'squad'): P1ChatConversationSumma
   messageCount: 2,
   toolExecutionCount: 0,
   hasErrors: false,
-  sessionContext: { deviceId, workspaceId },
+  sessionContext: { deviceId },
 });
 const metadata = {
   projectId: 'project-1',
@@ -39,15 +39,13 @@ describe('Recent Chats employee and applicable Tasks filters', () => {
     expect(matchesRecentChatSearch(chat(), 'other')).toBe(false);
     expect(matchesRecentChatSearch(chat(), ' ')).toBe(false);
   });
-  it('narrows Mike, rejects other devices/workspaces/agents and unknown ownership', () => {
+  it('narrows Mike, rejects other devices/agents and unknown ownership', () => {
     const scope = {
       deviceId: 'mike',
-      workspaceId: 'squad',
       agentId: 'mike-agent',
     };
     expect(matchesRecentChatScope(chat(), scope)).toBe(true);
     expect(matchesRecentChatScope(chat('miki'), scope)).toBe(false);
-    expect(matchesRecentChatScope(chat('mike', 'private'), scope)).toBe(false);
     expect(matchesRecentChatScope({ ...chat(), agentId: 'miki-agent' }, scope)).toBe(false);
     expect(matchesRecentChatScope({ ...chat(), sessionContext: undefined }, scope)).toBe(false);
   });
@@ -190,7 +188,6 @@ describe('Recent Chats employee and applicable Tasks filters', () => {
     window.localStorage.clear();
     const key = recentChatFilterScopeKey('allen@aglit.ai', {
       deviceId: 'mike',
-      workspaceId: 'squad',
     });
     persistRecentChatFilters(key, {
       ...defaults,
@@ -204,7 +201,6 @@ describe('Recent Chats employee and applicable Tasks filters', () => {
     for (const other of [
       recentChatFilterScopeKey('other@aglit.ai', {
         deviceId: 'mike',
-        workspaceId: 'squad',
       }),
       recentChatFilterScopeKey('', {}),
     ])

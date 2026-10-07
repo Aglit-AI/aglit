@@ -12,7 +12,7 @@ const mockGetChat = jest.fn(async () => ({
     agentName: 'Employee',
     title: 'Existing task',
     taskId: 'task-existing',
-    sessionContext: { workspaceId: 'workspace-new', titleSource: 'explicit' },
+    sessionContext: { titleSource: 'explicit' },
   },
 }));
 const mockExecuteTool = jest.fn(async (_options?: unknown) => ({
@@ -21,13 +21,7 @@ const mockExecuteTool = jest.fn(async (_options?: unknown) => ({
     task: {
       id: 'task-existing',
       ticketId: 'AGLI-2712',
-      workspaceId: 'workspace-new',
-      chatTarget: {
-        sessionId: 'session-new',
-        deviceId: 'device-new',
-        workspaceId: 'workspace-new',
-        agentId: 'employee-agent',
-      },
+      chatTarget: { sessionId: 'session-new', deviceId: 'device-new', agentId: 'employee-agent' },
     },
   },
 }));
@@ -44,7 +38,6 @@ jest.mock('../config/api', () => ({
     `/employees/${deviceId}${page ? `/${page}` : ''}`,
   buildRemoteAccessViewPath: (
     deviceId: string,
-    _workspaceId: string,
     options?: { page?: string; sessionId?: string | null }
   ) =>
     `/employees/${deviceId}/${options?.page === 'new-chat' || options?.page === 'chat' ? 'chats' : (options?.page ?? 'chats')}${
@@ -72,7 +65,6 @@ describe('employee chat Markdown link click', () => {
     window.history.replaceState(null, '', '/employees/device-old/chats/session-old');
     useRemoteRouteStore.setState({
       deviceId: 'device-old',
-      workspaceId: null,
       view: 'chat',
       sessionId: 'session-old',
       mode: 'text',
@@ -90,7 +82,7 @@ describe('employee chat Markdown link click', () => {
 
   it('opens the exact existing chat in a dock without replacing the current route', async () => {
     const link = document.createElement('a');
-    link.href = `${chatPath}?workspaceId=workspace-new`;
+    link.href = `${chatPath}`;
     const handled: boolean[] = [];
     link.addEventListener('click', event => {
       handled.push(navigateEmployeeChatLink(link.href, event));
@@ -109,7 +101,6 @@ describe('employee chat Markdown link click', () => {
       expect(useWebChatDockStore.getState().chats).toHaveLength(1);
       expect(useWebChatDockStore.getState().chats[0]).toMatchObject({
         deviceId: 'device-new',
-        workspaceId: 'workspace-new',
         sessionId: 'session-new',
         agentId: 'employee-agent',
         minimized: false,
@@ -127,7 +118,6 @@ describe('employee chat Markdown link click', () => {
       'session-new',
       null,
       { includeMessages: false, includeToolExecutions: false },
-      'workspace-new',
       'device-new',
       { revalidateAuthorization: true }
     );
@@ -141,7 +131,6 @@ describe('employee chat Markdown link click', () => {
     const chat = {
       sessionId: 'session-old',
       deviceId: 'device-old',
-      workspaceId: 'workspace-old',
       agentId: 'employee-agent',
       title: 'Current task',
       participants: [],
@@ -149,16 +138,10 @@ describe('employee chat Markdown link click', () => {
     };
     useWebChatDockStore.setState({ chats: [chat] });
     useRemoteRouteStore.setState({
-      workspaceId: 'workspace-old',
       remoteSurfaceChatOpen: true,
     });
     const event = new MouseEvent('click', { cancelable: true });
-    expect(
-      navigateEmployeeChatLink(
-        '/employees/device-old/chats/session-old?workspaceId=workspace-old',
-        event
-      )
-    ).toBe(true);
+    expect(navigateEmployeeChatLink('/employees/device-old/chats/session-old', event)).toBe(true);
     expect(drawer.scrollIntoView).not.toHaveBeenCalled();
     expect(mockGetChat).not.toHaveBeenCalled();
     expect(mockExecuteTool).not.toHaveBeenCalled();
@@ -173,7 +156,6 @@ describe('employee chat Markdown link click', () => {
       sessionId: null,
       remoteSurfaceChatOpen: false,
       deviceId: 'device-old',
-      workspaceId: 'workspace-old',
     });
   });
 
@@ -182,12 +164,9 @@ describe('employee chat Markdown link click', () => {
     async identifier => {
       mockGetChat.mockRejectedValueOnce(Object.assign(new Error('Not found'), { status: 404 }));
       const event = new MouseEvent('click', { cancelable: true });
-      expect(
-        navigateEmployeeChatLink(
-          `/employees/device-new/chats/${identifier}?workspaceId=workspace-new`,
-          event
-        )
-      ).toBe(true);
+      expect(navigateEmployeeChatLink(`/employees/device-new/chats/${identifier}`, event)).toBe(
+        true
+      );
       await waitFor(() => expect(useWebChatDockStore.getState().chats).toHaveLength(1));
       expect(useWebChatDockStore.getState().chats[0].sessionId).toBe('session-new');
       expect(mockExecuteTool).toHaveBeenCalledWith(
@@ -204,10 +183,7 @@ describe('employee chat Markdown link click', () => {
 
   it('does not fall back to task lookup after access denial', async () => {
     mockGetChat.mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
-    navigateEmployeeChatLink(
-      `${chatPath}?workspaceId=workspace-new`,
-      new MouseEvent('click', { cancelable: true })
-    );
+    navigateEmployeeChatLink(`${chatPath}`, new MouseEvent('click', { cancelable: true }));
     await waitFor(() => expect(useToastStore.getState().toasts[0]?.message).toBe('Denied'));
     expect(mockExecuteTool).not.toHaveBeenCalled();
     expect(useWebChatDockStore.getState().chats).toHaveLength(0);
@@ -216,7 +192,7 @@ describe('employee chat Markdown link click', () => {
   it('rejects a taskId query that conflicts with the linked session', async () => {
     mockGetChat.mockRejectedValueOnce(Object.assign(new Error('Not found'), { status: 404 }));
     navigateEmployeeChatLink(
-      '/employees/device-new/chats/another-session?workspaceId=workspace-new&taskId=task-existing',
+      '/employees/device-new/chats/another-session?taskId=task-existing',
       new MouseEvent('click', { cancelable: true })
     );
     await waitFor(() =>
@@ -235,13 +211,12 @@ describe('employee chat Markdown link click', () => {
     expect(useWebChatDockStore.getState().chats).toHaveLength(0);
   });
 
-  it('restores a known dock from a canonical link without a workspace query', () => {
+  it('restores a known dock from a canonical link', () => {
     useWebChatDockStore.setState({
       chats: [
         {
           sessionId: 'session-new',
           deviceId: 'device-new',
-          workspaceId: 'workspace-new',
           agentId: 'employee-agent',
           title: 'Existing task',
           participants: [],
@@ -256,18 +231,17 @@ describe('employee chat Markdown link click', () => {
     expect(window.location.pathname).toBe('/employees/device-old/chats/session-old');
   });
 
-  it('shows actionable feedback when an unknown chat has no workspace context', async () => {
+  it('reports an unavailable chat after the authenticated read fails', async () => {
+    mockGetChat.mockRejectedValueOnce(new Error('Chat unavailable'));
     const event = new MouseEvent('click', { cancelable: true });
     navigateEmployeeChatLink(chatPath, event);
     await waitFor(() =>
       expect(useToastStore.getState().toasts).toEqual([
-        expect.objectContaining({
-          message: 'Select the chat’s workspace to open it.',
-          type: 'error',
-        }),
+        expect.objectContaining({ message: 'Chat unavailable', type: 'error' }),
       ])
     );
-    expect(mockGetChat).not.toHaveBeenCalled();
+    expect(mockGetChat).toHaveBeenCalledTimes(1);
+    expect(mockExecuteTool).not.toHaveBeenCalled();
     expect(useWebChatDockStore.getState().chats).toHaveLength(0);
   });
 
