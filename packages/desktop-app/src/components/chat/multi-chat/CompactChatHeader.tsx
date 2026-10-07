@@ -9,6 +9,8 @@ import {
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+import { ChatHeaderStar } from '../shared/ChatHeaderStar';
+import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
@@ -161,7 +163,7 @@ export function CompactChatHeader({
                   ) : taskIcon ? (
                     <TaskHeaderIcon icon={taskIcon} />
                   ) : null}
-                  <span className="truncate">{title}</span>
+                  <HoverScrollTitle>{title}</HoverScrollTitle>
                 </span>
               </>
             ) : isMinimizedBar ? (
@@ -176,7 +178,7 @@ export function CompactChatHeader({
                 ) : taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
-                <span className="truncate">{title}</span>
+                <HoverScrollTitle>{title}</HoverScrollTitle>
               </span>
             ) : (
               <MiniChatSettingsPopover
@@ -190,12 +192,12 @@ export function CompactChatHeader({
                 ) : taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
-                <span className="truncate" title={title || undefined}>
-                  {title}
-                </span>
+                <HoverScrollTitle>{title}</HoverScrollTitle>
               </MiniChatSettingsPopover>
             )}
           </div>
+          {!isMinimizedBar ? <ChatHeaderStar title={title} workspaceId={chat.workspaceId}
+            deviceId={chat.deviceId} agentId={chat.agentId} sessionId={chat.sessionId} /> : null}
         </div>
         {hasMetaLabel && !isMinimizedBar ? (
           <span

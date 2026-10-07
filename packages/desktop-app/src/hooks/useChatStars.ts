@@ -46,7 +46,8 @@ const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
 export function useChatStars(
   enabled: boolean,
   summaries: P1ChatConversationSummary[],
-  scope: { workspaceId?: string | null; deviceId?: string | null }
+  scope: { workspaceId?: string | null; deviceId?: string | null },
+  hydrateMissing = true
 ) {
   const { user } = useAuth();
   const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
@@ -150,7 +151,7 @@ export function useChatStars(
     [summaries, workspaceId, deviceId]
   );
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !hydrateMissing) return;
     let cancelled = false;
     // The preference list is authorized per user; read each chat in its saved scope.
     const missing = choices.filter(
@@ -194,7 +195,7 @@ export function useChatStars(
     return () => {
       cancelled = true;
     };
-  }, [choices, summaryIds, ready, accountKey, workspaceId, deviceId]);
+  }, [choices, summaryIds, ready, accountKey, workspaceId, deviceId, hydrateMissing]);
   const setStarred = useCallback(
     async (ref: Ref, starred: boolean) => {
       if (!ready) return;

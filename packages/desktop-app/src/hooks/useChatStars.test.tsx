@@ -69,6 +69,14 @@ beforeEach(() => {
   mockRemoteAccountLabel = null;
 });
 
+it('loads header preferences without hydrating unrelated starred conversations', async () => {
+  mockInvoke.mockResolvedValue({ choices: [{ ...ref, starred: true }] });
+  const hook = renderHook(() => useChatStars(true, [], scope, false));
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  expect(hook.result.current.choices).toEqual([{ ...ref, starred: true }]);
+  expect(mockGetChat).not.toHaveBeenCalled();
+});
+
 it('loads and saves hosted web/mobile stars without a desktop auth user', async () => {
   mockRemoteContext = true;
   mockRemoteAuthenticated = true;

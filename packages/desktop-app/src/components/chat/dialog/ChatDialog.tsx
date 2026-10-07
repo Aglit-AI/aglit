@@ -7686,6 +7686,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     headerOverride
   ) : !hideHeader ? (
     <DesktopChatHeader
+      workspaceId={sharedWorkspaceId}
+      deviceId={effectiveRemoteDeviceId}
       agent={agent}
       agentId={agentId}
       resolvedAgentName={resolvedAgentName}

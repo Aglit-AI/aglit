@@ -8,6 +8,12 @@ import { CompactChatHeader } from './CompactChatHeader';
 
 let mockPersistedTaskMetadata: PersistedTaskPresentationMetadata | undefined;
 const mockOpenProject = jest.fn();
+const mockSetStarred = jest.fn();
+jest.mock('../../../hooks/useChatStars', () => ({
+  chatStarIdentity: (ref: Record<string, unknown>) => JSON.stringify([ref.workspaceId, ref.deviceId, ref.agentId, ref.sessionId]),
+  useChatStars: () => ({ choices: [{ workspaceId: 'workspace', deviceId: 'device', agentId: 'agle', sessionId: 'chat', starred: false }], ready: true, pending: [], setStarred: mockSetStarred }),
+}));
+jest.mock('../../../api/runtime-api', () => ({ getRuntimeAPI: () => ({ getChat: () => Promise.resolve({}) }) }));
 
 jest.mock('../../../hooks/useTaskProjectChat', () => ({
   useTaskProjectChat: () => ({ openProject: mockOpenProject, pending: false }),
@@ -41,6 +47,20 @@ jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
 }));
 
 describe('CompactChatHeader', () => {
+  it('reveals an overflowing header title and favorites the current scoped chat', () => {
+    const chat: MiniChatDescriptor = { sessionId: 'chat', agentId: 'agle', workspaceId: 'workspace', deviceId: 'device', title: 'A longer chat title', participants: [] };
+    const { getByText, getByRole } = render(<CompactChatHeader chat={chat} />);
+    const text = getByText(chat.title);
+    const viewport = text.parentElement!;
+    Object.defineProperty(viewport, 'clientWidth', { value: 100 });
+    Object.defineProperty(text, 'scrollWidth', { value: 220 });
+    const animate = jest.fn(() => ({ cancel: jest.fn() }));
+    text.animate = animate as unknown as typeof text.animate;
+    fireEvent.mouseEnter(viewport);
+    expect(animate).toHaveBeenCalled();
+    fireEvent.click(getByRole('button', { name: `Star ${chat.title}` }));
+    expect(mockSetStarred).toHaveBeenCalledWith({ workspaceId: 'workspace', deviceId: 'device', agentId: 'agle', sessionId: 'chat' }, true);
+  });
   it.each(['input', 'approval'] as const)(
     'shows an accessible %s exclamation beside an expanded title',
     attention => {
@@ -125,7 +145,7 @@ describe('CompactChatHeader', () => {
         chat={{ sessionId: 'project-chat', agentId: 'agle', title: 'Sprint', participants: [] }}
       />
     );
-    expect(getByText('Sprint').previousElementSibling?.getAttribute('aria-label')).toBe(
+    expect(getByText('Sprint').parentElement?.previousElementSibling?.getAttribute('aria-label')).toBe(
       'Project: Sprint'
     );
     expect(container.querySelectorAll('.lucide-folder-kanban')).toHaveLength(1);
@@ -193,7 +213,7 @@ describe('CompactChatHeader', () => {
         }}
       />
     );
-    expect(getByText(expectedTitle).getAttribute('title')).toBe(expectedTitle);
+    expect(getByText(expectedTitle).parentElement?.getAttribute('title')).toBe(expectedTitle);
     expect(getByText('AGLI-44 • Mike')).toBeTruthy();
   });
 
