@@ -1,4 +1,4 @@
-import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
 import { generateEncryptionKeyPair } from '@aglit-ai/crypto/browser-remote-session-encryption';
 import { generateKeyPair, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import {
@@ -10,7 +10,7 @@ import {
 import { buildRemoteSessionHeaders } from '@aglit-ai/crypto/remote-session';
 import { getRemotePublicApiAuthHeaders, getRemoteUserEmail } from '../config/api-auth-storage';
 
-type Scope = { deviceId: string; workspaceId?: string | null };
+type Scope = { deviceId: string };
 type Session = {
   token: string;
   clientInstanceId: string;
@@ -54,7 +54,6 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
     window.location.origin
   );
   url.searchParams.set('deviceId', scope.deviceId);
-  if (scope.workspaceId) url.searchParams.set('workspaceId', scope.workspaceId);
   const response = await fetch(url, {
     method: 'POST',
     credentials: 'include',
@@ -116,6 +115,12 @@ async function requestScopedRemote<T>(
   },
   authRecoveryAttempted = false
 ): Promise<T> {
+  ({ method, path, body } = privateAssetRequest(method, path, body));
+  const requestUrl = new URL(path, window.location.origin);
+  requestUrl.searchParams.delete('workspaceId');
+  path = /^https?:/i.test(path)
+    ? requestUrl.toString()
+    : requestUrl.pathname + requestUrl.search + requestUrl.hash;
   const account = getRemoteUserEmail();
   if (account !== sessionAccount) {
     sessions.clear();
@@ -124,7 +129,7 @@ async function requestScopedRemote<T>(
   // The supervisor can keep a running chat on an older generation during a swap.
   // Authenticate on the same generation as its protected requests, including cold starts.
   const runtimeSessionId = options?.sessionId?.trim() || undefined;
-  const key = JSON.stringify([scope.deviceId, scope.workspaceId ?? null, runtimeSessionId ?? null]);
+  const key = JSON.stringify([scope.deviceId, runtimeSessionId ?? null]);
   let pending = sessions.get(key);
   if (!pending) {
     pending = authenticate(scope, runtimeSessionId);
@@ -173,6 +178,10 @@ async function requestScopedRemote<T>(
     cache: options?.cache,
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
+  const assetRead = path.split('?')[0].endsWith('/assets/read');
+  if (assetRead && response.ok && !response.headers.get('content-type')?.includes('json')) {
+    throw new Error('Unencrypted asset response refused');
+  }
   if (response.status === 401) {
     if (sessions.get(key) === pending) sessions.delete(key);
     if (!authRecoveryAttempted) {
@@ -238,6 +247,9 @@ async function requestScopedRemote<T>(
   )
     return response as T;
   const result = await responsePayload(response);
+  if (assetRead && !isRemoteSessionEncryptedPayload(result)) {
+    throw new Error('Unencrypted asset response refused');
+  }
   const decoded = isRemoteSessionEncryptedPayload(result)
     ? decryptRemoteSessionPayload(session.aesKey, result)
     : result;

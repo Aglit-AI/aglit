@@ -39,16 +39,13 @@ export const buildRemoteDesktopStreamSessionId = ({
   agentId,
   deviceId,
   remoteScoped,
-  workspaceId,
 }: {
   agentId?: string | null;
   deviceId?: string | null;
   remoteScoped: boolean;
-  workspaceId?: string | null;
 }): string =>
   [
     'stream-only',
-    readTrimmedId(workspaceId) || 'workspace',
     readTrimmedId(deviceId) || 'device',
     // Remote desktop is a workspace/device source shared by chat presentations.
     // Keep the local Electron suffix for its legacy self-viewer detection only.
@@ -62,12 +59,11 @@ export const buildRemoteDesktopStreamSessionId = ({
 /** Device desktop media is shared by chat presentations and late agent metadata. */
 export const isDeviceScopedRemoteDesktopStream = (scope: {
   deviceId?: string | null;
-  workspaceId?: string | null;
   sessionId?: string | null;
   streamType: string;
 }): boolean =>
   scope.streamType === 'desktop' &&
-  Boolean(readTrimmedId(scope.deviceId) && readTrimmedId(scope.workspaceId)) &&
+  Boolean(readTrimmedId(scope.deviceId)) &&
   scope.sessionId === buildRemoteDesktopStreamSessionId({ ...scope, remoteScoped: true });
 
 export const resolveSelectedRemoteDesktopDeviceId = ({

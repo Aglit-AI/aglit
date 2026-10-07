@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 import { MobileVoiceOutbox, type MobileVoiceTurn } from './mobileVoiceOutbox';
-const scope = { agentId: 'employee', sessionId: 'chat', deviceId: 'device', workspaceId: null };
+const scope = { agentId: 'employee', sessionId: 'chat', deviceId: 'device' };
 describe('durable native Voice outbox', () => {
   let records: MobileVoiceTurn[],
     account: string | null,

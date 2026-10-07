@@ -31,7 +31,6 @@ export type SessionHistoryPaginationState = {
 
 type UseSessionHistoryParams = {
   agentId: string;
-  workspaceId?: string | null;
   deviceId?: string | null;
   sessionId: string | null;
   resolvedAgentId: string | null | undefined;
@@ -59,7 +58,6 @@ export const defaultHistoryPaginationState = (): SessionHistoryPaginationState =
 
 export const useSessionHistory = ({
   agentId,
-  workspaceId,
   deviceId,
   sessionId,
   resolvedAgentId,
@@ -186,7 +184,7 @@ export const useSessionHistory = ({
 
     try {
       let olderChunk: SessionConversation | undefined;
-      if (getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId) {
+      if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled) {
         const runtimeResult = await getRuntimeAPI().getChat(
           targetSessionId,
           targetAgentId,
@@ -207,7 +205,6 @@ export const useSessionHistory = ({
                 }
               : {}),
           },
-          workspaceId ?? undefined,
           deviceId ?? undefined
         );
         olderChunk = (runtimeResult as { conversation?: SessionConversation | null }).conversation
@@ -302,7 +299,10 @@ export const useSessionHistory = ({
         const key = buildToolKey(tool);
         if (seenToolKeys.has(key)) {
           const existing = existingTools.find(entry => buildToolKey(entry) === key);
-          return Boolean(tool.metadata?.employeeTask && !existing?.metadata?.employeeTask);
+          return Boolean(
+            (tool.metadata?.employeeTask && !existing?.metadata?.employeeTask) ||
+            (tool.metadata?.taskMessage && !existing?.metadata?.taskMessage)
+          );
         }
         seenToolKeys.add(key);
         return true;
@@ -371,11 +371,12 @@ export const useSessionHistory = ({
         if (event.kind === 'tool_snapshot') {
           const key = buildToolKey(event.record);
           if (seenEventTools.has(key)) {
-            if (event.record.metadata?.employeeTask) {
+            if (event.record.metadata?.employeeTask || event.record.metadata?.taskMessage) {
               mergedEvents = mergedEvents.map(existing =>
                 existing.kind === 'tool_snapshot' &&
                 buildToolKey(existing.record) === key &&
-                !existing.record.metadata?.employeeTask
+                ((!existing.record.metadata?.employeeTask && event.record.metadata?.employeeTask) ||
+                  (!existing.record.metadata?.taskMessage && event.record.metadata?.taskMessage))
                   ? event
                   : existing
               );
@@ -439,7 +440,6 @@ export const useSessionHistory = ({
     currentSession,
     agentId,
     resolvedAgentId,
-    workspaceId,
     deviceId,
     historyPaginationBySession,
     setHistoryPaginationBySession,

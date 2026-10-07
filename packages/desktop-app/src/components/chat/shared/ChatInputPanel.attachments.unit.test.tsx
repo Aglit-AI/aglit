@@ -75,7 +75,7 @@ describe('active chat attachment send button', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
-    const onEnqueue = jest.fn();
+    const onEnqueue = jest.fn<(messageOverride?: string) => void>();
     try {
       await act(async () =>
         root.render(
@@ -87,7 +87,10 @@ describe('active chat attachment send button', () => {
             onSendClick={jest.fn()}
             onAbort={jest.fn()}
             followUpDisabled={false}
-            todo={{ onQueueClick: jest.fn(), onEnqueueClick: onEnqueue }}
+            todo={{
+              onQueueClick: jest.fn<(messageOverride?: string) => void>(),
+              onEnqueueClick: onEnqueue,
+            }}
           />
         )
       );
@@ -113,8 +116,8 @@ describe('active chat attachment send button', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
-    const onSend = jest.fn();
-    const onQueue = jest.fn();
+    const onSend = jest.fn<(messageOverride?: string) => void>();
+    const onQueue = jest.fn<(messageOverride?: string) => void>();
     try {
       await act(async () =>
         root.render(
@@ -163,8 +166,8 @@ describe('active chat attachment send button', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
-    const onSend = jest.fn();
-    const onQueue = jest.fn();
+    const onSend = jest.fn<(messageOverride?: string) => void>();
+    const onQueue = jest.fn<(messageOverride?: string) => void>();
     const onAbort = jest.fn();
     try {
       await act(async () =>
@@ -205,8 +208,8 @@ describe('active chat attachment send button', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
-    const onSend = jest.fn();
-    const onQueue = jest.fn();
+    const onSend = jest.fn<(messageOverride?: string) => void>();
+    const onQueue = jest.fn<(messageOverride?: string) => void>();
     try {
       await act(async () =>
         root.render(

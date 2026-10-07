@@ -3,10 +3,22 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 
-import { captureTodoNotificationPreviewWithDeadline } from './approval-notification-preview';
+import {
+  captureTodoNotificationPreviewWithDeadline,
+  isAuditedToolPreviewBodyVisible,
+} from './approval-notification-preview';
 
 const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'todo-preview-deadline-'));
 afterEach(() => fs.rmSync(sessionPath, { recursive: true, force: true }));
+
+it('compares internal terminal color changes consistently on both sides', () => {
+  const output = 'PASS \u001b[31mfocused\u001b[0m regression';
+  expect(isAuditedToolPreviewBodyVisible(output, 'Terminal\n' + output)).toBe(true);
+  expect(isAuditedToolPreviewBodyVisible('PASS focused regression', output)).toBe(true);
+  expect(isAuditedToolPreviewBodyVisible(output, 'PASS focused regression')).toBe(true);
+  expect(isAuditedToolPreviewBodyVisible(output, 'Unrelated result')).toBe(false);
+  expect(isAuditedToolPreviewBodyVisible('\u001b[31m\u001b[0m', output)).toBe(false);
+});
 
 it('uses a completed preview written just after capture times out', async () => {
   const input = {

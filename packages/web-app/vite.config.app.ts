@@ -347,7 +347,13 @@ export default defineConfig(({ mode, command }) => ({
   },
   resolve: {
     extensions: ['.ts', '.tsx', '.mjs', '.js', '.mts', '.jsx', '.json'],
-    dedupe: ['micromark-util-symbol', 'micromark-util-character', 'micromark-factory-title'],
+    dedupe: [
+      'react',
+      'react-dom',
+      'micromark-util-symbol',
+      'micromark-util-character',
+      'micromark-factory-title',
+    ],
     alias: [
       {
         find: /^micromark-factory-title$/,

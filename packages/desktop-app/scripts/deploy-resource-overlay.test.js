@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { overlayManagedMacRuntimeResources } = require('./deploy');
+const { overlayManagedMacRuntimeResources, synchronizeManagedMacCompatibilityBin } = require('./deploy');
 
 test('sealed runtime deltas replace workspace and extension resources and preserve absent native resources', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-resource-overlay-'));
@@ -40,4 +40,25 @@ test('sealed runtime deltas replace workspace and extension resources and preser
   assert.equal(fs.readFileSync(file(sealed,'app.asar.unpacked/node_modules/@aglit-ai/sdk/index.js'),'utf8'),'new SDK');
   assert.equal(fs.existsSync(file(sealed,'app.asar.unpacked/node_modules/@aglit-ai/sdk/retired.js')),false);
   assert.equal(fs.existsSync(file(sealed,'app.asar.unpacked/dist-electron/retired.js')),false);
+});
+
+test('compatibility helpers retain canonical signed bytes and replace obsolete entries', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-compatibility-bin-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  assert.equal(synchronizeManagedMacCompatibilityBin(root), false);
+  const unpacked = path.join(root, 'Contents', 'Resources', 'app.asar.unpacked');
+  const canonical = path.join(unpacked, 'dist-electron', 'desktop-app', 'bin');
+  const compatibility = path.join(unpacked, 'bin');
+  fs.mkdirSync(canonical, { recursive: true });
+  fs.mkdirSync(compatibility, { recursive: true });
+  fs.writeFileSync(path.join(compatibility, 'retired'), 'obsolete helper');
+  fs.writeFileSync(path.join(canonical, 'screen-capture-helper'), 'final signed bytes');
+  fs.symlinkSync('screen-capture-helper', path.join(canonical, 'helper-link'));
+  assert.equal(synchronizeManagedMacCompatibilityBin(root), true);
+  assert.equal(fs.existsSync(path.join(compatibility, 'retired')), false);
+  assert.equal(fs.readlinkSync(path.join(compatibility, 'helper-link')), 'screen-capture-helper');
+  assert.equal(fs.readFileSync(path.join(compatibility, 'screen-capture-helper'), 'utf8'), 'final signed bytes');
+  fs.writeFileSync(path.join(canonical, 'screen-capture-helper'), 'new deep-signed bytes');
+  synchronizeManagedMacCompatibilityBin(root);
+  assert.equal(fs.readFileSync(path.join(compatibility, 'screen-capture-helper'), 'utf8'), 'new deep-signed bytes');
 });

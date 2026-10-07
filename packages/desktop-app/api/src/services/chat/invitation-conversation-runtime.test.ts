@@ -6,6 +6,7 @@ import {
   prepareInvitationConversation,
   readInvitationConversation,
   validateInvitationRuntimeInput,
+  deliverInvitationConversation,
 } from './invitation-conversation-runtime';
 import {
   appendSessionTimelineEntry,
@@ -26,7 +27,6 @@ jest.mock('../../../../../public-api/src/worker/team-access-bootstrap', () => ({
     recipientEmail: 'recipient@example.net',
     deviceId: 'local',
     agentId: 'milly',
-    workspaceId: 'workspace',
   }),
 }));
 let root: string;
@@ -42,7 +42,6 @@ beforeEach(() => {
     recipientEmail: 'recipient@example.net',
     deviceId: 'local',
     agentId: 'milly',
-    workspaceId: 'workspace',
     sessionId: randomUUID(),
     invitationId: randomUUID(),
     action: 'prepare',
@@ -60,7 +59,6 @@ beforeEach(() => {
           id: 'task',
           ticketId: 'AGLI-1',
           ticketNumber: 1,
-          workspaceId: 'workspace',
           chatSessionId: input.sessionId,
         };
         return { taskId: task.id, ticketId: task.ticketId, ticketNumber: task.ticketNumber };
@@ -72,6 +70,9 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 it('rejects unknown, malformed and cross-tenant inputs before filesystem writes', () => {
   expect(validateInvitationRuntimeInput(input, 'local')).toEqual(input);
   for (const invalid of [
+    { ...input, action: 'deliver' },
+    { ...input, deliveryAttempt: randomUUID() },
+    { ...input, action: 'deliver', deliveryAttempt: randomUUID(), environment: 'other' },
     { ...input, role: 'admin' },
     { ...input, sessionId: '------------------------------------' },
     { ...input, companyId: 'other' },
@@ -80,6 +81,41 @@ it('rejects unknown, malformed and cross-tenant inputs before filesystem writes'
   ])
     expect(() => validateInvitationRuntimeInput(invalid, 'local')).toThrow();
   expect(fs.readdirSync(root)).toEqual([]);
+});
+it('sends once for concurrent delivery retries and retains uncertain receipts across new attempts', async () => {
+  await prepareInvitationConversation(input, 'approver@example.net', deps);
+  input = {
+    ...input,
+    action: 'deliver',
+    deliveryAttempt: randomUUID(),
+    environment: 'development',
+  };
+  expect(validateInvitationRuntimeInput(input, 'local')).toEqual(input);
+  const send = jest.fn(async () => ({ delivery: 'uncertain' as const, error: 'Response lost' }));
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () => deliverInvitationConversation(input, deps, send))
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(results.every(r => r.delivery === 'uncertain')).toBe(true);
+  await deliverInvitationConversation({ ...input, deliveryAttempt: randomUUID() }, deps, send);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it('permits a new attempt only after a proven pre-send failure and blocks missing welcome', async () => {
+  const send = jest.fn(async () => ({ delivery: 'failed' as const, error: 'Alias not verified' }));
+  input = {
+    ...input,
+    action: 'deliver',
+    deliveryAttempt: randomUUID(),
+    environment: 'development',
+  };
+  await expect(deliverInvitationConversation(input, deps, send)).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
+  await prepareInvitationConversation(input, 'approver@example.net', deps);
+  await deliverInvitationConversation(input, deps, send);
+  await deliverInvitationConversation(input, deps, send);
+  expect(send).toHaveBeenCalledTimes(1);
+  await deliverInvitationConversation({ ...input, deliveryAttempt: randomUUID() }, deps, send);
+  expect(send).toHaveBeenCalledTimes(2);
 });
 it('persists one canonical welcome/task for concurrent retries and reads after history grows', async () => {
   const results = await Promise.all(
@@ -152,13 +188,13 @@ it('repairs a linked task without resetting its explicitly edited requester', as
 });
 it('fails closed on conflicting persisted tenant binding or task ownership', async () => {
   await prepareInvitationConversation(input, 'approver@example.net', deps);
-  task.workspaceId = 'other';
+  task.chatSessionId = 'other-session';
   await expect(prepareInvitationConversation(input, 'approver@example.net', deps)).rejects.toThrow(
     'Conflicting persisted invitation task'
   );
-  task.workspaceId = 'workspace';
+  task.chatSessionId = input.sessionId;
   await patchSessionConfigFile(path.join(sessionPath(), 'session-config.json'), () => ({
-    workspaceId: 'other',
+    deviceId: 'other-device',
   }));
   await expect(readInvitationConversation(input, deps)).rejects.toThrow(
     'Conflicting persisted invitation scope'

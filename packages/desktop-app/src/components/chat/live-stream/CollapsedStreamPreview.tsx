@@ -56,7 +56,6 @@ interface CollapsedStreamPreviewProps {
   displayName?: string | null;
   emphasized?: boolean;
   selected?: boolean;
-  workspaceId?: string | null;
   deviceId?: string | null;
   liveSurfaceTargetRef?: RefCallback<HTMLDivElement>;
   allowLiveWebRtcPreview?: boolean;
@@ -164,7 +163,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   displayName,
   emphasized = false,
   selected = false,
-  workspaceId,
   deviceId,
   liveSurfaceTargetRef,
   allowLiveWebRtcPreview = true,
@@ -433,7 +431,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         stream={displayEntry}
         sessionId={displayEntry.sessionId ?? sessionId}
         agentId={displayEntry.agentId}
-        workspaceId={workspaceId}
         deviceId={deviceId}
         onClose={() => setLocalAuditOpen(false)}
       />
@@ -463,7 +460,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
                 event={displayEntry}
                 allowPreviewWebRtc={selected}
                 attachmentSessionId={displayEntry.sessionId ?? sessionId}
-                workspaceId={workspaceId}
                 deviceId={deviceId}
                 variant="preview"
                 compact

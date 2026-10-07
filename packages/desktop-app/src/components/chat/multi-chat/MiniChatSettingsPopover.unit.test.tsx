@@ -60,7 +60,6 @@ const chat = {
   sessionId: 'session',
   agentId: 'owner',
   deviceId: 'device',
-  workspaceId: 'workspace',
   title: 'Chat',
   participants: [],
 };
@@ -106,7 +105,11 @@ describe('chat approval settings', () => {
       session: { tab: { streamId: 'tab', type: 'browser', displayName: 'Live tab', frames: [] } },
     };
     mockNavigate.mockImplementation(input => input.onOpening());
-    const view = render(<MiniChatSettingsPopover chat={chat} buttonClassName="" />);
+    const view = render(
+      <MiniChatSettingsPopover chat={chat} buttonClassName="">
+        {chat.title}
+      </MiniChatSettingsPopover>
+    );
     fireEvent.click(view.getByRole('button', { name: 'Chat settings' }));
     fireEvent.click(view.getByRole('button', { name: 'Audit history' }));
     fireEvent.click(view.getByRole('button', { name: /Live tab/ }));
@@ -124,7 +127,11 @@ describe('chat approval settings', () => {
       session: { tab: { streamId: 'tab', type: 'browser', displayName: 'Saved tab', frames: [] } },
     };
     mockNavigate.mockImplementation(input => input.onOpening());
-    const view = render(<MiniChatSettingsPopover chat={chat} buttonClassName="" />);
+    const view = render(
+      <MiniChatSettingsPopover chat={chat} buttonClassName="">
+        {chat.title}
+      </MiniChatSettingsPopover>
+    );
     fireEvent.click(view.getByRole('button', { name: 'Chat settings' }));
     fireEvent.click(view.getByRole('button', { name: 'Audit history' }));
     fireEvent.click(view.getByRole('button', { name: /Saved tab/ }));

@@ -20,7 +20,6 @@ const record = {
     agentId: 'brian-agent',
     sessionId: 'brian-session',
     deviceId: 'brian-device',
-    workspaceId: 'demo-workspace',
   },
 };
 let hidden = false;

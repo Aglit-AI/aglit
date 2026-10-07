@@ -9,7 +9,6 @@ describe('task continuation caller provenance', () => {
       agentId: 'agle',
       sessionId: 'source-chat',
       deviceId: 'device',
-      workspaceId: 'workspace',
     };
     const context = {
       id: 'call',

@@ -78,6 +78,7 @@ import {
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { INITIAL_LATEST_TOOL_EXECUTION_LIMIT } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
+import { useChatRouteTarget } from '../hooks/useChatRouteTarget';
 import { useChatViewedUpdate } from '../hooks/useChatViewedUpdate';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -103,6 +104,8 @@ import {
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
+import { readChatRouteSession } from '../utils/chatRouteSessionRead';
+import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { publishRemoteChatSessionId } from '../utils/publishRemoteChatSessionId';
@@ -112,7 +115,6 @@ import {
 } from '../utils/remoteChatRouteSession';
 import {
   resolveAuthenticatedConversationAgentId,
-  resolveAuthenticatedConversationWorkspaceId,
 } from '../utils/remoteConversationIdentity';
 import { getRemoteNewChatLaunchRetryDelay } from '../utils/remoteNewChatLaunchRetry';
 import {
@@ -241,7 +243,7 @@ const isScopedRemoteChatRoute = (): boolean => {
   }
   return (
     isRemoteAccessPagePath(window.location?.pathname ?? '') ||
-    Boolean(useRemoteScopeStore.getState().workspaceId)
+    Boolean(useRemoteScopeStore.getState().deviceId)
   );
 };
 
@@ -783,7 +785,6 @@ const readMobilePendingNewChatLaunch = (
 ): {
   sessionId: string;
   agentId: string | null;
-  workspaceId: string | null;
   message: string;
   attachments?: SendMessageAttachmentInput[] | null;
   createdAt: number;
@@ -831,10 +832,6 @@ const readMobilePendingNewChatLaunch = (
       typeof pending.agentId === 'string' && pending.agentId.trim().length > 0
         ? pending.agentId.trim()
         : null,
-    workspaceId:
-      typeof pending.workspaceId === 'string' && pending.workspaceId.trim().length > 0
-        ? pending.workspaceId.trim()
-        : null,
     message,
     attachments,
     createdAt,
@@ -851,7 +848,6 @@ type MobilePendingSessionReply = {
   responseKey: string | null;
   sessionId: string;
   agentId: string | null;
-  workspaceId: string | null;
   message: string;
   createdAt: number;
 };
@@ -888,10 +884,6 @@ const readMobilePendingSessionReply = (sessionId: string): MobilePendingSessionR
     agentId:
       typeof pending.agentId === 'string' && pending.agentId.trim().length > 0
         ? pending.agentId.trim()
-        : null,
-    workspaceId:
-      typeof pending.workspaceId === 'string' && pending.workspaceId.trim().length > 0
-        ? pending.workspaceId.trim()
         : null,
     message,
     createdAt,
@@ -997,7 +989,7 @@ const normalizeRemoteAgentDisplayName = (value: string | null | undefined): stri
 };
 
 const resolveRemoteConversationAgentId = (
-  pathname: string,
+  _pathname: string,
   explicitAgentId: string | null,
   fallbackAgentId: string | null
 ): string | null => {
@@ -1014,10 +1006,6 @@ const resolveRemoteConversationAgentId = (
     normalizedFallbackAgentId.trim().length > 0
   ) {
     return normalizedFallbackAgentId.trim();
-  }
-  const matchedRoute = matchRemoteRoute(pathname);
-  if (matchedRoute.workspaceId) {
-    return null;
   }
   return null;
 };
@@ -1178,7 +1166,6 @@ const toWorkspaceBrandingScope = (workspace: AglitWorkspace): ChatDialogWorkspac
     ? { kind: 'default' }
     : {
         kind: 'reference',
-        workspaceId: workspace.id,
         websiteBranding: workspace.websiteBranding,
         companyId: workspace.companyId,
         companyName: workspace.companyName,
@@ -1199,7 +1186,56 @@ interface RemoteChatPageProps {
   onRequestStreamSelect?: () => void;
 }
 
-export function RemoteChatPage({
+export function RemoteChatPage(props: RemoteChatPageProps = {}) {
+  const route = useRemoteRouteStore();
+  const scope = useRemoteScopeStore();
+  const matchedRoute =
+    typeof window === 'undefined' ? null : matchRemoteRoute(window.location.pathname);
+  const identifier = matchedRoute?.page === 'chat' ? matchedRoute.sessionId : null;
+  const deviceId = route.deviceId || scope.activeContext?.deviceId || scope.deviceId;
+  const agentId = scope.activeContext?.resolvedAgentId;
+  const key = JSON.stringify([identifier, deviceId, agentId, scope.cacheEpoch]);
+  const resolveTarget = useCallback(async () => {
+    if (!identifier || !deviceId || !agentId) return null;
+    return resolveChatRouteTarget(
+      identifier,
+      { deviceId, agentId },
+      {
+        readSession: (sessionId, targetScope) =>
+          readChatRouteSession(getRuntimeAPI(), sessionId, targetScope),
+        findTasks: async (search, targetScope) => {
+          const { readChatRouteTasks } = await import('../utils/readChatRouteTasks');
+          return readChatRouteTasks(search, targetScope);
+        },
+      }
+    );
+  }, [identifier, deviceId, agentId]);
+  const applyTarget = useCallback(
+    (target: import('../utils/chatRouteTarget').ChatRouteTarget) => {
+      if (target.sessionId !== identifier || target.deviceId !== deviceId) {
+        route.replaceRoute({ ...target, view: 'chat', sessionInitAgentId: target.agentId });
+      }
+    },
+    [identifier, deviceId, route.replaceRoute]
+  );
+  const resolution = useChatRouteTarget(
+    key,
+    Boolean(
+      identifier && !props.embeddedPanel && scope.authReady && deviceId && agentId
+    ),
+    resolveTarget,
+    applyTarget
+  );
+
+  if (identifier && !props.embeddedPanel) {
+    if (resolution === 'loading') return <div role="status">Loading chat…</div>;
+    if (resolution === 'unavailable')
+      return <div role="alert">Chat unavailable. Check the link and your team access.</div>;
+  }
+  return <ResolvedRemoteChatPage {...props} />;
+}
+
+function ResolvedRemoteChatPage({
   initialSurface,
   initialSessionContext = null,
   publicStreamSessionIdOverride = null,
@@ -1210,16 +1246,9 @@ export function RemoteChatPage({
   onRequestStreamSelect,
 }: RemoteChatPageProps = {}) {
   const { t } = useTypedTranslation();
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
-  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
-  const effectiveWorkspaceId =
-    remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null;
-  const scopedWorkspaceId = effectiveWorkspaceId;
-  const { selectedWorkspace: remoteWorkspace } = useWorkspace({
-    forcedReferenceId: scopedWorkspaceId,
-  });
+  const { selectedWorkspace: remoteWorkspace } = useWorkspace();
   const remoteWorkspacePrimaryAssistantAgentId = useMemo(
     () =>
       !isDefaultWorkspace(remoteWorkspace)
@@ -1306,23 +1335,9 @@ export function RemoteChatPage({
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
-  const authenticatedSelectionWorkspaceId = useRemoteWorkspaceSelectionStore(
-    state => state.workspaceId
-  );
   const authenticatedSelectionDeviceId = useRemoteWorkspaceSelectionStore(state => state.deviceId);
   const authenticatedSelectionAgentId = useRemoteWorkspaceSelectionStore(
     state => state.primaryAgentId
-  );
-  const authenticatedConversationWorkspaceId = resolveAuthenticatedConversationWorkspaceId(
-    remoteResolvedContext,
-    remoteRouteDeviceId,
-    remoteRouteWorkspaceId,
-    isAuthenticated
-      ? {
-          deviceId: authenticatedSelectionDeviceId,
-          workspaceId: authenticatedSelectionWorkspaceId,
-        }
-      : null
   );
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const dockChats = useWebChatDockStore(state => state.chats);
@@ -1393,30 +1408,25 @@ export function RemoteChatPage({
     sessionId: string;
     agentId: string;
     deviceId: string;
-    workspaceId: string;
   } | null>(null);
   const authenticatedScopeAgentId = resolveAuthenticatedConversationAgentId(
     remoteResolvedContext,
     remoteRouteDeviceId,
-    authenticatedConversationWorkspaceId,
     {
       sessionId: sessionIdParam,
       descriptor:
         hydratedConversationIdentity?.sessionId === sessionIdParam &&
-        hydratedConversationIdentity.deviceId === remoteRouteDeviceId &&
-        hydratedConversationIdentity.workspaceId === authenticatedConversationWorkspaceId
+        hydratedConversationIdentity.deviceId === remoteRouteDeviceId
           ? hydratedConversationIdentity
           : dockChats.find(
               chat =>
                 chat.sessionId === sessionIdParam &&
-                chat.deviceId === remoteRouteDeviceId &&
-                chat.workspaceId === authenticatedConversationWorkspaceId
+                chat.deviceId === remoteRouteDeviceId
             ),
     },
     isAuthenticated
       ? {
           deviceId: authenticatedSelectionDeviceId,
-          workspaceId: authenticatedSelectionWorkspaceId,
           primaryAgentId: authenticatedSelectionAgentId,
         }
       : null
@@ -1425,7 +1435,6 @@ export function RemoteChatPage({
     sessionIdParam && authenticatedScopeAgentId
       ? selectScopedConversation(state.conversations, sessionIdParam, {
           deviceId: remoteRouteDeviceId,
-          workspaceId: authenticatedConversationWorkspaceId,
           agentId: authenticatedScopeAgentId,
         })
       : undefined
@@ -1433,16 +1442,15 @@ export function RemoteChatPage({
   const readPageConversation = useCallback(
     (id: string) => {
       if (remoteRouteDeviceId) {
-        if (!authenticatedScopeAgentId || !authenticatedConversationWorkspaceId) return null;
+        if (!authenticatedScopeAgentId) return null;
         return useSessionConversationStore.getState().getConversation(id, {
           deviceId: remoteRouteDeviceId,
-          workspaceId: authenticatedConversationWorkspaceId,
           agentId: authenticatedScopeAgentId,
         });
       }
       return useSessionConversationStore.getState().getConversation(id);
     },
-    [remoteRouteDeviceId, authenticatedConversationWorkspaceId, authenticatedScopeAgentId]
+    [remoteRouteDeviceId, authenticatedScopeAgentId]
   );
   const [floatingChatViewport, setFloatingChatViewport] = useState(
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
@@ -1471,7 +1479,6 @@ export function RemoteChatPage({
       chat =>
         chat.sessionId === sessionId &&
         chat.deviceId === remoteRouteDeviceId &&
-        chat.workspaceId === effectiveWorkspaceId &&
         chat.agentId === authenticatedScopeAgentId
     );
     if (existing) {
@@ -1505,7 +1512,6 @@ export function RemoteChatPage({
       taskId,
       ticketLabel,
       requestedByEmail,
-      workspaceId: effectiveWorkspaceId,
       deviceId: remoteRouteDeviceId,
       returnView: 'new-chat',
     };
@@ -1515,7 +1521,6 @@ export function RemoteChatPage({
     dockChats,
     chatParticipants,
     authenticatedScopeAgentId,
-    effectiveWorkspaceId,
     remoteRouteAgentId,
     remoteRouteDeviceId,
     sessionConversation,
@@ -1558,7 +1563,6 @@ export function RemoteChatPage({
           (authenticatedScopeAgentId &&
             selectScopedConversation({ [snapshot.id]: snapshot }, snapshot.id, {
               deviceId: remoteRouteDeviceId,
-              workspaceId: authenticatedConversationWorkspaceId,
               agentId: authenticatedScopeAgentId,
             })))
       ) {
@@ -1730,7 +1734,6 @@ export function RemoteChatPage({
             status: 'sent',
           });
           await runtimeApi.sendMessage(launchMessage, launchAgentId, sessionId, {
-            workspaceId: effectiveWorkspaceId,
           });
         }
       } catch (error) {
@@ -2485,7 +2488,6 @@ export function RemoteChatPage({
     const authQuery = new URLSearchParams(
       buildRemoteDeviceAuthQuery({
         deviceId: remoteRouteDeviceId || getRemoteDeviceId(),
-        workspaceId: remoteRouteWorkspaceId || remoteScopeWorkspaceId,
         loginToken: params.get('loginToken')?.trim() || null,
       })
     );
@@ -2494,8 +2496,6 @@ export function RemoteChatPage({
   }, [
     remoteRuntimeApiBasePath,
     remoteRouteDeviceId,
-    remoteRouteWorkspaceId,
-    remoteScopeWorkspaceId,
     sessionIdParam,
     urlRewriteRevision,
   ]);
@@ -2622,7 +2622,6 @@ export function RemoteChatPage({
       remoteRouteAgentId,
       remoteRouteSessionInitAgentId,
       remoteResolvedContextAgentId: remoteResolvedContext?.resolvedAgentId ?? null,
-      effectiveWorkspaceId,
     });
     const contextParam = params.get('context');
     const normalizedContext =
@@ -2812,7 +2811,6 @@ export function RemoteChatPage({
     applyUrlParams,
     remoteRouteAgentId,
     remoteRouteSessionId,
-    remoteScopeWorkspaceId,
     urlRewriteRevision,
   ]);
 
@@ -4599,13 +4597,10 @@ export function RemoteChatPage({
         if (!didClear) {
           return;
         }
-
-        const workspaceId = remoteScopeWorkspaceId;
         const deviceId = getRemoteDeviceId();
-        if (workspaceId && deviceId) {
+        if (deviceId) {
           replaceRemoteRoute({
             deviceId,
-            workspaceId,
             view: 'new-chat',
             sessionId: null,
           });
@@ -4647,13 +4642,10 @@ export function RemoteChatPage({
       }
 
       explicitSessionIdsRef.current.add(trimmed);
-
-      const workspaceId = remoteScopeWorkspaceId;
       const deviceId = getRemoteDeviceId();
-      if (workspaceId && deviceId) {
+      if (deviceId) {
         replaceRemoteRoute({
           deviceId,
-          workspaceId,
           view: 'chat',
           sessionId: trimmed,
         });
@@ -4666,7 +4658,6 @@ export function RemoteChatPage({
       agentId,
       launchPendingScenario,
       remoteRouteSessionId,
-      remoteScopeWorkspaceId,
       replaceRemoteRoute,
     ]
   );
@@ -4765,7 +4756,6 @@ export function RemoteChatPage({
           replyAgentId,
           normalizedSessionId,
           {
-            workspaceId: pendingReply.workspaceId ?? effectiveWorkspaceId,
           }
         );
         if (sendResult.success === false) {
@@ -4819,7 +4809,6 @@ export function RemoteChatPage({
     agent?.name,
     agentId,
     appendConversationMessage,
-    effectiveWorkspaceId,
     isAuthenticated,
     sessionIdParam,
   ]);
@@ -4926,7 +4915,6 @@ export function RemoteChatPage({
           launchAgentId,
           normalizedSessionId,
           {
-            workspaceId: launch.workspaceId ?? undefined,
             attachments: launch.attachments ?? undefined,
             clientMessageId,
           }
@@ -5026,7 +5014,6 @@ export function RemoteChatPage({
         const runtimeApi = getRuntimeAPI();
         const initResult = await runtimeApi.initSession({
           agentId,
-          ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
           context: sessionContextParam ?? undefined,
           remotelyInitiated: true,
           focus: false,
@@ -5362,9 +5349,7 @@ export function RemoteChatPage({
     // and workspace. Never substitute the currently selected employee.
     if (
       remoteRouteDeviceId &&
-      (!authenticatedConversationWorkspaceId ||
-        remoteResolvedContext?.deviceId !== remoteRouteDeviceId ||
-        remoteResolvedContext?.workspaceId !== authenticatedConversationWorkspaceId)
+      remoteResolvedContext?.deviceId !== remoteRouteDeviceId
     ) {
       setIsInitialSessionSnapshotLoading(true);
       setIsInitialSessionSnapshotReady(false);
@@ -5451,7 +5436,10 @@ export function RemoteChatPage({
             typeof error === 'object' && error !== null && 'status' in error
               ? Number((error as { status?: unknown }).status)
               : NaN;
-          if (status === 500 || status === 502 || status === 503 || status === 504) {
+          // A just-dispatched conversation can precede its readable snapshot.
+          // Retry the read within the existing budget; never retry auth denial
+          // or a permanently removed (410) conversation as eventual consistency.
+          if (status === 404 || status === 500 || status === 502 || status === 503 || status === 504) {
             return true;
           }
 
@@ -5480,7 +5468,6 @@ export function RemoteChatPage({
               toolExecutionLimit: isAuditMode ? 50 : INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
               toolExecutionOffset: 0,
             },
-            remoteRouteDeviceId ? authenticatedConversationWorkspaceId : effectiveWorkspaceId,
             remoteRouteDeviceId
           );
           return (
@@ -5538,32 +5525,26 @@ export function RemoteChatPage({
           const ownerAgentId = conversation.agentId?.trim();
           if (
             !ownerAgentId ||
-            (sessionAgentId && ownerAgentId !== sessionAgentId) ||
-            (conversation.sessionContext?.workspaceId &&
-              authenticatedConversationWorkspaceId &&
-              conversation.sessionContext.workspaceId !== authenticatedConversationWorkspaceId)
+            (sessionAgentId && ownerAgentId !== sessionAgentId)
           ) {
             throw new Error('conversation_identity_mismatch: missing or changed primary agent');
           }
-          if (remoteRouteDeviceId && authenticatedConversationWorkspaceId) {
+          if (remoteRouteDeviceId) {
             const pendingLayout = useWebChatDockStore
               .getState()
               .chats.find(
                 chat =>
                   chat.sessionId === loadedSessionId &&
                   chat.agentId === ownerAgentId &&
-                  chat.deviceId === remoteRouteDeviceId &&
-                  !chat.workspaceId
+                  chat.deviceId === remoteRouteDeviceId
               );
             if (pendingLayout)
               useWebChatDockStore.getState().updateChat(pendingLayout, {
-                workspaceId: authenticatedConversationWorkspaceId,
               });
             setHydratedConversationIdentity({
               sessionId: loadedSessionId,
               agentId: ownerAgentId,
               deviceId: remoteRouteDeviceId,
-              workspaceId: authenticatedConversationWorkspaceId,
             });
           }
           const normalizedConversation = {
@@ -5627,10 +5608,7 @@ export function RemoteChatPage({
   }, [
     sessionIdParam,
     remoteRouteDeviceId,
-    authenticatedConversationWorkspaceId,
     remoteResolvedContext?.deviceId,
-    remoteResolvedContext?.workspaceId,
-    effectiveWorkspaceId,
     agentId,
     agent?.id,
     agent?.name,
@@ -5990,7 +5968,6 @@ export function RemoteChatPage({
   const stableResolvedAgentIdRef = useRef<string | null>(null);
   const identityScope = JSON.stringify([
     remoteRouteDeviceId,
-    remoteRouteWorkspaceId,
     sessionIdParam,
   ]);
   const stableIdentityScopeRef = useRef(identityScope);
@@ -6330,7 +6307,7 @@ export function RemoteChatPage({
   const remoteChatDialogKey = sessionIdParam
     ? `${chatShellAgentId ?? 'unknown-agent'}:${sessionIdParam}`
     : isRemoteWorkspaceStreamSurface
-      ? `${remoteRouteDeviceId ?? 'device'}:${effectiveWorkspaceId ?? 'workspace'}`
+      ? `${remoteRouteDeviceId ?? 'device'}`
       : `${chatShellAgentId ?? 'unknown-agent'}:latest`;
   const showInitialAuthOverlay =
     isPublicChat && !isScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;
@@ -6371,13 +6348,11 @@ export function RemoteChatPage({
             deviceId={
               sessionIdParam
                 ? hydratedConversationIdentity?.sessionId === sessionIdParam &&
-                  hydratedConversationIdentity.deviceId === remoteRouteDeviceId &&
-                  hydratedConversationIdentity.workspaceId === authenticatedConversationWorkspaceId
+                  hydratedConversationIdentity.deviceId === remoteRouteDeviceId
                   ? hydratedConversationIdentity.deviceId
                   : null
                 : remoteRouteDeviceId
             }
-            workspaceId={effectiveWorkspaceId}
             mode={chatModeParam}
             initialMessage={mobilePendingInitialLaunch?.message ?? ''}
             initialAttachments={mobilePendingInitialLaunch?.attachments ?? null}
@@ -6434,7 +6409,6 @@ export function RemoteChatPage({
                         sessionId={compactDockChat.sessionId}
                         agentId={compactDockChat.agentId}
                         deviceId={compactDockChat.deviceId}
-                        workspaceId={compactDockChat.workspaceId}
                       />
                     </div>
                   ) : null}

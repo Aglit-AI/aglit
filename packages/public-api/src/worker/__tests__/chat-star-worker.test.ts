@@ -3,7 +3,6 @@ import { UserChatStarState } from '../chat-star-state';
 
 describe('authenticated chat star choices', () => {
   const choice = {
-    workspaceId: 'workspace-a',
     deviceId: 'device-a',
     agentId: 'agent-a',
     sessionId: 'chat-a',
@@ -45,7 +44,7 @@ describe('authenticated chat star choices', () => {
     }),
   };
   const authorizeScope = jest.fn(
-    async (_c, ref) => ref.workspaceId === 'workspace-a' && ref.deviceId === 'device-a'
+    async (_c, ref) => ref.deviceId === 'device-a'
   );
   const env = {
     USER_CHAT_STARS: namespace,
@@ -102,10 +101,18 @@ describe('authenticated chat star choices', () => {
     expect(authorizeScope).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
   });
-  it('denies another workspace or device without a write', async () => {
-    expect((await save('user-a', { ...choice, workspaceId: 'workspace-b' })).status).toBe(403);
+  it('rejects a workspace selector and denies another device without a write', async () => {
+    expect((await save('user-a', { ...choice, unexpected: 'invalid' })).status).toBe(400);
     expect((await save('user-a', { ...choice, deviceId: 'device-b' })).status).toBe(403);
     expect(put).not.toHaveBeenCalled();
+  });
+  it('reads legacy stars without workspace fields and prefers a new explicit choice', async () => {
+    records.set('chat-stars:v1:user-a', new Map([
+      ['choice:workspace-a:device-a:agent-a:chat-a', { ...choice }],
+    ]));
+    expect(await (await load('user-a')).json()).toEqual({ choices: [choice] });
+    await save('user-a', { ...choice, starred: false });
+    expect(await (await load('user-a')).json()).toEqual({ choices: [{ ...choice, starred: false }] });
   });
   it('persists explicit unstar separately per user and preserves other choices', async () => {
     await save('user-a', choice);

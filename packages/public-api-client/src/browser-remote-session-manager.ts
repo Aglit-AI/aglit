@@ -79,6 +79,10 @@ export type PublicApiSecurityEncryptionKeyPair = {
 };
 
 export type PublicApiSecurityBindings = {
+  onAuthenticatedBootstrapCommitted?: (
+    bootstrap: PublicApiSecurityBootstrapResult,
+    clientEncryptionPublicKey: string
+  ) => void | Promise<void>;
   setRemoteSessionToken: (value: string) => void;
   setRemoteSessionId: (value: string) => void;
   setRemoteUserEmail: (value: string) => void;
@@ -316,6 +320,17 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     try {
       return await getStoredEncryptionKeyPair();
     } catch (error) {
+      // A rejected native-vault identity must be repaired by its owner. Never
+      // silently replace it with a browser key while mobile requests still use
+      // the injected vault key.
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'no_encryption_key'
+      ) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`${logPrefix} Failed to load stored remote encryption keypair:`, message);
       return null;
@@ -371,11 +386,17 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         clearSessionState();
       }
 
-      return applyBootstrapPayload(payload, {
+      const committed = await applyBootstrapPayload(payload, {
         logPrefix: options.logPrefix,
         persistChatAuthSession: options.persistChatAuthSession,
         persistServerEncryptionKey: true,
       });
+      assertCurrentScope();
+      await bindings.onAuthenticatedBootstrapCommitted?.(
+        committed,
+        options.encryptionKeyPair.publicKeyBase64
+      );
+      return committed;
     });
 
   const authenticateAndCommitBootstrap = async (

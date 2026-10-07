@@ -65,7 +65,6 @@ test('task updates preserve rich proof and exact scoped chat deep link', async (
     ticketId: 'AGLE-900',
     status: 'active',
     deviceId: 'device-1',
-    workspaceId: 'workspace-1',
     sessionId: 'session-1',
     imageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/frame.png',
   });
@@ -138,7 +137,6 @@ test('approval notifications preserve exact remote session scope', async () => {
   const { service, calls } = createService();
   await service.sendToolApprovalNotification('token', 'aglit-agle-agent', 'session-1', 'tool-1', {
     deviceId: 'device-1',
-    workspaceId: 'workspace-1',
   });
 
   const payload = calls[0]?.[1] as any;

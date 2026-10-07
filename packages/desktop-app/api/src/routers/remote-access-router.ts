@@ -1013,6 +1013,10 @@ const createSurfaceApiRouter = (): Router => {
     '/invitation-conversations',
     invitationConversationHandler({
       localDeviceId: getLocalSessionDeviceId,
+      sendInvitation: async (input, deps) => {
+        const { sendInvitationEmail } = await import('../services/chat/invitation-email-sender');
+        return sendInvitationEmail(input, deps.storage);
+      },
       dependencies: () => ({
         storage: container.resolve<FileStorageManager>('StorageManager'),
         tasks: container.resolve(TaskService),
@@ -1328,9 +1332,7 @@ const createSurfaceApiRouter = (): Router => {
       createTerminalSessionsRouter({ terminalService: container.resolve(TerminalService) })
     )
   );
-  router.use(
-    '/session-assets',
-    lazyMount(() => {
+  const assetReadRouter = lazyMount(() => {
       const storageManager =
         tryResolve<FileStorageManager>('FileStorageManager') ??
         container.resolve<FileStorageManager>('StorageManager');
@@ -1350,10 +1352,16 @@ const createSurfaceApiRouter = (): Router => {
             });
           },
         },
-        { prefix: 'session-assets' }
+        { prefix: 'assets', requireEncryptedRead: true }
       );
-    })
-  );
+    });
+  router.use('/assets', assetReadRouter);
+  router.use('/session-assets', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      return res.status(410).json({ error: 'asset_url_retired' });
+    }
+    return next();
+  }, assetReadRouter);
   router.use(
     '/session-live-streams',
     lazyMount(() => {

@@ -1,22 +1,33 @@
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
-type Binding = { deviceId?: string | null; workspaceId?: string | null; agentId?: string | null };
+type Binding = { deviceId?: string | null; agentId?: string | null };
+export type ApprovalOwnerScope = { deviceId: string; agentId: string };
 
 /** The persisted open-chat descriptor outlives the evictable transcript cache. */
-export const readSessionRequestBinding = (sessionId: string): Binding | null => {
-  const matches = useWebChatDockStore.getState().chats.filter(chat => chat.sessionId === sessionId);
+export const readSessionRequestBinding = (
+  sessionId: string,
+  scope?: ApprovalOwnerScope
+): Binding | null => {
+  const matches = useWebChatDockStore
+    .getState()
+    .chats.filter(
+      chat =>
+        chat.sessionId === sessionId &&
+        (!scope ||
+          (chat.deviceId === scope.deviceId &&
+            chat.agentId === scope.agentId))
+    );
   if (matches.length > 1)
     throw new Error('Explicit chat scope required for colliding session IDs.');
   const saved = matches[0];
   if (saved?.deviceId) return saved;
-  const conversation = useSessionConversationStore.getState().getConversation(sessionId);
+  const conversation = useSessionConversationStore.getState().getConversation(sessionId, scope);
   const context = conversation?.sessionContext as Record<string, unknown> | undefined;
   const deviceId = context?.deviceId;
   if (typeof deviceId === 'string' && deviceId.trim()) {
     return {
       deviceId,
-      workspaceId: typeof context?.workspaceId === 'string' ? context.workspaceId : undefined,
       agentId: conversation?.agentId,
     };
   }
@@ -37,8 +48,6 @@ export const bindSessionRequestDevice = (
   const binding = readBinding(sessionId);
   if (!binding?.deviceId?.trim()) return path;
   target.searchParams.set('deviceId', binding.deviceId.trim());
-  if (binding.workspaceId?.trim())
-    target.searchParams.set('workspaceId', binding.workspaceId.trim());
   return /^https?:\/\//i.test(path)
     ? target.toString()
     : target.pathname + target.search + target.hash;

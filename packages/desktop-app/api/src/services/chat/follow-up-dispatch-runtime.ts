@@ -1,10 +1,12 @@
 import path from 'path';
+import { FOLLOW_UP_CONTINUATION_PROMPT } from './native-mailbox-continuation';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PendingUserMessageService } from './pending-user-message-service';
 import { FollowUpDispatcher } from './follow-up-dispatcher';
 import { readSessionConfig } from './chat-history-service';
 import { writeSessionConfigFile } from './session-config-utils';
+import { clearCompletedSessionTerminalState } from './session-lifecycle-state-service';
 import {
   hasProviderInvocationOwnerForSession,
   wasSessionUserCancelled,
@@ -50,11 +52,17 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
       }
       // Canonical request handling resolves provider/model and enforces native writer ownership.
       // No mailbox consumption or copied provider-selection ladder at the sending boundary.
+      // This continuation is deliberately unlogged, so the request handler does not classify
+      // it as an explicit user follow-up. Retire only the previous turn's completion marker.
+      await clearCompletedSessionTerminalState(
+        intent.sessionId,
+        intent.agentId,
+        intent.sessionPath
+      );
       return invokeSession({
         agentId: intent.agentId,
         sessionId: intent.sessionId,
-        query:
-          'Continue this existing conversation. Process pending follow-ups in arrival order before resuming prior work.',
+        query: FOLLOW_UP_CONTINUATION_PROMPT,
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isSubInvocation: false,

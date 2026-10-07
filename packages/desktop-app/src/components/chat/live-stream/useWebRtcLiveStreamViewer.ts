@@ -633,7 +633,6 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcStateKey,
   webRtcUnavailableMessage,
   webRtcVideoRef,
-  workspaceId,
   windowId,
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
@@ -645,7 +644,6 @@ export const useWebRtcLiveStreamViewer = ({
       streamId,
       streamType,
       viewerMicrophoneEnabled,
-      workspaceId,
     });
   const viewerTransportAuthReady = isWebRtcViewerTransportAuthReady({
     canUseCloudflareRealtimePublicAuth,
@@ -998,7 +996,6 @@ export const useWebRtcLiveStreamViewer = ({
       deviceId,
       recordViewerDebugStep,
       streamType,
-      workspaceId,
     ]
   );
 
@@ -1095,7 +1092,6 @@ export const useWebRtcLiveStreamViewer = ({
     const targetAgentId =
       typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
     const scopedQuery = {
-      ...(workspaceId ? { workspaceId } : {}),
       ...(deviceId ? { deviceId } : {}),
       ...(targetAgentId ? { agentId: targetAgentId } : {}),
     };
@@ -1136,7 +1132,7 @@ export const useWebRtcLiveStreamViewer = ({
         })
       ) {
         try {
-          const auth = await getRuntimeAPI().checkAuth(sessionId, workspaceId ?? undefined);
+          const auth = await getRuntimeAPI().checkAuth(sessionId);
           if (auth.authenticated === false) {
             const authMessage =
               'message' in auth && typeof auth.message === 'string' ? auth.message.trim() : '';
@@ -1187,7 +1183,6 @@ export const useWebRtcLiveStreamViewer = ({
           streamId: normalizedStreamId,
           streamType: normalizedStreamType,
           viewerMicrophoneEnabled,
-          workspaceId,
         });
       logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Connecting WebRTC desktop host', {
         sessionId,
@@ -1207,14 +1202,13 @@ export const useWebRtcLiveStreamViewer = ({
         createPath,
         transport: shouldUseCloudflareRealtimeFanout ? 'cloudflare-realtime-sfu' : 'direct-webrtc',
       });
-      if (shouldUseCloudflareRealtimeFanout && deviceId && workspaceId && normalizedStreamId) {
+      if (shouldUseCloudflareRealtimeFanout && deviceId && normalizedStreamId) {
         const resolvedAgentId = targetAgentId ?? 'root-agent';
         const scope = {
           agentId: resolvedAgentId,
           deviceId: deviceId.trim(),
           sessionId,
           streamId: normalizedStreamId.trim(),
-          workspaceId: workspaceId.trim(),
         };
         const viewerEmail = getRemoteUserEmail();
         const mobileControlLeaseKey = isMobileWebRtcClient()
@@ -1371,7 +1365,6 @@ export const useWebRtcLiveStreamViewer = ({
           agentId: scope.agentId,
           deviceId: scope.deviceId,
           streamId: scope.streamId,
-          workspaceId: scope.workspaceId,
         });
         // The replacement presentation can mount before React runs the source
         // presentation's effect cleanup. Give that source a short bounded window
@@ -1481,7 +1474,6 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcResolvedChatSessionIdRef.current = resolvedWebRtcChatSessionId;
       webRtcResolvedAgentIdRef.current = resolvedWebRtcAgentId;
       const signalingQuery = {
-        ...(workspaceId ? { workspaceId } : {}),
         ...(deviceId ? { deviceId } : {}),
         agentId: resolvedWebRtcAgentId,
         role: 'viewer' as const,
@@ -3031,7 +3023,6 @@ export const useWebRtcLiveStreamViewer = ({
   useEffect(() => {
     const nextTargetKey = buildWebRtcViewerBindingKey({
       agentId,
-      workspaceId,
       browserInteractionWindowId,
       browserTabId,
       deviceId,
@@ -3067,7 +3058,6 @@ export const useWebRtcLiveStreamViewer = ({
     stopWebRtcViewer({ reason: 'viewer-target-changed' });
   }, [
     agentId,
-    workspaceId,
     browserInteractionWindowId,
     browserTabId,
     deviceId,
@@ -3102,7 +3092,6 @@ export const useWebRtcLiveStreamViewer = ({
     setWebRtcUnavailableMessage(null);
     const attemptTargetKey = buildWebRtcViewerBindingKey({
       agentId,
-      workspaceId,
       browserInteractionWindowId,
       browserTabId,
       deviceId,
@@ -3138,7 +3127,6 @@ export const useWebRtcLiveStreamViewer = ({
     );
   }, [
     agentId,
-    workspaceId,
     sessionId,
     webRtcClientActive,
     browserInteractionWindowId,

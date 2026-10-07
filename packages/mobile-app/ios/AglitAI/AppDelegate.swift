@@ -195,7 +195,7 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
     if let userText, !userText.isEmpty {
       payload[action == "reopen_todo" ? "reason" : "content"] = userText
     }
-    for key in ["agentId", "sessionId", "taskId", "todoId", "deviceId", "workspaceId"] {
+    for key in ["agentId", "sessionId", "taskId", "todoId", "deviceId"] {
       if let value = nonEmptyString(userInfo[key]) { payload[key] = value }
     }
 

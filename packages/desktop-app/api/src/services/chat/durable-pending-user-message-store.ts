@@ -2,7 +2,10 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { PendingUserMessageEntry } from './pending-user-message-service';
+import type {
+  PendingUserMessageEntry,
+  NativeUserSubmissionBoundary,
+} from './pending-user-message-service';
 import { isInternalQueuedMessageSource } from './hidden-user-message-projection';
 
 export const DELIVERED_IDEMPOTENCY_TTL_MS = 10 * 60_000;
@@ -135,6 +138,20 @@ export class DurablePendingUserMessageStore {
     return path.join(this.sessionDir(sessionId), 'delivered');
   }
 
+  private nativeQueueDir(sessionId: string): string {
+    // Old provider generations only read `queue`. They must not submit an entry
+    // whose absence of a submission receipt the new provider treats as evidence.
+    return path.join(this.sessionDir(sessionId), 'native-queue-v2');
+  }
+
+  private submissionPath(sessionId: string, key: string): string {
+    return path.join(
+      this.sessionDir(sessionId),
+      'native-submissions',
+      `${this.idempotencyHash(key)}.json`
+    );
+  }
+
   private idempotencyHash(key: string): string {
     return crypto.createHash('sha256').update(key).digest('hex');
   }
@@ -199,7 +216,20 @@ export class DurablePendingUserMessageStore {
     sessionId: string
   ): Array<{ filePath: string; entry: PendingUserMessageEntry }> {
     if (!this.enabled) return [];
-    const queueDir = this.queueDir(sessionId);
+    return [
+      ...this.readQueueDirectory(sessionId, this.queueDir(sessionId)),
+      ...this.readQueueDirectory(sessionId, this.nativeQueueDir(sessionId)),
+    ].sort(
+      (left, right) =>
+        (left.entry.queuedAt ?? 0) - (right.entry.queuedAt ?? 0) ||
+        left.filePath.localeCompare(right.filePath)
+    );
+  }
+
+  private readQueueDirectory(
+    sessionId: string,
+    queueDir: string
+  ): Array<{ filePath: string; entry: PendingUserMessageEntry }> {
     let names: string[] = [];
     try {
       names = fs.readdirSync(queueDir);
@@ -274,21 +304,29 @@ export class DurablePendingUserMessageStore {
       return (
         normalizePendingMessage(candidate.entry.message) === normalizedMessage &&
         (candidate.entry.source ?? '') === (entry.source ?? '') &&
-        (candidate.entry.displayMessage ?? '') === (entry.displayMessage ?? '') &&
-        Boolean(candidate.entry.hiddenFromConversation) === Boolean(entry.hiddenFromConversation)
+        (candidate.entry.displayMessage ?? '') === (entry.displayMessage ?? '')
       );
     });
     if (duplicate) return false;
     const fileName = entry.idempotencyKey
       ? `key-${this.idempotencyHash(entry.idempotencyKey)}.json`
       : `${String(entry.queuedAt ?? Date.now()).padStart(13, '0')}-${process.pid}-${crypto.randomUUID()}.json`;
-    const targetPath = path.join(this.queueDir(sessionId), fileName);
+    const trackedNative =
+      !isInternalQueuedMessageSource(entry.source) &&
+      safeReadJson<{ enabled: boolean; deliveryProtocol?: number }>(
+        path.join(this.sessionDir(sessionId), 'native-user-input.json')
+      )?.deliveryProtocol === 2;
+    const directory = trackedNative ? this.nativeQueueDir(sessionId) : this.queueDir(sessionId);
+    fs.mkdirSync(directory, { recursive: true });
+    const targetPath = path.join(directory, fileName);
     const tempPath = `${targetPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
     try {
       fs.writeFileSync(
         tempPath,
         JSON.stringify({
           ...entry,
+          // Delivery state comes from runtime-owned receipts, never caller input.
+          nativeDelivery: undefined,
           messageDigest: crypto
             .createHash('sha256')
             .update(JSON.stringify(entry.message))
@@ -319,9 +357,23 @@ export class DurablePendingUserMessageStore {
     const marker = path.join(this.sessionDir(sessionId), 'native-user-input.json');
     if (enabled) {
       const temporary = marker + '.tmp-' + crypto.randomUUID();
-      fs.writeFileSync(temporary, JSON.stringify({ enabled: true }), 'utf8');
+      const current = safeReadJson<{ deliveryProtocol?: number }>(marker);
+      fs.writeFileSync(
+        temporary,
+        JSON.stringify({ enabled: true, deliveryProtocol: current?.deliveryProtocol }),
+        'utf8'
+      );
       fs.renameSync(temporary, marker);
     } else fs.rmSync(marker, { force: true });
+  }
+
+  registerNativeUserDelivery(sessionId: string): void {
+    if (!this.enabled) return;
+    this.ensureDirs(sessionId);
+    const marker = path.join(this.sessionDir(sessionId), 'native-user-input.json');
+    const temporary = marker + '.tmp-' + crypto.randomUUID();
+    fs.writeFileSync(temporary, JSON.stringify({ enabled: true, deliveryProtocol: 2 }), 'utf8');
+    fs.renameSync(temporary, marker);
   }
 
   usesNativeUserInput(sessionId: string): boolean {
@@ -336,8 +388,74 @@ export class DurablePendingUserMessageStore {
   /** The native provider owns human input; tools may inspect availability but never consume it. */
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[] {
     return this.readQueuedEntries(sessionId)
-      .map(candidate => candidate.entry)
-      .filter(entry => !isInternalQueuedMessageSource(entry.source));
+      .filter(candidate => !isInternalQueuedMessageSource(candidate.entry.source))
+      .map(candidate => {
+        const entry = { ...candidate.entry, nativeDelivery: undefined };
+        if (entry.idempotencyKey) {
+          const marker = this.submissionPath(sessionId, entry.idempotencyKey);
+          let receipt:
+            | { messageDigest: string; boundary: NativeUserSubmissionBoundary }
+            | undefined;
+          try {
+            receipt = JSON.parse(fs.readFileSync(marker, 'utf8'));
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          }
+          if (receipt !== undefined) {
+            const boundary = receipt?.boundary;
+            if (
+              receipt?.messageDigest !==
+                crypto.createHash('sha256').update(JSON.stringify(entry.message)).digest('hex') ||
+              typeof boundary?.threadId !== 'string' ||
+              !boundary.threadId ||
+              typeof boundary.rolloutPath !== 'string' ||
+              !path.isAbsolute(boundary.rolloutPath) ||
+              typeof boundary.cursor !== 'string' ||
+              !/^\d+$/.test(boundary.cursor) ||
+              !Number.isSafeInteger(Number(boundary.cursor)) ||
+              !Number.isSafeInteger(boundary.fileIdentity?.dev) ||
+              !Number.isSafeInteger(boundary.fileIdentity?.ino)
+            )
+              throw new Error('Native user submission integrity check failed');
+            return { ...entry, nativeDelivery: { state: 'submitted' as const, boundary } };
+          }
+        }
+        return path.dirname(candidate.filePath) === this.nativeQueueDir(sessionId)
+          ? { ...entry, nativeDelivery: { state: 'unsubmitted' as const } }
+          : entry; // An old queue record is uncertain, not evidence of non-delivery.
+      });
+  }
+
+  recordNativeUserSubmission(
+    sessionId: string,
+    key: string,
+    message: string,
+    boundary: NativeUserSubmissionBoundary
+  ): boolean {
+    const candidate = this.readQueuedEntries(sessionId).find(
+      candidate => candidate.entry.idempotencyKey === key
+    );
+    if (!candidate) return false;
+    if (candidate.entry.message !== message)
+      throw new Error('Native user-message content mismatch');
+    const marker = this.submissionPath(sessionId, key);
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    const temporary = marker + '.tmp-' + crypto.randomUUID();
+    try {
+      fs.writeFileSync(
+        temporary,
+        JSON.stringify({
+          messageDigest: crypto.createHash('sha256').update(JSON.stringify(message)).digest('hex'),
+          boundary,
+        }),
+        { encoding: 'utf8', flag: 'wx' }
+      );
+      fs.renameSync(temporary, marker);
+    } catch (error) {
+      fs.rmSync(temporary, { force: true });
+      throw error;
+    }
+    return fs.existsSync(candidate.filePath);
   }
 
   /** Called only after the provider confirms the exact user item in its conversation. */
@@ -359,6 +477,7 @@ export class DurablePendingUserMessageStore {
     );
     fs.renameSync(temporary, markerPath);
     fs.unlinkSync(candidate.filePath);
+    fs.rmSync(this.submissionPath(sessionId, key), { force: true });
   }
 
   consumePendingEntry(sessionId: string): PendingUserMessageEntry | null {

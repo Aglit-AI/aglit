@@ -15,6 +15,33 @@ import {
 import { buildSessionFileActivityStream } from '../live-stream/sessionFileActivityStream';
 
 describe('stream thumbnail creation ordering', () => {
+  it('keeps a live iPhone beside the laptop before any saved frame exists', () => {
+    const phone = {
+      streamId: 'device:phone',
+      registeredDeviceId: 'phone',
+      appId: 'desktop',
+      status: 'running',
+      frames: [],
+      createdAt: 300,
+    } as any;
+    const laptop = {
+      streamId: 'desktop',
+      appId: 'desktop',
+      status: 'running',
+      frames: [],
+      createdAt: 100,
+    } as any;
+    expect(getCompactPublicCollapsedStreams([phone, laptop], [])).toEqual([phone, laptop]);
+    expect(
+      getCompactPublicCollapsedStreams([phone, laptop], [], {
+        includeDesktop: false,
+      })
+    ).toEqual([phone]);
+    expect(resolveCollapsedPreviewClickAction(phone)).toBe('open-desktop-fullscreen');
+    expect(getCompactPublicCollapsedStreams([{ ...phone, status: 'stopped' }, laptop], [])).toEqual(
+      [laptop]
+    );
+  });
   it('ignores later tool updates when resolving creation time', () => {
     expect(
       resolveStreamCreationTimestamp({

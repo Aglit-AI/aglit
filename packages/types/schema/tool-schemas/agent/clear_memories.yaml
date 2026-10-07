@@ -9,9 +9,6 @@ $defs:
         type: string
         const: clear_memories
         description: Action to perform.
-      workspaceId:
-        type: string
-        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
       agentId:
         type: string
         description: Agent ID.

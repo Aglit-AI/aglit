@@ -144,7 +144,6 @@ const launchTarget = {
   agentId: 'agent',
   title: 'Chat',
   deviceId: 'device',
-  workspaceId: 'workspace',
 };
 const currentTarget = { ...launchTarget, sessionId: 'opened-chat' };
 const recovery = {
@@ -152,7 +151,6 @@ const recovery = {
   launchTarget,
   currentTarget,
   deviceId: 'device',
-  workspaceId: 'workspace',
 };
 
 test('recovery retains a conversation opened after launching New Chat', () => {
@@ -176,7 +174,6 @@ test('an explicit external launch takes precedence over the open conversation', 
 
 test('recovery never restores a conversation from a different employee scope', () => {
   assert.equal(resolveMobileWebViewReloadTarget({ ...recovery, deviceId: 'other' }), null);
-  assert.equal(resolveMobileWebViewReloadTarget({ ...recovery, workspaceId: 'other' }), null);
 });
 
 test('recovery before the first route report retains the initial deep link', () => {

@@ -103,7 +103,6 @@ describe('TerminalMirroringDialog', () => {
           embedded={false}
           targetSessionId="referenced-chat"
           agentId="referenced-agent"
-          workspaceId="workspace-1"
           deviceId="referenced-device"
           allowSessionActions={false}
           executeTool={executeTool}
@@ -127,7 +126,6 @@ describe('TerminalMirroringDialog', () => {
         enabled: true,
         metadata: expect.objectContaining({
           deviceId: 'referenced-device',
-          workspaceId: 'workspace-1',
         }),
       })
     );
@@ -148,7 +146,6 @@ describe('TerminalMirroringDialog', () => {
         <TerminalMirroringDialog
           {...baseProps}
           agentId="workspace-primary-agent"
-          workspaceId="workspace-1"
           executeTool={executeTool}
         />
       );
@@ -179,7 +176,6 @@ describe('TerminalMirroringDialog', () => {
           {...baseProps}
           targetSessionId="chat-session-2"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
         />
       );
@@ -210,7 +206,6 @@ describe('TerminalMirroringDialog', () => {
           {...baseProps}
           targetSessionId="chat-session-3"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
         />
       );
@@ -251,7 +246,6 @@ describe('TerminalMirroringDialog', () => {
           {...baseProps}
           targetSessionId="chat-session-4"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
           allowOpenChatButton
           chatOpen={false}
@@ -270,7 +264,6 @@ describe('TerminalMirroringDialog', () => {
           {...baseProps}
           targetSessionId="chat-session-4"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
           allowOpenChatButton={false}
           chatOpen
@@ -331,7 +324,6 @@ describe('TerminalMirroringDialog', () => {
           embedded={false}
           targetSessionId="chat-session-6"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
           initialTerminalSession={terminalSessionA}
         />
@@ -404,7 +396,6 @@ describe('TerminalMirroringDialog', () => {
           embedded={false}
           targetSessionId="chat-session-5"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={jest.fn<any>()}
         />
       );
@@ -432,7 +423,6 @@ describe('TerminalMirroringDialog', () => {
           embedded={false}
           targetSessionId="chat-session-7"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
           initialTerminalSession={terminalSession}
         />

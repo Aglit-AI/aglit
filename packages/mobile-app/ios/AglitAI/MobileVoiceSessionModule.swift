@@ -906,7 +906,6 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             "agentId": agentId,
             "sessionId": sessionId,
             "title": nullableString(options, key: "title"),
-            "workspaceId": nullableString(options, key: "workspaceId"),
             "deviceId": nullableString(options, key: "deviceId")
         ]
     }

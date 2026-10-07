@@ -36,6 +36,7 @@ import { TeamAccessSettings } from '../../settings/TeamAccessSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { SessionSecurityTab } from './SessionSecurityTab';
 import { useSessionProfiles } from './useSessionProfiles';
+import { EquipmentRestartButton } from './EquipmentRestartButton';
 
 const ITEMS_PER_PAGE = 5;
 const AGENT_SETTINGS_REMOTE_HYDRATION_TIMEOUT_MS = 12000;
@@ -1979,6 +1980,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                 </div>
               </div>
               <div className="border-t border-neutral-100 bg-neutral-50/60 px-4 py-3 sm:px-5">
+                <EquipmentRestartButton device={device} />
                 <div className="space-y-2 text-[11px] text-neutral-600">
                   {specs.map(spec => (
                     <div key={spec} className="flex items-center gap-2">

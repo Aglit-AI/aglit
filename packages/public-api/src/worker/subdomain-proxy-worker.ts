@@ -475,6 +475,7 @@ const LOCAL_DESKTOP_API_PREFIXES = [
   '/desktop-sessions',
   '/chats',
   '/session-assets',
+  '/assets',
   '/session-live-streams',
   '/tool-providers',
   '/gemini',

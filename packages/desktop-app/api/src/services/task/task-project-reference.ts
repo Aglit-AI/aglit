@@ -3,8 +3,6 @@ import type { Task } from '@aglit-ai/types';
 type ProjectReference = NonNullable<Task['projectReference']>;
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
-const key = (workspaceId: string | undefined, id: string): string =>
-  JSON.stringify([workspaceId ?? null, id]);
 
 /**
  * Project ancestry is a response projection, never a persisted reparenting.
@@ -21,7 +19,7 @@ export function createTaskProjectResolver(
   const add = (index: Map<string, Task | null>, task: Task, id: unknown) => {
     const identifier = text(id);
     if (!identifier) return;
-    const identity = key(text(task.workspaceId), identifier);
+    const identity = identifier;
     if (!index.has(identity)) index.set(identity, task);
     else if (index.get(identity)?.id !== task.id) index.set(identity, null);
   };
@@ -44,7 +42,6 @@ export function createTaskProjectResolver(
   const resolve = (task: Task): ProjectReference => {
     const previous = cached.get(task);
     if (previous) return previous;
-    const workspaceId = text(task.workspaceId);
     let current = task;
     const seen = new Set<string>([task.id]);
     let parent: Pick<ProjectReference, 'parentId' | 'parentKind'> = {};
@@ -56,7 +53,7 @@ export function createTaskProjectResolver(
         result = { status: 'none', ...parent };
         break;
       }
-      const identity = key(workspaceId, parentReference);
+      const identity = parentReference;
       const next = canonical.has(identity) ? canonical.get(identity) : aliases.get(identity);
       if (!next || seen.has(next.id)) {
         result = { status: 'unavailable', ...parent };

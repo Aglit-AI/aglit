@@ -12,7 +12,6 @@ const record = (
   participantRole: 'viewer',
   participantSubject: 'user-1',
   deviceId: 'device-1',
-  workspaceId: 'workspace-1',
   chatSessionId: 'chat-1',
   agentId: 'agent-1',
   streamId: 'display-1',
@@ -24,8 +23,8 @@ describe('Realtime source authorization', () => {
   it('uses device and stream as the transport authorization scope', () => {
     expect(
       sameRealtimeTransportScope(
-        record({ workspaceId: 'workspace-a', chatSessionId: 'chat-a' }),
-        record({ workspaceId: 'workspace-b', chatSessionId: 'chat-b' })
+        record({ chatSessionId: 'chat-a' }),
+        record({ chatSessionId: 'chat-b' })
       )
     ).toBe(true);
   });

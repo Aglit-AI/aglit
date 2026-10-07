@@ -29,7 +29,12 @@ interface SpawnInvocationOptions {
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   stdinContent?: string | null;
-  codexNative?: { sessionId: string; input: CodexNativeInput; mailbox: NativeUserMailbox };
+  codexNative?: {
+    sessionId: string;
+    input: CodexNativeInput;
+    mailbox: NativeUserMailbox;
+    onTurnCompleted?: () => Promise<void>;
+  };
   /**
    * When true, stdin should be closed immediately after optional payload writes.
    * This is used for non-interactive invocations even if the CLI doesn't have a --print flag.

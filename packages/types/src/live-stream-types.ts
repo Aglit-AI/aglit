@@ -944,6 +944,9 @@ export interface LiveStream {
   /** Unique stream identifier */
   streamId: string;
 
+  /** Backend-resolved assigned screen target; never grants viewer or input access. */
+  registeredDeviceId?: string;
+
   /** Backend-provided human display name. UI should prefer this over derived titles. */
   displayName?: string;
 

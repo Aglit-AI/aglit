@@ -32,7 +32,6 @@ describe('remoteNewChatLaunchStore', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: 'session-1',
       agentId: 'agent-1',
-      workspaceId: 'workspace-1',
       message: 'hello from mobile',
       attachments: null,
       clientMessageId: 'remote-new-chat-session-1',
@@ -47,7 +46,6 @@ describe('remoteNewChatLaunchStore', () => {
     expect(launch).toMatchObject({
       sessionId: 'session-1',
       agentId: 'agent-1',
-      workspaceId: 'workspace-1',
       message: 'hello from mobile',
     });
     expect(useRemoteNewChatLaunchStore.getState().peekLaunch('session-1')).toBeNull();
@@ -66,7 +64,6 @@ for (const source of ['memory', 'persisted cache'] as const) {
       store.setPendingLaunch({
         sessionId: 'expiry',
         agentId: 'agent',
-        workspaceId: null,
         message: 'do work',
         clientMessageId: 'launch-expiry',
         dispatchState: 'retryable',

@@ -477,18 +477,6 @@ export class ConversationSearchIndex {
       });
       for (const entry of entries) {
         try {
-          const entryMetadata =
-            entry.metadata && typeof entry.metadata === 'object'
-              ? (entry.metadata as Record<string, unknown>)
-              : {};
-          const hiddenFromConversation =
-            entry.hiddenFromConversation === true ||
-            (entryMetadata.hiddenFromConversation as boolean | undefined) === true ||
-            (entryMetadata.excludeFromLLM as boolean | undefined) === true;
-          if (hiddenFromConversation) {
-            continue;
-          }
-
           // Extract content from messages (strip pasted content tags)
           if (entry.content) {
             if (typeof entry.content === 'string') {

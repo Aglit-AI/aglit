@@ -3,8 +3,6 @@ import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 type CreateTaskRequest = components['schemas']['CreateTaskRequest'];
 
 export type CreateTaskMutationPayload = Partial<CreateTaskRequest> & {
-  workspaceId?: string | null;
-  defaultWorkspaceId?: string | null;
   source?: string | null;
   parentTaskId?: string | null;
   blockedByTaskIds?: string[] | null;
@@ -19,18 +17,8 @@ export type CreateTaskMutationPayload = Partial<CreateTaskRequest> & {
 export function normalizeCreateTaskPayload(
   payload: CreateTaskMutationPayload
 ): CreateTaskRequest & {
-  workspaceId?: string;
-  defaultWorkspaceId?: string;
   source?: string;
 } {
-  const workspaceId =
-    typeof payload.workspaceId === 'string' && payload.workspaceId.trim().length > 0
-      ? payload.workspaceId.trim()
-      : undefined;
-  const defaultWorkspaceId =
-    typeof payload.defaultWorkspaceId === 'string' && payload.defaultWorkspaceId.trim().length > 0
-      ? payload.defaultWorkspaceId.trim()
-      : undefined;
   const source =
     typeof payload.source === 'string' && payload.source.trim().length > 0
       ? payload.source.trim()
@@ -80,12 +68,8 @@ export function normalizeCreateTaskPayload(
     ...(parentTaskId ? { parentTaskId } : {}),
     ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
     ...(payload.images && payload.images.length > 0 ? { images: payload.images } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
-    ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
     ...(source ? { source } : {}),
   } as CreateTaskRequest & {
-    workspaceId?: string;
-    defaultWorkspaceId?: string;
     source?: string;
   };
 }

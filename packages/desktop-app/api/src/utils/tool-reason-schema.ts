@@ -1,4 +1,5 @@
 import { ExtendedJSONSchema } from '@aglit-ai/types';
+import { exposeMcpUnionProperties } from './mcp-schema-properties';
 
 type ObjectSchemaWithProperties = ExtendedJSONSchema & {
   properties: NonNullable<ExtendedJSONSchema['properties']>;
@@ -285,5 +286,5 @@ export function addFrameworkParamsToSchema(
   if (normalizedSchema.required?.includes('x_aglit_ai_tool_reason')) {
     markReasonRequired(normalizedSchema);
   }
-  return normalizedSchema as ObjectSchemaWithProperties;
+  return exposeMcpUnionProperties(normalizedSchema) as ObjectSchemaWithProperties;
 }

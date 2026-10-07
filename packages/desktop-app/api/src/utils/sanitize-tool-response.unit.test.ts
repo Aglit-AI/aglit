@@ -70,14 +70,14 @@ describe('sanitizeToolResponseForStorage credential redaction', () => {
   it('redacts credentials in commands, JSON, authorization, and embedded URLs', () => {
     const result = sanitizeToolResponseForStorage({
       output:
-        'TOKEN=plain-token Authorization: Bearer bearer-token {"password":"json-password"} open https://example.test/callback?state=oauth-state&workspaceId=workspace-123',
+        "TOKEN=plain-token Authorization: Bearer bearer-token {\"password\":\"json-password\"} open https://example.test/callback?state=oauth-state",
     }) as any;
 
     expect(result.output).toContain('TOKEN=[REDACTED]');
     expect(result.output).toContain('Authorization: Bearer [REDACTED]');
     expect(result.output).toContain('{"password":"[REDACTED]"}');
     expect(result.output).toContain('state=%5BREDACTED%5D');
-    expect(result.output).toContain('workspaceId=workspace-123');
+    expect(result.output).toContain('https://example.test/callback?');
     expect(result.output).not.toContain('plain-token');
     expect(result.output).not.toContain('bearer-token');
     expect(result.output).not.toContain('json-password');

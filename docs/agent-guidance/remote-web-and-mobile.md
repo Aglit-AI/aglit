@@ -1,5 +1,57 @@
 # Aglit guidance
 
+## Restoring activity in employee chats
+
+The authenticated per-chat event stream sends `session_activity` with its current
+`ActiveSessionSnapshot` after connecting. The shared chat controller reconciles
+that snapshot using the chat's explicit device, workspace, agent, and session.
+This restores run controls after refresh even when the page's global activity
+stream belongs to another employee. A reconnect for the same locally stopped
+invocation does not resume it; a replacement invocation can resume the chat.
+
+Conversation hydration must also adopt changed waiting-for-user, approval,
+placeholder, and pagination state when the transcript row count stays the same.
+Snapshot equivalence compares every message's identity, text, send status, and
+verified speaker, plus tool execution/approval state. Keep this comparison bounded
+to declared fields; nested tool payloads may be large or cyclic. Cover cache-to-
+server transitions through the conversation store and the mounted hydration hook.
+
+An admitted queued follow-up clears the preceding turn's durable `completed`
+marker before launching its unlogged native continuation. That launch is not
+classified as an explicit logged user follow-up by the provider request handler.
+The reset reads current config inside the write queue and preserves `stopped`,
+`cancelled`, and Stop audit records. Otherwise a healthy resumed provider is
+projected as ended and refresh restores incorrect run controls.
+
+Approval rejection messages remain visible in history but do not supply automatic
+chat titles or the first-request title preview. Filter `tool_rejection_reason`
+metadata in both full and lightweight history; treat legacy `Rejected by user`
+text as a generic title so it cannot displace the conversation objective.
+
+Automatic naming establishes a title once. Resuming a chat, handling follow-ups,
+or attaching its existing task preserves an established title, including agent
+and legacy titles. Only placeholders can be replaced automatically; explicit
+user rename remains available. Make the preservation decision inside the session
+config write queue and propagate the applied title to task metadata and events.
+
+Global activity snapshots carry their selected employee scope. An absent chat
+from a different device is retained, while account/workspace invalidation still
+clears all activity. Live provider ownership takes precedence over stale completed
+or interrupted history; clarification waits and approval state retain their own
+semantics.
+
+```mermaid
+sequenceDiagram
+  participant Chat as Restored employee chat
+  participant Owner as Authenticated employee stream
+  participant Store as Shared activity store
+  Chat->>Owner: Subscribe with explicit chat owner scope
+  Owner-->>Chat: session_activity snapshot
+  Chat->>Store: Reconcile matching owner and invocation
+  Store-->>Chat: Current run controls or clarification wait
+  Note over Store: Another employee's global snapshot cannot discard this chat
+```
+
 ## Sending-conversation device identity
 
 Task and chat origin links use the verified signing device identity when supplied.
@@ -72,6 +124,12 @@ save failures for retry, and hides the card after a successful save while refres
 persisted task state. Configure triggers again from task settings to restore them.
 
 ### Open-chat identity
+
+Unmodified internal chat and message-attribution links open or restore the source
+windowed chat through the authenticated dock. An identity-scoped reveal request
+scrolls that window into view after mount. If the source is currently expanded,
+return it to its windowed layout rather than opening the legacy drawer. Modified
+clicks and unsupported or external URLs retain normal browser link behavior.
 
 An opened web chat belongs to the complete `(deviceId, workspaceId, agentId, sessionId)` tuple.
 Dock merging, presentation state, attention dismissals, React keys and transcript reads must use

@@ -28,6 +28,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     surfaceMode,
     remoteApiBaseUrl,
     remoteDeviceId,
+    nativeSessionScopeId,
   } = params;
   // Inject the access token as a cookie so <img> tags can authenticate
   // The security middleware checks for 'aglit_access_token' cookie
@@ -45,10 +46,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const embeddedSnapshotAgentId = renderedChatTarget
     ? parseCompositeAgentId(renderedChatTarget.agentId).agentId
     : null;
-  const embeddedWorkspaceId =
-    renderedChatTarget && typeof renderedChatTarget.workspaceId === 'string'
-      ? renderedChatTarget.workspaceId.trim() || null
-      : null;
   const embeddedDeviceId =
     (renderedChatTarget && typeof renderedChatTarget.deviceId === 'string'
       ? renderedChatTarget.deviceId.trim()
@@ -71,9 +68,9 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const mobileAppState = AppState.currentState;
   const isRemoteControlSurface =
     surfaceMode === 'remote-control' || surfaceMode === 'remote-surface';
-  // Remote access API path prefix. Device/workspace chat and surfaces use the device proxy.
+  // Device chat and surfaces use the authenticated device proxy.
   const hasDeviceScopedTarget = Boolean(
-    embeddedDeviceId || embeddedWorkspaceId || isRemoteControlSurface
+    embeddedDeviceId || isRemoteControlSurface
   );
   const remoteApiBasePath = hasDeviceScopedTarget
     ? '/remote-access/api'
@@ -92,8 +89,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
   return `
 (function () {
-  var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
   var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
+  window.__AGLIT_NATIVE_SESSION_SCOPE__ = ${JSON.stringify(nativeSessionScopeId ?? null)};
   var aglitMobileBridgeBootStartedAt =
     typeof performance !== 'undefined' && typeof performance.now === 'function'
       ? performance.now()
@@ -125,7 +122,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         type: ${JSON.stringify(MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE)},
         route: {
           deviceId: typeof route.deviceId === 'string' ? route.deviceId : null,
-          workspaceId: typeof route.workspaceId === 'string' ? route.workspaceId : null,
           view: route.view,
           sessionId: typeof route.sessionId === 'string' ? route.sessionId : null,
           mode: route.mode,
@@ -176,7 +172,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     try {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
       var embeddedSnapshotSessionId = ${JSON.stringify(embeddedSnapshotSessionId)};
-      var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
       var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
       var embeddedSnapshotChatMode = ${JSON.stringify(embeddedSnapshotChatMode)};
       var embeddedInitialSessionSnapshot = ${JSON.stringify(embeddedInitialSessionSnapshot)};
@@ -196,7 +191,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         window.__AGLIT_EMBEDDED_CHAT_TARGET__ = {
           agentId: embeddedSnapshotAgentId,
           sessionId: embeddedSnapshotSessionId || null,
-          workspaceId: embeddedWorkspaceId || null,
           deviceId: embeddedDeviceId || null,
           mode: embeddedSnapshotChatMode,
         };
@@ -233,7 +227,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             type: embeddedLaunchIntent,
             sessionId: embeddedSnapshotSessionId,
             agentId: embeddedSnapshotAgentId || null,
-            workspaceId: embeddedWorkspaceId || null,
             deviceId: embeddedDeviceId || null,
             mode: embeddedSnapshotChatMode,
             preserveExamplePhrases: true,
@@ -264,7 +257,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           window.__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__ = {
             sessionId: embeddedSnapshotSessionId,
             agentId: embeddedSnapshotAgentId,
-            workspaceId: embeddedWorkspaceId || null,
             deviceId: embeddedDeviceId || null,
             message: firstUserMessage,
             createdAt: Date.now()
@@ -457,7 +449,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       window.__REMOTE_CHAT_BASE_PATH__ = '/remote-access';
       window.__REMOTE_RUNTIME__ = {
         enabled: true,
-        workspaceId: embeddedWorkspaceId || null,
         deviceId: embeddedDeviceId || null,
         apiBasePath: ${JSON.stringify(remoteApiBasePath)},
         pageBasePath: '/remote-access',
@@ -971,11 +962,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               hasRemoteSessionId: Boolean(window.__AGLIT_RESTORED_REMOTE_SESSION_ID__),
               hasRemoteSessionToken: Boolean(window.__AGLIT_REMOTE_SESSION_TOKEN__),
             hasSigningBridge: typeof window.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function',
-            hasEncryptionKeys: Boolean(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__),
-            workspaceId:
-              window.__REMOTE_RUNTIME__ && typeof window.__REMOTE_RUNTIME__.workspaceId === 'string'
-                ? window.__REMOTE_RUNTIME__.workspaceId
-                : null
+            hasEncryptionKeys: Boolean(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__)
           })
         );
       }
@@ -1249,140 +1236,11 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         if (reason === 'csrf_invalid' || reason === 'public_session_expired') {
           return;
         }
-        var canRepairInWebView =
-          reason === 'missing_session' ||
-          reason === 'invalid_session' ||
-          reason === 'expired' ||
-          reason === 'revoked' ||
-          reason === 'no_encryption_key' ||
-          reason === 'e2e_decrypt_failed';
-        if (canRepairInWebView && !window.__aglitMobileWebViewRemoteAuthRepairInFlight) {
-          var signingKeys = window.__AGLIT_RESTORED_SIGNING_KEYS__;
-          var encryptionKeys = window.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-          var deviceId = ${JSON.stringify(embeddedDeviceId)};
-          var workspaceId = ${JSON.stringify(embeddedWorkspaceId)};
-          var clientInstanceId =
-            window.__AGLIT_REMOTE_CLIENT_ID__ ||
-            (typeof crypto !== 'undefined' && crypto.randomUUID
-              ? crypto.randomUUID()
-              : String(Date.now()) + '-' + Math.random().toString(36).slice(2));
-          if (
-            deviceId &&
-            signingKeys &&
-            signingKeys.publicKeyBase64 &&
-            encryptionKeys &&
-            encryptionKeys.publicKeyBase64
-          ) {
-            window.__aglitMobileWebViewRemoteAuthRepairInFlight = true;
-            var authUrl = '/remote-access/api/auth?deviceId=' + encodeURIComponent(deviceId);
-            fetch(authUrl, {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-                'Cache-Control': 'no-cache',
-                'X-Aglit-Client-Instance': clientInstanceId,
-                'X-Aglit-Device-Label': 'Mobile Device'
-              },
-              body: JSON.stringify({
-                deviceLabel: 'Mobile Device',
-                clientInstanceId: clientInstanceId,
-                signingPublicKey: signingKeys.publicKeyBase64,
-                signingKeyAlgorithm: signingKeys.algorithm || 'Ed25519',
-                encryptionPublicKey: encryptionKeys.publicKeyBase64
-              })
-            })
-              .then(function(response) {
-                return response
-                  .json()
-                  .catch(function() { return null; })
-                  .then(function(payload) {
-                    return { response: response, payload: payload };
-                  });
-              })
-              .then(function(result) {
-                var payload = result.payload || {};
-                if (
-                  !result.response.ok ||
-                  !payload.authenticated ||
-                  !payload.sessionId ||
-                  !payload.sessionToken ||
-                  !payload.serverEncryptionPublicKey
-                ) {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'remoteSessionWebRepairFailed',
-                    reason: reason,
-                    status: result.response.status,
-                    payloadReason: payload.reason || payload.code || null,
-                    payloadMessage: payload.message || payload.error || null
-                  }));
-                  window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'remoteSessionAuthRequired',
-                    detail: Object.assign({}, detail, { webRepairFailed: true })
-                  }));
-                  return;
-                }
-
-                window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = String(payload.sessionId);
-                window.__AGLIT_REMOTE_SESSION_ID__ = String(payload.sessionId);
-                window.__AGLIT_REMOTE_SESSION_TOKEN__ = String(payload.sessionToken);
-                window.__AGLIT_REMOTE_CLIENT_ID__ = clientInstanceId;
-                window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = Object.assign({}, encryptionKeys, {
-                  serverPublicKeyBase64: String(payload.serverEncryptionPublicKey),
-                  aesKeyBase64: undefined
-                });
-                try {
-                  window.localStorage.setItem('aglit.remoteSession.sessionId', String(payload.sessionId));
-                  window.localStorage.setItem('aglit.remoteSession.token', String(payload.sessionToken));
-                  window.localStorage.setItem('aglit.remoteSession.clientId', clientInstanceId);
-                } catch (error) {}
-                document.cookie = 'aglit_remote_session=' + encodeURIComponent(String(payload.sessionToken)) + '; path=/; SameSite=Lax';
-                document.cookie = 'aglit_remote_session_token=' + encodeURIComponent(String(payload.sessionToken)) + '; path=/; SameSite=Lax';
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionId',
-                  sessionId: String(payload.sessionId)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionToken',
-                  token: String(payload.sessionToken)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'serverEncryptionPublicKey',
-                  serverPublicKeyBase64: String(payload.serverEncryptionPublicKey)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionWebRepairSucceeded',
-                  reason: reason,
-                  sessionId: String(payload.sessionId)
-                }));
-                window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
-                  detail: { source: 'remoteSessionWebRepair', reason: reason }
-                }));
-              })
-              .catch(function(error) {
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionWebRepairFailed',
-                  reason: reason,
-                  errorMessage: error && error.message ? String(error.message) : String(error)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionAuthRequired',
-                  detail: Object.assign({}, detail, { webRepairFailed: true })
-                }));
-              })
-              .finally(function() {
-                window.__aglitMobileWebViewRemoteAuthRepairInFlight = false;
-              });
-            return;
-          }
-        }
+        // Recovery policy lives in the shared runtime. Native coordinates the
+        // result for Voice and supplies a fallback only before that runtime loads.
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'remoteSessionAuthRequired',
-          detail:
-            reason === 'client_key_mismatch'
-              ? Object.assign({}, detail, { webRepairFailed: true })
-              : detail
+          detail: Object.assign({}, detail, { webRepairFailed: true })
         }));
       }
     });

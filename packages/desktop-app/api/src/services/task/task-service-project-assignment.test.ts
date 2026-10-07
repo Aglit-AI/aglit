@@ -27,7 +27,7 @@ const root = {
   },
 };
 const child = { ...root, id: 'child', parentTaskId: root.id, status: 'paused' };
-const project = { id: 'project', kind: 'project', workspaceId: 'team-a' };
+const project = { id: 'project', kind: 'project',  };
 const setup = (records: unknown[] = [root, child]) => {
   const service = Object.create(TaskService.prototype);
   service.resolveCanonicalTaskId = jest.fn(async id => id);
@@ -49,14 +49,12 @@ it('persists only project/scope metadata from raw history and keeps nested task 
   const assigned = await service.assignTaskToProject(root.id, project.id, 'team-a');
   expect(assigned).toEqual({
     ...root,
-    workspaceId: 'team-a',
     parentTaskId: project.id,
     updatedAt: expect.any(String),
   });
   expect(service.storageManager.put).toHaveBeenNthCalledWith(1, 'tasks', 'task:legacy', assigned);
   expect(service.storageManager.put).toHaveBeenNthCalledWith(2, 'tasks', 'task:child', {
     ...child,
-    workspaceId: 'team-a',
     updatedAt: expect.any(String),
   });
   expect(service.assignTaskTicketFields).not.toHaveBeenCalled();
@@ -83,7 +81,7 @@ it('rejects managed roots before any local record write', async () => {
 });
 
 it('rejects a foreign descendant before changing any root metadata', async () => {
-  const service = setup([root, { ...child, workspaceId: 'team-b' }]);
+  const service = setup([root, { ...child,  }]);
   await expect(service.assignTaskToProject(root.id, project.id, 'team-a')).rejects.toThrow(
     'same workspace'
   );

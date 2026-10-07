@@ -12,7 +12,6 @@ type ActivityStreamDialogProps = {
   stream: LiveStream | null;
   sessionId?: string | null;
   agentId?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
   interactionBlocked?: boolean;
   onClose: () => void;
@@ -33,7 +32,6 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
   stream,
   sessionId,
   agentId,
-  workspaceId,
   deviceId,
   interactionBlocked = false,
   onClose,
@@ -60,7 +58,6 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         stream,
         agentId: stream.agentId ?? agentId,
         sessionId: stream.sessionId ?? sessionId,
-        workspaceId,
         deviceId,
       });
     } catch (error) {
@@ -68,7 +65,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
     } finally {
       setFocusing(false);
     }
-  }, [agentId, deviceId, focusing, sessionId, stream, workspaceId]);
+  }, [agentId, deviceId, focusing, sessionId, stream,]);
 
   if (!stream) {
     return null;
@@ -107,7 +104,6 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         showControls={false}
         showAuditFramesByDefault
         hideWindowHeader
-        workspaceId={workspaceId}
         deviceId={deviceId}
         className="h-full min-h-0 w-full overflow-hidden rounded-none border-0 bg-black shadow-none"
       />

@@ -3,6 +3,27 @@ import test from 'node:test';
 
 import { runAnywhereAccessSessionRepair } from './anywhereAccessSessionRepair';
 
+test('preserves the Voice startup reason through successful key bootstrap', async () => {
+  const reasons: Array<string | undefined> = [];
+  let repairCalls = 0;
+  const repaired = await runAnywhereAccessSessionRepair(
+    {
+      bootstrapKeys: async (reason?: string) => {
+        reasons.push(reason);
+        return true;
+      },
+      repairSessionAuth: async () => {
+        repairCalls += 1;
+        return true;
+      },
+    },
+    'voice_start'
+  );
+  assert.equal(repaired, true);
+  assert.deepEqual(reasons, ['voice_start']);
+  assert.equal(repairCalls, 0);
+});
+
 test('stops after Anywhere Access key bootstrap succeeds', async () => {
   let repairCalls = 0;
   const bindings = {

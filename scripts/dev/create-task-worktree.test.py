@@ -19,12 +19,19 @@ class SparseWorktreeTests(unittest.TestCase):
         self.git("init", "-q")
         files = [
             "AGENTS.md", "package.json", "src/code.py", "other/unused.txt",
+            "agents/README.md", "agents/tmp/task/note.txt",
+            "agents/artifacts/task/result.png",
             "scripts/dev/example.py", "docs/agent-guidance/guide.md",
             "codex-skills/aglit-development-validation/SKILL.md",
             "docs/remote-access/screenshots/proof.png", "proof/result.png",
             "test-coverage-reports/report.json", ".agents/proofs/result.png",
             "src/.env.local", ".env.local", "src/dist/bundle.js",
             "src/node_modules/dependency/index.js",
+            "src/.build/compiler-cache.bin",
+            "src/.swift-cache/compiler.pcm", "QA_OK_fixture/Default/Cache/data",
+            "release-proof/iphone/after.png",
+            "packages/public-api/src/server.ts",
+            "packages/public-api/remote-access-dev-dist/assets/bundle.js",
         ]
         for name in files:
             p = self.repo / name
@@ -54,7 +61,8 @@ class SparseWorktreeTests(unittest.TestCase):
         )
 
     def test_narrow_source_materializes_without_media_or_dependencies(self):
-        result = self.invoke("--include", "src")
+        result = self.invoke("--include", "src", "--include", "packages/public-api",
+                             "--include", "QA_OK_fixture", "--include", "release-proof")
         self.assertEqual(result.returncode, 0, result.stderr)
         receipt = json.loads(result.stdout)
         self.assertTrue(receipt["excludedFilesVerified"])
@@ -62,9 +70,15 @@ class SparseWorktreeTests(unittest.TestCase):
         self.assertEqual(receipt["base"], self.head)
         self.assertTrue((self.destination / "src/code.py").is_file())
         self.assertTrue((self.destination / "AGENTS.md").is_file())
+        self.assertTrue((self.destination / "agents/README.md").is_file())
+        self.assertFalse((self.destination / "agents/tmp").exists())
+        self.assertFalse((self.destination / "agents/artifacts").exists())
         self.assertTrue((self.destination / "scripts/dev/example.py").is_file())
+        self.assertTrue((self.destination / "packages/public-api/src/server.ts").is_file())
         for name in ["docs/remote-access", "other", "proof", "src/.env.local",
-                     "src/dist", "src/node_modules", ".env.local"]:
+                     "src/dist", "src/node_modules", ".env.local", "src/.build",
+                     "packages/public-api/remote-access-dev-dist", "src/.swift-cache",
+                     "QA_OK_fixture", "release-proof"]:
             self.assertFalse((self.destination / name).exists(), name)
         self.assertEqual((self.repo / ".git/config").read_bytes(), self.original_config)
         self.assertTrue((self.repo / "docs/remote-access/screenshots/proof.png").exists())
@@ -75,14 +89,28 @@ class SparseWorktreeTests(unittest.TestCase):
         self.assertTrue((self.destination / "docs/agent-guidance/guide.md").exists())
         self.assertFalse((self.destination / "docs/remote-access").exists())
 
+    def test_agent_helpers_include_without_temporary_output(self):
+        result = self.invoke("--include", "agents", "--with-proof-media")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.destination / "agents/README.md").exists())
+        self.assertFalse((self.destination / "agents/tmp").exists())
+        self.assertFalse((self.destination / "agents/artifacts").exists())
+
     def test_explicit_media_opt_in_does_not_allow_secrets_or_dependencies(self):
         result = self.invoke("--include", "docs", "--include", "src",
+                             "--include", "packages/public-api",
+                             "--include", "QA_OK_fixture", "--include", "release-proof",
                              "--include", "test-coverage-reports", "--with-proof-media")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.destination / "docs/remote-access/screenshots/proof.png").exists())
         self.assertFalse((self.destination / "src/.env.local").exists())
         self.assertFalse((self.destination / "src/node_modules").exists())
         self.assertFalse((self.destination / "test-coverage-reports/report.json").exists())
+        self.assertFalse((self.destination / "src/.build/compiler-cache.bin").exists())
+        self.assertFalse((self.destination / "src/.swift-cache/compiler.pcm").exists())
+        self.assertFalse((self.destination / "QA_OK_fixture").exists())
+        self.assertFalse((self.destination / "release-proof").exists())
+        self.assertFalse((self.destination / "packages/public-api/remote-access-dev-dist/assets/bundle.js").exists())
 
     def test_existing_destination_is_preserved(self):
         self.destination.mkdir()

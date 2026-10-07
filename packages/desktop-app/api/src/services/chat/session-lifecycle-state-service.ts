@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { PathManager } from '../../utils/path-manager';
-import { writeSessionConfigFile } from './session-config-utils';
+import { patchSessionConfigFile, writeSessionConfigFile } from './session-config-utils';
 
 export type SessionTerminalReason = 'completed' | 'stopped' | 'cancelled';
 
@@ -132,6 +132,22 @@ export const clearSessionTerminalState = (
   explicitSessionPath?: string | null
 ): Promise<boolean> =>
   updateSessionTerminalState(sessionId, { agentId, explicitSessionPath, reason: null });
+
+/** An admitted queued turn supersedes completion of the previous turn, never a user Stop. */
+export const clearCompletedSessionTerminalState = async (
+  sessionId: string,
+  agentId?: string | null,
+  explicitSessionPath?: string | null
+): Promise<void> => {
+  for (const configPath of getSessionConfigPaths(sessionId, agentId, explicitSessionPath)) {
+    // Read inside the config write queue so a Stop written while dispatch waits survives.
+    await patchSessionConfigFile(configPath, current =>
+      current.terminalReason === 'completed'
+        ? { terminalReason: null, terminalAt: null, updatedAt: new Date().toISOString() }
+        : null
+    );
+  }
+};
 
 export const readSessionTerminalReason = (
   sessionId: string,

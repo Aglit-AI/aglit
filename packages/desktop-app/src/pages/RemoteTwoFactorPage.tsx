@@ -9,7 +9,6 @@ import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
-  getRemoteWorkspaceIdFromLocation,
   isRemoteUserChat,
 } from '../config/api';
 import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from '../utils/remoteSurfaceAuthApi';
@@ -172,10 +171,8 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           }
         }
 
-        const workspaceId = getRemoteWorkspaceIdFromLocation();
         const deviceId = getRemoteDeviceId();
         const { ok, payload } = await checkRemoteSurfaceAuth({
-          workspaceId,
           deviceId,
           headers,
         });
@@ -218,11 +215,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
             request: async authBody => {
               const authResponse = await authenticateRemoteSurface({
-                workspaceId,
                 deviceId,
                 body: {
                   ...authBody,
-                  ...(workspaceId ? { workspaceId } : {}),
                   ...(deviceId ? { deviceId } : {}),
                 },
               });
@@ -357,7 +352,6 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           typeof externalPublicKey === 'string' && externalPublicKey.length > 0;
 
         const clientInstanceId = clientInstanceIdRef.current;
-        const workspaceId = getRemoteWorkspaceIdFromLocation();
         const deviceId = getRemoteDeviceId();
         let payload: any = null;
         const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
@@ -373,11 +367,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               signingPublicKey: authBody.signingPublicKey,
               signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
               encryptionPublicKey: authBody.encryptionPublicKey,
-              ...(workspaceId ? { workspaceId } : {}),
               ...(deviceId ? { deviceId } : {}),
             };
             const authResponse = await authenticateRemoteSurface({
-              workspaceId,
               deviceId,
               headers: {
                 'X-Aglit-Device-Label': resolvedLabel,

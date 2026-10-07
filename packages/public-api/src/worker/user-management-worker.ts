@@ -8,6 +8,7 @@
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
+import { loadDeviceTelemetry, mergeDeviceTelemetry } from './device-telemetry';
 import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/managed-device-viewer-access';
 import {
   isFixedReviewLoginCode,
@@ -64,6 +65,7 @@ import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.jso
 import { getEmployeeDesktopLabel } from '@aglit-ai/types/device-registration';
 import {
   employeeTeamForDevice,
+  vmRecoveryForDevice,
   employeeProfileForWorkspace,
   isRetiredEmployeeDevice,
 } from './employee-team-presentation';
@@ -381,6 +383,11 @@ const normalizeRegisteredDeviceSpecs = (value: unknown): RegisteredDeviceSpecs |
       : {}),
     ...(normalizePositiveNumber(record.storageGb)
       ? { storageGb: normalizePositiveNumber(record.storageGb) }
+      : {}),
+    ...(typeof record.storageFreeGb === 'number' &&
+    Number.isFinite(record.storageFreeGb) &&
+    record.storageFreeGb >= 0
+      ? { storageFreeGb: Math.round(record.storageFreeGb * 10) / 10 }
       : {}),
     ...(battery ? { battery } : {}),
   };
@@ -2197,26 +2204,28 @@ const listScopedSharedDevicesForMemberships = async (
 const listManagedRegistryDevicesForUser = async (
   env: import('./team-access-state').TeamAccessEnv,
   authenticatedUser: AuthenticatedContextUser | undefined
-): Promise<Array<{
-  deviceId: string;
-  deviceName: string;
-  platform?: RegisteredDevicePlatform;
-  specs?: RegisteredDeviceSpecs;
-  enabled: boolean;
-  shared: boolean;
-  registrationType: 'personal' | 'shared' | 'managed';
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  tags?: string[];
-  registeredAt?: string;
-  lastUpdated?: string;
-  lastSeen?: string;
-  isHealthy?: boolean;
-  managedWorkspaces?: Array<Record<string, unknown>>;
-}>> => {
+): Promise<
+  Array<{
+    deviceId: string;
+    deviceName: string;
+    platform?: RegisteredDevicePlatform;
+    specs?: RegisteredDeviceSpecs;
+    enabled: boolean;
+    shared: boolean;
+    registrationType: 'personal' | 'shared' | 'managed';
+    scopeType?: 'company' | 'organization' | 'team';
+    scopeId?: string;
+    companyId?: string;
+    organizationId?: string;
+    teamId?: string;
+    tags?: string[];
+    registeredAt?: string;
+    lastUpdated?: string;
+    lastSeen?: string;
+    isHealthy?: boolean;
+    managedWorkspaces?: Array<Record<string, unknown>>;
+  }>
+> => {
   const normalizedUserId = authenticatedUser?.id?.trim() || '';
   const normalizedEmail = authenticatedUser?.email?.trim().toLowerCase() || '';
   if (!normalizedUserId && !normalizedEmail) {
@@ -2225,7 +2234,11 @@ const listManagedRegistryDevicesForUser = async (
 
   const allowedIds = new Set<string>();
   for (const device of MANAGED_DEVICE_REGISTRY) {
-    if (device.deviceId && await isManagedDeviceViewerAuthorizedWithTeamAccess(env, device.deviceId, normalizedEmail)) allowedIds.add(device.deviceId);
+    if (
+      device.deviceId &&
+      (await isManagedDeviceViewerAuthorizedWithTeamAccess(env, device.deviceId, normalizedEmail))
+    )
+      allowedIds.add(device.deviceId);
   }
   return MANAGED_DEVICE_REGISTRY.flatMap(device => {
     const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
@@ -6675,9 +6688,9 @@ app.post('/me/devices', requireAuth, async c => {
     const normalizedSpecs =
       normalizeRegisteredDeviceSpecs(body.specs) ||
       normalizeRegisteredDeviceSpecs(existingDevice?.specs);
-    const managedRegistryDevice = (await listManagedRegistryDevicesForUser(c.env, authenticatedUser)).find(
-      device => device.deviceId === deviceId
-    );
+    const managedRegistryDevice = (
+      await listManagedRegistryDevicesForUser(c.env, authenticatedUser)
+    ).find(device => device.deviceId === deviceId);
     const managedWorkspaces = Array.isArray(managedRegistryDevice?.managedWorkspaces)
       ? managedRegistryDevice.managedWorkspaces
       : existingDevice?.managedWorkspaces;
@@ -6896,17 +6909,20 @@ app.get('/me/devices', requireAuth, async c => {
       );
       return [];
     });
-    const managedDevices = (await listManagedRegistryDevicesForUser(c.env, acting.subject));
+    const managedDevices = await listManagedRegistryDevicesForUser(c.env, acting.subject);
     const managedLiveRowsList = await Promise.all(
       managedDevices.map(async device => {
-        const live = await loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId).catch(error => {
+        const [live, telemetry] = await Promise.all([
+          loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId),
+          loadDeviceTelemetry(c.env.SCOPED_REMOTE_DEVICES, device.deviceId),
+        ]).catch(error => {
           console.warn('[UserManagement] Live managed-device KV lookup unavailable', {
             deviceId: device.deviceId,
             error: error instanceof Error ? error.message : String(error),
           });
-          return null;
+          return [null, null] as const;
         });
-        return [device.deviceId, live] as const;
+        return [device.deviceId, mergeDeviceTelemetry(device, [live, telemetry])] as const;
       })
     );
     const managedLiveRows = new Map(
@@ -7019,8 +7035,9 @@ app.get('/me/devices', requireAuth, async c => {
       const managedWorkspaces = (device as { managedWorkspaces?: unknown[] }).managedWorkspaces;
       const managedWorkspaceId = extractFirstManagedWorkspaceId(managedWorkspaces);
       const agentEmailBoxes = (device as { agentEmailBoxes?: AgentEmailBox[] }).agentEmailBoxes;
-      const lastSeen = live?.lastSeen ?? device.lastSeen;
-      const lastUpdated = live?.lastUpdated ?? device.lastUpdated;
+      const runtime = mergeDeviceTelemetry(device, [existing, live]);
+      const lastSeen = runtime.lastSeen;
+      const lastUpdated = runtime.lastUpdated;
       const registeredAt = live?.registeredAt ?? device.registeredAt;
       const hasHealthTimestamp =
         getDeviceSortTimestamp({ registeredAt, lastUpdated, lastSeen }) > 0;
@@ -7029,8 +7046,8 @@ app.get('/me/devices', requireAuth, async c => {
           ...existing,
           deviceName: device.deviceName || existing.deviceName,
           agentEmailBoxes: agentEmailBoxes ?? existing.agentEmailBoxes,
-          platform: existing.platform ?? device.platform,
-          specs: existing.specs ?? device.specs,
+          platform: runtime.platform,
+          specs: runtime.specs,
           registrationType: 'managed',
           ...(Array.isArray(managedWorkspaces) && managedWorkspaces.length > 0
             ? { managedWorkspaces }
@@ -7060,6 +7077,8 @@ app.get('/me/devices', requireAuth, async c => {
       }
       visibleDevices.set(device.deviceId, {
         ...device,
+        platform: runtime.platform,
+        specs: runtime.specs,
         registeredAt,
         lastUpdated,
         lastSeen,
@@ -7090,6 +7109,7 @@ app.get('/me/devices', requireAuth, async c => {
       devices: devices.map(d => ({
         deviceId: d.deviceId,
         employeeTeam: employeeTeamForDevice(d.deviceId),
+        vmRecovery: vmRecoveryForDevice(d.deviceId),
         attachedDevices: MANAGED_DEVICE_REGISTRY.find(
           device => device.deviceId === d.deviceId
         )?.registeredDevices?.map(device => ({
@@ -7322,7 +7342,7 @@ export const createAuthenticatedPublicApiWorkerDependencies = (): {
 /** Reuse the device-list's authenticated subject and membership boundary. */
 export const authorizeChatStarScope = async (
   context: Context,
-  choice: { workspaceId: string; deviceId: string }
+  choice: { deviceId: string }
 ): Promise<boolean> => {
   const c = context as WorkerContext;
   const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
@@ -7331,22 +7351,20 @@ export const authorizeChatStarScope = async (
   const managed = (await listManagedRegistryDevicesForUser(c.env, acting.subject)).find(
     device => device.deviceId === choice.deviceId
   );
-  if (managed?.managedWorkspaces?.some(
-    workspace => workspace.workspaceId === choice.workspaceId || workspace.slug === choice.workspaceId
-  )) return true;
+  if (managed) return true;
   const personalRaw = await c.env.USER_TUNNELS.get(acting.subject.id, 'text');
   if (personalRaw) {
     let personal: UserTunnelRecord | null = null;
-    try { personal = JSON.parse(personalRaw) as UserTunnelRecord; } catch { /* Fail closed for malformed registration. */ }
-    const device = personal ? getEnabledDevices(personal).find(entry => entry.deviceId === choice.deviceId) : undefined;
-    if (device?.managedWorkspaces?.some(workspace =>
-      workspace.workspaceId === choice.workspaceId || workspace.slug === choice.workspaceId
-    )) return true;
+    try {
+      personal = JSON.parse(personalRaw) as UserTunnelRecord;
+    } catch {
+      /* Fail closed for malformed registration. */
+    }
+    const device = personal
+      ? getEnabledDevices(personal).find(entry => entry.deviceId === choice.deviceId)
+      : undefined;
+    if (device) return true;
   }
-  const workspace = GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG.get(choice.workspaceId);
-  if (!workspace) return false;
   const scoped = await listScopedSharedDevicesForMemberships(c.env, acting.memberships);
-  return scoped.some(device => device.deviceId === choice.deviceId && (
-    (device.scopeType === 'company' && device.scopeId === workspace.companyId)
-  ));
+  return scoped.some(device => device.deviceId === choice.deviceId);
 };

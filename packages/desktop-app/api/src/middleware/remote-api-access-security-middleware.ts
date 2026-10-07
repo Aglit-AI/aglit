@@ -7,7 +7,7 @@ import {
   PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
   PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER,
 } from '@aglit-ai/public-api-client';
-import { EncryptionKeyAlgorithm, RemoteClientSession, matchRoute } from '@aglit-ai/types';
+import { EncryptionKeyAlgorithm, RemoteClientSession, matchRoute, parseSessionAssetReference, ParsedSessionAssetReference } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import registeredDeviceCatalogSource from '../../../../public-api/src/worker/registered-device-catalog.json';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
@@ -16,6 +16,8 @@ import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-devic
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import {
@@ -80,10 +82,11 @@ export type RemoteAccessSecurityMode = 'mcp' | 'remote';
  * Extended request with agent information
  */
 export interface RemoteAccessRequest extends SubdomainRequest {
+  /** Set only after authentication, encrypted request validation and session authorization. */
+  authorizedAssetRead?: ParsedSessionAssetReference;
   /** Minted only by this consolidated middleware for participant receipt routes. */
   authorizedViewedUpdate?: {
     deviceId: string;
-    workspaceId: string;
     agentId: string;
     sessionId: string;
     participantEmail: string;
@@ -92,7 +95,6 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   /** Set only after consolidated remote authorization completes; never read routing input as proof. */
   authorizedSessionEventScope?: {
     deviceId: string;
-    workspaceIds: ReadonlySet<string>;
     /** Installed by consolidated session authorization; absent means deny attention. */
     canAccessAttention?: (input: {
       agentId: string;
@@ -452,73 +454,12 @@ function extractOptionalQueryString(value: unknown): string | null {
   return null;
 }
 
-function extractToolWorkspaceIds(req: RemoteAccessRequest): string[] {
-  const args = req.body?.params?.arguments;
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return [];
-  return [args.workspace_id, args.workspaceId]
-    .map(extractOptionalQueryString)
-    .filter((value): value is string => Boolean(value));
-}
-
-function hasConflictingToolWorkspace(req: RemoteAccessRequest): boolean {
-  const toolScopes = extractToolWorkspaceIds(req);
-  if (!toolScopes.length) return false;
-  const scopes = [
-    ...toolScopes,
-    extractOptionalQueryString(req.params?.workspaceId),
-    extractOptionalQueryString(req.query?.workspaceId),
-    extractOptionalQueryString(req.body?.workspaceId),
-  ].filter(Boolean);
-  return new Set(scopes).size > 1;
-}
-
 function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
   const fromParams = extractOptionalQueryString(
     (req.params as Record<string, unknown> | undefined)?.workspaceId
   );
   if (fromParams) {
     return fromParams;
-  }
-
-  const fromQuery = extractOptionalQueryString(req.query?.workspaceId);
-  if (fromQuery) {
-    return fromQuery;
-  }
-
-  const body = req.body;
-  if (body && typeof body === 'object' && !Array.isArray(body)) {
-    const fromBody = extractOptionalQueryString((body as { workspaceId?: unknown }).workspaceId);
-    if (fromBody) {
-      return fromBody;
-    }
-  }
-
-  const toolWorkspaceId = extractToolWorkspaceIds(req)[0];
-  if (toolWorkspaceId) return toolWorkspaceId;
-
-  const refererHeader = normalizeHeaderValue(req.headers?.referer);
-  if (refererHeader) {
-    try {
-      const refererUrl = new URL(refererHeader);
-      const fromReferer = refererUrl.searchParams.get('workspaceId')?.trim();
-      if (fromReferer) {
-        return fromReferer;
-      }
-      const fromScopedRemoteRoute = extractScopedRemoteBrowserRouteIds(refererUrl.pathname);
-      if (fromScopedRemoteRoute.workspaceId) {
-        return fromScopedRemoteRoute.workspaceId;
-      }
-      const fromRefererPath = refererUrl.pathname.match(/^\/workspaces\/([^/?#]+)/);
-      if (fromRefererPath?.[1]) {
-        try {
-          return decodeURIComponent(fromRefererPath[1]).trim() || null;
-        } catch {
-          return fromRefererPath[1].trim() || null;
-        }
-      }
-    } catch {
-      // Ignore malformed referer.
-    }
   }
 
   const originalUrl =
@@ -1106,23 +1047,29 @@ export async function registeredDeviceScopeMiddleware(
       typeof selectedDeviceId !== 'string' ||
       !selectedDeviceId.trim() ||
       !requestedDeviceId ||
-      !requestedWorkspaceId ||
       !agentId
     ) {
       res.status(400).json({
-        error: 'Explicit registered device, workspace, laptop, and agent scope are required',
+        error: 'Explicit registered device, laptop, and agent scope are required',
       });
       return;
     }
     try {
-      const assignments = await getManagedWorkspaceDeviceAssignments(
-        container.resolve(FileStorageManager),
-        requestedWorkspaceId
-      );
+      const storage = container.resolve(FileStorageManager);
+      const scope = await resolveWorkspaceScope(storage, {});
+      if (
+        scope.workspaceIdSource !== 'device' ||
+        !scope.workspaceId ||
+        requestedDeviceId !== getLocalSessionDeviceId() ||
+        (requestedWorkspaceId && requestedWorkspaceId !== scope.workspaceId)
+      ) {
+        throw new Error('Registered device runtime scope mismatch');
+      }
+      const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
       const connection = resolveAssignedDeviceConnection(
         registeredDeviceCatalogSource,
         assignments,
-        { workspaceId: requestedWorkspaceId, agentId, primaryLaptopDeviceId: requestedDeviceId },
+        { workspaceId: scope.workspaceId, agentId, primaryLaptopDeviceId: requestedDeviceId },
         selectedDeviceId,
         'screen_view',
         requestedDeviceId
@@ -1130,7 +1077,7 @@ export async function registeredDeviceScopeMiddleware(
       req.agentId = agentId;
       req.registeredDeviceTarget = {
         deviceId: selectedDeviceId,
-        workspaceId: requestedWorkspaceId,
+        workspaceId: scope.workspaceId,
         primaryLaptopDeviceId: requestedDeviceId,
         connection,
       };
@@ -1204,9 +1151,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       let agentId: string | null = null;
       const usedDemoAgentFallback = false;
 
-      if (hasConflictingToolWorkspace(req)) {
-        return res.status(403).json({ error: 'Conflicting workspace scope.' });
-      }
       let requestedWorkspaceId = extractRequestedWorkspaceId(req);
       let requestedDeviceId = extractRequestedDeviceId(req);
       let resolvedWorkspaceAgentId: string | null = null;
@@ -2178,9 +2122,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               userDataPath: container.resolve(FileStorageManager).userDataPath,
               sessionId: decodeURIComponent(chatScopeMatch[1]),
               authorizedAgentId: agentId,
-              authorizedWorkspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
-              // Agent API keys cannot inherit another agent's session via a workspace hint.
-              allowWorkspaceOwnerRepair: Boolean(req.remoteUser?.email && requestedWorkspaceId),
             });
           } catch {
             res.status(403).json({ error: 'Session workspace access denied' });
@@ -2198,6 +2139,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         // Registered-device authorization must see the authenticated plaintext,
         // before a handler can inspect or route its selected target.
         const remoteSessions = container.resolve(RemoteSessionService);
+        const assetReadRequest = normalizedSecurityPath.replace(/\/$/, '') === '/assets/read';
+        const assetReadWasEncrypted = remoteSessions.isEncryptedEnvelope(req.body) ||
+          (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody !== undefined;
         if (remoteSessions.isEncryptedEnvelope(req.body)) {
           if (!req.encryptionKey) {
             res.status(400).json({ error: 'Encrypted request scope is unavailable' });
@@ -2210,9 +2154,42 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             return;
           }
         }
-        if (hasConflictingToolWorkspace(req)) {
-          res.status(403).json({ error: 'Conflicting workspace scope.' });
-          return;
+        if (assetReadRequest) {
+          if (!assetReadWasEncrypted || !req.encryptionKey) {
+            res.status(401).json({ error: 'Encrypted asset request required' });
+            return;
+          }
+          try {
+            const body = req.body;
+            if (!body || typeof body !== 'object' || Array.isArray(body) ||
+                Object.keys(body).some(key => !['reference', 'agentId', 'sessionId'].includes(key))) {
+              res.status(400).json({ error: 'Invalid asset request' });
+              return;
+            }
+            const asset = parseSessionAssetReference(body.reference);
+            const devicePreview = Boolean(requestedDeviceId) && asset.sessionId === 'device-latest-frame' &&
+              asset.assetPath.join('/') === 'desktop/latest.png' &&
+              (!asset.agentId || asset.agentId === 'root-agent');
+            if (!agentId || (!devicePreview && asset.agentId && asset.agentId !== agentId) ||
+                (body.agentId !== undefined && body.agentId !== agentId) ||
+                (body.sessionId !== undefined && body.sessionId !== asset.sessionId)) {
+              res.status(403).json({ error: 'Asset scope denied' });
+              return;
+            }
+            // Device previews are device-scoped; every other reference retains canonical chat scope.
+            if (!devicePreview) {
+              assertCanonicalChatScope({
+                userDataPath: container.resolve(FileStorageManager).userDataPath,
+                sessionId: asset.sessionId,
+                authorizedAgentId: agentId,
+                requirePersistedScope: true,
+              });
+            }
+            req.authorizedAssetRead = asset;
+          } catch {
+            res.status(403).json({ error: 'Asset scope denied' });
+            return;
+          }
         }
         try {
           const registeredDevice = normalizeRegisteredDeviceCatalog(
@@ -2300,7 +2277,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               viewerEmail: participantEmail,
               localOwnerEmail,
               recipientEmails: [],
-              workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
             })
           ) {
             res.status(403).json({ error: 'Session access denied' });
@@ -2308,7 +2284,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
           req.authorizedViewedUpdate = Object.freeze({
             deviceId: requestedDeviceId,
-            workspaceId: requestedWorkspaceId,
             agentId,
             sessionId,
             participantEmail,
@@ -2324,14 +2299,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           ) {
             req.authorizedSessionEventScope = {
               deviceId: requestedDeviceId,
-              workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
               canAccessAttention: input => {
                 try {
                   return canReceiveSessionAttention(attentionStorage, {
                     ...input,
                     viewerEmail: req.remoteUser?.email ?? '',
                     localOwnerEmail,
-                    workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
                   });
                 } catch {
                   return false;
@@ -2368,7 +2341,6 @@ export const mcpSecurity = createRemoteAccessSecurityMiddleware('mcp');
 
 export const __testOnly__ = {
   extractRequestedWorkspaceId,
-  hasConflictingToolWorkspace,
   extractExplicitBodyAgentId,
   extractScopedRemoteBrowserRouteIds,
   getTrustedWorkspaceEmailSessionIdentity,

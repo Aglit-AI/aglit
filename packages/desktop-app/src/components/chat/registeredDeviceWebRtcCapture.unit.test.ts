@@ -19,7 +19,6 @@ jest.mock('./registeredDeviceNativeVideo', () => ({
 
 const target = {
   registeredDeviceId: 'phone-1',
-  workspaceId: 'workspace-1',
   primaryLaptopDeviceId: 'laptop-1',
   agentId: 'agent-1',
   chatSessionId: 'chat-1',

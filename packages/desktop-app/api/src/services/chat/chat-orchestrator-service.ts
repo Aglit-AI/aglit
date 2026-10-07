@@ -1,4 +1,5 @@
 import type { EventEmitter } from 'events';
+import { NATIVE_MAILBOX_RECOVERY_PROMPT } from './native-mailbox-continuation';
 import {
   findOrphanedProviderReplacements,
   isBoundOrphanGrokProcess,
@@ -162,6 +163,7 @@ import {
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
+import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp } from './pending-todo-follow-up';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
   sessionIds?: readonly string[];
@@ -2570,8 +2572,6 @@ const getTimelineToolAction = (entry: SessionTimelineLogEntry): string => {
 const isVisibleUserRequestEntry = (entry: SessionTimelineLogEntry): boolean =>
   entry.role === 'user' &&
   entry.hidden !== true &&
-  entry.hidden_from_conversation !== true &&
-  entry.hiddenFromConversation !== true &&
   typeof entry.content === 'string' &&
   entry.content.trim().length > 0;
 
@@ -7039,6 +7039,39 @@ export class ChatOrchestratorService {
               sessionId,
               input: commandSpec.codexNativeInput,
               mailbox: container.resolve(PendingUserMessageService),
+              onTurnCompleted: async () => {
+                const initialConfig = readSessionConfig(sessionPath);
+                const runId = typeof initialConfig?.taskRunId === 'string' ? initialConfig.taskRunId : null;
+                const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
+                const { PausedToolService } = await import('../agent/paused-tool-service');
+                // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
+                const config = readSessionConfig(sessionPath);
+                const entry = Array.from(activeProviderInvocations.values()).find(value =>
+                  value.agentId === agentId && value.sessionId === sessionId && value.pid === handle.pid);
+                // Inspect approvals directly: inspection failures must fail closed. The recovery
+                // sweep's best-effort helper is deliberately not sufficient for a new input turn.
+                const pendingApproval = container.resolve(PausedToolService)
+                  .listPendingApprovalSessionIds().includes(sessionId);
+                if (!canQueuePendingTodoFollowUp({
+                  userStopped: wasSessionUserCancelled(sessionId) ||
+                    isSessionPersistentlyTerminal(sessionId, agentId, sessionPath),
+                  released: !entry || isSessionProviderExplicitlyReleased(sessionId),
+                  paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
+                    (runId !== null && (!run || run.sessionId !== sessionId || run.state !== 'running' ||
+                      (run.providerPid !== null && run.providerPid !== handle.pid) ||
+                      (run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))) ||
+                    config?.taskRunId !== initialConfig?.taskRunId,
+                  awaitingInput: entry?.awaitingUserMessage === true ||
+                    wasSessionClarificationRequested(sessionId),
+                  pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
+                  pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
+                  subInvocation: request.isSubInvocation === true || entry?.prewarm === true,
+                })) return;
+                queuePendingTodoFollowUp({ agentId, sessionId, sessionPath,
+                  mailbox: container.resolve(PendingUserMessageService),
+                  emit: event => emitEventToSession(sessionId, event),
+                });
+              },
             },
           }
         : {}),
@@ -7402,7 +7435,7 @@ export class ChatOrchestratorService {
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
         const continuationMessage = hasQueuedFollowUps
-          ? 'Continue this existing native conversation. Follow-ups arrived before the previous process exited. Call p1_system wait with seconds=1 to receive the durable mailbox before taking further action. Handle every queued message in arrival order, distinguishing reviewer feedback from human direction.'
+          ? NATIVE_MAILBOX_RECOVERY_PROMPT
           : `The previous provider process was interrupted. Recovery attempt ${attemptNumber} of ${maxAttempts}. ` +
             `Continue the existing request from its latest checkpoint and preserve completed work. ` +
             `Use tools to advance the next useful outcome, or report a concrete blocker. ` +

@@ -16,7 +16,7 @@ if [[ -z "${ENGINE}" ]]; then
 fi
 
 IMAGE="${LINUX_GUI_IMAGE:-docker.io/library/node:20-bullseye}"
-ARTIFACT_DIR="${LINUX_GUI_ARTIFACT_DIR:-linux-artifacts}"
+ARTIFACT_DIR="${LINUX_GUI_ARTIFACT_DIR:-agents/artifacts/linux-gui}"
 HOST_ARTIFACT_DIR="$(pwd)/${ARTIFACT_DIR}"
 mkdir -p "${HOST_ARTIFACT_DIR}"
 

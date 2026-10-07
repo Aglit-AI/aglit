@@ -97,7 +97,6 @@ describe('TaskTool', () => {
       id: 'email-milly-task',
       name: 'Milly inbox',
       status: 'active',
-      workspaceId: 'demo-workspace',
       trigger: [
         {
           type: 'email',
@@ -124,8 +123,7 @@ describe('TaskTool', () => {
     let tool: TaskTool;
     beforeEach(() => {
       mockResolveWorkspaceScope.mockResolvedValue({
-        workspaceId: 'demo-workspace',
-        workspaceIdSource: 'session',
+        workspaceIdSource: 'device',
         defaultWorkspaceId: 'demo-workspace',
       });
       mockGetManagedWorkspaceDeviceAssignments.mockResolvedValue([]);
@@ -167,7 +165,6 @@ describe('TaskTool', () => {
         {
           taskId: task.id,
           agentId: context.agentId,
-          workspaceId: task.workspaceId,
           recipientEmail: args.recipientEmail,
         },
         expect.any(Object)
@@ -179,7 +176,6 @@ describe('TaskTool', () => {
         mailboxEmail: 'allen@aglit.ai',
         replyAlias: 'milly@aglit.ai',
         agentName: 'Milly',
-        workspaceId: task.workspaceId,
         emailTaskId: task.id,
       });
     });

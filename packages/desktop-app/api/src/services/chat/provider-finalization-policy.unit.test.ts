@@ -238,10 +238,10 @@ describe('provider finalization recovery policy', () => {
     expect(
       isVisibleAssistantReplyEntry({
         role: 'assistant',
-        content: 'Hidden recovery text',
-        hiddenFromConversation: true,
+        content: 'Recovery text',
+        metadata: { hiddenFromConversation: true },
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('treats a successful respond_to_user tool as the durable handoff', () => {

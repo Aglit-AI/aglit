@@ -43,7 +43,6 @@ jest.mock('../dialog/chatDialogStateLiveStreams', () => ({
 const scope = {
   agentId: 'agent',
   sessionId: 'session',
-  workspaceId: 'workspace',
 };
 const stream = {
   agentId: 'agent',
@@ -130,7 +129,7 @@ it('recovers the exact published target after a chat reload', async () => {
       ...scope,
     })
   );
-  expect(getLiveStreamState).toHaveBeenCalledWith('session', 'agent', 'workspace', undefined);
+  expect(getLiveStreamState).toHaveBeenCalledWith('session', 'agent', undefined);
   expect(hydrateStreams).toHaveBeenCalledWith('session', [stream], 'agent');
 });
 it('does not adopt a foreign target returned during recovery', async () => {
@@ -302,7 +301,7 @@ it('selects the authorized employee device before focusing its exact tab', async
   );
   expect(
     useParticipantDesktopSelectionStore.getState().selections[
-      JSON.stringify([origin.sessionId, origin.agentId, origin.workspaceId, origin.deviceId])
+      JSON.stringify([origin.sessionId, origin.agentId, origin.deviceId])
     ]
   ).toBe('employee-device');
   expect(select).toHaveBeenCalledWith({
@@ -322,7 +321,7 @@ it('parses an explicit device reference while preserving legacy links', () => {
     deviceId: 'device-2',
   });
 });
-it.each(['', '%2Fetc', '%ZZ', 'device&deviceId=other', 'device&workspaceId=other'])(
+it.each(['', '%2Fetc', '%ZZ', 'device&deviceId=other', 'device&deviceId=device'])(
   'rejects malformed or ambiguous device references %s',
   deviceId => {
     expect(
@@ -381,7 +380,6 @@ it('loads an explicitly authorized device instead of using a same-id cached reso
   expect(getLiveStreamState).toHaveBeenCalledWith(
     'session',
     'agent',
-    'workspace',
     'employee-device'
   );
 });

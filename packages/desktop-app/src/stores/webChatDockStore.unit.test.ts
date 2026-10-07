@@ -29,15 +29,13 @@ const CHAT_COUNT_ABOVE_FORMER_LIMIT = 7;
 
 const chat = (
   sessionId: string,
-  deviceId: string | null,
-  workspaceId: string | null
+  deviceId: string | null
 ): MiniChatDescriptor => ({
   sessionId,
   agentId: `agent-${sessionId}`,
   title: sessionId,
   participants: [{ id: `agent-${sessionId}`, name: sessionId }],
   deviceId,
-  workspaceId,
 });
 
 describe('resolveMiniChatTitle', () => {
@@ -55,15 +53,14 @@ describe('resolveMiniChatTitle', () => {
 });
 
 describe('filterDockChatsForEmployee', () => {
-  const agleChat = chat('agle-1', 'device-agle', 'workspace-1');
-  const agleChatTwo = chat('agle-2', 'device-agle', 'workspace-1');
-  const myraChat = chat('myra-1', 'device-myra', 'workspace-1');
+  const agleChat = chat('agle-1', 'device-agle');
+  const agleChatTwo = chat('agle-2', 'device-agle');
+  const myraChat = chat('myra-1', 'device-myra');
 
   it('shows only chats opened for the selected employee', () => {
     expect(
       filterDockChatsForEmployee([agleChat, agleChatTwo, myraChat], {
         deviceId: 'device-agle',
-        workspaceId: 'workspace-1',
       }).map(item => item.sessionId)
     ).toEqual(['agle-1', 'agle-2']);
   });
@@ -73,13 +70,11 @@ describe('filterDockChatsForEmployee', () => {
     expect(
       filterDockChatsForEmployee(chats, {
         deviceId: 'device-myra',
-        workspaceId: 'workspace-1',
       }).map(item => item.sessionId)
     ).toEqual(['myra-1']);
     expect(
       filterDockChatsForEmployee(chats, {
         deviceId: 'device-agle',
-        workspaceId: 'workspace-1',
       }).map(item => item.sessionId)
     ).toEqual(['agle-1']);
   });
@@ -88,7 +83,6 @@ describe('filterDockChatsForEmployee', () => {
     expect(
       filterDockChatsForEmployee([agleChat, agleChatTwo, myraChat], {
         deviceId: 'device-agle',
-        workspaceId: 'workspace-1',
         excludeSessionId: 'agle-1',
       }).map(item => item.sessionId)
     ).toEqual(['agle-2']);
@@ -96,20 +90,19 @@ describe('filterDockChatsForEmployee', () => {
 
   it('does not hide another employee when one employee has many chats', () => {
     const overflow = Array.from({ length: CHAT_COUNT_ABOVE_FORMER_LIMIT }, (_, index) =>
-      chat(`agle-${index}`, 'device-agle', 'workspace-1')
+      chat(`agle-${index}`, 'device-agle')
     );
     expect(
       filterDockChatsForEmployee([...overflow, myraChat], {
         deviceId: 'device-myra',
-        workspaceId: 'workspace-1',
       }).map(item => item.sessionId)
     ).toEqual(['myra-1']);
   });
 });
 
 describe('filterUniversalDockChats', () => {
-  const agleChat = chat('agle-1', 'device-agle', 'workspace-1');
-  const myraChat = chat('myra-1', 'device-myra', 'workspace-2');
+  const agleChat = chat('agle-1', 'device-agle');
+  const myraChat = chat('myra-1', 'device-myra');
 
   it('keeps chats visible across employee scopes', () => {
     expect(filterUniversalDockChats([agleChat, myraChat]).map(item => item.sessionId)).toEqual([
@@ -129,14 +122,14 @@ describe('filterUniversalDockChats', () => {
   it('shows prior authorized chats during a new employee check without exposing that employee', () => {
     expect(
       filterUniversalDockChats([agleChat, myraChat], {
-        authorizedScopes: [{ deviceId: 'device-agle', workspaceId: 'workspace-1' }],
+        authorizedScopes: [{ deviceId: 'device-agle',  }],
       }).map(item => item.sessionId)
     ).toEqual(['agle-1']);
     expect(
       filterUniversalDockChats([agleChat, myraChat], {
         authorizedScopes: [
-          { deviceId: 'device-agle', workspaceId: 'workspace-1' },
-          { deviceId: 'device-myra', workspaceId: 'workspace-2' },
+          { deviceId: 'device-agle',  },
+          { deviceId: 'device-myra',  },
         ],
       }).map(item => item.sessionId)
     ).toEqual(['agle-1', 'myra-1']);
@@ -149,7 +142,7 @@ describe('filterUniversalDockChats', () => {
 
   it('keeps all chats mounted across employee scopes', () => {
     const chats = Array.from({ length: CHAT_COUNT_ABOVE_FORMER_LIMIT }, (_, index) =>
-      chat(`session-${index}`, `device-${index}`, 'workspace-1')
+      chat(`session-${index}`, `device-${index}`)
     );
 
     expect(filterUniversalDockChats(chats)).toEqual(chats);
@@ -170,7 +163,7 @@ describe('filterUniversalDockChats', () => {
         excludeIdentity: opened.find(item => item.sessionId === 'agle-1'),
       }).map(item => item.sessionId)
     ).toEqual(['myra-1']);
-    expect(opened[1]).toMatchObject({ deviceId: 'device-agle', workspaceId: 'workspace-1' });
+    expect(opened[1]).toMatchObject({ deviceId: 'device-agle',  });
   });
 });
 
@@ -210,8 +203,8 @@ describe('web chat dock persistence', () => {
   });
 
   it('restores each scoped chat once while keeping its position and minimized state', () => {
-    const first = { ...chat('duplicate', 'device-agle', 'workspace-1'), minimized: true };
-    const other = chat('other', 'device-mike', 'workspace-1');
+    const first = { ...chat('duplicate', 'device-agle'), minimized: true };
+    const other = chat('other', 'device-mike');
     const differentOwner = { ...first, deviceId: 'device-mike' };
     window.localStorage.setItem(
       DOCK_STORAGE_KEY,
@@ -226,8 +219,8 @@ describe('web chat dock persistence', () => {
   it.each(['manual', 'batch', 'attention', 'update', 'replace'] as const)(
     'repairs duplicate scoped descriptors on %s while keeping other owners distinct',
     action => {
-      const first = chat('duplicate', 'device-agle', 'workspace-1');
-      const other = chat('other', 'device-mike', 'workspace-1');
+      const first = chat('duplicate', 'device-agle');
+      const other = chat('other', 'device-mike');
       const differentOwner = { ...first, deviceId: 'device-mike' };
       const candidates = [first, other, { ...first }, differentOwner];
       useWebChatDockStore.setState({ chats: candidates });
@@ -252,12 +245,12 @@ describe('web chat dock persistence', () => {
 
   it('opens coordination and run sessions of one task in one window at the saved position', () => {
     const original = {
-      ...chat('coordination', 'device-agle', 'workspace-1'),
+      ...chat('coordination', 'device-agle'),
       agentId: 'agle',
       taskId: 'task-2673',
     };
     const run = { ...original, sessionId: 'scheduled-run' };
-    const other = chat('other', 'device-mike', 'workspace-1');
+    const other = chat('other', 'device-mike');
     const store = useWebChatDockStore.getState();
     store.openChats([original, other]);
     store.openChat(run);
@@ -272,9 +265,9 @@ describe('web chat dock persistence', () => {
     expect(readPersistedChats(ACCOUNT_A)).toHaveLength(2);
   });
 
-  it('restores one task window without combining employees, workspaces or agents', () => {
+  it('restores one task window without combining employees or agents', () => {
     const original = {
-      ...chat('coordination', 'device-agle', 'workspace-1'),
+      ...chat('coordination', 'device-agle'),
       agentId: 'agle',
       taskId: 'task-2673',
       minimized: true,
@@ -282,18 +275,17 @@ describe('web chat dock persistence', () => {
     const run = { ...original, sessionId: 'scheduled-run', minimized: false };
     const distinct = [
       { ...run, deviceId: 'device-mike' },
-      { ...run, workspaceId: 'workspace-2' },
       { ...run, agentId: 'mike' },
     ];
     window.localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify([original, run, ...distinct]));
     expect(readPersistedChats(ACCOUNT_A)).toMatchObject([original, ...distinct]);
     useWebChatDockStore.getState().replaceSavedChats([original, run, ...distinct]);
-    expect(useWebChatDockStore.getState().chats).toHaveLength(4);
+    expect(useWebChatDockStore.getState().chats).toHaveLength(3);
   });
 
   it('collapses task windows when hydration supplies their shared task identity', () => {
     const original = {
-      ...chat('coordination', 'device-agle', 'workspace-1'),
+      ...chat('coordination', 'device-agle'),
       agentId: 'agle',
       taskId: 'task-2673',
     };
@@ -306,7 +298,7 @@ describe('web chat dock persistence', () => {
 
   it('hides a task run dock window when its coordination session is expanded', () => {
     const original = {
-      ...chat('coordination', 'device-agle', 'workspace-1'),
+      ...chat('coordination', 'device-agle'),
       agentId: 'agle',
       taskId: 'task-2673',
     };
@@ -318,7 +310,6 @@ describe('web chat dock persistence', () => {
     expect(
       filterDockChatsForEmployee([run], {
         deviceId: original.deviceId,
-        workspaceId: original.workspaceId,
         excludeIdentity: original,
       })
     ).toEqual([]);
@@ -326,7 +317,7 @@ describe('web chat dock persistence', () => {
 
   it('merges both session and task matches when an opened chat gains its task identity', () => {
     const original = {
-      ...chat('coordination', 'device-agle', 'workspace-1'),
+      ...chat('coordination', 'device-agle'),
       agentId: 'agle',
       taskId: 'task-2673',
     };
@@ -340,12 +331,12 @@ describe('web chat dock persistence', () => {
 
   it('keeps opened and minimized chats separate when the signed-in account changes', () => {
     const store = useWebChatDockStore.getState();
-    store.openChat(chat('allen-chat', 'device-agle', 'workspace-1'));
+    store.openChat(chat('allen-chat', 'device-agle'));
     store.updateChat('allen-chat', { minimized: true });
 
     store.setAccountScope(ACCOUNT_B);
     expect(useWebChatDockStore.getState().chats).toEqual([]);
-    store.openChat(chat('brian-chat', 'device-agle', 'workspace-1'));
+    store.openChat(chat('brian-chat', 'device-agle'));
     expect(readPersistedChats(ACCOUNT_A)).toEqual([
       expect.objectContaining({ sessionId: 'allen-chat', minimized: true }),
     ]);
@@ -364,12 +355,12 @@ describe('web chat dock persistence', () => {
   it('ignores the old browser-wide dock and does not persist without an account', () => {
     window.localStorage.setItem(
       'aglit:web-chat-dock:v1',
-      JSON.stringify([chat('old-chat', 'device-a', 'workspace-1')])
+      JSON.stringify([chat('old-chat', 'device-a')])
     );
     useWebChatDockStore.getState().setAccountScope(ACCOUNT_B);
     expect(useWebChatDockStore.getState().chats).toEqual([]);
     useWebChatDockStore.getState().setAccountScope(null);
-    useWebChatDockStore.getState().openChat(chat('anonymous-chat', 'device-a', 'workspace-1'));
+    useWebChatDockStore.getState().openChat(chat('anonymous-chat', 'device-a'));
     expect(readPersistedChats(ACCOUNT_A)).toEqual([]);
     expect(readPersistedChats(ACCOUNT_B)).toEqual([]);
   });
@@ -381,7 +372,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('does not carry attention dismissals into another account', async () => {
-    const descriptor = chat('shared-session-id', 'device-a', 'workspace-1');
+    const descriptor = chat('shared-session-id', 'device-a');
     const store = useWebChatDockStore.getState();
     store.openChat(descriptor);
     await store.closeChat(descriptor.sessionId);
@@ -400,7 +391,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('closes locally even when receipt hydration is unavailable', async () => {
-    const target = chat('missing-receipt', 'device-agle', 'workspace-1');
+    const target = chat('missing-receipt', 'device-agle');
     useWebChatDockStore.getState().openChat(target);
     expect(await useWebChatDockStore.getState().closeChat(target.sessionId, target)).toBe(true);
     expect(useWebChatDockStore.getState().chats).toEqual([]);
@@ -410,7 +401,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('closes an unread card immediately and acknowledges the clicked revision', async () => {
-    const target = chat('unread-receipt', 'device-agle', 'workspace-1');
+    const target = chat('unread-receipt', 'device-agle');
     const state = {
       participantKey: 'participant-a',
       latestRevision: 'revision-1',
@@ -429,7 +420,6 @@ describe('web chat dock persistence', () => {
         sessionId: target.sessionId,
         agentId: target.agentId,
         deviceId: target.deviceId,
-        workspaceId: target.workspaceId,
       },
       { action: 'close', revision: 'revision-1', expectedParticipantKey: 'participant-a' }
     );
@@ -439,8 +429,8 @@ describe('web chat dock persistence', () => {
   });
 
   it('preserves saved window order when existing chats are reopened in another order', () => {
-    const first = chat('first', 'device-mike', 'workspace-1');
-    const second = chat('second', 'device-agle', 'workspace-1');
+    const first = chat('first', 'device-mike');
+    const second = chat('second', 'device-agle');
     useWebChatDockStore.getState().openChats([first, second]);
     useWebChatDockStore.getState().openChat(first);
     useWebChatDockStore.getState().openChats([second, first]);
@@ -458,7 +448,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('requests each explicit open without changing order or replaying stale acknowledgements', () => {
-    const first = chat('same-session', 'device-mike', 'workspace-1');
+    const first = chat('same-session', 'device-mike');
     const second = { ...first, deviceId: 'device-agle' };
     const store = useWebChatDockStore.getState();
     store.openChats([first, second]);
@@ -485,7 +475,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('keeps distinct authenticated owners when their session IDs collide', () => {
-    const first = chat('session-a', 'device-mike', 'workspace-a');
+    const first = chat('session-a', 'device-mike');
     const second = { ...first, deviceId: 'device-a' };
     const store = useWebChatDockStore.getState();
     store.openChat(first);
@@ -499,7 +489,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('rejects an incomplete authenticated owner handoff without changing the saved scope', () => {
-    const owner = chat('session-a', 'device-a', 'workspace-a');
+    const owner = chat('session-a', 'device-a');
     const store = useWebChatDockStore.getState();
     store.openChat(owner);
     store.openChat({ ...owner, deviceId: null }, { authenticatedOwner: true });
@@ -507,7 +497,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('keeps employee participants when an attention event only identifies the manager', () => {
-    const descriptor = chat('manager-chat', 'device-mike', 'workspace-1');
+    const descriptor = chat('manager-chat', 'device-mike');
     const participants = [
       { id: 'mike', name: 'Mike', imageUrl: null },
       { id: 'agle', name: 'Agle', imageUrl: null },
@@ -526,9 +516,9 @@ describe('web chat dock persistence', () => {
 
   it('keeps minimized attention in the dock until explicitly opened', () => {
     const store = useWebChatDockStore.getState();
-    store.openChat(chat('already-open', 'device-a', 'workspace-a'));
+    store.openChat(chat('already-open', 'device-a'));
     store.openAttentionChat(
-      { ...chat('delegated', 'device-b', 'workspace-a'), minimized: true },
+      { ...chat('delegated', 'device-b'), minimized: true },
       {
         eventKey: 'new-delegation',
         occurredAt: Date.now(),
@@ -542,9 +532,9 @@ describe('web chat dock persistence', () => {
       useWebChatDockStore.getState().chats.find(item => item.sessionId === 'delegated')?.minimized
     ).toBe(true);
     store.updateChat('delegated', { minimized: true });
-    store.openChat(chat('delegated', 'device-b', 'workspace-a'));
+    store.openChat(chat('delegated', 'device-b'));
     store.openAttentionChat(
-      { ...chat('delegated', 'device-b', 'workspace-a'), minimized: true },
+      { ...chat('delegated', 'device-b'), minimized: true },
       {
         eventKey: 'later-delegation-update',
         occurredAt: Date.now() + 1,
@@ -556,7 +546,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('preserves a manually minimized chat when a same-employee notification asks to expand it', () => {
-    const descriptor = chat('manual-minimized', 'device-a', 'workspace-a');
+    const descriptor = chat('manual-minimized', 'device-a');
     const store = useWebChatDockStore.getState();
     store.openChat(descriptor);
     store.updateChat(descriptor.sessionId, { minimized: true });
@@ -568,8 +558,8 @@ describe('web chat dock persistence', () => {
   });
 
   it('restores saved open or minimized state after refresh', () => {
-    const open = chat('session-open-on-refresh', 'device-agle', 'workspace-1');
-    const minimized = chat('session-min-on-refresh', 'device-agle', 'workspace-1');
+    const open = chat('session-open-on-refresh', 'device-agle');
+    const minimized = chat('session-min-on-refresh', 'device-agle');
     useWebChatDockStore.getState().openChats([open, minimized]);
     useWebChatDockStore.getState().updateChat(minimized.sessionId, { minimized: true });
 
@@ -580,7 +570,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('persists minimized mini chats so a refresh restores the bar state', () => {
-    const descriptor = chat('session-min', 'device-agle', 'workspace-1');
+    const descriptor = chat('session-min', 'device-agle');
     useWebChatDockStore.getState().openChat(descriptor);
     useWebChatDockStore.getState().updateChat('session-min', { minimized: true });
 
@@ -597,7 +587,7 @@ describe('web chat dock persistence', () => {
 
   it('keeps a task-backed title when a dock chat is normalized and persisted', () => {
     useWebChatDockStore.getState().openChat({
-      ...chat('session-task', 'device-agle', 'workspace-1'),
+      ...chat('session-task', 'device-agle'),
       title: 'Repair customer invoice export',
       taskId: 'task-123',
       hasExplicitTitle: false,
@@ -626,7 +616,7 @@ describe('web chat dock persistence', () => {
   });
 
   it('expands a minimized mini chat when it is opened again', () => {
-    const descriptor = chat('session-open', 'device-agle', 'workspace-1');
+    const descriptor = chat('session-open', 'device-agle');
     useWebChatDockStore.getState().openChat(descriptor);
     useWebChatDockStore.getState().updateChat('session-open', { minimized: true });
     useWebChatDockStore.getState().openChat(descriptor);
@@ -639,7 +629,7 @@ describe('web chat dock persistence', () => {
 
   it('keeps every unscoped chat as more are opened', () => {
     for (let index = 0; index < CHAT_COUNT_ABOVE_FORMER_LIMIT; index += 1) {
-      useWebChatDockStore.getState().openChat(chat(`session-${index}`, null, null));
+      useWebChatDockStore.getState().openChat(chat(`session-${index}`, null));
     }
 
     expect(useWebChatDockStore.getState().chats.map(item => item.sessionId)).toEqual(
@@ -650,7 +640,7 @@ describe('web chat dock persistence', () => {
 
 it('cannot move an already opened chat by reopening or bulk-opening it under another selector', () => {
   useWebChatDockStore.setState({ chats: [] });
-  const original = chat('pinned-session', 'mike-device', 'team');
+  const original = chat('pinned-session', 'mike-device');
   useWebChatDockStore.getState().openChat(original);
   useWebChatDockStore.getState().openChat({ ...original, deviceId: 'agle-device' });
   useWebChatDockStore.getState().openChats([{ ...original, deviceId: 'miki-device' }]);
@@ -662,12 +652,12 @@ it('cannot move an already opened chat by reopening or bulk-opening it under ano
   ).toBe('mike-device');
 });
 
-it('isolates colliding employees, teams and agents through actions, reload and revoked access', async () => {
+it('isolates colliding employees and agents through actions, reload and revoked access', async () => {
   window.localStorage.clear();
   useWebChatDockStore.setState({ accountScopeKey: ACCOUNT_A, chats: [], viewedUpdates: {} });
-  const a = chat('collision', 'device-a', 'team-a');
+  const a = chat('collision', 'device-a');
   const b = { ...a, deviceId: 'device-b', title: 'Employee B' };
-  const c = { ...a, workspaceId: 'team-b', title: 'Team B' };
+  const c = { ...a, deviceId: 'device-c', title: 'Employee C' };
   const d = { ...a, agentId: 'another-agent', title: 'Another agent' };
   const store = useWebChatDockStore.getState();
   store.openChats([a, b, c, d]);
@@ -676,7 +666,7 @@ it('isolates colliding employees, teams and agents through actions, reload and r
   expect(useWebChatDockStore.getState().chats.map(item => [item.title, item.minimized])).toEqual([
     ['Only A', true],
     ['Employee B', false],
-    ['Team B', false],
+    ['Employee C', false],
     ['Another agent', false],
   ]);
   expect(await store.closeChat('collision')).toBe(false);
@@ -684,7 +674,7 @@ it('isolates colliding employees, teams and agents through actions, reload and r
   expect(filterUniversalDockChats(opened, { excludeIdentity: a })).toMatchObject([b, c, d]);
   expect(
     filterUniversalDockChats(opened, {
-      authorizedScopes: [{ deviceId: 'device-a', workspaceId: 'team-a' }],
+      authorizedScopes: [{ deviceId: 'device-a',  }],
     })
   ).toHaveLength(2);
   store.setAccountScope(ACCOUNT_B);
@@ -694,7 +684,7 @@ it('isolates colliding employees, teams and agents through actions, reload and r
   expect(await store.closeChat(a.sessionId, a)).toBe(true);
   expect(useWebChatDockStore.getState().chats.map(item => item.title)).toEqual([
     'Employee B',
-    'Team B',
+    'Employee C',
     'Another agent',
   ]);
   expect(store.openAttentionChat(b, { eventKey: 'other-owner-event', occurredAt: 1 })).toBe(
@@ -707,14 +697,13 @@ it('isolates colliding employees, teams and agents through actions, reload and r
 
 it('never assigns an unknown persisted identity to a newly authenticated scope', () => {
   useWebChatDockStore.setState({ accountScopeKey: ACCOUNT_A, chats: [] });
-  const legacy = chat('legacy', null, null);
-  const known = { ...legacy, deviceId: 'device-a', workspaceId: 'team-a' };
+  const legacy = chat('legacy', null);
+  const known = { ...legacy, deviceId: 'device-a',  };
   useWebChatDockStore.getState().openChat(legacy);
   useWebChatDockStore.getState().openChat(known, { authenticatedOwner: true });
   expect(useWebChatDockStore.getState().chats).toHaveLength(2);
   expect(useWebChatDockStore.getState().chats[0]).toMatchObject({
     deviceId: null,
-    workspaceId: null,
   });
 });
 
@@ -731,8 +720,8 @@ describe('account dock synchronization across browser tabs', () => {
   };
 
   it('reflects another tab opening, minimizing and closing chats from different computers', () => {
-    const milly = chat('milly-chat', 'milly', 'team');
-    const mike = chat('mike-chat', 'mike', 'team');
+    const milly = chat('milly-chat', 'milly');
+    const mike = chat('mike-chat', 'mike');
     receive(ACCOUNT_A, [milly, mike]);
     expect(useWebChatDockStore.getState().chats.map(chat => chat.sessionId)).toEqual([
       'milly-chat',
@@ -746,8 +735,8 @@ describe('account dock synchronization across browser tabs', () => {
   });
 
   it('ignores another account and clears layout after shared storage removal', () => {
-    receive(ACCOUNT_A, [chat('mine', 'milly', 'team')]);
-    receive(ACCOUNT_B, [chat('theirs', 'mike', 'team')]);
+    receive(ACCOUNT_A, [chat('mine', 'milly')]);
+    receive(ACCOUNT_B, [chat('theirs', 'mike')]);
     expect(useWebChatDockStore.getState().chats.map(chat => chat.sessionId)).toEqual(['mine']);
     localStorage.removeItem(DOCK_STORAGE_KEY);
     window.dispatchEvent(

@@ -888,6 +888,11 @@ fi
 
 release_remote_lock() {
   run_host_shell "
+recovery_lock=\"\$HOME/.aglit-vm-recovery/operation.lock\"
+if [ -f \"\$recovery_lock/deploy_id\" ] && [ \"\$(cat \"\$recovery_lock/deploy_id\")\" = '$deploy_id' ]; then
+  rm -f \"\$recovery_lock/deploy_id\"
+  rmdir \"\$recovery_lock\"
+fi
 if [ ! -f '$remote_lock_dir/deploy_id' ] || [ \"\$(cat '$remote_lock_dir/deploy_id' 2>/dev/null || true)\" = '$deploy_id' ]; then
   rm -rf '$remote_lock_dir'
 fi
@@ -1284,6 +1289,8 @@ mkdir -p '$host_payload_cache_root'
 " >/dev/null
 acquire_remote_lock
 trap 'cleanup_remote_host_stage; release_remote_lock' EXIT INT TERM ERR
+# The minute poller and deployments share an atomic physical-host gate.
+run_host_shell "set -eu; umask 077; mkdir -p \"\$HOME/.aglit-vm-recovery\"; mkdir \"\$HOME/.aglit-vm-recovery/operation.lock\"; printf '%s' '$deploy_id' > \"\$HOME/.aglit-vm-recovery/operation.lock/deploy_id\""
 run_host_shell "rm -rf '$DEPLOY_ROOT/$deploy_id'" >/dev/null
 prune_remote_host_deploy_cache
 ensure_remote_host_disk_headroom
@@ -3042,6 +3049,10 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    aglit_types_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'types')
+    if not os.path.isdir(aglit_types_package):
+        raise RuntimeError('Managed host runtime payload is missing its current shared types package')
+    runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
@@ -3713,17 +3724,27 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
         timeout=900,
     )
 
-def record_guest_current_generation(vm_name, slug, app_path):
-    # Promotion and handoff verification have completed before this call. Use the
-    # retention helper's lock to atomically retain the previous known-good payload.
+def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, expected_active_id):
+    # Read back the exact serving generation after handoff; the retention helper
+    # reconciles a retired current marker only with this complete cleanup receipt.
+    status = supervisor_status(vm_name, supervisor_port)
+    supervisor = (status or {}).get('supervisor') or {}
+    active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
+    if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
+            or active.get('status') != 'ready' or active.get('appPath') != app_path
+            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
+        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+    encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
     command = (
         "import base64; exec(compile(base64.b64decode("
         + repr(managed_macos_retention_script_b64)
         + "), '<managed-macos-deploy-retention>', 'exec'))"
     )
     tart_shell(vm_name,
-               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)}",
-               timeout=20)
+               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)} "
+               f"--recover-stale-markers --supervisor-port {q(str(supervisor_port))}",
+               timeout=900)
 
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
@@ -4856,6 +4877,8 @@ def matching_active_generation():
     snapshot = read_status_snapshot()
     active_id = snapshot.get("activeGenerationId")
     active = (snapshot.get("generations") or {}).get(active_id) or {}
+    if (active.get("deployCleanup") or {}).get("status") != "complete":
+        return None
     if (
         active.get("status") != "ready"
         or active.get("desktopCaptureReady") is not True
@@ -4946,7 +4969,7 @@ for attempt in attempts:
                 raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
-            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId") or (parsed.get("deployCleanup") or {}).get("status") != "complete":
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
             print(text)
             success = True
@@ -4959,6 +4982,7 @@ for attempt in attempts:
         if (
             snapshot.get("activeGenerationId") == requested_id
             and active_generation.get("status") in ("ready", "draining")
+            and (active_generation.get("deployCleanup") or {}).get("status") == "complete"
         ):
             print(json.dumps({
                 "success": True,
@@ -4997,7 +5021,7 @@ if not success and last_err:
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, wait_seconds=180):
+def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, expected_active_id, wait_seconds=180):
     deadline = time.time() + max(1, wait_seconds)
     target_norm = os.path.normpath(target_app)
     while time.time() < deadline:
@@ -5012,7 +5036,9 @@ def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, st
             active_main_port = int(active.get('mainPort') or 0)
             active_remote_port = int(active.get('remotePort') or 0)
             if (
-                active_id
+                active_id == expected_active_id
+                and bool(expected_active_id)
+                and (active.get('deployCleanup') or {}).get('status') == 'complete'
                 and active_path == target_norm
                 and health.get('ok') is True
                 and health.get('mainOk') is True
@@ -5521,6 +5547,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canoni
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
+        and int(capabilities.get('verifiedGenerationRetirementVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
         and (int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2 or live_immutable_promotion)
     )
@@ -7137,7 +7164,9 @@ done''',
                         'supervised promotion is live from an immutable generation; '
                         'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
-                record_guest_current_generation(vm_name, slug, generation_app_path)
+                record_guest_current_generation(
+                    vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
+                )
                 install_guest_managed_launch_agent(
                     vm_name,
                     generation_app_path,
@@ -7212,6 +7241,11 @@ done''',
                         (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
                         or {}
                     )
+                    if (recovered_generation.get('deployCleanup') or {}).get('status') != 'complete':
+                        raise RuntimeError(
+                            f'generation_cleanup_incomplete: {requested_generation_id}; '
+                            'preserving the serving generation and in-flight retirement'
+                        )
                     generation_app_path = recovered_generation.get('appPath')
                     if not generation_app_path:
                         raise RuntimeError(
@@ -7223,7 +7257,9 @@ done''',
                         vm_name,
                         requested_generation_id,
                     )
-                    record_guest_current_generation(vm_name, slug, generation_app_path)
+                    record_guest_current_generation(
+                        vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
                                                     canonical_replaced=supervised_canonical_replaced)
                     elapsed_ms = int((time.time() - started_at) * 1000)
@@ -7258,7 +7294,11 @@ done''',
                     supervisor_port,
                     target_app,
                     stage_app,
+                    requested_generation_id,
                 ):
+                    record_guest_current_generation(
+                        vm_name, slug, target_app, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
@@ -8104,6 +8144,10 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    aglit_types_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'types')
+    if not os.path.isdir(aglit_types_package):
+        raise RuntimeError('Managed host runtime payload is missing its current shared types package')
+    runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
@@ -8773,17 +8817,27 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
         timeout=900,
     )
 
-def record_guest_current_generation(vm_name, slug, app_path):
-    # Promotion and handoff verification have completed before this call. Use the
-    # retention helper's lock to atomically retain the previous known-good payload.
+def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, expected_active_id):
+    # Read back the exact serving generation after handoff; the retention helper
+    # reconciles a retired current marker only with this complete cleanup receipt.
+    status = supervisor_status(vm_name, supervisor_port)
+    supervisor = (status or {}).get('supervisor') or {}
+    active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
+    if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
+            or active.get('status') != 'ready' or active.get('appPath') != app_path
+            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
+        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+    encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
     command = (
         "import base64; exec(compile(base64.b64decode("
         + repr(managed_macos_retention_script_b64)
         + "), '<managed-macos-deploy-retention>', 'exec'))"
     )
     tart_shell(vm_name,
-               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)}",
-               timeout=20)
+               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)} "
+               f"--recover-stale-markers --supervisor-port {q(str(supervisor_port))}",
+               timeout=900)
 
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
@@ -9917,6 +9971,8 @@ def matching_active_generation():
     snapshot = read_status_snapshot()
     active_id = snapshot.get("activeGenerationId")
     active = (snapshot.get("generations") or {}).get(active_id) or {}
+    if (active.get("deployCleanup") or {}).get("status") != "complete":
+        return None
     if (
         active.get("status") != "ready"
         or active.get("desktopCaptureReady") is not True
@@ -10007,7 +10063,7 @@ for attempt in attempts:
                 raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
-            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId") or (parsed.get("deployCleanup") or {}).get("status") != "complete":
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
             print(text)
             success = True
@@ -10020,6 +10076,7 @@ for attempt in attempts:
         if (
             snapshot.get("activeGenerationId") == requested_id
             and active_generation.get("status") in ("ready", "draining")
+            and (active_generation.get("deployCleanup") or {}).get("status") == "complete"
         ):
             print(json.dumps({
                 "success": True,
@@ -10058,7 +10115,7 @@ if not success and last_err:
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, wait_seconds=180):
+def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, expected_active_id, wait_seconds=180):
     deadline = time.time() + max(1, wait_seconds)
     target_norm = os.path.normpath(target_app)
     while time.time() < deadline:
@@ -10073,7 +10130,9 @@ def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, st
             active_main_port = int(active.get('mainPort') or 0)
             active_remote_port = int(active.get('remotePort') or 0)
             if (
-                active_id
+                active_id == expected_active_id
+                and bool(expected_active_id)
+                and (active.get('deployCleanup') or {}).get('status') == 'complete'
                 and active_path == target_norm
                 and health.get('ok') is True
                 and health.get('mainOk') is True
@@ -10619,6 +10678,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canoni
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
+        and int(capabilities.get('verifiedGenerationRetirementVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
         and (int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2 or live_immutable_promotion)
     )
@@ -12223,7 +12283,9 @@ done''',
                         'supervised promotion is live from an immutable generation; '
                         'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
-                record_guest_current_generation(vm_name, slug, generation_app_path)
+                record_guest_current_generation(
+                    vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
+                )
                 install_guest_managed_launch_agent(
                     vm_name,
                     generation_app_path,
@@ -12298,6 +12360,11 @@ done''',
                         (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
                         or {}
                     )
+                    if (recovered_generation.get('deployCleanup') or {}).get('status') != 'complete':
+                        raise RuntimeError(
+                            f'generation_cleanup_incomplete: {requested_generation_id}; '
+                            'preserving the serving generation and in-flight retirement'
+                        )
                     generation_app_path = recovered_generation.get('appPath')
                     if not generation_app_path:
                         raise RuntimeError(
@@ -12309,7 +12376,9 @@ done''',
                         vm_name,
                         requested_generation_id,
                     )
-                    record_guest_current_generation(vm_name, slug, generation_app_path)
+                    record_guest_current_generation(
+                        vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
                                                     canonical_replaced=supervised_canonical_replaced)
                     elapsed_ms = int((time.time() - started_at) * 1000)
@@ -12344,7 +12413,11 @@ done''',
                     supervisor_port,
                     target_app,
                     stage_app,
+                    requested_generation_id,
                 ):
+                    record_guest_current_generation(
+                        vm_name, slug, target_app, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
@@ -12496,6 +12569,11 @@ fi
 "
 fi
 
+if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
+  recovery_provision_code="$(cat "$ROOT_DIR/scripts/deploy/provision-managed-vm-recovery.py")"
+  printf '%s' "$GUEST_TARGETS_B64" | node "$ROOT_DIR/scripts/deploy/vm-recovery-install-payload.cjs" \
+    | run_host_shell "python3 -c $(shell_quote "$recovery_provision_code")"
+fi
 trap - ERR
 cleanup_remote_host_stage
 release_remote_lock

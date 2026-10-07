@@ -59,7 +59,7 @@ export const BrowserActionPreview = memo(
           data-browser-action-preview
         >
           {action ? (
-            <div className="break-words font-medium">Action: {action.replaceAll('_', ' ')}</div>
+            <div className="break-words font-medium">Action: {action.replace(/_/g, ' ')}</div>
           ) : null}
           {url ? <div className="break-words text-neutral-700">{url}</div> : null}
           {tab !== undefined && tab !== null ? (

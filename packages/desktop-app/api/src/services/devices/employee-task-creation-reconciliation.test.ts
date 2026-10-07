@@ -5,7 +5,7 @@ import { needsCreationIdentityReconciliation, reconcileCreationIdentity } from '
 const receipt = (): EmployeeTaskReference => ({
   delegation: {
     version: 1, managerEmployeeId: 'manager', employeeId: 'employee',
-    sourceDeviceId: 'source', targetDeviceId: 'target', workspaceId: 'workspace',
+    sourceDeviceId: 'source', targetDeviceId: 'target',
     agentId: 'worker', originSessionId: 'origin', employeeTaskId: 'canonical',
     requestId: 'original-request', canonicalTicketId: 'AGLE-39', canonicalTicketNumber: 39,
   },
@@ -15,7 +15,7 @@ const receipt = (): EmployeeTaskReference => ({
 });
 const proof = (): CallToolResult => ({
   content: [], _meta: { result: { success: true, action: 'get', task: {
-    id: 'canonical', workspaceId: 'workspace', parentTaskId: 'parent',
+    id: 'canonical', parentTaskId: 'parent',
     ticketId: 'AGLE-39', ticketNumber: 39,
     delegatedExecution: {
       role: 'employee', managerEmployeeId: 'manager', managerDeviceId: 'source',
@@ -43,7 +43,7 @@ describe('legacy creation identity reconciliation', () => {
     expect(recover(proof(), repaired)).toBe(repaired);
   });
 
-  it.each(['id', 'workspaceId', 'parentTaskId', 'ticketId', 'ticketNumber'])('rejects mismatched task %s', key => {
+  it.each(['id', 'parentTaskId', 'ticketId', 'ticketNumber'])('rejects mismatched task %s', key => {
     const result = proof();
     (result._meta!.result as any).task[key] = 'wrong';
     expect(() => recover(result)).toThrow('did not verify');

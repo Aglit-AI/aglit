@@ -598,7 +598,6 @@ describe('public chat session TTLs', () => {
       'root-agent',
       'test-api-key',
       {
-        workspaceId: 'ws_demo_workspace',
       } as any
     );
 

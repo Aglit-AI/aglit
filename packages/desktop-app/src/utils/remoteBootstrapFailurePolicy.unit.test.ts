@@ -7,12 +7,12 @@ import {
 } from './remoteBootstrapFailurePolicy';
 
 describe('employee switch shell authorization', () => {
-  const mike = { deviceId: 'mike', workspaceId: 'squad' };
+  const mike = { deviceId: 'mike',  };
 
   it('retains a failure shell only for its previously authorized scope', () => {
     expect(isAuthorizedRemoteScope(mike, mike)).toBe(true);
-    expect(isAuthorizedRemoteScope(mike, { deviceId: 'agle', workspaceId: 'squad' })).toBe(false);
-    expect(isAuthorizedRemoteScope(mike, { deviceId: 'mike', workspaceId: 'private' })).toBe(false);
+    expect(isAuthorizedRemoteScope(mike, { deviceId: 'agle',  })).toBe(false);
+    expect(isAuthorizedRemoteScope(mike, { deviceId: 'mike',  })).toBe(false);
     expect(isAuthorizedRemoteScope(null, mike)).toBe(false);
   });
 
@@ -37,7 +37,7 @@ describe('employee switch shell authorization', () => {
 });
 
 describe('bootstrap revalidation readiness', () => {
-  const currentScope = { deviceId: 'mike-device', workspaceId: 'squad' };
+  const currentScope = { deviceId: 'mike-device',  };
   const ready = {
     authenticated: true,
     runtimeAuthReady: true,
@@ -51,9 +51,9 @@ describe('bootstrap revalidation readiness', () => {
   });
 
   it.each([
-    { currentScope: { deviceId: 'other-device', workspaceId: 'squad' } },
-    { currentScope: { deviceId: 'mike-device', workspaceId: 'other-workspace' } },
-    { currentScope: { deviceId: 'mike-device', workspaceId: null } },
+    { currentScope: { deviceId: 'other-device',  } },
+    { currentScope: { deviceId: 'mike-device',  } },
+    { currentScope: { deviceId: 'mike-device',  } },
     { authenticatedScope: null },
     { authenticated: false },
     { runtimeAuthReady: false },

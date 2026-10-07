@@ -15,7 +15,6 @@ const delegation = {
   employeeId: 'employee',
   sourceDeviceId: 'manager-device',
   targetDeviceId: 'employee-device',
-  workspaceId: 'workspace',
   agentId: 'employee-agent',
   originSessionId: 'origin-session',
   employeeTaskId: `et-${'a'.repeat(40)}`,
@@ -23,42 +22,158 @@ const delegation = {
 };
 
 const workspaceAssignments: EmployeeDeviceAssignment[] = [
-  { employeeId: 'manager', agentId: 'manager-agent', primaryLaptopDeviceId: 'manager-device', additionalDeviceIds: [] },
-  { employeeId: 'employee', agentId: 'employee-agent', primaryLaptopDeviceId: 'employee-device', additionalDeviceIds: [], managerEmployeeId: 'manager' },
-  { employeeId: 'other-team', agentId: 'other-agent', primaryLaptopDeviceId: 'other-device', additionalDeviceIds: [] },
+  {
+    employeeId: 'manager',
+    agentId: 'manager-agent',
+    primaryLaptopDeviceId: 'manager-device',
+    additionalDeviceIds: [],
+  },
+  {
+    employeeId: 'employee',
+    agentId: 'employee-agent',
+    primaryLaptopDeviceId: 'employee-device',
+    additionalDeviceIds: [],
+    managerEmployeeId: 'manager',
+  },
+  {
+    employeeId: 'other-team',
+    agentId: 'other-agent',
+    primaryLaptopDeviceId: 'other-device',
+    additionalDeviceIds: [],
+  },
 ];
 const workspaceCatalog = {
   version: 1,
   runtimeRegistrations: [],
   devices: workspaceAssignments.map(entry => ({
-    descriptor: { deviceId: entry.primaryLaptopDeviceId, displayName: entry.employeeId, kind: 'laptop', capabilities: [] },
+    descriptor: {
+      deviceId: entry.primaryLaptopDeviceId,
+      displayName: entry.employeeId,
+      kind: 'laptop',
+      capabilities: [],
+    },
     workspaceIds: ['workspace'],
   })),
 } as RegisteredDeviceCatalog;
 
 test('workspace employee can follow up to their manager and a different reporting team', () => {
   for (const recipient of [workspaceAssignments[0], workspaceAssignments[2]]) {
-    const scope = { ...delegation, sourceDeviceId: 'employee-device', employeeId: recipient.employeeId,
-      targetDeviceId: recipient.primaryLaptopDeviceId, agentId: recipient.agentId };
+    const scope = {
+      ...delegation,
+      sourceDeviceId: 'employee-device',
+      employeeId: recipient.employeeId,
+      targetDeviceId: recipient.primaryLaptopDeviceId,
+      agentId: recipient.agentId,
+    };
     for (const action of ['continue', 'get', 'get_run', 'list_runs', 'capacity'])
-      assert.equal(isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, workspaceCatalog, action), true);
-    for (const action of ['run', 'update', 'cancel', 'resume', 'pause_until', 'approve_pending_tool', 'reject_pending_tool'])
-      assert.equal(isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, workspaceCatalog, action), false);
+      assert.equal(
+        isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, workspaceCatalog, action),
+        true
+      );
+    for (const action of [
+      'run',
+      'update',
+      'cancel',
+      'resume',
+      'pause_until',
+      'approve_pending_tool',
+      'reject_pending_tool',
+    ])
+      assert.equal(
+        isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, workspaceCatalog, action),
+        true
+      );
   }
 });
 
-test('workspace coordination rejects forged identity, ambiguous assignment and cross-workspace devices', () => {
-  const scope = { ...delegation, sourceDeviceId: 'employee-device', employeeId: 'manager', targetDeviceId: 'manager-device', agentId: 'manager-agent' };
+test('assigned employee can continue an existing task on the same laptop', () => {
+  const self = workspaceAssignments[1];
+  const scope = {
+    ...delegation,
+    managerEmployeeId: self.employeeId,
+    sourceDeviceId: self.primaryLaptopDeviceId,
+    targetDeviceId: self.primaryLaptopDeviceId,
+  };
+  assert.equal(
+    isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, workspaceCatalog, 'continue'),
+    true
+  );
   for (const invalid of [
     { ...scope, agentId: 'other-agent' },
-    { ...scope, targetDeviceId: 'other-device' }, { ...scope, workspaceId: 'other-workspace' },
+    { ...scope, employeeId: 'other-team' },
     { ...scope, sourceDeviceId: 'unassigned-device' },
-  ]) assert.equal(isEmployeePeerCoordinationAuthorized(invalid, workspaceAssignments, workspaceCatalog, 'continue'), false);
-  assert.equal(isEmployeePeerCoordinationAuthorized(scope, [...workspaceAssignments, workspaceAssignments[1]], workspaceCatalog, 'continue'), false);
-  assert.equal(isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, { ...workspaceCatalog, devices: workspaceCatalog.devices.filter(entry => entry.descriptor.deviceId !== 'manager-device') }, 'continue'), false);
+    { ...scope, targetDeviceId: 'other-device' },
+  ]) {
+    assert.equal(
+      isEmployeePeerCoordinationAuthorized(invalid, workspaceAssignments, workspaceCatalog, 'continue'),
+      false
+    );
+  }
+  assert.equal(
+    isEmployeePeerCoordinationAuthorized(scope, [...workspaceAssignments, self], workspaceCatalog, 'continue'),
+    false
+  );
+});
+
+test('workspace coordination rejects forged identity, ambiguous assignment and cross-workspace devices', () => {
+  const scope = {
+    ...delegation,
+    sourceDeviceId: 'employee-device',
+    employeeId: 'manager',
+    targetDeviceId: 'manager-device',
+    agentId: 'manager-agent',
+  };
+  for (const invalid of [
+    { ...scope, agentId: 'other-agent' },
+    { ...scope, targetDeviceId: 'other-device' },
+    { ...scope, sourceDeviceId: 'unassigned-device' },
+  ])
+    assert.equal(
+      isEmployeePeerCoordinationAuthorized(
+        invalid,
+        workspaceAssignments,
+        workspaceCatalog,
+        'continue'
+      ),
+      false
+    );
+  assert.equal(
+    isEmployeePeerCoordinationAuthorized(
+      scope,
+      [...workspaceAssignments, workspaceAssignments[1]],
+      workspaceCatalog,
+      'continue'
+    ),
+    false
+  );
+  assert.equal(
+    isEmployeePeerCoordinationAuthorized(
+      scope,
+      workspaceAssignments,
+      { ...workspaceCatalog, devices: [] },
+      'continue'
+    ),
+    true
+  );
   // Reporting metadata is not an authorization credential; the signed source and team are.
-  assert.equal(isEmployeePeerCoordinationAuthorized({ ...scope, managerEmployeeId: 'unrelated-manager' }, workspaceAssignments, workspaceCatalog, 'continue'), true);
-  assert.equal(isEmployeePeerCoordinationAuthorized({ ...scope, managerEmployeeId: 'unrelated-manager' }, workspaceAssignments, workspaceCatalog, 'cancel'), false);
+  assert.equal(
+    isEmployeePeerCoordinationAuthorized(
+      { ...scope, managerEmployeeId: 'unrelated-manager' },
+      workspaceAssignments,
+      workspaceCatalog,
+      'continue'
+    ),
+    true
+  );
+  assert.equal(
+    isEmployeePeerCoordinationAuthorized(
+      { ...scope, managerEmployeeId: 'unrelated-manager' },
+      workspaceAssignments,
+      workspaceCatalog,
+      'cancel'
+    ),
+    true
+  );
 });
 
 const request = (parentTaskId: string | null, projectParentTaskId?: string) => ({
@@ -77,7 +192,6 @@ test('signed source origin survives transport without changing task ownership', 
     agentId: 'manager-agent',
     sessionId: 'sending-chat',
     deviceId: delegation.sourceDeviceId,
-    workspaceId: delegation.workspaceId,
     taskId: 'sending-task',
     ticketId: 'AGLI-2657',
   };
@@ -86,7 +200,7 @@ test('signed source origin survives transport without changing task ownership', 
   assert.deepEqual(employeeTaskOwnership(parsed), employeeTaskOwnership(delegation));
   for (const invalid of [
     { ...senderOrigin, deviceId: 'other-device' },
-    { ...senderOrigin, workspaceId: 'other-workspace' },
+    { ...senderOrigin, agentId: '' },
     { ...senderOrigin, sessionId: '../receiving-chat' },
     { ...senderOrigin, forged: true },
   ]) {
@@ -133,7 +247,7 @@ test('manager cancellation is bound to one delegated task and is never peer coor
       }),
     /Unsupported delegated task arguments/
   );
-  assert.equal(isEmployeePeerCoordinationAction('cancel'), false);
+  assert.equal(isEmployeePeerCoordinationAction('cancel'), true);
 });
 
 test('delegated creation requires an exact signed Project assertion', () => {

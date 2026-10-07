@@ -40,7 +40,6 @@ import { typedApi } from '../api/desktop-api';
 import {
   buildCanonicalRemoteDevicePath,
   buildCanonicalRemoteDeviceViewPath,
-  buildRemoteAccessViewPath,
   buildRemoteChatPath,
 } from '../config/api';
 import { resolveLocalViewPath } from '../config/app-startup-paths';
@@ -122,7 +121,6 @@ export const Sidebar = memo(function Sidebar({
     state => state.activeContext?.resolvedAgentId ?? null
   );
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
@@ -336,36 +334,6 @@ export const Sidebar = memo(function Sidebar({
         return undefined;
       }
 
-      if (remoteRouteWorkspaceId) {
-        if (view === 'chat' && sessionId?.trim()) {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'chat',
-            sessionId: sessionId.trim(),
-          });
-        }
-        if (view === 'home') {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'home',
-          });
-        }
-        if (view === 'computer') {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'computer',
-          });
-        }
-        if (view === 'terminal' || view === 'container') {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'terminal',
-          });
-        }
-        if (view === 'new-chat') {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'new-chat',
-          });
-        }
-        return undefined;
-      }
-
       if (view === 'home') {
         return buildCanonicalRemoteDevicePath(remoteSidebarDeviceId);
       }
@@ -386,7 +354,7 @@ export const Sidebar = memo(function Sidebar({
       }
       return undefined;
     },
-    [remoteRouteWorkspaceId, remoteScoped, remoteSidebarDeviceId]
+    [remoteScoped, remoteSidebarDeviceId]
   );
   const buildPrimaryItemHref = React.useCallback(
     (item: { key: string; view: View }): string | undefined => {
@@ -484,8 +452,6 @@ export const Sidebar = memo(function Sidebar({
             sessionId,
             agentId,
             deviceId,
-            workspaceId:
-              sourceScope.workspaceId || (route.deviceId === deviceId ? route.workspaceId : null),
             title: summary.title || t('common.sidebar.activeSession'),
             participants: [{ id: agentId, name: resolvedAgentName }],
           });

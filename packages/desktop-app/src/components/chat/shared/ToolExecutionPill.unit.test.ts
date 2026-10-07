@@ -36,6 +36,14 @@ describe('ToolExecutionPill wait presentation', () => {
 });
 
 describe('isToolExecutionHiddenFromPill', () => {
+  it('hides the composer delivery pill even without persisted hidden metadata', () => {
+    expect(
+      isToolExecutionHiddenFromPill({
+        toolId: 'p1_chat',
+        arguments: { action: 'queue_message', __userInitiated: true },
+      } as unknown as ToolExecutionRecord)
+    ).toBe(true);
+  });
   it('hides p1_memory search executions', () => {
     const tool = {
       toolName: 'p1_memory',
@@ -46,17 +54,17 @@ describe('isToolExecutionHiddenFromPill', () => {
     expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
   });
 
-  it('hides p1_chat send_message executions', () => {
+  it('shows p1_chat send_message executions', () => {
     const tool = {
       toolName: 'p1_chat',
       toolId: 'p1_chat',
       arguments: { action: 'send_message', agentId: 'research-agent', message: 'Research this' },
     } as unknown as ToolExecutionRecord;
 
-    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(false);
   });
 
-  it('hides p1_chat send_message executions when action is only in metadata', () => {
+  it('shows p1_chat send_message executions when action is only in metadata', () => {
     const tool = {
       toolName: 'p1_chat',
       toolId: 'p1_chat',
@@ -64,7 +72,7 @@ describe('isToolExecutionHiddenFromPill', () => {
       metadata: { action: 'send_message' },
     } as unknown as ToolExecutionRecord;
 
-    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(false);
   });
 
   it('hides p1_system view_tool_result executions', () => {

@@ -171,7 +171,6 @@ export const createRemoteDesktopRealtimeHandlers = (
     const orchestrationInput = {
       agentId: record.agentId,
       deviceId: record.deviceId,
-      workspaceId: record.workspaceId,
       sessionId: record.chatSessionId,
       streamId: record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
       streamType: 'desktop' as const,
@@ -225,7 +224,7 @@ export const createRemoteDesktopRealtimeHandlers = (
   ): Promise<Array<Record<string, unknown>>> => {
     const targetOrigin = await resolveWorkspaceTunnelBaseUrl(
       c,
-      record.workspaceId,
+      resolveDevicePackId(record.deviceId),
       record.participantSubject,
       record.deviceId,
       'query',
@@ -305,7 +304,6 @@ export const createRemoteDesktopRealtimeHandlers = (
         participantRole: 'publisher',
         participantSubject: record.participantSubject,
         deviceId: record.deviceId,
-        workspaceId: record.workspaceId,
         chatSessionId: record.chatSessionId,
         agentId: record.agentId,
         streamId,
@@ -344,7 +342,7 @@ export const createRemoteDesktopRealtimeHandlers = (
     if (!targetOrigin) {
       const resolved = await resolveWorkspaceTunnelBaseUrl(
         input.c,
-        input.record.workspaceId,
+        resolveDevicePackId(input.record.deviceId),
         input.registeredUserId,
         input.record.deviceId,
         'query',
@@ -656,7 +654,6 @@ export const createRemoteDesktopRealtimeHandlers = (
           participantRole,
           participantSubject,
           deviceId,
-          workspaceId,
           chatSessionId: sessionId,
           agentId,
           streamId,
@@ -696,7 +693,6 @@ export const createRemoteDesktopRealtimeHandlers = (
           participantRole,
           participantSubject,
           deviceId,
-          workspaceId,
           chatSessionId: sessionId,
           agentId,
           streamId,
@@ -729,7 +725,6 @@ export const createRemoteDesktopRealtimeHandlers = (
             participantRole,
             participantSubject,
             deviceId,
-            workspaceId,
             chatSessionId: sessionId,
             agentId,
             streamId,
@@ -1097,7 +1092,7 @@ export const createRemoteDesktopRealtimeHandlers = (
     if (!ownerUserId || !ownerEmail) return;
     const targetOrigin = await resolveWorkspaceTunnelBaseUrl(
       input.c,
-      input.record.workspaceId,
+      resolveDevicePackId(input.record.deviceId),
       ownerUserId,
       input.record.deviceId,
       'query',
@@ -1415,7 +1410,7 @@ export const createRemoteDesktopRealtimeHandlers = (
         return;
       const targetOrigin = await resolveWorkspaceTunnelBaseUrl(
         c,
-        authorized.record.workspaceId,
+        resolveDevicePackId(authorized.record.deviceId),
         authorized.registeredUserId,
         authorized.record.deviceId,
         'query',
@@ -1866,13 +1861,11 @@ export const createRemoteDesktopRealtimeHandlers = (
         chatSessionId,
         deviceId,
         streamId,
-        workspaceId,
       })
     )
       .filter(
         session =>
           session.deviceId === deviceId &&
-          session.workspaceId === workspaceId &&
           session.chatSessionId === chatSessionId &&
           session.agentId === agentId &&
           (session.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID) === streamId
@@ -1885,7 +1878,7 @@ export const createRemoteDesktopRealtimeHandlers = (
         dataChannels: session.dataChannels ?? [],
         createdAt: session.createdAt,
       }));
-    return respond({ deviceId, workspaceId, sessionId: chatSessionId, agentId, sessions }, 200);
+    return respond({ deviceId, sessionId: chatSessionId, agentId, sessions }, 200);
   };
 
   const handleCloudflareRealtimeError = (

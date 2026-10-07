@@ -1,4 +1,21 @@
 release-test*/
+# Capture evidence belongs in task/session storage, not source checkouts.
+/docs/remote-access/screenshots/
+/docs/web-mock-reference/*.png
+/docs/web-mock-reference/*.jpg
+/docs/web-mock-reference/*.jpeg
+/docs/web-mock-reference/*.webp
+/docs/web-mock-reference/*.gif
+/.agents/proofs/
+/proof/
+/AGLE-417/
+/release-proof/
+/agle2028-task-chat-proof.png
+/.swift-cache/
+/QA_OK_*/
+# Native compiler caches and development bundles are regenerated locally.
+packages/desktop-app/native/**/.build/
+packages/public-api/remote-access-dev-dist/
 native/camera-capture-helper/.build/
 packages/desktop-app/native/audio-capture-helper/.build
 packages/desktop-app/native/macos-input-helper/.build
@@ -79,6 +96,21 @@ certs/
 .zsh_history
 
 # Temporary and debug files
+# Agent working files and retired artifact locations
+/agents/tmp/
+/agents/artifacts/
+/proof/
+/release-proof/
+/handoff/
+/evidence/
+/eviendence/
+/docs/evidence/
+/.agents/proofs/
+/.agle*
+/AGLE-*/
+/test-coverage-reports/
+/extracted-asar/
+/linux-artifacts/
 latest
 /tmp/
 tmp-*

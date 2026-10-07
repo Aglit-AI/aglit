@@ -31,8 +31,6 @@ export interface UseVisualStreamInteractionParams {
   /** Explicit device owning the stream when viewed through remote access */
   deviceId?: string;
   registeredDeviceId?: string;
-  /** Explicit workspace owning the stream when viewed through remote access */
-  workspaceId?: string;
   /** Stream type (desktop or app) */
   streamType: VisualStreamType;
   /** Bundle ID for app streams (e.g., "com.apple.finder") */
@@ -296,7 +294,6 @@ export function useVisualStreamInteraction({
   agentId,
   deviceId,
   registeredDeviceId,
-  workspaceId,
   streamType,
   displayId,
   windowId,
@@ -388,7 +385,6 @@ export function useVisualStreamInteraction({
       webrtcSessionId,
       ...(deviceId ? { deviceId } : {}),
       ...(registeredDeviceId ? { registeredDeviceId } : {}),
-      ...(workspaceId ? { workspaceId } : {}),
       ...(appId ? { appId } : {}),
       ...(typeof windowId === 'string' && windowId.trim().length > 0
         ? { windowId: windowId.trim() }
@@ -407,7 +403,6 @@ export function useVisualStreamInteraction({
       tabId,
       webrtcSessionId,
       windowId,
-      workspaceId,
     ]
   );
 

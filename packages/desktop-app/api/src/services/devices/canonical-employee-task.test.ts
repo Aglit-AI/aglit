@@ -15,7 +15,6 @@ function setup() {
       'parent',
       {
         id: 'parent',
-        workspaceId: 'workspace',
         sequence: { tool: { config: { agentId: 'manager-agent' } } },
       },
     ],
@@ -66,7 +65,6 @@ function setup() {
       employeeId: 'employee',
       sourceDeviceId: 'manager-device',
       targetDeviceId: 'employee-device',
-      workspaceId: 'workspace',
       agentId: 'employee-agent',
       originSessionId: 'manager-session',
       employeeTaskId: 'et-child',
@@ -107,7 +105,6 @@ test('Project reassignment keeps manager execution identity and run provenance',
   scope.rows.set('project', {
     id: 'project',
     kind: 'project',
-    workspaceId: 'workspace',
     sequence: { tool: { config: { agentId: 'manager-agent' } } },
   });
   const original = await ensureCanonicalManagerTask(scope.tasks, scope.reference, 'manager-agent');
@@ -131,7 +128,6 @@ test('Project reassignment keeps manager execution identity and run provenance',
     action: 'update',
     task: {
       id: original.id,
-      workspaceId: 'workspace',
       parentTaskId: 'project',
       status: 'paused',
       delegatedExecution: { role: 'employee' },
@@ -154,7 +150,7 @@ test('historical handoff reads preserve the current authorized Project associati
   const s = setup();
   const original = await ensureCanonicalManagerTask(s.tasks, s.reference, 'manager-agent');
   s.rows.set('project', {
-    id: 'project', kind: 'project', workspaceId: 'workspace',
+    id: 'project', kind: 'project',
     sequence: { tool: { config: { agentId: 'manager-agent' } } },
   });
   await s.tasks.updateTask(original.id, { parentTaskId: 'project', status: 'completed' });
@@ -168,12 +164,12 @@ test('historical handoff reads preserve the current authorized Project associati
   assert.equal(s.allocated(), 1);
 });
 
-test('a changed Project cannot bypass manager or workspace ownership', async () => {
-  for (const [workspaceId, agentId] of [['other', 'manager-agent'], ['workspace', 'other-agent']]) {
+test('a changed Project cannot bypass manager ownership', async () => {
+  for (const agentId of ['other-agent']) {
     const s = setup();
     const original = await ensureCanonicalManagerTask(s.tasks, s.reference, 'manager-agent');
     s.rows.set('project', {
-      id: 'project', kind: 'project', workspaceId,
+      id: 'project', kind: 'project',
       sequence: { tool: { config: { agentId } } },
     });
     await s.tasks.updateTask(original.id, { parentTaskId: 'project', status: 'paused' });
@@ -205,7 +201,7 @@ test('completed manager receipt preserves actual run metadata on historical empl
   scope.reference.latestResult = {
     success: true,
     action: 'update',
-    task: { id: original.id, workspaceId: 'workspace', status: 'active' },
+    task: { id: original.id, status: 'active' },
   };
   const task = await syncCanonicalManagerTaskResult(scope.tasks, scope.reference, 'manager-agent');
   assert.equal(task.status, 'completed');
@@ -248,7 +244,6 @@ test('legacy completed receipt links without restarting or recreating worker sta
     sessionId: 'original-session',
     task: {
       id: 'et-child',
-      workspaceId: 'workspace',
       name: 'Completed work',
       status: 'completed',
       ticketId: 'AGLE-1',
@@ -267,7 +262,7 @@ test('legacy completed receipt links without restarting or recreating worker sta
 
 test('same ID on unrelated manager record is rejected without replacement', async () => {
   const s = setup();
-  s.rows.set('et-child', { id: 'et-child', workspaceId: 'other', status: 'completed' });
+  s.rows.set('et-child', { id: 'et-child', status: 'completed' });
   await assert.rejects(
     ensureCanonicalManagerTask(s.tasks, s.reference, 'manager-agent'),
     /collides/
@@ -369,13 +364,13 @@ test('continuation receipts retain exact execution identity and await manager co
   assert.equal(task.delegatedExecution!.runId, 'continued-run');
   assert.equal(task.delegatedExecution!.sessionId, 'continued-session');
   s.reference.latestResult = {
-    task: { id: 'et-child', workspaceId: 'workspace', status: 'completed' },
+    task: { id: 'et-child', status: 'completed' },
   };
   task = await syncCanonicalManagerTaskResult(s.tasks, s.reference, 'manager-agent');
   assert.equal(task.status, 'active');
   await s.tasks.updateTask(task.id, { status: 'completed' });
   s.reference.latestResult = {
-    task: { id: 'et-child', workspaceId: 'workspace', status: 'active' },
+    task: { id: 'et-child', status: 'active' },
   };
   assert.equal(
     (await syncCanonicalManagerTaskResult(s.tasks, s.reference, 'manager-agent')).status,

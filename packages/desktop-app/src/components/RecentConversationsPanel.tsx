@@ -66,10 +66,11 @@ import {
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
-import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
 import { AnchoredMenu } from './AnchoredMenu';
+import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './aglit/RemoteDeviceSelector';
 import { stripPastedTags } from './chat/PastedContentInput';
+import { PendingApprovalsButton } from './chat/PendingApprovalsButton';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
 import { ChatStarButton } from './chat/shared/ChatStarButton';
 import { resolveToolReason } from './chat/utils/toolReason';
@@ -373,8 +374,7 @@ const chatsMatchAttention = (chats: MiniChatDescriptor[], data: unknown): boolea
     chat =>
       chat.sessionId === event.sessionId &&
       chat.agentId === event.agentId &&
-      chat.deviceId === event.deviceId &&
-      chat.workspaceId === event.workspaceId
+      chat.deviceId === event.deviceId
   );
 };
 
@@ -586,16 +586,8 @@ const isVisibleToolExecutionRecord = (
   if (!tool || typeof tool !== 'object') {
     return false;
   }
-  if (tool.hiddenFromConversation === true) {
-    return false;
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  return !(
-    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
-  );
+
+  return true;
 };
 
 const extractPreviewFramePathFromMeta = (
@@ -719,7 +711,7 @@ const resolvePreviewFramePathFromToolExecutions = (
 
 const resolveLatestVisibleToolReason = (
   toolExecutions?: ToolExecutionRecord[]
-): string | undefined => {
+): { text: string; timestamp: number | null } | undefined => {
   if (!toolExecutions || toolExecutions.length === 0) {
     return undefined;
   }
@@ -735,7 +727,7 @@ const resolveLatestVisibleToolReason = (
     }
     const reason = resolveToolReason(execution);
     if (reason) {
-      return reason;
+      return { text: reason, timestamp: toTimestampMs(execution.timestamp) };
     }
   }
 
@@ -792,8 +784,10 @@ const resolveRecentConversationPreviewParts = (
       firstMessage = liveFirstUserMessage.content.trim();
     }
 
+    let latestTimestamp: number | null = null;
     if (liveLatestAssistantMessage?.content) {
       latestMessage = liveLatestAssistantMessage.content.trim();
+      latestTimestamp = toTimestampMs(liveLatestAssistantMessage.timestamp);
       const messageMetadata =
         liveLatestAssistantMessage.metadata &&
         typeof liveLatestAssistantMessage.metadata === 'object'
@@ -802,18 +796,30 @@ const resolveRecentConversationPreviewParts = (
       latestIsReasoning =
         liveLatestAssistantMessage.messageType === 'thought' ||
         messageMetadata?.isReasoning === true;
-    } else {
-      const liveDialogContent = pickNonEmptyString(liveContext?.lastDialogContent);
-      const liveDialogKind =
-        typeof liveContext?.lastDialogKind === 'string' ? liveContext.lastDialogKind : undefined;
-      const liveToolReason = resolveLatestVisibleToolReason(conversation.toolExecutions);
-      if (liveDialogContent) {
-        latestMessage = liveDialogContent;
-        latestIsReasoning = liveDialogKind === 'reasoning';
-      } else if (liveToolReason) {
-        latestMessage = liveToolReason;
-        latestIsReasoning = false;
-      }
+    }
+
+    const liveDialogContent = pickNonEmptyString(liveContext?.lastDialogContent);
+    const liveDialogTimestamp = toTimestampMs(liveContext?.lastDialogUpdatedAt);
+    if (
+      liveDialogContent &&
+      (!liveLatestAssistantMessage ||
+        (liveDialogTimestamp !== null &&
+          (latestTimestamp === null || liveDialogTimestamp > latestTimestamp)))
+    ) {
+      latestMessage = liveDialogContent;
+      latestIsReasoning = liveContext?.lastDialogKind === 'reasoning';
+      latestTimestamp = liveDialogTimestamp;
+    }
+
+    const liveToolReason = resolveLatestVisibleToolReason(conversation.toolExecutions);
+    if (
+      liveToolReason &&
+      ((!liveLatestAssistantMessage && !liveDialogContent) ||
+        (liveToolReason.timestamp !== null &&
+          (latestTimestamp === null || liveToolReason.timestamp > latestTimestamp)))
+    ) {
+      latestMessage = liveToolReason.text;
+      latestIsReasoning = false;
     }
   }
 
@@ -891,8 +897,7 @@ interface RecentConversationsPanelProps {
   compact?: boolean;
   employeeStreams?: readonly RemoteHeaderDeviceOption[];
   selectedEmployeeDeviceId?: string;
-  selectedEmployeeWorkspaceId?: string;
-  onEmployeeSelect?: (deviceId: string, workspaceId: string) => void;
+  onEmployeeSelect?: (deviceId: string, agentId: string) => void;
 }
 
 type ConversationSearchDeepLinkEventDetail = {
@@ -914,7 +919,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   hideHeader = false,
   compact = false,
   selectedEmployeeDeviceId,
-  selectedEmployeeWorkspaceId,
   onEmployeeSelect,
 }: RecentConversationsPanelProps) {
   const { t } = useTypedTranslation();
@@ -934,29 +938,19 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const isRemoteWorkspaceContext = React.useMemo(() => {
     return getRemoteRuntime().enabled;
   }, []);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
-  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const effectiveRemoteWorkspaceId = remoteScopeWorkspaceId || remoteRouteWorkspaceId;
   const effectiveRemoteDeviceId = remoteScopeDeviceId || remoteRouteDeviceId;
   const selectedEmployeeScope = React.useMemo(
     () => ({
       deviceId:
         selectedEmployeeDeviceId?.trim() ||
         (isRemoteWorkspaceContext ? effectiveRemoteDeviceId : null),
-      workspaceId:
-        selectedEmployeeWorkspaceId?.trim() === 'default'
-          ? null
-          : selectedEmployeeWorkspaceId?.trim() ||
-            (isRemoteWorkspaceContext ? effectiveRemoteWorkspaceId : null),
       agentId: agentId?.trim() || null,
     }),
     [
       selectedEmployeeDeviceId,
-      selectedEmployeeWorkspaceId,
       effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceId,
       isRemoteWorkspaceContext,
       agentId,
     ]
@@ -986,7 +980,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const taskFilterScope = JSON.stringify([remoteAccountLabel, employeeScope]);
   const taskFilterMetadata = taskFilterState.scope === taskFilterScope ? taskFilterState.value : {};
   const currentCycleStartDate = planningCycleDate(new Date());
-  const isSharedRemoteWorkspaceContext = Boolean(effectiveRemoteWorkspaceId);
+  const isSharedRemoteWorkspaceContext = isRemoteWorkspaceContext;
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const remoteWorkspaceAuthReady =
     !isSharedRemoteWorkspaceContext || remoteScopeAuthReady || isRemoteAccessAuthReady();
@@ -1021,7 +1015,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         remote: true,
         accountDevices,
         deviceId: effectiveRemoteDeviceId?.trim() || null,
-        workspaceId: effectiveRemoteWorkspaceId?.trim() || null,
         agentId: normalizedAgentId,
         employeeScope,
       });
@@ -1034,7 +1027,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [
     agentId,
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceId,
     isRemoteWorkspaceContext,
     accountDevices,
     employeeScope,
@@ -1072,7 +1064,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               ? {
                   employeeScope: {
                     deviceId: employeeScope.deviceId,
-                    workspaceId: employeeScope.workspaceId,
                   },
                 }
               : {}),
@@ -1130,7 +1121,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         agentId: result.agentId,
         sessionContext: {
           deviceId: employeeScope.deviceId,
-          workspaceId: employeeScope.workspaceId,
         },
       })),
     ],
@@ -1158,10 +1148,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           agentId: summary.agentId,
           deviceId:
             typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId,
-          workspaceId:
-            typeof context?.workspaceId === 'string'
-              ? context.workspaceId
-              : effectiveRemoteWorkspaceId,
         },
       ];
     });
@@ -1177,9 +1163,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           args: { action: 'get', taskId: candidate.taskId },
           x_aglit_ai_tool_reason: 'UI: Resolve recent task title',
           x_aglit_ai_risk_score: 10,
-          hiddenFromConversation: true,
           ...(candidate.agentId ? { agentId: candidate.agentId } : {}),
-          ...(candidate.workspaceId ? { workspaceId: candidate.workspaceId } : {}),
           ...(candidate.deviceId ? { deviceId: candidate.deviceId } : {}),
         });
         if (!result.success) {
@@ -1217,7 +1201,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     };
   }, [
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceId,
     taskPresentationCandidates,
     employeeScope,
     taskFilterScope,
@@ -1698,12 +1681,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     ]
   );
   const stars = useChatStars(isRemoteWorkspaceContext && remoteWorkspaceAuthReady, summaries, {
-    workspaceId: effectiveRemoteWorkspaceId,
     deviceId: effectiveRemoteDeviceId,
   });
   const starRefFor = (summary: P1ChatConversationSummary) =>
     resolveChatStarRef(summary, {
-      workspaceId: effectiveRemoteWorkspaceId,
       deviceId: effectiveRemoteDeviceId,
     });
   const starredSummaries = React.useMemo(() => {
@@ -1731,7 +1712,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       )
         continue;
       const ref = resolveChatStarRef(summary, {
-        workspaceId: effectiveRemoteWorkspaceId,
         deviceId: effectiveRemoteDeviceId,
       });
       if (ref && isChatStarred(summary, ref, stars.choices))
@@ -1745,7 +1725,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     defaultSummaries,
     stars.hydrated,
     stars.choices,
-    effectiveRemoteWorkspaceId,
     effectiveRemoteDeviceId,
     employeeScope,
     includeTaskConversations,
@@ -1781,10 +1760,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const deviceId =
         (typeof context?.deviceId === 'string' && context.deviceId.trim()) ||
         effectiveRemoteDeviceId;
-      const workspaceId =
-        (typeof context?.workspaceId === 'string' && context.workspaceId.trim()) ||
-        effectiveRemoteWorkspaceId;
-      if (!deviceId || !workspaceId || !summary.agentId?.trim()) return [];
+      if (!deviceId || !summary.agentId?.trim()) return [];
       return [
         {
           sessionId: summary.id,
@@ -1792,7 +1768,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           title: summary.title,
           participants: [],
           deviceId,
-          workspaceId,
         } satisfies MiniChatDescriptor,
       ];
     });
@@ -1801,7 +1776,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     isRemoteWorkspaceContext,
     remoteWorkspaceAuthReady,
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceId,
   ]);
   const receiptScopeKey = receiptChats
     .map(chat => {
@@ -2121,7 +2095,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           toolName: 'p1_chat',
           ...(employeeScope.agentId ? { agentId: employeeScope.agentId } : {}),
           ...(employeeScope.deviceId ? { deviceId: employeeScope.deviceId } : {}),
-          ...(employeeScope.workspaceId ? { workspaceId: employeeScope.workspaceId } : {}),
           args: { action: 'search', query, limit: 20 },
           x_aglit_ai_tool_reason: 'UI: Search conversations',
         });
@@ -2172,7 +2145,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       hasErrors: false,
       sessionContext: {
         deviceId: employeeScope.deviceId ?? undefined,
-        workspaceId: employeeScope.workspaceId ?? undefined,
       },
     };
   const filteredSearchResults =
@@ -2962,6 +2934,32 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           )}
         </div>
         {filterButton}
+        <PendingApprovalsButton
+          identity={JSON.stringify([
+            recentConversationsIdentityKey,
+            filters.participants,
+            employeeScope,
+          ])}
+          targets={displaySummaries
+            .filter(
+              entry =>
+                (entry.summary.hasPendingApproval || entry.activeEntry?.hasPendingApproval) &&
+                matchesRecentChatScope(entry.summary, employeeScope) &&
+                matchesParticipants(entry.summary)
+            )
+            .map(({ summary }) => ({
+              sessionId: summary.id,
+              agentId: summary.agentId,
+              deviceId: summary.sessionContext?.deviceId as string | undefined,
+              title: summary.title,
+              taskId: resolveSessionTaskId(summary) || undefined,
+              ticketId: ticketLabelFromSession(summary.sessionContext) || undefined,
+            }))}
+          matchesUser={conversation =>
+            !isRemoteWorkspaceContext ||
+            matchesRecentChatParticipants(conversation, filters.participants, remoteAccountLabel)
+          }
+        />
       </div>
 
       {filterControls}
