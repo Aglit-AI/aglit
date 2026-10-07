@@ -100,7 +100,7 @@ test('expansion preserves the selected desktop from the exact device owner', () 
   });
   expect(navigateToRemoteScopedChatSession).toHaveBeenCalledWith(
     chat.sessionId,
-    expect.objectContaining({ deviceId: chat.deviceId, agentId: chat.agentId })
+    expect.objectContaining({ deviceId: chat.deviceId, agentId: chat.agentId, fullScreen: true })
   );
 });
 

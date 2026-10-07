@@ -19,6 +19,7 @@ import { typedApi } from './api/desktop-api';
 import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
 import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
+import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
@@ -488,6 +489,7 @@ function AppShell({
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  useEffect(() => installEmployeeChatLinkInterceptor(), []);
   const locationDockRoute =
     remoteScoped && typeof window !== 'undefined'
       ? matchRemoteRoute(window.location.pathname ?? '')

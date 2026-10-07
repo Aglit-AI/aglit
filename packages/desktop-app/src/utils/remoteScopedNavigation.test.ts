@@ -1,3 +1,5 @@
+jest.mock('../components/employeeChatLinkNavigation', () => ({ openWindowedEmployeeChat: jest.fn() }));
+import { openWindowedEmployeeChat } from '../components/employeeChatLinkNavigation';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 
 import { parseRemoteRouteFromWindow, useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -54,17 +56,23 @@ describe('navigateToRemoteScopedChatSession', () => {
     });
   });
 
+  it('opens ordinary programmatic chat navigation in a window without replacing the route', () => {
+    navigateToRemoteScopedChatSession('recent-chat', { deviceId: 'other-device' });
+    expect(openWindowedEmployeeChat).toHaveBeenCalledWith('other-device', 'recent-chat');
+    expect(window.location.pathname).toBe('/employees/device_demo/chats');
+  });
+
   it('opens a device-only recent chat before workspace metadata has hydrated', () => {
     useRemoteRouteStore.setState({  });
     useRemoteWorkspaceSelectionStore.setState({  });
-    navigateToRemoteScopedChatSession('recent-chat', { deviceId: 'device_demo' });
+    navigateToRemoteScopedChatSession('recent-chat', { deviceId: 'device_demo', fullScreen: true });
     expect(window.location.pathname).toBe('/employees/device_demo/chats/recent-chat');
     expect(useRemoteRouteStore.getState().sessionId).toBe('recent-chat');
   });
 
   it('does not route another device recent chat into the selected team', () => {
     useRemoteRouteStore.setState({  });
-    navigateToRemoteScopedChatSession('other-chat', { deviceId: 'other-device' });
+    navigateToRemoteScopedChatSession('other-chat', { deviceId: 'other-device', fullScreen: true });
     expect(window.location.pathname).toBe('/employees/other-device/chats/other-chat');
     expect(window.location.search).toBe('');
   });
@@ -72,6 +80,7 @@ describe('navigateToRemoteScopedChatSession', () => {
   it('preserves a real workspace assistant agent id in route state without adding it to the URL', () => {
     navigateToRemoteScopedChatSession('session_demo', {
       mode: 'chat',
+      fullScreen: true,
       agentId: 'ws_demo-primary-assistant',
     });
 
@@ -85,6 +94,7 @@ describe('navigateToRemoteScopedChatSession', () => {
   it('strips root-agent from workspace-scoped chat URLs', () => {
     navigateToRemoteScopedChatSession('session_demo', {
       mode: 'chat',
+      fullScreen: true,
       agentId: ROOT_AGENT_ID,
     });
 
@@ -108,6 +118,7 @@ describe('navigateToRemoteScopedChatSession', () => {
 
     navigateToRemoteScopedChatSession('session_demo', {
       mode: 'chat',
+      fullScreen: true,
       agentId: 'ws_demo-primary-assistant',
     });
 

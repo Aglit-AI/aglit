@@ -6,9 +6,6 @@ import { addTaskAssignmentEntries } from '../../../text/taskAssignmentTimeline';
 import { fingerprintToolRecord } from '../../../text/toolTimelineFingerprint';
 import { TaskMessagePreview } from './TaskMessagePreview';
 
-jest.mock('../../../../../utils/remoteScopedNavigation', () => ({
-  navigateToRemoteScopedChatSession: jest.fn(),
-}));
 jest.mock('../../../../employeeChatLinkNavigation', () => ({
   navigateEmployeeChatLink: jest.fn(),
 }));
@@ -47,12 +44,8 @@ it('renders a message bubble with sender, public ticket, body, and scoped naviga
   expect(screen.getByRole('link')).toHaveAttribute('href', '/employees/device/chats/review');
   fireEvent.click(screen.getByRole('link'));
   expect(
-    require('../../../../../utils/remoteScopedNavigation').navigateToRemoteScopedChatSession
-  ).toHaveBeenCalledWith('review', {
-    agentId: 'agle',
-    deviceId: 'device',
-    mode: 'text',
-  });
+    require('../../../../employeeChatLinkNavigation').navigateEmployeeChatLink
+  ).toHaveBeenCalledWith('/employees/device/chats/review', expect.anything());
 });
 it('renders failure honestly and never enables an invalid destination', () => {
   const { rerender } = render(<TaskMessagePreview args={{}} _meta={meta} isError />);

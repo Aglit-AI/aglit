@@ -100,6 +100,14 @@ type LinkClick = Pick<
   'defaultPrevented' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'button' | 'preventDefault'
 >;
 
+export const openWindowedEmployeeChat = (deviceId: string, sessionId: string): void => {
+  void openLinkedChat(deviceId, sessionId).catch(error => {
+    useToastStore
+      .getState()
+      .addToast(error instanceof Error ? error.message : 'Unable to open this chat.', 'error');
+  });
+};
+
 export const navigateEmployeeChatLink = (
   href: string,
   event: LinkClick,
@@ -112,7 +120,7 @@ export const navigateEmployeeChatLink = (
     event.shiftKey ||
     event.altKey ||
     event.button !== 0 ||
-    target ||
+    (target && target !== '_self') ||
     typeof window === 'undefined'
   ) {
     return false;
@@ -131,7 +139,8 @@ export const navigateEmployeeChatLink = (
     !route.deviceId ||
     !route.sessionId ||
     url.hash ||
-    [...url.searchParams.keys()].some(key => !['mode', 'taskId'].includes(key))
+    url.searchParams.get('fullScreen') === 'true' ||
+    [...url.searchParams.keys()].some(key => !['mode', 'taskId', 'fullScreen'].includes(key))
   ) {
     return false;
   }
@@ -150,4 +159,18 @@ export const navigateEmployeeChatLink = (
       .addToast(error instanceof Error ? error.message : 'Unable to open this chat.', 'error');
   });
   return true;
+};
+
+/** Intercept in-app anchors before individual cards can replace the full-screen route. */
+export const installEmployeeChatLinkInterceptor = (): (() => void) => {
+  const handleClick = (event: MouseEvent): void => {
+    const element = event.target instanceof Element ? event.target : null;
+    const anchor = element?.closest<HTMLAnchorElement>('a[href]');
+    if (!anchor || anchor.hasAttribute('download')) return;
+    if (navigateEmployeeChatLink(anchor.href, event, anchor.target)) {
+      event.stopPropagation();
+    }
+  };
+  document.addEventListener('click', handleClick, true);
+  return () => document.removeEventListener('click', handleClick, true);
 };
