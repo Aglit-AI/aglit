@@ -75,7 +75,7 @@ describe('native user-message delivery', () => {
       method: 'error',
       params: {
         willRetry: true,
-        error: { message: 'stream disconnected private-request-secret' },
+        error: { message: 'stream disconnected before completion: Internal server error private-request-secret' },
       },
     });
     conversation.receive({
@@ -86,6 +86,7 @@ describe('native user-message delivery', () => {
     expect(progress).toHaveLength(2);
     expect(progress[0].item.type).toBe('agent_message');
     expect(progress[0].item.phase).toBeUndefined();
+    expect(progress[0].item.text).toContain('Internal server error');
     expect(progress[1].item.id).not.toBe(progress[0].item.id);
     expect(JSON.stringify(events)).not.toContain('private-request-secret');
     expect(finish).not.toHaveBeenCalled();

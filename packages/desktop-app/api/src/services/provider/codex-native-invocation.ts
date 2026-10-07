@@ -8,6 +8,7 @@ import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service
 import type { PendingUserMessageEntry } from '../chat/pending-user-message-service';
 import type { CodexNativeGuard } from './codex-native-hooks';
 import { writeCodexPendingMcpCalls } from './codex-pending-mcp-guard';
+import { codexNativeErrorSummary } from './codex-native-error-summary';
 
 export interface NativeUserMailbox {
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[];
@@ -443,7 +444,7 @@ export class CodexNativeConversation {
             item: {
               id: `native-retry-${++this.retryNotificationCount}`,
               type: 'agent_message',
-              text: 'The model connection was interrupted. Retrying your request; your task is still open.',
+              text: `${codexNativeErrorSummary(params.error)}. Retrying your request; your task is still open.`,
             },
           });
         } else {
