@@ -534,10 +534,42 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       console.warn('aglit-mobile-bridge-signing-keys-error', error);
     }
 
+    // Clear stale remote session cookies when we intentionally reset device auth
+    try {
+      var remoteSessionCookieResetKey = ${JSON.stringify(remoteSessionCookieResetKey)};
+      if (remoteSessionCookieResetKey && window.__aglitMobileConsumedCookieResetKey !== remoteSessionCookieResetKey) {
+        window.__aglitMobileConsumedCookieResetKey = remoteSessionCookieResetKey;
+        document.cookie = 'aglit_remote_session=; path=/; Max-Age=0; SameSite=Lax';
+        document.cookie = 'aglit_remote_session_token=; path=/; Max-Age=0; SameSite=Lax';
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(
+            JSON.stringify({
+              type: 'remoteSessionCookiesCleared',
+              resetKey: remoteSessionCookieResetKey
+            })
+          );
+        }
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-remote-session-cookie-error', error);
+    }
+
     // Inject remote session ID separately (for signing header generation)
     try {
       var remoteSessionDeviceId = embeddedDeviceId;
       if (remoteSessionDeviceId) {
+        var previousRemoteSessionDeviceId = window.__AGLIT_REMOTE_SESSION_DEVICE_ID__;
+        if (previousRemoteSessionDeviceId && previousRemoteSessionDeviceId !== remoteSessionDeviceId) {
+          // Never relabel one employee's remote credentials as another's.
+          window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = null;
+          window.__AGLIT_REMOTE_SESSION_ID__ = null;
+          window.__AGLIT_REMOTE_SESSION_TOKEN__ = null;
+          window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = null;
+          try {
+            window.localStorage.removeItem('aglit.remoteSession.sessionId');
+            window.localStorage.removeItem('aglit.remoteSession.token');
+          } catch (storageError) {}
+        }
         window.__AGLIT_REMOTE_SESSION_DEVICE_ID__ = remoteSessionDeviceId;
         try {
           window.localStorage.setItem('aglit.remoteSession.deviceId', remoteSessionDeviceId);
@@ -602,25 +634,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-session-token-error', error);
-    }
-
-    // Clear stale remote session cookies when we intentionally reset device auth
-    try {
-      var remoteSessionCookieResetKey = ${JSON.stringify(remoteSessionCookieResetKey)};
-      if (remoteSessionCookieResetKey) {
-        document.cookie = 'aglit_remote_session=; path=/; Max-Age=0; SameSite=Lax';
-        document.cookie = 'aglit_remote_session_token=; path=/; Max-Age=0; SameSite=Lax';
-        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-          window.ReactNativeWebView.postMessage(
-            JSON.stringify({
-              type: 'remoteSessionCookiesCleared',
-              resetKey: remoteSessionCookieResetKey
-            })
-          );
-        }
-      }
-    } catch (error) {
-      console.warn('aglit-mobile-bridge-remote-session-cookie-error', error);
     }
 
     // Inject remote client instance ID (device fingerprinting)
