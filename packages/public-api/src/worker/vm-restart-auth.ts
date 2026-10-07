@@ -86,9 +86,11 @@ export async function authenticateVmRestartRequest(
     }
     const teams = workspaces.workspaces.filter(
       (entry) =>
-        "deviceAssignments" in entry &&
-        entry.deviceAssignments?.some(
-          (assignment) => assignment.primaryLaptopDeviceId === sourceDeviceId,
+        "employeeTeams" in entry &&
+        entry.employeeTeams?.some(
+          (team) =>
+            team.managerDeviceId === sourceDeviceId ||
+            team.icDeviceIds.includes(sourceDeviceId),
         ),
     );
     if (teams.length !== 1) return deny(403, "Employee team is unavailable");
