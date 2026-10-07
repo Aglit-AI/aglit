@@ -93,7 +93,7 @@ export async function readTaskRunActivity(input: {
       ...(message.status ? { delivery_status: message.status } : {}),
     }));
   const tools: Activity['tools'] = conversation.toolExecutions
-    .filter(tool => !tool.hiddenFromConversation && withinRun(tool.timestamp))
+    .filter(tool => withinRun(tool.timestamp))
     .slice(-LIMIT)
     .map(tool => {
       const presentation = tool.presentation;

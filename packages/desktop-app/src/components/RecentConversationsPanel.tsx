@@ -586,16 +586,8 @@ const isVisibleToolExecutionRecord = (
   if (!tool || typeof tool !== 'object') {
     return false;
   }
-  if (tool.hiddenFromConversation === true) {
-    return false;
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  return !(
-    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
-  );
+
+  return true;
 };
 
 const extractPreviewFramePathFromMeta = (
@@ -1171,7 +1163,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           args: { action: 'get', taskId: candidate.taskId },
           x_aglit_ai_tool_reason: 'UI: Resolve recent task title',
           x_aglit_ai_risk_score: 10,
-          hiddenFromConversation: true,
           ...(candidate.agentId ? { agentId: candidate.agentId } : {}),
           ...(candidate.deviceId ? { deviceId: candidate.deviceId } : {}),
         });

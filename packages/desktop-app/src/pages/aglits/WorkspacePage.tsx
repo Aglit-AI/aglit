@@ -1361,7 +1361,6 @@ export function WorkspacePage() {
     ): Promise<TData> => {
       const result = await p1_workspacesTools.workspaces(args as any, reason, {
         userHidden: true,
-        hiddenFromConversation: true,
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Workspace tool call failed.');

@@ -78,7 +78,6 @@ describe('AgentManagementService approval resume handling', () => {
       expect.objectContaining({
         agentId: 'agent-1',
         sessionId: 'session-1',
-        hiddenFromConversation: true,
         metadata: { recoveredProviderRestart: true },
       })
     );

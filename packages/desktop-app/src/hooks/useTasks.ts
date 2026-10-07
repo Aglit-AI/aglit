@@ -271,7 +271,6 @@ const resolveTaskRunLaunchContext = async (
       ...scope,
       x_aglit_ai_tool_reason: 'UI: Resolve launched task chat session',
       x_aglit_ai_risk_score: 10,
-      hiddenFromConversation: true,
     });
 
     if (!runResult.success || !runResult.data?.run) {
@@ -794,7 +793,6 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
         ...mutationScope,
         x_aglit_ai_tool_reason: 'UI: Run task now',
         x_aglit_ai_risk_score: 45,
-        hiddenFromConversation: false,
       });
       if (!result.success || !result.data?.runId) {
         throw new Error(result.error || 'Failed to run task');

@@ -290,9 +290,8 @@ import { shouldReleaseManualStopForFollowUp } from './chat-inactive-resume-polic
 import { extractLatestGrokSessionId } from '../../../../provider/adapters/grok-adapter';
 import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';
 
-const getTaskDispatchVisibilityMetadata = (
-  context?: ToolExecutionContext,
-  initialRequest = false
+const getTaskDispatchOriginMetadata = (
+  context?: ToolExecutionContext
 ): Record<string, unknown> => {
   // A manager's delegated request is a visible conversation message, even though
   // the employee provider is launched by the background task scheduler.
@@ -302,7 +301,6 @@ const getTaskDispatchVisibilityMetadata = (
     typeof metadata?.taskId === 'string' && typeof metadata?.taskRunId === 'string';
   return isBackgroundTaskDispatch
     ? {
-        ...(!initialRequest ? { hiddenFromConversation: true } : {}),
         sourceDetail: 'background_task_execution',
       }
     : {};
@@ -682,8 +680,8 @@ export class ChatTool extends ChatInvocationTool {
     args: QueueMessageInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const message = args.message?.trim();
-    if (!message) {
+    const message = args.message;
+    if (!message?.trim()) {
       return this.createErrorResult('message is required for queue_message action.');
     }
 
@@ -750,23 +748,11 @@ export class ChatTool extends ChatInvocationTool {
       context
     );
     const continuationAuthor = getTaskContinuationAuthor(context);
-    // A hidden transport or sender task does not make its authored chat message
-    // private. Coordination preserves recipient ownership independently of visibility.
-    // Only explicit private messages and internal completion review stay hidden.
-    const hiddenFromConversation =
-      args.hidden === true ||
-      executionMetadata?.completionProofFollowUp === true ||
-      (!userInitiated &&
-        !passiveCoordination &&
-        (context?.hiddenFromConversation === true ||
-          executionMetadata?.hiddenFromConversation === true));
     const queuedMessageSource =
       passiveCoordination || continuationAuthor
         ? 'agent_coordination'
-        : hiddenFromConversation
-          ? executionMetadata?.recoveredProviderRestart === true
-            ? 'task_provider_recovery'
-            : 'hidden_queued_user_message'
+        : executionMetadata?.recoveredProviderRestart === true
+          ? 'task_provider_recovery'
           : 'queued_user_message';
 
     // A queued message is a real user turn even when it is delivered through
@@ -850,11 +836,6 @@ export class ChatTool extends ChatInvocationTool {
         : null;
       pendingMessageService.queue(sessionId, deliveryMessage, {
         displayMessage: message,
-        hiddenFromConversation:
-          hiddenFromConversation ||
-          passiveCoordination ||
-          isEmployeeReportContext(context) ||
-          Boolean(continuationAuthor),
         source: queuedMessageSource,
         idempotencyKey: messageId,
       });
@@ -868,7 +849,6 @@ export class ChatTool extends ChatInvocationTool {
               source: continuationAuthor ? 'manager_task_follow_up' : queuedMessageSource,
               ...authorMetadata,
               ...(clientMessageId ? { clientMessageId } : {}),
-              ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
             },
           });
       if (!alreadyLogged) {
@@ -962,7 +942,6 @@ export class ChatTool extends ChatInvocationTool {
           action: 'queue_message',
           resumedInactiveSession,
           deliveredToWaitingClarification,
-          hiddenFromConversation,
         },
       };
     } catch (error) {
@@ -992,6 +971,13 @@ export class ChatTool extends ChatInvocationTool {
         : 'text';
     if (!hasMessage && !hasAudioPath) {
       return this.createErrorResult('message or audio_path is required for send_message action.');
+    }
+    if (
+      'hidden' in args ||
+      args.session_id?.trim() === 'hidden' ||
+      args.create_session_id?.trim() === 'hidden'
+    ) {
+      return this.createErrorResult('Hidden chat invocation is no longer supported. Send the message to a persisted chat.');
     }
 
     const agentId = this.resolveSendMessageAgentId(args, context);
@@ -1044,17 +1030,6 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult(
         'No chat provider configured. Configure a default provider in system settings, or pass provider explicitly.'
       );
-    }
-
-    // Hidden mode: sessionId='hidden' means no session directory, just invoke and return
-    if (sessionId === 'hidden') {
-      if (hasAudioPath) {
-        return this.createErrorResult('audio_path is not supported for hidden sessions.');
-      }
-      if (awaitFinalMessage) {
-        return this.createErrorResult('await_final_message is not supported for hidden sessions.');
-      }
-      return this.invokeHidden(args as SendMessageTextInput, agentId, agentConfig, provider);
     }
 
     if (hasAudioPath) {
@@ -1373,7 +1348,7 @@ export class ChatTool extends ChatInvocationTool {
       : awaitResponse
         ? 'response'
         : 'queued';
-    const message = args.message.trim();
+    const message = args.message;
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
 
@@ -1466,7 +1441,7 @@ export class ChatTool extends ChatInvocationTool {
           source: this.id,
           ...authorMetadata,
           ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-          ...getTaskDispatchVisibilityMetadata(context, true),
+          ...getTaskDispatchOriginMetadata(context),
           attachments: attachmentMetadata,
           imageAttachment: imageAttachment
             ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
@@ -1762,7 +1737,7 @@ export class ChatTool extends ChatInvocationTool {
     focusRequested: boolean = false,
     focusMode: 'text' | 'voice' = 'text'
   ): Promise<CallToolResult> {
-    const message = args.message.trim();
+    const message = args.message;
     const sessionPath = this.assertSessionExists(agentId, sessionId);
     const passiveCoordination = this.isPassiveCoordinationMessage(agentId, sessionId, context);
     const contextTaskRunIdentity = passiveCoordination
@@ -1862,7 +1837,7 @@ export class ChatTool extends ChatInvocationTool {
         excludeFromLLM: false,
         ...authorMetadata,
         ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-        ...(passiveCoordination ? {} : getTaskDispatchVisibilityMetadata(context)),
+        ...(passiveCoordination ? {} : getTaskDispatchOriginMetadata(context)),
         attachments: attachmentMetadata,
         imageAttachment: imageAttachment
           ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
@@ -1897,7 +1872,6 @@ export class ChatTool extends ChatInvocationTool {
       container.resolve(PendingUserMessageService).queue(sessionId, nativeMessage, {
         displayMessage: message,
         source: passiveCoordination ? 'agent_coordination' : 'send_message_follow_up',
-        ...(passiveCoordination ? { hiddenFromConversation: true } : {}),
         idempotencyKey: clientMessageId || undefined,
       });
       console.log(
@@ -2939,69 +2913,6 @@ export class ChatTool extends ChatInvocationTool {
         : undefined,
       dispatchTimelineBaseline,
     };
-  }
-
-  /**
-   * Hidden mode: invoke LLM without session or conversation history.
-   * No files are created. Useful for ephemeral tasks like intent classification.
-   */
-  private async invokeHidden(
-    args: SendMessageTextInput,
-    agentId: string,
-    agentConfig: AgentConfig,
-    provider: Provider
-  ): Promise<CallToolResult> {
-    const message = args.message.trim();
-    const { invokeSessionHidden } = await import('../../../../chat/chat-orchestrator-service');
-
-    // Use 'hidden' as the session ID - this is recognized by filters to skip persistence
-    // and exclude from conversation lists. Using exact 'hidden' matches the pattern checks
-    // in agent-management-service.ts (e.g., sessionPath.endsWith('/hidden'))
-    const ephemeralSessionId = 'hidden';
-    const reasoningEffort = normalizeReasoningEffortInput(args.reasoning_effort);
-    const explicitImageAttachment = args.image_attachment?.path
-      ? {
-          path: args.image_attachment.path,
-          mimeType:
-            args.image_attachment.mime_type ||
-            inferMimeTypeFromPath(args.image_attachment.path) ||
-            'application/octet-stream',
-        }
-      : undefined;
-
-    try {
-      const result = await invokeSessionHidden({
-        agentId,
-        sessionId: ephemeralSessionId,
-        query: message,
-        provider,
-        model: agentConfig.providerSettings?.chatModel ?? null,
-        reasoningEffort,
-        disableTools: true,
-        imageAttachment: explicitImageAttachment,
-      });
-
-      if (!result.success) {
-        return this.createErrorResult('Hidden invocation failed - provider returned false');
-      }
-
-      if (!result.response) {
-        return this.createErrorResult('Hidden invocation completed but no response captured');
-      }
-
-      return {
-        content: [{ type: 'text', text: result.response }],
-        isError: false,
-        _meta: {
-          agentId,
-          provider,
-          hidden: true,
-        },
-      };
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Hidden invocation failed: ${errorMsg}`);
-    }
   }
 
   private async getSystemChatDefaults(): Promise<{

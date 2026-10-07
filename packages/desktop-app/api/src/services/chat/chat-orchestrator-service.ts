@@ -2571,8 +2571,6 @@ const getTimelineToolAction = (entry: SessionTimelineLogEntry): string => {
 const isVisibleUserRequestEntry = (entry: SessionTimelineLogEntry): boolean =>
   entry.role === 'user' &&
   entry.hidden !== true &&
-  entry.hidden_from_conversation !== true &&
-  entry.hiddenFromConversation !== true &&
   typeof entry.content === 'string' &&
   entry.content.trim().length > 0;
 

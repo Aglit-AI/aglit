@@ -1010,7 +1010,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             'UI: Focus browser tab from live stream app picker',
             {
               agentId,
-              hiddenFromConversation: true,
               sessionId,
               source: 'user',
               userHidden: true,
@@ -1055,7 +1054,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           'UI: Focus app from live stream app picker',
           {
             agentId,
-            hiddenFromConversation: true,
             sessionId,
             source: 'user',
             userHidden: true,
@@ -1083,7 +1081,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           'UI: Control desktop from live stream app picker',
           {
             agentId,
-            hiddenFromConversation: true,
             sessionId,
             source: 'user',
             userHidden: true,
@@ -1114,7 +1111,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           'UI: Start browser WebRTC control from live stream app picker',
           {
             agentId,
-            hiddenFromConversation: true,
             sessionId,
             source: 'user',
             userHidden: true,
@@ -1173,7 +1169,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       try {
         await p1_desktopTools.desktop(focusArgs, 'UI: Focus app from live stream app picker', {
           agentId,
-          hiddenFromConversation: true,
           sessionId,
           source: 'user',
           userHidden: true,

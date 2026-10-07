@@ -57,7 +57,6 @@ describe('tool preview focus', () => {
         sessionId: 'session-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -77,7 +76,6 @@ describe('tool preview focus', () => {
         sessionId: undefined,
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -106,7 +104,6 @@ describe('tool preview focus', () => {
         sessionId: 'session-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -170,7 +167,6 @@ describe('tool preview focus', () => {
         sessionId: 'session-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -219,7 +215,6 @@ describe('tool preview focus', () => {
         sessionId: 'session-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -252,7 +247,6 @@ describe('tool preview focus', () => {
         sessionId: 'session-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );

@@ -357,13 +357,8 @@ const isVisibleToolExecutionRecord = (
   if (!tool || typeof tool !== 'object') {
     return false;
   }
-  if (tool.hiddenFromConversation === true) {
-    return false;
-  }
-  const metadata = asRecord(tool.metadata);
-  return !(
-    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
-  );
+
+  return true;
 };
 
 const resolveLatestVisibleToolReason = (

@@ -1560,7 +1560,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             sessionId: sessionId ?? undefined,
             source: 'user',
             userInitiated: true,
-            hiddenFromConversation: true,
             userHidden: true,
           }
         );
@@ -1587,7 +1586,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             sessionId: sessionId ?? undefined,
             source: 'user',
             userInitiated: true,
-            hiddenFromConversation: true,
             userHidden: true,
           }
         );
@@ -1609,7 +1607,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           sessionId: sessionId ?? undefined,
           source: 'user',
           userInitiated: true,
-          hiddenFromConversation: true,
           userHidden: true,
         }
       );
