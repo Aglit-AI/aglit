@@ -54,6 +54,11 @@ export function managerApprovalDenial(
 ): string {
   if (!scope.delegation)
     return 'Agents cannot resolve their own approvals; an authenticated assigned manager is required.';
+  if (
+    scope.delegation.sourceDeviceId === scope.delegation.targetDeviceId ||
+    scope.delegation.managerEmployeeId === scope.delegation.employeeId
+  )
+    return 'Agents cannot resolve their own approvals; an authenticated assigned manager is required.';
   if (!scope.delegation.requestedByEmail)
     return 'The original authenticated requester is unavailable.';
   if (scope.task.status === 'paused' || scope.task.status === 'completed' || session.held)

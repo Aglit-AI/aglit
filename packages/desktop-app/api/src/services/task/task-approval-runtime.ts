@@ -61,6 +61,9 @@ export async function handleTaskApprovalAction(
       const relationship = resolveEmployeeDelegationAssignments(delegation, assignments);
       if (
         !relationship ||
+        relationship.manager.employeeId !== delegation.managerEmployeeId ||
+        relationship.employee.managerEmployeeId !== relationship.manager.employeeId ||
+        relationship.manager.employeeId === relationship.employee.employeeId ||
         delegation.targetDeviceId !== deviceId ||
         delegation.agentId !== agentId ||
         (delegation.requestedByEmail && task.requestedByEmail !== delegation.requestedByEmail)

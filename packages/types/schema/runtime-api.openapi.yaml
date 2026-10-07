@@ -49,6 +49,9 @@ tags:
 # =============================================================================
 
 components:
+  # Scoped projection contract for the shared approval/clarification dialog.
+  # These records never grant authority; decisions still use individual native approval paths.
+  # Routing adapters must populate links and eligibility only after consolidated authorization.
   securitySchemes:
     oauth:
       type: http
@@ -86,6 +89,61 @@ components:
         access.
 
   schemas:
+    ApprovalOversightContext:
+      type: object
+      description: Authorized original request ownership. IDs and links are routing context, never authorization.
+      required: [agentId, sessionId, deviceId, workspaceId, chatPath]
+      properties:
+        agentId: { type: string, minLength: 1 }
+        sessionId: { type: string, minLength: 1 }
+        deviceId: { type: string, minLength: 1 }
+        workspaceId: { type: string, minLength: 1 }
+        taskId: { type: string }
+        ticketId: { type: string, description: Canonical public task ticket; never inferred from an internal ID. }
+        taskName: { type: string }
+        chatPath: { type: string, minLength: 1, pattern: '^/(?!/)', description: Backend-authorized in-product path to the original chat. }
+
+    ApprovalOversightApproval:
+      allOf:
+        - $ref: '#/components/schemas/ApprovalOversightContext'
+        - type: object
+          required: [kind, id, toolName, reason, requestedAt, canApprove]
+          properties:
+            kind: { type: string, const: approval }
+            id: { type: string, minLength: 1, description: Exact original pending execution. }
+            toolName: { type: string }
+            reason: { type: string, description: Backend-sanitized original tool reason; excludes raw arguments. }
+            requestedAt: { type: string, format: date-time }
+            canApprove: { type: boolean, description: Eligibility for the authenticated actor; every decision still rechecks native authorization and holds. }
+            canBatchApprove: { type: boolean, description: Backend eligibility for current-page batching; high-risk and unknown requests require an individual native decision. }
+            denialReason: { type: string }
+
+    ApprovalOversightClarification:
+      allOf:
+        - $ref: '#/components/schemas/ApprovalOversightContext'
+        - type: object
+          required: [kind, id, question, requestedAt]
+          properties:
+            kind: { type: string, const: clarification }
+            id: { type: string, minLength: 1 }
+            question: { type: string, description: Original unanswered question, without summarizing or answering it. }
+            requestedAt: { type: string, format: date-time }
+
+    ApprovalOversightItem:
+      oneOf:
+        - $ref: '#/components/schemas/ApprovalOversightApproval'
+        - $ref: '#/components/schemas/ApprovalOversightClarification'
+
+    ApprovalOversightDecisionResult:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [approved, rejected, already_resolved, denied, failed]
+        message: { type: string, description: Sanitized per-request outcome; success is never inferred from transport completion. }
+
     LocalHostShellTargetRequest:
       oneOf:
         - type: object
@@ -1699,6 +1757,60 @@ paths:
   # ---------------------------------------------------------------------------
   # Session Lifecycle
   # ---------------------------------------------------------------------------
+  /chats/{sessionId}/approval-oversight:
+    get:
+      operationId: listApprovalOversight
+      summary: Read authorized original-session approvals and unanswered questions
+      tags: [Session]
+      x-remote-access: true
+      security: [{ oauth: [], twoFactor: [], requestSigning: [] }]
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: agentId, in: query, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        '200':
+          description: Scoped inventory; no authority is granted by this read
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ApprovalOversightItem' }
+        '403': { description: Authenticated original scope unavailable or denied }
+
+  /chats/{sessionId}/approval-oversight/decision:
+    post:
+      operationId: decideApprovalOversight
+      summary: Revalidate and audit one original-session native decision
+      tags: [Session]
+      x-remote-access: true
+      security: [{ oauth: [], twoFactor: [], requestSigning: [] }]
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: agentId, in: query, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, action]
+              properties:
+                id: { type: string, minLength: 1 }
+                action: { type: string, enum: [approve, reject] }
+      responses:
+        '200':
+          description: Individual native decision outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalOversightDecisionResult' }
+        '400': { description: Invalid or unknown decision input }
+        '403': { description: Authenticated original scope unavailable or denied }
+
   /chats/init:
     post:
       operationId: initSession

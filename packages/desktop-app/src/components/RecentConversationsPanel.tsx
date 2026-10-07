@@ -86,6 +86,7 @@ import {
   recentChatTaskMetadata,
 } from './recentChatFilters';
 import { SecureImage } from './shared/SecureMedia';
+import { ApprovalOversightLauncher } from './ApprovalOversightLauncher';
 import { TaskSprintFilter } from './tasks/TaskSprintFilter';
 import { planningCycleDate } from './tasks/taskTimelineDate';
 
@@ -2770,6 +2771,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         hideHeader ? 'h-auto' : 'min-h-0 flex-1 rounded-b-[18px]'
       }`}
     >
+      {isRemoteWorkspaceContext && (
+        <div className="flex shrink-0 justify-end px-3 py-1">
+          <ApprovalOversightLauncher
+            deviceId={selectedEmployeeScope.deviceId}
+            agentId={selectedEmployeeScope.agentId}
+          />
+        </div>
+      )}
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
           <div className="text-xs font-semibold text-slate-400 mr-auto">{resolvedTitle}</div>

@@ -10679,7 +10679,8 @@ export class AgentManagementService {
       beforeDecision: (
         entry: import('./paused-tool-service').PendingApprovalEntry
       ) => Promise<void>;
-    }
+    },
+    decisionGuard?: () => Promise<void>
   ): Promise<CallToolResult> {
     const toolApprovalService = this.getToolApprovalService();
     if (!toolApprovalService) {
@@ -10687,6 +10688,7 @@ export class AgentManagementService {
     }
     await toolApprovalService.ensureStorageLoaded();
 
+    if (decisionGuard) await decisionGuard();
     const pendingApproval = toolApprovalService.getPendingApproval(toolExecutionId);
     if (decisionOptions) {
       if (!pendingApproval) throw new Error('The exact pending approval is unavailable.');
@@ -11391,6 +11393,7 @@ export class AgentManagementService {
     reason?: string,
     options?: {
       hideReasonFromConversation?: boolean;
+      decisionGuard?: () => Promise<void>;
       decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
       validate?: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
       beforeDecision?: (
@@ -11422,6 +11425,11 @@ export class AgentManagementService {
     const fallbackToolInfo = options?.fallbackToolInfo;
     const rejectedAt = new Date().toISOString();
     const rejectionReason = reason?.trim();
+    if (options?.decisionGuard) await options.decisionGuard();
+    const authoritativeEntry = toolApprovalService.getPendingApproval(toolExecutionId);
+    if (authoritativeEntry && authoritativeEntry.agentId !== agentId) {
+      throw new Error('Pending approval agent mismatch');
+    }
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'rejected',
       resolvedAt: rejectedAt,

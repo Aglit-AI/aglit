@@ -1,0 +1,181 @@
+import React, { useEffect, useRef, useState } from 'react';
+
+import { runtimeAPI } from '../api/runtime-api';
+import { ApprovalOversightDialog } from './ApprovalOversightDialog';
+import { type OversightItem, oversightKey } from './approvalOversightModel';
+
+export function ApprovalOversightLauncher({
+  agentId,
+  deviceId,
+}: {
+  agentId?: string | null;
+  deviceId?: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<OversightItem[]>([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const [inspected, setInspected] = useState(0);
+  const nextOffset = useRef(0);
+  const failedReads = useRef(0);
+  const inFlight = useRef(false);
+  const generation = useRef(0);
+  const scope = JSON.stringify([deviceId, agentId]);
+  useEffect(() => {
+    generation.current++;
+    setOpen(false);
+    setItems([]);
+    setError('');
+    setLoading(false);
+    setHasMore(true);
+    setInspected(0);
+    nextOffset.current = 0;
+    failedReads.current = 0;
+    inFlight.current = false;
+  }, [scope]);
+  const refresh = async (append = false) => {
+    if (!deviceId || inFlight.current) return;
+    inFlight.current = true;
+    const current = ++generation.current;
+    const result: OversightItem[] = [];
+    const offset = append ? nextOffset.current : 0;
+    let failures = append ? failedReads.current : 0;
+    if (!append) {
+      nextOffset.current = 0;
+      failedReads.current = 0;
+      setInspected(0);
+      setHasMore(true);
+    }
+    setError('');
+    setLoading(true);
+    try {
+      // One authorized page per interaction, independent of recent-chat filters/loading.
+      const page = await runtimeAPI.listApprovalOversightTargets(deviceId, offset, agentId);
+      if (generation.current !== current) return;
+      if (
+        !page.success ||
+        !Array.isArray(page.summaries) ||
+        page.summaries.length > 50 ||
+        typeof page.hasMore !== 'boolean' ||
+        (page.hasMore && page.summaries.length === 0) ||
+        page.summaries.some(row => !row.id || !row.agentId || (agentId && row.agentId !== agentId))
+      )
+        throw new Error('Authorized chat page unavailable');
+      const targets = [
+        ...new Map(
+          page.summaries.map(row => [
+            JSON.stringify([row.agentId, row.id]),
+            { sessionId: row.id, agentId: row.agentId },
+          ])
+        ).values(),
+      ];
+      for (const target of targets) {
+        if (generation.current !== current) return;
+        try {
+          const response = await runtimeAPI.listApprovalOversight(
+            target.sessionId,
+            target.agentId,
+            {
+              deviceId,
+            }
+          );
+          if (
+            !Array.isArray(response.items) ||
+            response.items.some(
+              row =>
+                row.deviceId !== deviceId ||
+                !row.workspaceId ||
+                row.sessionId !== target.sessionId ||
+                row.agentId !== target.agentId
+            )
+          )
+            throw new Error('Scope changed');
+          result.push(...response.items);
+        } catch {
+          failures++;
+        }
+      }
+      if (generation.current !== current) return;
+      nextOffset.current = offset + page.summaries.length;
+      failedReads.current = failures;
+      setInspected(nextOffset.current);
+      setHasMore(page.hasMore);
+      setItems(previous => [
+        ...new Map(
+          [...(append ? previous : []), ...result].map(row => [oversightKey(row), row])
+        ).values(),
+      ]);
+      setError(
+        failures
+          ? `${failures} original chat inventories could not be read. Inventory is incomplete; refresh or open their original chats.`
+          : ''
+      );
+    } catch {
+      if (generation.current === current) {
+        setHasMore(true);
+        setError(
+          'Authorized chat page could not be read. Inventory is incomplete; refresh to retry.'
+        );
+      }
+    } finally {
+      if (generation.current === current) {
+        inFlight.current = false;
+        setLoading(false);
+      }
+    }
+  };
+  if (!deviceId) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="rounded border border-neutral-300 px-2 py-1 text-xs"
+        onClick={() => {
+          setOpen(true);
+          void refresh();
+        }}
+      >
+        Review pending requests
+      </button>
+      {open && (
+        <div role="status" className="text-xs">
+          {loading ? 'Loading original requests…' : error}
+          {error && (
+            <button type="button" disabled={loading} onClick={() => void refresh()}>
+              Refresh
+            </button>
+          )}
+        </div>
+      )}
+      <ApprovalOversightDialog
+        isOpen={open}
+        onClose={() => {
+          generation.current++;
+          inFlight.current = false;
+          setLoading(false);
+          setOpen(false);
+        }}
+        items={items}
+        inventoryScope={scope}
+        notice={
+          loading
+            ? 'Loading original requests… Inventory is incomplete.'
+            : [
+                error,
+                hasMore
+                  ? `Inventory is incomplete. ${inspected} chats inspected; more authorized chats may remain.`
+                  : `${inspected} authorized chats inspected.`,
+              ]
+                .filter(Boolean)
+                .join(' ')
+        }
+        hasMoreChats={hasMore}
+        loadingChats={loading}
+        onLoadMoreChats={() => void refresh(true)}
+        onDecision={(row, action) => runtimeAPI.decideApprovalOversight(row, action)}
+        onRefresh={() => void refresh()}
+      />
+    </>
+  );
+}
