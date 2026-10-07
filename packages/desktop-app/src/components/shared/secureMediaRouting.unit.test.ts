@@ -113,3 +113,46 @@ describe('proof ownership across selected device changes', () => {
     ).toBe('agle');
   });
 });
+
+import { privateAssetRequest } from "@aglit-ai/types";
+it("retains the saved agent on legacy thumbnail reads after encrypted POST conversion", () => {
+  const reference =
+    "/session-assets/sessions/manager-session/browser/frame.png";
+  const scope = sessionAssetSourceScope(
+    reference,
+    { deviceId: "agle" },
+    () => ({
+      agentId: "aglit-mike-agent",
+      sessionContext: { deviceId: "mike" },
+    }),
+  );
+  const request = privateAssetRequest(
+    "GET",
+    appendSessionAssetDeviceScope(reference, scope),
+  );
+  expect(request.method).toBe("POST");
+  expect(request.path).toBe("/assets/read?deviceId=mike");
+  expect(request.body).toMatchObject({
+    agentId: "aglit-mike-agent",
+    sessionId: "manager-session",
+  });
+});
+
+it("does not borrow the saved agent for an explicitly different device or replace an explicit agent", () => {
+  const reference = "/session-assets/sessions/chat-1/frame.png";
+  expect(
+    appendSessionAssetDeviceScope(reference + "?deviceId=other", {
+      deviceId: "mike",
+      agentId: "aglit-mike-agent",
+    }),
+  ).not.toContain("agentId=");
+  expect(
+    appendSessionAssetDeviceScope(reference + "?agentId=explicit", {
+      deviceId: "mike",
+      agentId: "aglit-mike-agent",
+    }),
+  ).toContain("agentId=explicit");
+  expect(
+    appendSessionAssetDeviceScope(reference, { deviceId: "mike" }),
+  ).not.toContain("agentId=");
+});
