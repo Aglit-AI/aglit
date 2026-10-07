@@ -2761,18 +2761,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           No chats match these filters.
         </p>
       ) : null}
-      {hasMore && hasFilters && !showSearchResults ? (
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => {
-            void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, requestedLimit);
-          }}
-          className="mt-2 rounded-lg border border-neutral-200 px-3 py-2 text-xs"
-        >
-          Load more chats
-        </button>
-      ) : null}
     </div>
   );
 
