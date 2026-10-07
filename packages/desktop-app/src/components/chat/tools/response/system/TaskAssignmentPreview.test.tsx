@@ -7,6 +7,9 @@ import { TaskAssignmentPreview, isTaskAssignment } from './TaskAssignmentPreview
 jest.mock('../../../../employeeChatLinkNavigation', () => ({
   navigateEmployeeChatLink: jest.fn(),
 }));
+jest.mock('../../../utils/toolPreview', () => ({
+  resolveToolPreviewMetadata: (tool: any) => tool.metadata ?? tool.result?._meta ?? {},
+}));
 
 jest.mock('../../../../../utils/remoteScopedNavigation', () => ({
   navigateToRemoteScopedChatSession: jest.fn(),
