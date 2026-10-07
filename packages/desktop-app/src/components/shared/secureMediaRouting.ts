@@ -40,7 +40,7 @@ export const shouldUseAuthenticatedSessionAssetFetch = (
 /** Pin proof requests to their source device; never replace an explicit asset scope. */
 export const appendSessionAssetDeviceScope = (
   value: string,
-  scope: { deviceId?: string | null; }
+  scope: { deviceId?: string | null; agentId?: string | null; }
 ): string => {
   if (!value.includes('/session-assets/')) return value;
   try {
@@ -48,6 +48,14 @@ export const appendSessionAssetDeviceScope = (
     const explicitDevice = target.searchParams.get('deviceId')?.trim();
     if (!explicitDevice && scope.deviceId?.trim()) {
       target.searchParams.set('deviceId', scope.deviceId.trim());
+    }
+    // Carry the saved owner on legacy references before encryption and signing.
+    if (
+      !target.searchParams.has('agentId') && scope.agentId?.trim() &&
+      (!explicitDevice || explicitDevice === scope.deviceId?.trim()) &&
+      /\/session-assets\/sessions\//.test(target.pathname)
+    ) {
+      target.searchParams.set('agentId', scope.agentId.trim());
     }
     target.searchParams.delete('workspaceId');
     return /^https?:\/\//i.test(value)
@@ -87,7 +95,7 @@ export const sessionAssetSourceScope = (
       }
     | null
     | undefined
-): { deviceId?: string | null; } => {
+): { deviceId?: string | null; agentId?: string | null; } => {
   try {
     const path = new URL(value, URL_FALLBACK_BASE).pathname;
     const match = path.match(/\/session-assets\/([^/]+)\/([^/]+)(?:\/|$)/);
@@ -103,6 +111,7 @@ export const sessionAssetSourceScope = (
     if (typeof device !== 'string' || !device.trim()) return fallback;
     return {
       deviceId: device.trim(),
+      ...(conversation.agentId?.trim() ? { agentId: conversation.agentId.trim() } : {}),
     };
   } catch {
     return fallback;
