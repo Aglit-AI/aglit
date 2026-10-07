@@ -119,13 +119,15 @@ export async function authenticateEmployeeRequest(
         { status: 400 }
       );
     }
-    // Select candidate configuration by its enrolled source device. The signature
-    // below must authenticate that exact device before this candidate grants access.
+    // Project workspaces may repeat device assignments. Select the explicit
+    // employee team; the signature below must still authenticate its enrolled device.
     const configuredTeams = workspaces.workspaces.filter(
       entry =>
-        'deviceAssignments' in entry &&
-        entry.deviceAssignments?.some(
-          assignment => assignment.primaryLaptopDeviceId === actualSourceDeviceId
+        'employeeTeams' in entry &&
+        entry.employeeTeams?.some(
+          team =>
+            team.managerDeviceId === actualSourceDeviceId ||
+            team.icDeviceIds.includes(actualSourceDeviceId)
         )
     );
     if (configuredTeams.length !== 1) return deny(403, 'Employee team assignment unavailable');
