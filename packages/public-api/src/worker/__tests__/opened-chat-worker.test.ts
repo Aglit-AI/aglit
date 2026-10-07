@@ -1,4 +1,4 @@
-import { createPublicApiClient } from '../../../../public-api-client/src';
+import { createPublicApiClient } from '../../../../public-api-client/dist';
 import { createOpenedChatWorker } from '../opened-chat-worker';
 const chat = {
   sessionId: 'chat',

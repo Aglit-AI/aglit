@@ -4,7 +4,7 @@ import type { components as DesktopApiComponents } from './generated/desktop-api
 export type EmployeeTaskHandoffMetadata = DesktopApiComponents['schemas']['EmployeeTaskHandoff'];
 import type { AgentToolContext } from './generated/tool-schemas';
 import type { LiveStreamFrameEntry } from './live-stream-types';
-import type { ToolPreviewNavigation } from './tool-presentation-types';
+import type { ToolPreviewNavigation } from './session-chat-types';
 
 /**
  * Source of a tool invocation.

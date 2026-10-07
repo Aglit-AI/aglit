@@ -5540,7 +5540,7 @@ export function createInvitationBootstrapRuntime(
     await authorizeTarget(actorEmail, scope);
     const origin = await resolveWorkspaceTunnelBaseUrl(
       c,
-      scope.workspaceId,
+      null,
       principal.id!,
       scope.deviceId,
       'query',
@@ -5550,7 +5550,6 @@ export function createInvitationBootstrapRuntime(
     if (typeof origin !== 'string')
       throw new TeamPolicyError('Invitation runtime unavailable', 409);
     const target = new URL(REMOTE_API_PREFIX + '/invitation-conversations', origin);
-    target.searchParams.set('workspaceId', scope.workspaceId);
     target.searchParams.set('agentId', scope.agentId);
     target.searchParams.set('deviceId', scope.deviceId);
     const body = JSON.stringify({
@@ -7512,7 +7511,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               }
             : scopedPublishedWorkspaceAccess;
           enriched = {
-            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess, scopedPublishedWorkspaceAccess.workspaceId),
+            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess, requestedWorkspaceId ?? ''),
             aglitAccess: mergeWorkspaceAccessPayload(
               'aglitAccess' in enriched ? enriched.aglitAccess : null,
               authoritativeWorkspaceAccess,

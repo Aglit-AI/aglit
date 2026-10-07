@@ -152,6 +152,38 @@ test('signed team creation accepts an ordinary UUID without an et receipt', asyn
   assert.equal(state.claimed, 1);
 });
 
+test('signed planning updates accept canonical dates and reject unrelated inputs before nonce claims', async () => {
+  for (const cycle of ['2026-10-05', null]) {
+    const { auth, state, body, request, env } = harness();
+    const result = await auth(request({
+      method: 'tools/call',
+      params: { name: 'p1_task', arguments: {
+        action: 'update', taskId: 'planning-task', cycle_start_date: cycle,
+      } },
+      delegation: { ...body.delegation, originSessionId: 'source-chat', employeeTaskId: 'planning-task' },
+    }), env);
+    assert.equal(result.kind, 'task');
+    assert.equal(JSON.parse(result.rawBody).params.arguments.cycle_start_date, cycle);
+    assert.equal(state.verified, 1);
+    assert.equal(state.claimed, 1);
+  }
+  for (const fields of [
+    { cycle_start_date: '2026-02-30' },
+    { cycle_start_date: 5 },
+    { cycle_start_date: '2026-10-05', unexpected: true },
+  ]) {
+    const { auth, state, body, request, env } = harness();
+    const result = await auth(request({
+      method: 'tools/call',
+      params: { name: 'p1_task', arguments: { action: 'update', taskId: 'planning-task', ...fields } },
+      delegation: { ...body.delegation, originSessionId: 'source-chat', employeeTaskId: 'planning-task' },
+    }), env);
+    assert.ok(result instanceof Response);
+    assert.equal(result.status, 400);
+    assert.equal(state.claimed, 0);
+  }
+});
+
 test('signed roster discovery is read-only, binds the exact destination and retains nonce protection', async () => {
   const { auth, state, body, request, env } = harness();
   const result = await auth(request(), env);

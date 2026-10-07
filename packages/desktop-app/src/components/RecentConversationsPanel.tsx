@@ -719,7 +719,7 @@ const resolvePreviewFramePathFromToolExecutions = (
 
 const resolveLatestVisibleToolReason = (
   toolExecutions?: ToolExecutionRecord[]
-): string | undefined => {
+): { text: string; timestamp: number | null } | undefined => {
   if (!toolExecutions || toolExecutions.length === 0) {
     return undefined;
   }
@@ -735,7 +735,7 @@ const resolveLatestVisibleToolReason = (
     }
     const reason = resolveToolReason(execution);
     if (reason) {
-      return reason;
+      return { text: reason, timestamp: toTimestampMs(execution.timestamp) };
     }
   }
 
@@ -792,8 +792,10 @@ const resolveRecentConversationPreviewParts = (
       firstMessage = liveFirstUserMessage.content.trim();
     }
 
+    let latestTimestamp: number | null = null;
     if (liveLatestAssistantMessage?.content) {
       latestMessage = liveLatestAssistantMessage.content.trim();
+      latestTimestamp = toTimestampMs(liveLatestAssistantMessage.timestamp);
       const messageMetadata =
         liveLatestAssistantMessage.metadata &&
         typeof liveLatestAssistantMessage.metadata === 'object'
@@ -802,18 +804,30 @@ const resolveRecentConversationPreviewParts = (
       latestIsReasoning =
         liveLatestAssistantMessage.messageType === 'thought' ||
         messageMetadata?.isReasoning === true;
-    } else {
-      const liveDialogContent = pickNonEmptyString(liveContext?.lastDialogContent);
-      const liveDialogKind =
-        typeof liveContext?.lastDialogKind === 'string' ? liveContext.lastDialogKind : undefined;
-      const liveToolReason = resolveLatestVisibleToolReason(conversation.toolExecutions);
-      if (liveDialogContent) {
-        latestMessage = liveDialogContent;
-        latestIsReasoning = liveDialogKind === 'reasoning';
-      } else if (liveToolReason) {
-        latestMessage = liveToolReason;
-        latestIsReasoning = false;
-      }
+    }
+
+    const liveDialogContent = pickNonEmptyString(liveContext?.lastDialogContent);
+    const liveDialogTimestamp = toTimestampMs(liveContext?.lastDialogUpdatedAt);
+    if (
+      liveDialogContent &&
+      (!liveLatestAssistantMessage ||
+        (liveDialogTimestamp !== null &&
+          (latestTimestamp === null || liveDialogTimestamp > latestTimestamp)))
+    ) {
+      latestMessage = liveDialogContent;
+      latestIsReasoning = liveContext?.lastDialogKind === 'reasoning';
+      latestTimestamp = liveDialogTimestamp;
+    }
+
+    const liveToolReason = resolveLatestVisibleToolReason(conversation.toolExecutions);
+    if (
+      liveToolReason &&
+      ((!liveLatestAssistantMessage && !liveDialogContent) ||
+        (liveToolReason.timestamp !== null &&
+          (latestTimestamp === null || liveToolReason.timestamp > latestTimestamp)))
+    ) {
+      latestMessage = liveToolReason.text;
+      latestIsReasoning = false;
     }
   }
 
