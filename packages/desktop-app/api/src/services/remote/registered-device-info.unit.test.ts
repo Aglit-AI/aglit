@@ -13,8 +13,40 @@ jest.mock('child_process', () => {
   return { ...actual, execFile };
 });
 
+test('each sample refreshes allocated cores and usable data-volume space, including a full disk', async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  const os = require('os');
+  const home = jest.spyOn(os, 'homedir').mockReturnValue('/runtime-data');
+  const cpus = jest
+    .spyOn(os, 'cpus')
+    .mockReturnValueOnce(Array.from({ length: 4 }, () => ({ model: 'Current CPU' })))
+    .mockReturnValueOnce(Array.from({ length: 8 }, () => ({ model: 'Current CPU' })));
+  const stat = jest
+    .spyOn(fs.promises, 'statfs')
+    .mockResolvedValueOnce({ blocks: 500, bsize: 1024 ** 3, bavail: 100 } as any)
+    .mockResolvedValueOnce({ blocks: 500, bsize: 1024 ** 3, bavail: 0 } as any);
+  try {
+    const first = await getDetailedDeviceInfo('Agle');
+    const second = await getDetailedDeviceInfo('Agle');
+    expect(stat).toHaveBeenNthCalledWith(1, '/runtime-data');
+    expect(first.specs).toMatchObject({
+      cpuCores: 4,
+      cpuModel: 'Current CPU',
+      storageGb: 500,
+      storageFreeGb: 100,
+    });
+    expect(second.specs).toMatchObject({ cpuCores: 8, storageGb: 500, storageFreeGb: 0 });
+  } finally {
+    cpus.mockRestore();
+    home.mockRestore();
+    stat.mockRestore();
+    Object.defineProperty(process, 'platform', platform);
+  }
+});
+
 const runCommand = require('child_process').execFile[require('util').promisify.custom] as jest.Mock;
-const { getDetailedDeviceInfo } = require('./remote-access-service');
+const { getDetailedDeviceInfo } = require('./registered-device-info');
 
 test('concurrent registrations share a hardware probe without blocking timers, then reuse its result', async () => {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;

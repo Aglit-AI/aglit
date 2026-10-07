@@ -51,6 +51,7 @@ export type RemoteDevicePickerEntry = {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
+    storageFreeGb?: number;
   };
 };
 
@@ -170,6 +171,9 @@ const formatDeviceSpecsLine = (device: RemoteDevicePickerEntry): string | null =
   if (device.specs?.architecture) {
     parts.push(device.specs.architecture);
   }
+  if (device.specs?.cpuModel) {
+    parts.push(device.specs.cpuModel);
+  }
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 
@@ -179,7 +183,11 @@ const formatDeviceHardwareLine = (device: RemoteDevicePickerEntry): string | nul
     parts.push(`${device.specs.memoryGb} GB RAM`);
   }
   if (typeof device.specs?.storageGb === 'number' && device.specs.storageGb > 0) {
-    parts.push(`${device.specs.storageGb} GB storage`);
+    parts.push(
+      typeof device.specs.storageFreeGb === 'number'
+        ? `${device.specs.storageFreeGb} GB free / ${device.specs.storageGb} GB`
+        : `${device.specs.storageGb} GB storage`
+    );
   }
   if (typeof device.specs?.cpuCores === 'number' && device.specs.cpuCores > 0) {
     parts.push(`${device.specs.cpuCores} CPU cores`);

@@ -18,6 +18,7 @@ export type RegisteredDeviceSpecs = {
   cpuCores?: number;
   memoryGb?: number;
   storageGb?: number;
+  storageFreeGb?: number;
   battery?: {
     available?: boolean;
     status?: 'unknown' | 'not_supported';
