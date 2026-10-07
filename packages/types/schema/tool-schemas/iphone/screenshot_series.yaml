@@ -17,6 +17,8 @@ $defs:
     properties:
       action: { type: string, const: screenshot_series }
       success: { type: boolean }
+      sessionAssetUri:
+        { type: string, description: Scoped image URI of the latest successful capture. }
       captures:
         type: array
         items:
@@ -24,6 +26,7 @@ $defs:
           properties:
             ok: { type: boolean }
             outputPath: { type: string }
+            sessionAssetUri: { type: string }
             startedAt: { type: string }
             backend: { type: string }
             error: { type: string }

@@ -16,6 +16,8 @@ import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-devic
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import {
@@ -1045,23 +1047,29 @@ export async function registeredDeviceScopeMiddleware(
       typeof selectedDeviceId !== 'string' ||
       !selectedDeviceId.trim() ||
       !requestedDeviceId ||
-      !requestedWorkspaceId ||
       !agentId
     ) {
       res.status(400).json({
-        error: 'Explicit registered device, workspace, laptop, and agent scope are required',
+        error: 'Explicit registered device, laptop, and agent scope are required',
       });
       return;
     }
     try {
-      const assignments = await getManagedWorkspaceDeviceAssignments(
-        container.resolve(FileStorageManager),
-        requestedWorkspaceId
-      );
+      const storage = container.resolve(FileStorageManager);
+      const scope = await resolveWorkspaceScope(storage, {});
+      if (
+        scope.workspaceIdSource !== 'device' ||
+        !scope.workspaceId ||
+        requestedDeviceId !== getLocalSessionDeviceId() ||
+        (requestedWorkspaceId && requestedWorkspaceId !== scope.workspaceId)
+      ) {
+        throw new Error('Registered device runtime scope mismatch');
+      }
+      const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
       const connection = resolveAssignedDeviceConnection(
         registeredDeviceCatalogSource,
         assignments,
-        { workspaceId: requestedWorkspaceId, agentId, primaryLaptopDeviceId: requestedDeviceId },
+        { workspaceId: scope.workspaceId, agentId, primaryLaptopDeviceId: requestedDeviceId },
         selectedDeviceId,
         'screen_view',
         requestedDeviceId
@@ -1069,7 +1077,7 @@ export async function registeredDeviceScopeMiddleware(
       req.agentId = agentId;
       req.registeredDeviceTarget = {
         deviceId: selectedDeviceId,
-        workspaceId: requestedWorkspaceId,
+        workspaceId: scope.workspaceId,
         primaryLaptopDeviceId: requestedDeviceId,
         connection,
       };
