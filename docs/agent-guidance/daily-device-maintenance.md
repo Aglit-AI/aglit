@@ -36,6 +36,13 @@ dialogs may be dismissed only when verified obsolete and task-owned. Routine OS
 updates require explicit authorization, a complete fresh idle check and disk headroom;
 major upgrades and unsafe reboot are deferred. Unsupported capabilities remain open.
 
+Before cleanup, the read-only registered-worktree census represents every registration,
+including missing, locked and budget-exhausted paths. It reads actual checkout-local
+sparse rules and materialized media roots. It leaves ownership, eligibility and unmeasured
+allocation unknown. The cleanup skill requires a complete per-registration ledger as a
+fallback when the helper is unavailable; no failed or protected row may disappear.
+Fresh canonical owner/run/merge/dirty/protection checks still precede each mutation.
+
 The allocation helper records at most eight known scopes with three-second probes,
 32 retained samples and a one-MiB ledger bound. It rejects resolved disk/home aliases
 and Git-contained ledgers, preserves foreign files, and makes volume/device mismatch

@@ -8,6 +8,8 @@ Measure free bytes, CPU and swap before and after. Persist a timestamped nonsecr
 
 Read canonical task/run/provider ownership and user activity. Recheck immediately before each mutation. Missing, stale or ambiguous ownership means preserve and report a skip. Do not count this maintenance run itself as other active work; all other providers, releases, commands, pending approvals and user interactions still count.
 
+First enumerate every registered worktree of the exact owning repository with registered-worktree-census.py or mandatory git worktree list --porcelain fallback. Retain a row for every registration, including missing, locked, inaccessible and timed-out paths. Verify actual checkout-local sparse rules and materialized media; inherited sparse flags alone are insufficient. Unknown allocation, owner, run or pin fields remain protected, never omitted.
+
 Clean only merged, Git-clean, inactive worktrees with completed canonical owners. Preserve dirty, staged, untracked, protected ignored content, paused/active/unknown owners and release sources. Use non-force Git operations, preserve recoverable commits and remote refs, and never rewrite history or delete remote branches. Use sparse worktrees and keep generated artifacts outside source.
 
 Use the supported generation-retention collector, including a fresh final ownership check. Preserve current and required rollback generations, active sessions/providers, peer pins, deployment/build leases and unknown pins. Never independently delete generation directories or runtime/session/user data.
