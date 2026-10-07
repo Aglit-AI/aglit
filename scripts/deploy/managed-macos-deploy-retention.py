@@ -204,6 +204,86 @@ def signed_bundle_identity(app):
         app / 'Contents/Resources/app.asar')}
 
 
+def controller_bundle_identity(app):
+    """Bind a signed controller copy to its actual owner, service and worker bytes."""
+    app = Path(app)
+    archive = app / 'Contents/Resources/app.asar'
+    if (not app.is_absolute() or app.resolve() != app or archive.resolve() != archive
+            or not archive.is_file() or archive.stat().st_size == 0):
+        raise RuntimeError('Controller source archive is missing or symlinked')
+    identity = signed_bundle_identity(app)
+    roots = [app / 'Contents/Resources' / name / 'dist-electron/desktop-app'
+             for name in ('app.asar.unpacked', 'app')]
+    artifact_root = next((p for p in roots if (p / 'build-info.json').is_file()), None)
+    if artifact_root is None:
+        raise RuntimeError('Controller source manifest is unavailable')
+    manifest = artifact_root / 'build-info.json'
+    if manifest.resolve() != manifest:
+        raise RuntimeError('Controller manifest must not contain symlink ancestors')
+    build = json.loads(manifest.read_bytes())
+    if (not build.get('buildId') or not build.get('fingerprint')
+            or not re.fullmatch(r'[0-9a-f]{40}', str(build.get('gitCommit', '')))
+            or build.get('dirty') is not False or not isinstance(build.get('files'), list)):
+        raise RuntimeError('Controller source manifest is incomplete or dirty')
+    for name in ('electron/runtime-supervisor.js', 'electron/runtime-generation-supervisor.js',
+                 'api/src/services/core/sqlite-storage-worker.cjs',
+                 'api/src/services/core/sqlite-task-list-index.cjs'):
+        entries = [entry for entry in build['files']
+                   if isinstance(entry, dict) and entry.get('path') == name]
+        artifact = artifact_root / name
+        if (len(entries) != 1 or artifact.resolve() != artifact or not artifact.is_file()
+                or file_digest(artifact) != entries[0].get('sha256')):
+            raise RuntimeError('Controller artifact manifest mismatch: ' + name)
+    return {**identity, 'manifestSha256': file_digest(manifest)}
+
+
+def clone_controller_bundle(source, destination):
+    # Same-volume APFS cloning preserves the signed bundle without an extra full copy.
+    subprocess.run(['/bin/cp', '-cR', str(source), str(destination)],
+                   capture_output=True, text=True, check=True, timeout=900)
+
+
+def prepare_controller_payload(root, source, *, verify=controller_bundle_identity,
+                               copy=clone_controller_bundle):
+    """Prepare an immutable controller owner outside disposable serving generations.
+
+    Caller holds the retention lock. This never restarts an owner, changes a launcher,
+    clears sessions/approvals, removes source generations or finalizes cleanup.
+    """
+    root, source = Path(root).absolute(), Path(source)
+    if root.resolve() != root or source.resolve() != source or not source.is_dir():
+        raise RuntimeError('Controller payload requires canonical source and storage')
+    if contains_session_data(source):
+        raise RuntimeError('Controller source contains session data; refusing runtime copy')
+    identity = verify(source)
+    digest = identity.get('manifestSha256', '')
+    if not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise RuntimeError('Controller manifest identity is invalid')
+    directory = root / 'controllers' / digest
+    if directory.resolve() != directory:
+        raise RuntimeError('Controller storage must not contain symlink ancestors')
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    destination = directory / 'Aglit AI.app'
+    if directory.exists():
+        if verify(destination) != identity or verify(source) != identity:
+            raise RuntimeError('Existing controller payload differs from verified source')
+        return str(destination)
+    temporary = directory.with_name('.copy-' + digest + '-' + str(os.getpid()))
+    if temporary.exists() or temporary.is_symlink():
+        raise RuntimeError('Controller copy already exists; inspect before retrying')
+    temporary.mkdir()
+    try:
+        copied = temporary / 'Aglit AI.app'
+        copy(source, copied)
+        if verify(copied) != identity or verify(source) != identity:
+            raise RuntimeError('Controller payload changed during copy')
+        os.rename(temporary, directory)
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+    return str(destination)
+
+
 def read_supervisor_status(port):
     config = json.loads((Path.home() / 'Library/Application Support/Aglit AI/ipc/sdk-ipc.json').read_text())
     token = config.get('token')
@@ -502,6 +582,16 @@ def current_references(root):
         if not archive.is_file() or archive.stat().st_size == 0:
             raise RuntimeError('Selected deployment archive is missing or empty: ' + str(archive))
         values.extend((value, str(Path(value).resolve())))
+    # A deliberately paused controller still needs its selected restart payload.
+    launcher = Path.home() / 'Library/LaunchAgents/ai.aglit.desktop.managed.plist'
+    if launcher.exists():
+        if launcher.is_symlink() or launcher.resolve() != launcher:
+            raise RuntimeError('Controller launcher must not contain symlink ancestors')
+        selected = (plistlib.loads(launcher.read_bytes()).get('ProgramArguments') or [None])[0]
+        if not isinstance(selected, str):
+            raise RuntimeError('Controller launcher has no selected executable')
+        if selected.startswith(str(root / 'controllers') + '/'):
+            values.append(selected)
     return "\n".join(values)
 
 
@@ -537,6 +627,18 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
     )
     newest = set(candidates[:keep]) if source_audit is None else set()
     if source_audit is not None or include_retired_artifacts:
+        controllers = root / 'controllers'
+        if controllers.resolve() != controllers:
+            raise RuntimeError('Controller storage must not contain symlink ancestors')
+        controller_candidates = sorted(
+            (p for p in controllers.iterdir()
+             if not p.is_symlink() and p.is_dir() and re.fullmatch(r'[0-9a-f]{64}', p.name)),
+            key=lambda p: p.stat().st_mtime, reverse=True,
+        ) if controllers.exists() else []
+        # Keep the newest prepared restart copy even before its launcher is committed.
+        # Older copies use the same launcher, live process/open-file and session guards.
+        newest.update(controller_candidates[:keep])
+        candidates.extend(controller_candidates)
         retained_paths = list(generations.iterdir()) + list((root / 'backups').glob('*')) + list(root.glob('deploy-*.stage'))
         if any(p.is_symlink() for p in retained_paths):
             raise RuntimeError('Symlinked retained artifact; refusing cleanup')
@@ -698,6 +800,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deploy-root", default="/Applications/.aglit-deploys")
     parser.add_argument("--record-current-app", help="Record an already verified promotion without pruning")
+    parser.add_argument('--prepare-controller-app', help='Verify and clone a stable controller outside serving generations')
     parser.add_argument("--slug", help="Guest marker slug for --record-current-app")
     parser.add_argument("--promotion-status-base64", help="Verified supervisor status for marker reconciliation")
     parser.add_argument("--expected-active-id", help="Exact requested generation for marker reconciliation")
@@ -722,6 +825,12 @@ def main():
         help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
     )
     args = parser.parse_args()
+    if args.prepare_controller_app and any((args.record_current_app, args.slug,
+            args.promotion_status_base64, args.expected_active_id, args.recover_stale_markers,
+            args.repair_missing_rollback, args.apply, args.scheduled, args.during_deploy,
+            args.demo_source_audit_base64, args.include_retired_artifacts,
+            args.install_schedule_source_base64)):
+        parser.error('Controller preparation cannot promote, repair markers or prune')
     if args.repair_missing_rollback:
         if (not args.slug or not args.expected_active_id or args.record_current_app
                 or args.promotion_status_base64 or args.recover_stale_markers or args.apply
@@ -758,6 +867,10 @@ def main():
         return
     with (root / ".generation-retention.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.prepare_controller_app:
+            print(json.dumps({'controllerAppPath': prepare_controller_payload(
+                root, args.prepare_controller_app)}))
+            return
         if args.record_current_app:
             # Promotion still requires the original exact complete cleanup receipt.
             if not args.slug or args.apply or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts:
