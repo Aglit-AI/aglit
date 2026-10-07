@@ -23,6 +23,7 @@ describe('parsePersistentPublisherOrchestrationRequest', () => {
     { ...validRequest, displayId: 1.5 },
     { ...validRequest, forceRestart: 'true' },
     { ...validRequest, unknownScope: 'device-2' },
+    { ...validRequest, workspaceId: 'workspace-1' },
   ])('rejects malformed or unknown input before side effects', input => {
     expect(parsePersistentPublisherOrchestrationRequest(input)).toBeNull();
   });
