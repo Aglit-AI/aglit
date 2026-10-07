@@ -4,6 +4,7 @@ import type { components as DesktopApiComponents } from './generated/desktop-api
 export type EmployeeTaskHandoffMetadata = DesktopApiComponents['schemas']['EmployeeTaskHandoff'];
 import type { AgentToolContext } from './generated/tool-schemas';
 import type { LiveStreamFrameEntry } from './live-stream-types';
+import type { ToolPreviewNavigation } from './tool-presentation-types';
 
 /**
  * Source of a tool invocation.
@@ -57,6 +58,21 @@ export interface AglitToolRequestMeta extends RequestMeta {
  * is set. System tools that don't produce streams should use "system" as windowId.
  */
 export interface ToolResultMeta {
+  /** Durable event in the affected task's own timeline. Actor and source are trusted backend data. */
+  taskLifecycle?: {
+    eventId: string;
+    action: 'created' | 'paused' | 'completed';
+    actorLabel: string;
+    taskId: string;
+    ticketId?: string;
+    navigation?: ToolPreviewNavigation;
+  };
+  /** Audited cross-chat message receipt; routing and sender identity are backend-owned. */
+  taskMessage?: {
+    senderName: string;
+    destinationLabel: string;
+    message: string;
+  };
   /** Backend receipt rendered as a persistent task card on web and mobile. */
   employeeTask?: {
     handoff?: EmployeeTaskHandoffMetadata;

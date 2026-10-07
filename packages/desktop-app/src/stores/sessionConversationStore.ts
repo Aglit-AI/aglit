@@ -1,6 +1,6 @@
 import { useRemoteScopeStore } from './remoteScopeStore';
 import { useWebChatDockStore } from './webChatDockStore';
-import { taskAssignmentSignature } from '../utils/taskAssignmentSignature';
+import { taskAssignmentSignature, taskMessageSignature } from '../utils/taskAssignmentSignature';
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -625,7 +625,9 @@ export const areConversationsEquivalent = (
         tool.isError !== other?.isError ||
         tool.toolExecutionContext?.status !== other?.toolExecutionContext?.status ||
         taskAssignmentSignature(tool.metadata?.employeeTask) !==
-          taskAssignmentSignature(other?.metadata?.employeeTask)
+          taskAssignmentSignature(other?.metadata?.employeeTask) ||
+        taskMessageSignature(tool.metadata?.taskMessage, tool.metadata?.navigation) !==
+          taskMessageSignature(other?.metadata?.taskMessage, other?.metadata?.navigation)
       );
     })
   ) {

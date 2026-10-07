@@ -231,6 +231,7 @@ import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
+import { buildTaskMessagePresentation } from '../../../../chat/task-message-presentation';
 import { getScheduledTaskOrigin } from '../../../../chat/scheduled-task-dispatch';
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import {
@@ -601,15 +602,23 @@ export class ChatTool extends ChatInvocationTool {
     switch (action) {
       // Direct actions
       case 'send_message':
-        return this.sendMessage(normalizedArgs as SendMessageInput, context);
+        return this.withMessagePresentation(
+          await this.sendMessage(normalizedArgs as SendMessageInput, context),
+          normalizedArgs as SendMessageInput,
+          context
+        );
       case 'queue_message': {
         const queueArgs = normalizedArgs as QueueMessageInput & { client_message_id?: string };
         const clientMessageId = queueArgs.client_message_id?.trim();
         const sessionId = this.resolveSessionId(queueArgs.session_id, context);
         const idempotencyKey =
           clientMessageId && sessionId ? `${sessionId}:${clientMessageId}` : null;
-        return runIdempotentQueuedChatMessage(idempotencyKey, () =>
-          this.queueMessage(queueArgs, context)
+        return runIdempotentQueuedChatMessage(idempotencyKey, async () =>
+          this.withMessagePresentation(
+            await this.queueMessage(queueArgs, context),
+            queueArgs,
+            context
+          )
         );
       }
       case 'view':
@@ -638,6 +647,31 @@ export class ChatTool extends ChatInvocationTool {
         return this.createErrorResult(
           `Unsupported action: ${String(rawAction)}. Valid actions: ${VALID_CHAT_ACTIONS.join(', ')}.`
         );
+    }
+  }
+
+  private async withMessagePresentation(
+    result: CallToolResult,
+    args: { message?: string; agent_id?: string },
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    if (result.isError || !args.message || !context?.agentId || !context.sessionId) return result;
+    const sessionId = result._meta?.sessionId;
+    const agentId = result._meta?.agentId ?? args.agent_id ?? context.agentId;
+    if (
+      typeof sessionId !== 'string' ||
+      typeof agentId !== 'string' ||
+      (agentId === context.agentId && sessionId === context.sessionId)
+    )
+      return result;
+    try {
+      const author = await this.getMessageAuthorMetadata(agentId, context, sessionId);
+      const destination = await resolveMessageOrigin({ ...context, agentId, sessionId });
+      const presentation = buildTaskMessagePresentation(author.author, destination, args.message);
+      return { ...result, _meta: { ...result._meta, ...presentation } };
+    } catch {
+      // A receipt failure must not turn accepted delivery into an unsafe retry.
+      return result;
     }
   }
 

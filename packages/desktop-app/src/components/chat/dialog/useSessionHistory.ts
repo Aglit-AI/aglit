@@ -299,7 +299,10 @@ export const useSessionHistory = ({
         const key = buildToolKey(tool);
         if (seenToolKeys.has(key)) {
           const existing = existingTools.find(entry => buildToolKey(entry) === key);
-          return Boolean(tool.metadata?.employeeTask && !existing?.metadata?.employeeTask);
+          return Boolean(
+            (tool.metadata?.employeeTask && !existing?.metadata?.employeeTask) ||
+            (tool.metadata?.taskMessage && !existing?.metadata?.taskMessage)
+          );
         }
         seenToolKeys.add(key);
         return true;
@@ -368,11 +371,12 @@ export const useSessionHistory = ({
         if (event.kind === 'tool_snapshot') {
           const key = buildToolKey(event.record);
           if (seenEventTools.has(key)) {
-            if (event.record.metadata?.employeeTask) {
+            if (event.record.metadata?.employeeTask || event.record.metadata?.taskMessage) {
               mergedEvents = mergedEvents.map(existing =>
                 existing.kind === 'tool_snapshot' &&
                 buildToolKey(existing.record) === key &&
-                !existing.record.metadata?.employeeTask
+                ((!existing.record.metadata?.employeeTask && event.record.metadata?.employeeTask) ||
+                  (!existing.record.metadata?.taskMessage && event.record.metadata?.taskMessage))
                   ? event
                   : existing
               );
