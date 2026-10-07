@@ -65,8 +65,17 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
         if (!responseProvider?.encryption)
           throw failure('Voice response encryption is unavailable.', 401);
         // Use the keys captured for the actual request, never another selected device's AES cache.
-        const aesKey = deriveRemoteSessionAesKeyFromEcdh(responseProvider.encryption);
-        return decryptRemoteSessionPayload(aesKey, payload) as T;
+        try {
+          const aesKey = deriveRemoteSessionAesKeyFromEcdh(responseProvider.encryption);
+          return decryptRemoteSessionPayload(aesKey, payload) as T;
+        } catch (error) {
+          // Native crypto errors have no remote-auth code. Preserve the repair
+          // contract so the requester can bootstrap and retry with native keys.
+          throw Object.assign(failure('Unable to decrypt this Voice response.', 401), {
+            code: 'e2e_decrypt_failed',
+            cause: error,
+          });
+        }
       },
       refreshAccessTokenSafely: async () => {
         assertAccount();
@@ -122,7 +131,10 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
         requester(scope, accountId).requestJson<{
           success: boolean;
           conversation?: SessionConversation;
-        }>(url, { signal: boundedSignal, extraHeaders: { Accept: 'application/json' } })
+        }>(url, {
+          signal: boundedSignal,
+          extraHeaders: { Accept: 'application/json' },
+        })
       );
       if (!response.ok) throw failure('Unable to read this Voice chat.', response.status);
       if (
@@ -154,7 +166,11 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
           idPrefix: 'native-voice',
         }),
         id: 'queue:' + scope.sessionId + ':' + turn.clientMessageId,
-        context: { sessionId: scope.sessionId, agentId: scope.agentId, userHidden: true },
+        context: {
+          sessionId: scope.sessionId,
+          agentId: scope.agentId,
+          userHidden: true,
+        },
         _meta: {
           sessionId: scope.sessionId,
           conversationSessionId: scope.sessionId,
@@ -175,7 +191,10 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
       const { response, data } = await bounded(signal, boundedSignal =>
         requester(scope, turn.accountId).requestJson<{
           error?: unknown;
-          result?: { isError?: boolean; _meta?: { action?: string; sessionId?: string } };
+          result?: {
+            isError?: boolean;
+            _meta?: { action?: string; sessionId?: string };
+          };
         }>(url, {
           method: 'POST',
           body: request,

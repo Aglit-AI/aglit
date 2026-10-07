@@ -18,7 +18,10 @@ type RuntimeRequestOptions = {
 };
 
 type CreateMobileRemoteRuntimeRequesterOptions = {
-  client: { url: (...args: any[]) => string; urlFromInput?: (...args: any[]) => string };
+  client: {
+    url: (...args: any[]) => string;
+    urlFromInput?: (...args: any[]) => string;
+  };
   prepareRemoteSessionRequest: PrepareRemoteSessionRequest;
   parseRemoteJsonResponse: ParseRemoteJsonResponse;
   refreshAccessTokenSafely: () => Promise<void>;
@@ -35,12 +38,22 @@ const readReasonFromPayload = (payload: unknown): string | null => {
     return null;
   }
   const record = payload as Record<string, unknown>;
-  const value =
-    record.reason ??
-    record.code ??
-    record.error ??
-    record.message;
-  return normalizeRemoteAuthRepairReason(value);
+  const values = [record.reason, record.code, record.error, record.message];
+  for (const value of values) {
+    const reason = normalizeRemoteAuthRepairReason(value);
+    if (reason) return reason;
+  }
+  // Older device runtimes reject decrypt failures without a structured reason.
+  if (
+    values.some(
+      value =>
+        typeof value === 'string' &&
+        value.toLowerCase().includes('encrypted payload could not be decrypted')
+    )
+  ) {
+    return 'e2e_decrypt_failed';
+  }
+  return null;
 };
 
 const readResponseReason = async (
@@ -120,10 +133,21 @@ export const createMobileRemoteRuntimeRequester = ({
   refreshAccessTokenSafely,
   repairRemoteSessionAuth,
 }: CreateMobileRemoteRuntimeRequesterOptions) => {
-  const request = async (
-    url: string,
-    options: RuntimeRequestOptions = {}
-  ): Promise<Response> => {
+  let remoteSessionRepairInflight: Promise<boolean> | null = null;
+  const repairAuth = async (reason: string): Promise<boolean> => {
+    if (!repairRemoteSessionAuth) return false;
+    if (!remoteSessionRepairInflight) {
+      remoteSessionRepairInflight = Promise.resolve().then(() => repairRemoteSessionAuth(reason));
+    }
+    const operation = remoteSessionRepairInflight;
+    try {
+      return await operation;
+    } finally {
+      if (remoteSessionRepairInflight === operation) remoteSessionRepairInflight = null;
+    }
+  };
+
+  const request = async (url: string, options: RuntimeRequestOptions = {}): Promise<Response> => {
     const method = (options.method ?? 'GET').toUpperCase();
     const payload = options.body ?? {};
     const execute = async (allowPrepareRepair = true): Promise<Response> => {
@@ -138,7 +162,7 @@ export const createMobileRemoteRuntimeRequester = ({
       } catch (error) {
         const reason = readRemoteAuthRepairReasonFromError(error);
         if (allowPrepareRepair && reason && repairRemoteSessionAuth) {
-          const repaired = await repairRemoteSessionAuth(reason);
+          const repaired = await repairAuth(reason);
           if (repaired) {
             return execute(false);
           }
@@ -167,14 +191,24 @@ export const createMobileRemoteRuntimeRequester = ({
     };
 
     let response = await execute();
-    if (response.status === 401) {
+    // A remote key mismatch is not a public-login failure. Repair its existing
+    // device binding before an unrelated token refresh can abort recovery.
+    const hasRemoteRepairReason =
+      response.status === 401 && repairRemoteSessionAuth
+        ? await readResponseReason(response, parseRemoteJsonResponse)
+        : null;
+    if (response.status === 401 && !hasRemoteRepairReason) {
       await refreshAccessTokenSafely();
       response = await execute();
     }
-    if ((response.status === 400 || response.status === 401 || response.status === 403) && repairRemoteSessionAuth) {
-      const reason = await readResponseReason(response, parseRemoteJsonResponse);
+    if (
+      (response.status === 400 || response.status === 401 || response.status === 403) &&
+      repairRemoteSessionAuth
+    ) {
+      const reason =
+        hasRemoteRepairReason ?? (await readResponseReason(response, parseRemoteJsonResponse));
       if (reason) {
-        const repaired = await repairRemoteSessionAuth(reason);
+        const repaired = await repairAuth(reason);
         if (repaired) {
           response = await execute(false);
         }
@@ -199,7 +233,7 @@ export const createMobileRemoteRuntimeRequester = ({
       if (!reason || !repairRemoteSessionAuth) {
         throw error;
       }
-      const repaired = await repairRemoteSessionAuth(reason);
+      const repaired = await repairAuth(reason);
       if (!repaired) {
         throw error;
       }
