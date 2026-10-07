@@ -96,6 +96,18 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(false);
   });
 
+  it('restores the tool host after an inherited disable while preserving the original resume id', () => {
+    const sanitized = new CodexAdapter().sanitizeArgs(
+      ['-c', 'features.code_mode_host=false'],
+      'continue existing task',
+      { codexResumeSessionId: 'original-provider-session' }
+    );
+    const hostOverrides = sanitized.cliArgs.filter(arg => arg.startsWith('features.code_mode_host='));
+    expect(hostOverrides.at(-1)).toBe('features.code_mode_host=true');
+    expect(sanitized.cliArgs).toContain('original-provider-session');
+    expect(sanitized.cliArgs).toContain('features.code_mode=false');
+  });
+
   it('builds non-interactive native resume args when a Codex session id is provided', () => {
     const adapter = new CodexAdapter();
 

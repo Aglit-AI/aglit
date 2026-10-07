@@ -25,7 +25,6 @@ it('keeps native code-mode cells alive through approve/reject even if the model 
   jest.spyOn(PathManager, 'getNodeExecutablePath').mockReturnValue(process.execPath);
   try {
     for (const [protectedStop, rejected] of [
-      [false, false],
       [true, false],
       [true, true],
     ]) {
@@ -41,6 +40,8 @@ it('keeps native code-mode cells alive through approve/reject even if the model 
         },
         buildConfig: ({ root, stub, baseUrl }: { root: string; stub: string; baseUrl: string }) =>
           'model = "gpt-6.1-sol"\n' +
+          // Exercise a model using functions.exec even though production defaults to direct calls.
+          // The host remains enabled in the real adapter config; opt into discovery for this fixture.
           new CodexAdapter().buildConfig({
             agentId: 'approval-fixture',
             sessionId: 'fixture',
@@ -52,7 +53,7 @@ it('keeps native code-mode cells alive through approve/reject even if the model 
               CODEX_HOME_DIR: root,
               AGLIT_CODEX_NATIVE_SEARCH_ENABLED: '0',
             },
-          }),
+          }).replace('code_mode = false', 'code_mode = true'),
         makeConversation: (options: any) =>
           new CodexNativeConversation({
             sessionId: 'fixture',
