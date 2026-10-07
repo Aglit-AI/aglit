@@ -7,7 +7,7 @@ import {
   PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
   PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER,
 } from '@aglit-ai/public-api-client';
-import { EncryptionKeyAlgorithm, RemoteClientSession, matchRoute } from '@aglit-ai/types';
+import { EncryptionKeyAlgorithm, RemoteClientSession, matchRoute, parseSessionAssetReference, ParsedSessionAssetReference } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import registeredDeviceCatalogSource from '../../../../public-api/src/worker/registered-device-catalog.json';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
@@ -82,6 +82,8 @@ export type RemoteAccessSecurityMode = 'mcp' | 'remote';
  * Extended request with agent information
  */
 export interface RemoteAccessRequest extends SubdomainRequest {
+  /** Set only after authentication, encrypted request validation and session authorization. */
+  authorizedAssetRead?: ParsedSessionAssetReference;
   /** Minted only by this consolidated middleware for participant receipt routes. */
   authorizedViewedUpdate?: {
     deviceId: string;
@@ -2120,9 +2122,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               userDataPath: container.resolve(FileStorageManager).userDataPath,
               sessionId: decodeURIComponent(chatScopeMatch[1]),
               authorizedAgentId: agentId,
-              authorizedWorkspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
-              // Agent API keys cannot inherit another agent's session via a workspace hint.
-              allowWorkspaceOwnerRepair: Boolean(req.remoteUser?.email && requestedWorkspaceId),
             });
           } catch {
             res.status(403).json({ error: 'Session workspace access denied' });
@@ -2140,6 +2139,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         // Registered-device authorization must see the authenticated plaintext,
         // before a handler can inspect or route its selected target.
         const remoteSessions = container.resolve(RemoteSessionService);
+        const assetReadRequest = normalizedSecurityPath.replace(/\/$/, '') === '/assets/read';
+        const assetReadWasEncrypted = remoteSessions.isEncryptedEnvelope(req.body) ||
+          (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody !== undefined;
         if (remoteSessions.isEncryptedEnvelope(req.body)) {
           if (!req.encryptionKey) {
             res.status(400).json({ error: 'Encrypted request scope is unavailable' });
@@ -2149,6 +2151,43 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             req.body = remoteSessions.decryptPayloadWithKey(req.encryptionKey, req.body);
           } catch {
             res.status(400).json({ error: 'Encrypted payload could not be decrypted' });
+            return;
+          }
+        }
+        if (assetReadRequest) {
+          if (!assetReadWasEncrypted || !req.encryptionKey) {
+            res.status(401).json({ error: 'Encrypted asset request required' });
+            return;
+          }
+          try {
+            const body = req.body;
+            if (!body || typeof body !== 'object' || Array.isArray(body) ||
+                Object.keys(body).some(key => !['reference', 'agentId', 'sessionId'].includes(key))) {
+              res.status(400).json({ error: 'Invalid asset request' });
+              return;
+            }
+            const asset = parseSessionAssetReference(body.reference);
+            const devicePreview = Boolean(requestedDeviceId) && asset.sessionId === 'device-latest-frame' &&
+              asset.assetPath.join('/') === 'desktop/latest.png' &&
+              (!asset.agentId || asset.agentId === 'root-agent');
+            if (!agentId || (!devicePreview && asset.agentId && asset.agentId !== agentId) ||
+                (body.agentId !== undefined && body.agentId !== agentId) ||
+                (body.sessionId !== undefined && body.sessionId !== asset.sessionId)) {
+              res.status(403).json({ error: 'Asset scope denied' });
+              return;
+            }
+            // Device previews are device-scoped; every other reference retains canonical chat scope.
+            if (!devicePreview) {
+              assertCanonicalChatScope({
+                userDataPath: container.resolve(FileStorageManager).userDataPath,
+                sessionId: asset.sessionId,
+                authorizedAgentId: agentId,
+                requirePersistedScope: true,
+              });
+            }
+            req.authorizedAssetRead = asset;
+          } catch {
+            res.status(403).json({ error: 'Asset scope denied' });
             return;
           }
         }

@@ -3,6 +3,10 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { parseSessionAssetReference } from '@aglit-ai/types';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { randomBytes } from 'node:crypto';
+import { encryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-crypto';
 
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import {
@@ -1079,7 +1083,7 @@ const loadMergedLiveStreamState = async (
 
 export function createSessionAssetsRouter(
   deps: SessionAssetsRouterDependencies,
-  config?: BaseRouterConfig
+  config?: BaseRouterConfig & { requireEncryptedRead?: boolean }
 ) {
   const liveStreamStateResponseCache = new Map<
     string,
@@ -1210,6 +1214,24 @@ export function createSessionAssetsRouter(
   });
 
   const serveAssetHandler = async (req: Request, res: Response) => {
+    const sendBytes = (buffer: Buffer, contentType: string, filename = 'asset') => {
+      const key = (req as RemoteAccessRequest).encryptionKey;
+      res.setHeader('Cache-Control', 'no-store');
+      if (key) {
+        // Bytes, MIME and filename are encrypted together; no identifying HTTP headers.
+        const envelope = encryptRemoteSessionPayload({
+          _binary: true, encoding: 'base64', data: buffer.toString('base64'),
+          contentType, filename, cacheControl: 'no-store',
+        }, key, length => new Uint8Array(randomBytes(length)));
+        res.removeHeader('Content-Disposition');
+        res.removeHeader('Content-Length');
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('X-Aglit-Encrypted', '1');
+        return res.json(envelope);
+      }
+      res.setHeader('Content-Type', contentType);
+      return res.send(buffer);
+    };
     try {
       const captureMode = req.query.captureMode;
       if (captureMode !== undefined && captureMode !== 'cached' && captureMode !== 'live') {
@@ -1254,7 +1276,7 @@ export function createSessionAssetsRouter(
       }
 
       const isDeviceLatestFrameRequest =
-        req.method === 'GET' &&
+        (req.method === 'GET' || req.method === 'POST') &&
         agentId === DEVICE_LATEST_FRAME_AGENT_ID &&
         sessionId === DEVICE_LATEST_FRAME_SESSION_ID &&
         relativeSegments.length === DEVICE_LATEST_FRAME_RELATIVE_PATH.length &&
@@ -1270,7 +1292,7 @@ export function createSessionAssetsRouter(
         }
         res.setHeader('Content-Type', 'image/png');
         res.setHeader('X-Aglit-Device-Latest-Frame', 'persisted');
-        return res.status(200).end(buffer);
+        return sendBytes(buffer, 'image/png');
       }
 
       if (isDeviceLatestFrameRequest && deps.captureLatestDeviceFrame) {
@@ -1279,14 +1301,14 @@ export function createSessionAssetsRouter(
           res.setHeader('Cache-Control', 'no-store, max-age=0');
           res.setHeader('Content-Type', 'image/png');
           res.setHeader('X-Aglit-Device-Latest-Frame', 'live-capture');
-          return res.status(200).end(buffer);
+          return sendBytes(buffer, 'image/png');
         } catch (error) {
           const fallbackFrame = await readPersistedLatestDeviceFrame();
           if (fallbackFrame) {
             res.setHeader('Cache-Control', 'no-store, max-age=0');
             res.setHeader('Content-Type', 'image/png');
             res.setHeader('X-Aglit-Device-Latest-Frame', 'persisted-after-capture-error');
-            return res.status(200).end(fallbackFrame);
+            return sendBytes(fallbackFrame, 'image/png');
           }
           console.warn('[SessionAssetsRouter] Failed to capture latest device frame:', {
             error: error instanceof Error ? error.message : String(error),
@@ -1496,7 +1518,7 @@ export function createSessionAssetsRouter(
             res.setHeader('Cache-Control', 'private, max-age=60');
             // Force plain text so browser JSON viewers don't inject their own pretty-print toggles.
             res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-            return res.send(prettyJson);
+            return sendBytes(Buffer.from(prettyJson), 'text/plain; charset=utf-8', path.basename(assetPath));
           }
         } catch (error) {
           verboseLog(
@@ -1513,7 +1535,7 @@ export function createSessionAssetsRouter(
         if (transcoded && transcoded.length > 0) {
           res.setHeader('Cache-Control', 'private, max-age=60');
           res.setHeader('Content-Type', 'image/jpeg');
-          return res.send(transcoded);
+          return sendBytes(transcoded, 'image/jpeg', path.basename(assetPath));
         }
       }
 
@@ -1534,6 +1556,11 @@ export function createSessionAssetsRouter(
         sendFileOptions.root = sessionRoot;
       }
 
+      if (req.method === 'POST') {
+        res.type(contentType || (shouldForcePlainTextForHostFile(isHostFile, ext) ? 'text/plain' : ext || 'application/octet-stream'));
+        const mimeType = String(res.getHeader('Content-Type') || 'application/octet-stream');
+        return sendBytes(await fs.promises.readFile(assetPath), mimeType, path.basename(assetPath));
+      }
       res.sendFile(sendFilePath, sendFileOptions, error => {
         if (error) {
           // Request aborted errors are expected for live streams (browser cancels when new frame arrives)
@@ -1569,6 +1596,37 @@ export function createSessionAssetsRouter(
 
   baseRouter.registerRoutes([
     {
+      path: '/read',
+      method: 'POST',
+      requireCSRF: false,
+      vmProxy: false,
+      handler: async (req: Request, res: Response) => {
+        if (config?.requireEncryptedRead &&
+            (!(req as RemoteAccessRequest).encryptionKey || !(req as RemoteAccessRequest).authorizedAssetRead)) {
+          return res.status(401).json({ error: 'Encrypted authorized asset request required' });
+        }
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body) ||
+            Object.keys(body).some(key => !['reference', 'agentId', 'sessionId'].includes(key))) {
+          return res.status(400).json({ error: 'Invalid asset request' });
+        }
+        try {
+          const asset = (req as RemoteAccessRequest).authorizedAssetRead ?? parseSessionAssetReference(body.reference);
+          if ((body.agentId !== undefined &&
+               (typeof body.agentId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(body.agentId))) ||
+              (body.sessionId !== undefined && body.sessionId !== asset.sessionId) ||
+              (body.agentId !== undefined && asset.agentId && body.agentId !== asset.agentId)) {
+            return res.status(400).json({ error: 'Invalid asset scope' });
+          }
+          req.params = { agentId: asset.agentId || body.agentId, sessionId: asset.sessionId, assetPath: asset.assetPath.map(encodeURIComponent) } as unknown as Request['params'];
+          Object.defineProperty(req, 'query', { value: asset.query, configurable: true });
+          return await serveAssetHandler(req, res);
+        } catch {
+          return res.status(400).json({ error: 'Invalid asset reference' });
+        }
+      },
+    },
+    {
       path: '/:agentId/:sessionId/*assetPath',
       method: 'PUT',
       handler: createEmployeeSessionAssetUploadHandler(deps.storageManager),
@@ -1578,14 +1636,16 @@ export function createSessionAssetsRouter(
     {
       path: '/sessions/:sessionId/*assetPath',
       method: 'GET',
-      handler: serveAssetHandler,
+      handler: (_req, res) => res.status(410).json({ error: 'asset_url_retired' }),
       requireCSRF: false,
+      vmProxy: false,
     },
     {
       path: '/:agentId/:sessionId/*assetPath',
       method: 'GET',
-      handler: serveAssetHandler,
+      handler: (_req, res) => res.status(410).json({ error: 'asset_url_retired' }),
       requireCSRF: false,
+      vmProxy: false,
     },
   ]);
 

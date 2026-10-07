@@ -122,14 +122,12 @@ const final = {
   role: "tool",
   tool_name: "p1_system",
   timestamp: time(2),
-  hiddenFromConversation: true,
   arguments: { action: "respond_to_user", finalMessage: "The fix is complete" },
 };
 const scan = async (entries) => {
   const scanner = new Scanner();
   scanner.readLightweightTimelineEntries = async () => entries;
-  scanner.isConversationEntryHidden = (entry) =>
-    entry.hiddenFromConversation === true;
+  scanner.isDuplicateHistoryReplay = () => false;
   scanner.extractTaskTitleFromMessage = () => null;
   scanner.normalizePreviewSnippet = (text) => text?.trim() || null;
   scanner.buildTitleFromUserMessage = (text) => text;
@@ -157,14 +155,14 @@ describe("saved recent conversation previews", () => {
       assert.equal(result.recentPreviewLatestKind, kind);
     });
 
-  it("keeps a newer error visible and ignores hidden activity", async () => {
+  it("shows newer tool activity even when legacy visibility metadata is present", async () => {
     const result = await scan([
       user,
       thought,
       { ...error, timestamp: time(5) },
       { ...tool, timestamp: time(6), hiddenFromConversation: true },
     ]);
-    assert.equal(result.recentPreviewLatestMessage, error.content);
+    assert.equal(result.recentPreviewLatestMessage, "Reading new output");
   });
 
   it("keeps the audited final reply over a duplicate provider postscript", async () => {
@@ -231,13 +229,13 @@ describe("live recent conversation previews", () => {
       error.content,
     );
   });
-  it("ignores hidden tools and unknown timestamps when an assistant message exists", () => {
+  it("includes legacy flagged tools but keeps an assistant message over an unknown timestamp", () => {
     assert.equal(
       preview(
         undefined,
         conversation({}, [{ ...tool, hiddenFromConversation: true }]),
       ).latestMessage,
-      error.content,
+      "Reading new output",
     );
     assert.equal(
       preview(undefined, conversation({}, [{ ...tool, timestamp: "unknown" }]))

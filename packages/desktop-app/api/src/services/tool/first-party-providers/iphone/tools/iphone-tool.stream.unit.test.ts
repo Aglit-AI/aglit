@@ -133,7 +133,6 @@ describe('iPhone native action stream handoff', () => {
     const capture = jest.spyOn(tool as any, 'captureScreenshot');
     for (const overrides of [
       { sessionId: 'hidden' },
-      { hiddenFromConversation: true },
       { persistExecution: false },
       { abortSignal: AbortSignal.abort() },
     ]) {

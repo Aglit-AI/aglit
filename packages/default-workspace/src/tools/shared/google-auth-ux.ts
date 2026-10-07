@@ -10,7 +10,6 @@ type RuntimeFns = {
     args: Record<string, unknown>;
     reason: string;
     timeoutMs?: number;
-    hiddenFromConversation?: boolean;
   }) => Promise<unknown>;
   unwrapToolResult: (response: unknown) => any;
 };
@@ -87,7 +86,6 @@ const browserCall = async (
     args: { action, ...args },
     reason,
     timeoutMs,
-    hiddenFromConversation: true,
   });
   return runtime.unwrapToolResult(response) || {};
 };

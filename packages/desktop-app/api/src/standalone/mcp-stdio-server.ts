@@ -960,7 +960,6 @@ async function getAgentConfig() {
           _meta: {
             sessionId: mcpSessionId,
             sessionPath: effectiveSessionPath,
-            hiddenFromConversation: true, // Don't log internal MCP initialization calls
           },
         },
       },

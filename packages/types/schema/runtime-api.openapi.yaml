@@ -3323,12 +3323,54 @@ paths:
   # ---------------------------------------------------------------------------
   # Session Assets
   # ---------------------------------------------------------------------------
+  /assets/read:
+    post:
+      x-remote-access: true
+      operationId: readSessionAsset
+      summary: Read an authorized asset without putting its filename in the URL
+      description: |
+        Remote requests and responses require the authenticated E2E session.
+        The asset reference and its query options travel inside the encrypted
+        request body. Legacy Markdown references are input references only,
+        never remotely fetchable URLs. Identifiers grant no access.
+      tags: [Session]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reference]
+              properties:
+                reference:
+                  type: string
+                  maxLength: 16384
+                agentId:
+                  type: string
+                sessionId:
+                  type: string
+      responses:
+        '200':
+          description: Asset bytes and metadata inside an encrypted binary envelope on remote surfaces
+        '202':
+          description: Asset is still preparing
+        '400':
+          description: Invalid asset reference or unknown input
+        '401':
+          description: Authenticated encrypted session required
+        '403':
+          description: Asset scope denied
+        '404':
+          description: Asset unavailable
+
   /session-assets/sessions/{sessionId}/live-streams/state.json:
     get:
       x-remote-access: true
       operationId: getLiveStreamState
-      summary: Get live stream state for a session
-      tags: [ Session ]
+      deprecated: true
+      summary: Retired filename-bearing live stream URL; use readSessionAsset
+      tags: [Session]
       parameters:
         - name: agentId
           in: query
@@ -3342,23 +3384,25 @@ paths:
             $ref: '#/components/schemas/SessionId'
       responses:
         '200':
-          description: Live stream state
+          description: Legacy response type for in-app references translated to readSessionAsset
           content:
             application/json:
               schema:
                 type: object
 
+        '410':
+          description: Asset URL retired; read through the encrypted assets/read endpoint
+
   /session-assets/{agentId}/{sessionId}/{assetPath}:
     get:
       x-remote-access: true
       operationId: getAgentSessionAsset
-      summary: Read an authorized agent-scoped session asset
+      deprecated: true
+      summary: Retired asset URL; use readSessionAsset
       description: |
-        Uses the consolidated device/workspace/session authorization boundary.
-        Agent and session identifiers are routing context, not access grants.
-        For device-latest-frame/desktop/latest.png, cached mode reads only the
-        persisted frame and never starts native capture, including when absent.
-      tags: [ Session ]
+        GET and HEAD no longer serve bytes, including signed URLs.
+        Use POST assets/read with the reference inside the encrypted body.
+      tags: [Session]
       parameters:
         - name: agentId
           in: path
@@ -3385,7 +3429,7 @@ paths:
           description: Backend-provided cache version for a device thumbnail.
       responses:
         '200':
-          description: Authorized asset bytes
+          description: Legacy type only; this GET route no longer serves assets
         '400':
           description: Invalid capture mode
         '401':
@@ -3394,6 +3438,8 @@ paths:
           description: Device, workspace, or session access denied
         '404':
           description: Persisted asset is unavailable
+        '410':
+          description: Asset URL retired
     put:
       x-remote-access: true
       operationId: transferEmployeeSessionAsset

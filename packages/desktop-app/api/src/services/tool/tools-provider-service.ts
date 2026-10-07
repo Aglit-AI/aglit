@@ -137,17 +137,13 @@ const shouldInjectPendingUserMessages = (
     return false;
   }
 
-  const hiddenFromConversation =
-    context.hiddenFromConversation === true ||
-    (context.metadata as Record<string, unknown> | undefined)?.hiddenFromConversation === true ||
-    (args as Record<string, unknown> | undefined)?.hiddenFromConversation === true;
   const userInitiatedUiAction = args?.__userInitiated === true;
 
   // Queued user messages are model input. Hidden UI startup/refresh tools such as
   // todo loading, stream metadata upserts, and browser-stream bootstrapping should
   // never consume them, otherwise the message disappears into a hidden tool result
   // before the active provider turn can respond.
-  if (hiddenFromConversation || userInitiatedUiAction) {
+  if (userInitiatedUiAction) {
     return false;
   }
 
@@ -1027,7 +1023,6 @@ export class ToolsProviderService {
         for (const message of coordinationMessages) {
           this.pendingUserMessageService.queue(enrichedContext.sessionId, message, {
             source: 'agent_coordination',
-            hiddenFromConversation: true,
           });
         }
       }

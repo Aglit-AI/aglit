@@ -1268,7 +1268,6 @@ export function ContainersPage() {
           'Loading terminal resources for deferred launch resolution',
           {
             sessionId: toolSessionId,
-            hiddenFromConversation: true,
             userInitiated: true,
             source: 'user',
           }
@@ -1299,7 +1298,6 @@ export function ContainersPage() {
         'Waiting for deferred terminal profile launch',
         {
           sessionId: toolSessionId,
-          hiddenFromConversation: true,
           userInitiated: true,
           source: 'user',
         }
@@ -1338,7 +1336,6 @@ export function ContainersPage() {
           'Launching terminal profile',
           {
             sessionId: toolSessionId,
-            hiddenFromConversation: true,
             userInitiated: true,
             source: 'user',
           }
@@ -1385,7 +1382,6 @@ export function ContainersPage() {
                 'Resolving deferred terminal launch result',
                 {
                   sessionId: toolSessionId,
-                  hiddenFromConversation: true,
                   userInitiated: true,
                   source: 'user',
                 }

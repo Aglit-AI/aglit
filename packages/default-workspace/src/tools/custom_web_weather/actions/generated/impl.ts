@@ -61,7 +61,6 @@ const browserCall = async (
     args: { action, ...args },
     reason,
     timeoutMs,
-    hiddenFromConversation: true,
   });
   return unwrapToolResult(response) || {};
 };
@@ -266,7 +265,6 @@ export const runToolAction = async (
       args: { action: 'view', appId: resolvedTarget.appId },
       reason: `${context.toolId}:${action}: capture desktop view`,
       timeoutMs: 20_000,
-      hiddenFromConversation: true,
     }).catch(() => null);
     const view = viewResponse ? unwrapToolResult(viewResponse) : null;
     const firstWindow = Array.isArray(view?.windows) ? view.windows[0] : undefined;

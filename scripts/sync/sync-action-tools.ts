@@ -1129,11 +1129,18 @@ const run = () => {
   // Materialize canonical presentation before source copies/import validation.
   // Standalone action tools do not have workspace packages at runtime.
   if (!selectedTool || selectedTool === 'custom_web_gmail') {
+    require('node:child_process').execFileSync(process.execPath, [path.join(monorepoRoot, 'scripts/sync/sync-email-template-assets.mjs')]);
     const gmailPresentationRoot = path.join(
       defaultWorkspaceToolsRoot, 'custom_web_gmail', 'shared', 'email-presentation'
     );
     ensureDir(gmailPresentationRoot);
-    for (const filename of ['task-email-template.ts', 'html-templates.ts']) {
+    const emailAssetsRoot = path.join(packagesRoot, 'types', 'assets', 'email-templates');
+    const packagedEmailAssets = path.join(gmailPresentationRoot, 'assets');
+    ensureDir(packagedEmailAssets);
+    for (const asset of fs.readdirSync(emailAssetsRoot).filter((name: string) => name.endsWith('.html'))) {
+      fs.copyFileSync(path.join(emailAssetsRoot, asset), path.join(packagedEmailAssets, asset));
+    }
+    for (const filename of ['task-email-template.ts', 'html-templates.ts', 'email-template-substitutions.ts', 'email-template-assets.generated.ts']) {
       const canonicalSource = fs.readFileSync(
         path.join(packagesRoot, 'types', 'src', filename), 'utf8'
       );

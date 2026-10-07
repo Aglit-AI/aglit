@@ -402,7 +402,6 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     const result = await withTimeout(
       p1_desktopTools.desktop({ action: 'list_apps' }, 'UI: List apps for stream app control', {
         agentId: agentId ?? undefined,
-        hiddenFromConversation: true,
         sessionId: sessionId ?? undefined,
         source: 'user',
         userHidden: true,
@@ -425,7 +424,6 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
         'UI: List browser tabs for stream app control',
         {
           agentId: agentId ?? undefined,
-          hiddenFromConversation: true,
           sessionId: sessionId ?? undefined,
           source: 'user',
           userHidden: true,

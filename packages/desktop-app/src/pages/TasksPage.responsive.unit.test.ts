@@ -121,7 +121,6 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).toContain('const maintainArtifacts = async () => {');
     expect(tasksPageSource).toContain("source: 'system'");
     expect(tasksPageSource).toContain('userHidden: true');
-    expect(tasksPageSource).toContain('hiddenFromConversation: true');
     expect(tasksPageSource).toContain("toolName: 'p1_task'");
     expect(tasksPageSource).toContain("action: 'summarize_workspace'");
     expect(tasksPageSource).toContain('rangeLabel: formatWeekRange(selectedWeekStartMs)');

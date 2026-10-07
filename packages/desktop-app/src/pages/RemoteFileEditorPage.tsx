@@ -92,7 +92,6 @@ export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
       sessionId: sessionId ?? undefined,
       source: 'user',
       userInitiated: true,
-      hiddenFromConversation: false,
     }),
     [agentId, sessionId,]
   );

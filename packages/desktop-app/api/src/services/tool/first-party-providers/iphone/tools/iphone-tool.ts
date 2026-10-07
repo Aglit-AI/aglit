@@ -227,7 +227,6 @@ export class IphoneTool extends BaseTool {
         context?.agentId &&
         context.sessionId &&
         context.sessionId !== 'hidden' &&
-        !context.hiddenFromConversation &&
         context.persistExecution !== false &&
         !context.abortSignal?.aborted
       ) {
@@ -969,7 +968,6 @@ export class IphoneTool extends BaseTool {
       !agentId ||
       !sessionId ||
       sessionId === 'hidden' ||
-      context?.hiddenFromConversation ||
       context?.persistExecution === false ||
       context?.abortSignal?.aborted
     ) {

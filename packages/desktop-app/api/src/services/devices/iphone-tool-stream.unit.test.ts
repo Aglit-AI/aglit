@@ -214,7 +214,6 @@ describe('iPhone tool stream assignment', () => {
       undefined,
       { id: 'call', agentId: 'agent' },
       { id: 'call', agentId: 'agent', sessionId: 'hidden' },
-      { id: 'call', agentId: 'agent', sessionId: 'chat', hiddenFromConversation: true },
       { id: 'call', agentId: 'agent', sessionId: 'chat', persistExecution: false },
       { id: 'call', agentId: 'agent', sessionId: 'chat', abortSignal: AbortSignal.abort() },
     ])
