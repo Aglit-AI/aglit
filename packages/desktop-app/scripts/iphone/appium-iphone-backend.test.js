@@ -541,6 +541,8 @@ test('preserves an idle session when only the WDA status probe is unavailable', 
     throw new Error('WDA proxy did not become ready: read ECONNRESET');
   };
   backend.invalidate = async udid => backend.sessions.delete(udid);
+  backend.stopProxy = async () => {};
+  backend.ensureProxy = async () => {};
 
   await backend.keepAliveIdleSessions();
 

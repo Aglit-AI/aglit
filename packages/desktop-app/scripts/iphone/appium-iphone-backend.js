@@ -73,6 +73,9 @@ class AppiumIphoneBackend {
     this.lastRecoveries = new Map();
     this.lastCommands = new Map();
     this.activeCommands = new Map();
+    this.readiness = new Map();
+    this.readinessPromises = new Map();
+    this.transportRepairs = new Map();
     this.client =
       options.client || new AppiumMcpClient({ requestTimeoutMs: APPIUM_BOOT_TIMEOUT_MS });
     this.keepAliveTimer = setInterval(() => void this.keepAliveIdleSessions(), 10_000);
@@ -236,12 +239,47 @@ class AppiumIphoneBackend {
         proxyPort: session.port,
       })),
       startingUdids: Array.from(this.startPromises.keys()),
+      controlReadiness: Array.from(this.readiness.entries()).map(([udid, health]) => ({ udid, ...health })),
       lastRecoveries: Array.from(this.lastRecoveries.entries()).map(([udid, recovery]) => ({
         udid,
         ...recovery,
       })),
       lastCommands: Array.from(this.lastCommands.entries()).map(([udid, at]) => ({ udid, at })),
     };
+  }
+
+  async checkReadiness(udid) {
+    const session = this.sessions.get(udid);
+    if (!session) return { ready: false, state: this.startPromises.has(udid) ? 'starting' : 'not-started' };
+    const cached = this.readiness.get(udid);
+    if (cached?.sessionId === session.sessionId && this.now() - cached.checkedAt < 5_000) return cached;
+    if (this.readinessPromises.has(udid)) return await this.readinessPromises.get(udid);
+    if ((this.activeCommands.get(udid) || 0) > 0) return { ready: false, state: 'busy' };
+    const promise = (async () => {
+      this.activeCommands.set(udid, (this.activeCommands.get(udid) || 0) + 1);
+      let health;
+      try {
+        const status = await this.waitForWda(session.port, 1_500);
+        if (!session.wdaSessionId || status?.sessionId !== session.wdaSessionId) {
+          throw new Error('WDA session identity does not match the retained Appium session');
+        }
+        const size = await this.requestAppium(session, 'GET',
+          `/session/${encodeURIComponent(session.sessionId)}/window/size`, undefined, 1_500);
+        if (!(size?.width > 0 && size?.height > 0)) throw new Error('Appium session did not return device dimensions');
+        health = { ready: true, state: 'ready' };
+      } catch (error) {
+        health = { ready: false, state: 'unavailable', error: error?.message || String(error) };
+      } finally {
+        this.activeCommands.set(udid, Math.max(0, (this.activeCommands.get(udid) || 1) - 1));
+      }
+      if (this.sessions.get(udid) !== session) return { ready: false, state: 'session-changed' };
+      health = { ...health, sessionId: session.sessionId, checkedAt: this.now() };
+      this.readiness.set(udid, health);
+      return health;
+    })();
+    this.readinessPromises.set(udid, promise);
+    try { return await promise; }
+    finally { this.readinessPromises.delete(udid); }
   }
 
   async prewarm(udid, bundleId) {
@@ -293,7 +331,7 @@ class AppiumIphoneBackend {
     while (Date.now() - startedAt < timeoutMs) {
       try {
         const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
-        const response = await fetch(`http://127.0.0.1:${port}/status`, {
+        const response = await this.fetch(`http://127.0.0.1:${port}/status`, {
           signal: AbortSignal.timeout(Math.min(1_500, remainingMs)),
         });
         if (response.ok) {
@@ -402,6 +440,7 @@ class AppiumIphoneBackend {
   async invalidate(udid, options = {}) {
     const existing = this.sessions.get(udid);
     this.sessions.delete(udid);
+    this.readiness.delete(udid);
     // Release a hung WDA request before queueing Appium session deletion behind it.
     if (options.resetProxy) {
       await this.stopProxy(udid);
@@ -420,6 +459,9 @@ class AppiumIphoneBackend {
 
   async execute(udid, payload) {
     const deadline = createDeadline(payload.timeoutMs || 25_000, this.now);
+    // A command arriving during the bounded idle proxy repair waits before
+    // sending any input. That wait consumes the original action deadline.
+    if (this.transportRepairs.has(udid)) await this.transportRepairs.get(udid);
     this.activeCommands.set(udid, (this.activeCommands.get(udid) || 0) + 1);
     try {
       return await this.executeWithRecovery(udid, payload, deadline);
@@ -433,6 +475,7 @@ class AppiumIphoneBackend {
     try {
       return await this.executeOnce(udid, payload, deadline);
     } catch (firstError) {
+      this.readiness.delete(udid);
       // Recovery shares the action budget. Never send a late retry after its caller expired.
       if (deadline?.expired()) throw firstError;
       if (!isRecoverableSessionError(firstError)) throw firstError;
@@ -525,6 +568,35 @@ class AppiumIphoneBackend {
           // before invalidating the session.
           await this.waitForWda(session.port, 10_000);
         } catch (error) {
+          this.readiness.delete(udid);
+          // Repair only the USB forwarding process, and only while this probe
+          // remains the sole command. Never replace WDA or replay device input.
+          if (this.sessions.get(udid) === session && this.activeCommands.get(udid) === 1) {
+            try {
+              const repair = (async () => {
+                await this.stopProxy(udid);
+                if (this.sessions.get(udid) !== session) return null;
+                await this.ensureProxy(udid, session.port);
+                return await this.waitForWda(session.port, 1_500);
+              })();
+              // Set before yielding so new commands cannot race proxy replacement.
+              this.transportRepairs.set(udid, repair.catch(() => null));
+              try {
+                const status = await repair;
+                if (this.sessions.get(udid) === session && status?.sessionId === session.wdaSessionId && session.wdaSessionId) {
+                  this.lastRecoveries.set(udid, {
+                    at: new Date().toISOString(), action: 'keepAlive', sessionPreserved: true,
+                    transportRepaired: true, error: error?.message || String(error),
+                  });
+                  continue;
+                }
+              } finally {
+                this.transportRepairs.delete(udid);
+              }
+            } catch {
+              // Retain the failure and original session for explicit command recovery.
+            }
+          }
           this.lastRecoveries.set(udid, {
             at: new Date().toISOString(),
             action: 'keepAlive',
@@ -538,7 +610,7 @@ class AppiumIphoneBackend {
           // genuinely unusable.
         }
       } finally {
-        this.activeCommands.set(udid, 0);
+        this.activeCommands.set(udid, Math.max(0, (this.activeCommands.get(udid) || 1) - 1));
         this.lastCommands.set(udid, new Date().toISOString());
       }
     }

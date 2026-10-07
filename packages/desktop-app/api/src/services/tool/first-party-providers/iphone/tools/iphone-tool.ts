@@ -315,7 +315,10 @@ export class IphoneTool extends BaseTool {
         ...(!interactiveControlReady
           ? {
               error:
-                'The iPhone bridge can enumerate the device, but its managed developer tunnel is unavailable. Repair ai.aglit.ios-tunneld before screenshot or interactive validation.',
+                (status.capabilities as { developerTunnelReady?: unknown } | undefined)
+                  ?.developerTunnelReady === false
+                  ? 'The iPhone bridge can enumerate the device, but its developer tunnel is unavailable. Inspect ai.aglit.ios-tunneld before interactive validation.'
+                  : 'The developer tunnel is available, but phone control is not ready. Inspect capabilities.controlReadiness and appium.lastRecoveries for the failing session or transport; no device input was sent.',
             }
           : {}),
         status,
