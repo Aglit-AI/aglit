@@ -15,8 +15,18 @@ export function addTaskAssignmentEntries(
 ): TextChatTimelineItem[] {
   const assignments = selectTaskAssignments(tools, tools);
   const seenMessages = new Set<string>();
+  const persistedMessageIds = new Set(
+    items.flatMap(item =>
+      item.type === 'message' &&
+      item.data.metadata?.source === 'task_message' &&
+      item.data.toolUseId
+        ? [item.data.toolUseId]
+        : []
+    )
+  );
   const messages = tools.filter(tool => {
     if (!isTaskMessage(tool)) return false;
+    if (persistedMessageIds.has(tool.id)) return false;
     const key = resolveToolExecutionKey(tool, 'task-message');
     if (seenMessages.has(key)) return false;
     seenMessages.add(key);
@@ -54,7 +64,11 @@ export function addTaskAssignmentEntries(
   for (const tool of assignments) {
     const timestamp = new Date(tool.timestamp);
     if (!Number.isFinite(timestamp.getTime())) continue;
-    const entry: TextChatTimelineItem = { type: 'task-assignment', timestamp, data: tool };
+    const entry: TextChatTimelineItem = {
+      type: 'task-assignment',
+      timestamp,
+      data: tool,
+    };
     insert(entry);
   }
   for (const tool of messages) {
