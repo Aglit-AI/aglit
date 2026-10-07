@@ -25,7 +25,11 @@ function hasRuntimeData(root) {
 }
 
 function runtimeReferences() {
-  if (process.platform === 'win32') return windowsInspection('inventory').references.join('\n');
+  if (process.platform === 'win32') {
+    const references = windowsInspection('inventory').references.join('\n');
+    assertNoCompilerLease(references);
+    return references;
+  }
   const options = { encoding: 'utf8', timeout: 30000, maxBuffer: 64 * 1024 * 1024 };
   // Fail closed if either inventory fails. Open mappings protect MCP children
   // and native hosts as well as the selected Electron generation.
@@ -36,7 +40,18 @@ function runtimeReferences() {
     }
     return result.stdout;
   };
-  return inspect('/bin/ps', ['-axo', 'args=']) + '\n' + inspect('/usr/sbin/lsof', ['-nP', '-Fpn']);
+  const processes = inspect('/bin/ps', ['-axo', 'args=']);
+  assertNoCompilerLease(processes);
+  return processes + '\n' + inspect('/usr/sbin/lsof', ['-nP', '-Fpn']);
+}
+
+function assertNoCompilerLease(processes) {
+  if (
+    /(?:^|[\/\\\s])(?:build-electron-main|build-mcp-stdio-server|sync-runtime-scripts)\.js(?:\s|$|")/m.test(
+      processes
+    )
+  )
+    throw new Error('Compiler build lease is active; cleanup deferred');
 }
 
 function windowsInspection(action, candidate) {
@@ -208,12 +223,6 @@ function pruneDevGenerations(
     .sort((a, b) => fs.statSync(b.dir).mtimeMs - fs.statSync(a.dir).mtimeMs);
   const freshReferences = () => {
     const references = getReferences();
-    if (
-      /(?:^|[\/\\\s])(?:build-electron-main|build-mcp-stdio-server|sync-runtime-scripts)\.js(?:\s|$|")/m.test(
-        references
-      )
-    )
-      throw new Error('Compiler build lease is active; cleanup deferred');
     return references + '\n' + getControllerReference() + '\n' + getDurableReferences();
   };
   const references = freshReferences();
@@ -266,7 +275,7 @@ function pruneDevGenerations(
   return results.concat(protectedEntries);
 }
 
-module.exports = { pruneDevGenerations, referenced, runtimeStatePaths };
+module.exports = { pruneDevGenerations, referenced, runtimeStatePaths, assertNoCompilerLease };
 if (require.main === module) {
   const stateRoots = [];
   for (let i = 2; i < process.argv.length; i++) {

@@ -3,7 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { pruneDevGenerations, referenced, runtimeStatePaths } = require('./prune-dev-generations');
+const {
+  pruneDevGenerations,
+  referenced,
+  runtimeStatePaths,
+  assertNoCompilerLease,
+} = require('./prune-dev-generations');
 
 test('collects unused builds but preserves open runtimes, rollback builds and embedded session data', () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dev-retention-')));
@@ -242,10 +247,24 @@ test('an active compiler lease defers collection without touching old output', (
       () =>
         pruneDevGenerations(root, {
           ...options,
-          getReferences: () => 'node C:\\project\\scripts\\build-electron-main.js',
+          getReferences: () => {
+            assertNoCompilerLease('node C:\\project\\scripts\\build-electron-main.js');
+            return '';
+          },
         }),
       /build lease is active/
     );
     assert.equal(fs.existsSync(old), true);
+  });
+});
+
+test('a watcher mapping of compiler source is not an active compiler lease', () => {
+  fixture(({ root, old, options }) => {
+    const results = pruneDevGenerations(root, {
+      ...options,
+      getReferences: () => 'n/project/scripts/build-electron-main.js\n',
+    });
+    assert.equal(results[1].action, 'removed');
+    assert.equal(fs.existsSync(old), false);
   });
 });
