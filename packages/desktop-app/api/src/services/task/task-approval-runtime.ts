@@ -1,4 +1,5 @@
 import { container } from 'tsyringe';
+import { areAgentPeerApprovalsEnabled } from './agent-peer-approval-feature-flag';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -59,22 +60,26 @@ export async function handleTaskApprovalAction(
     if (delegation) {
       assertEmployeeTaskBinding(task, delegation, String(args.action));
       const relationship = resolveEmployeeDelegationAssignments(delegation, assignments);
+      const peerApprovalsEnabled = areAgentPeerApprovalsEnabled();
       if (
         !relationship ||
         relationship.manager.employeeId !== delegation.managerEmployeeId ||
-        relationship.employee.managerEmployeeId !== relationship.manager.employeeId ||
+        (!peerApprovalsEnabled &&
+          relationship.employee.managerEmployeeId !== relationship.manager.employeeId) ||
         relationship.manager.employeeId === relationship.employee.employeeId ||
+        delegation.sourceDeviceId === delegation.targetDeviceId ||
         delegation.targetDeviceId !== deviceId ||
         delegation.agentId !== agentId ||
         (delegation.requestedByEmail && task.requestedByEmail !== delegation.requestedByEmail)
       )
-        throw new Error('Authenticated manager/task/requester ownership mismatch.');
+        throw new Error('Authenticated approver/task/requester ownership mismatch.');
       return {
         task,
         agentId,
         deviceId,
         employeeId: relationship.employee.employeeId,
         delegation,
+        peerApprovalsEnabled,
       };
     }
     const actor = resolveEmployeeActor(assignments, context.agentId!, deviceId);
@@ -92,7 +97,7 @@ export async function handleTaskApprovalAction(
     const runs = await tasks.listTaskRuns(scope.task.id);
     // Bound inventory to the newest persisted run unless an exact historical session
     // was requested. Never scan every historical task chat during standup.
-    const selected = requested ? runs.find(run => run.chatSessionId === requested) : runs[0];
+    const selected = requested ? runs.find((run) => run.chatSessionId === requested) : runs[0];
     const selectedId = selected?.chatSessionId;
     const ids =
       typeof selectedId === 'string' && isEmployeeDelegationId(selectedId) ? [selectedId] : [];
@@ -129,7 +134,7 @@ export async function handleTaskApprovalAction(
   return executeTaskApprovalAction(args, {
     authorize,
     sessions,
-    pending: async id => {
+    pending: async (id) => {
       await paused.ensureStorageLoaded();
       return paused.rehydratePendingApprovalsForSession(id);
     },
