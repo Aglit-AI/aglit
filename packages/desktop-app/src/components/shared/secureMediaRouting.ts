@@ -115,9 +115,12 @@ export const sessionAssetSourceScope = (
       return fallback;
     const device = conversation.sessionContext?.deviceId;
     if (typeof device !== 'string' || !device.trim()) return fallback;
+    const agentId = conversation.agentId?.trim() || (
+      context?.sessionId === sessionId ? context.agentId?.trim() : undefined
+    );
     return {
       deviceId: device.trim(),
-      ...(conversation.agentId?.trim() ? { agentId: conversation.agentId.trim() } : {}),
+      ...(agentId ? { agentId } : {}),
     };
   } catch {
     return fallback;
