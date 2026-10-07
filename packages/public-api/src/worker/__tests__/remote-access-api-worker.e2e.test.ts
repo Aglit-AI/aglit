@@ -4365,7 +4365,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     );
   });
 
-  it('falls back to the sole global shared device for workspace auth when deviceId is omitted', async () => {
+  it('requires an authenticated identity when no device is requested', async () => {
     const app = createApp();
     const env = createEnv();
     await seedGlobalSharedDevice(env, {
@@ -4410,11 +4410,10 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
       const payload = await response.json();
       expect(payload).toEqual(
         expect.objectContaining({
-          authMode: 'email',
-          requiresApiKey: false,
-          requiresEmail: true,
+          error: 'auth_required',
         })
       );
+      expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();
     }
@@ -5093,7 +5092,6 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         expect.objectContaining({
           authenticated: false,
           requiresTwoFactor: true,
-          requiresEmail: false,
           reason: 'challenge_required',
           challenge: expect.objectContaining({ challengeId: 'challenge-runtime-2fa' }),
         })
@@ -5103,7 +5101,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     }
   }, 15_000);
 
-  it('routes workspace email code requests through the canonical public auth endpoint', async () => {
+  it('routes configured team email code requests through the canonical public auth endpoint', async () => {
     const app = createApp();
     const env = createEnv();
     (env as any).DOMAIN_NAME = 'console.aglit.ai';
@@ -5115,7 +5113,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     });
     (env as any).GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL = 'no-reply@aglit.ai';
     await seedGlobalSharedDevice(env, {
-      deviceId: 'device-global',
+      deviceId: '6274c588cc041450',
       tunnelUrl: 'https://owner-tunnel.example.com',
       ownerUserId: 'google_owner_workspace',
     });
@@ -5153,7 +5151,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?mode=chat&deviceId=device-global',
+        'https://console.aglit.ai/remote-access/api/auth?mode=chat&deviceId=6274c588cc041450',
         {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7' },

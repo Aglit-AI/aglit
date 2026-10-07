@@ -7007,7 +7007,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       : null);
   const requestedWorkspaceId =
     requestedWorkspaceIdFromPageEntry ||
-    trimOptionalString(url.searchParams.get('workspaceId')) ||
     resolvedWorkspaceIdFromHeader ||
     // Canonical employee URLs intentionally omit workspace metadata. Resolve the
     // employee's single registered workspace before building its authenticated
