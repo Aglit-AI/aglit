@@ -41,6 +41,7 @@ import {
 } from './push-notification-management-worker';
 import { createDesktopReleaseWorker } from './desktop-release-worker';
 import { createModelsWorker } from './models-worker';
+import { readAuthenticatedModelBody } from './model-request-body';
 import {
   PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG,
   validatePublicApiRouteSpecCoverage,
@@ -260,8 +261,16 @@ const authenticateManagedDeviceRealtimeRequest = async (
     return false;
   }
 
-  const rawBody = method === 'GET' || method === 'HEAD' ? '' : await c.req.raw.clone().text();
-  c.set('managedDeviceRawBody', rawBody);
+  // Authenticate model bytes once without a cloned stream or UTF-16 history.
+  const modelBody =
+    isManagedModelRequest && method !== 'GET'
+      ? await readAuthenticatedModelBody(c.req.raw)
+      : null;
+  const rawBody =
+    isManagedModelRequest || method === 'GET' || method === 'HEAD'
+      ? ''
+      : await c.req.raw.clone().text();
+  if (!isManagedModelRequest) c.set('managedDeviceRawBody', rawBody);
   let expectedDeviceId = routeMatch?.deviceId ?? null;
   if (isDeviceConnectorRegistration) {
     try {
@@ -279,7 +288,9 @@ const authenticateManagedDeviceRealtimeRequest = async (
   }
   const deviceAuth = await verifyThirdPartyDeviceRequest({
     request: c.req.raw,
-    bodySha256: createHash('sha256').update(rawBody).digest('hex'),
+    bodySha256: createHash('sha256')
+      .update(modelBody ? new Uint8Array(modelBody) : rawBody)
+      .digest('hex'),
     expectedPath:
       isManagedNotificationDelivery || isManagedModelRequest
         ? `${pathname}${new URL(c.req.url).search}`

@@ -47,6 +47,21 @@ after an earlier fallback. A request reaches the Grok homes only when its model
 starts with `grok-`. GLM is used only when the request names
 `glm-5.3-flash-cloudflare`.
 
+## Gateway request memory
+
+The public Worker authenticates a managed model request from its original bytes
+and passes the same buffer to model dispatch. It must not clone the request into
+a string or cache the conversation on the Hono context for the lifetime of SSE.
+Compatibility filtering scans JSON bytes and decodes only the top-level tools;
+conversation history, images and tool outputs remain byte-for-byte unchanged.
+The sanitized bytes are hashed and signed before forwarding. POSTs remain
+non-replayable; the local body reference is released when upstream headers arrive.
+Responses pass through as streams without buffering successful generation.
+
+Cloudflare analytics status `exceededMemory` distinguishes this failure from CPU
+or account quota exhaustion. Error rates for the whole API Worker are not model
+turn failure rates; correlate session logs and Cloudflare rays as well.
+
 ## Proof that a device is on the proxy
 
 The local signer health endpoint reports its loaded `authMode`, `deviceId`, and
