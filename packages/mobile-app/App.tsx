@@ -2088,11 +2088,7 @@ function AppContent(): React.JSX.Element {
       if (!employeeScopeChanged) {
         return;
       }
-      activeRemoteDeviceIdRef.current = route.deviceId;
       setRemoteSelection({ deviceId: route.deviceId });
-      void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, route.deviceId).catch(
-        () => {}
-      );
 
       const remoteSession = remoteSessionByDeviceRef.current[route.deviceId] ?? null;
       const completeRemoteSession =
@@ -2103,6 +2099,8 @@ function AppContent(): React.JSX.Element {
               serverPublicKey: remoteSession.serverPublicKey,
             }
           : null;
+      // Keep the previous native device until this binding commits, so an
+      // uncached employee clears the previous employee's remote token/AES key.
       // The web runtime already owns this employee switch. Reapplying the old
       // document bridge here would restore the employee we just left before
       // React commits the new native scope.
