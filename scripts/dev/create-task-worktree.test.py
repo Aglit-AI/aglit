@@ -19,6 +19,8 @@ class SparseWorktreeTests(unittest.TestCase):
         self.git("init", "-q")
         files = [
             "AGENTS.md", "package.json", "src/code.py", "other/unused.txt",
+            "agents/README.md", "agents/tmp/task/note.txt",
+            "agents/artifacts/task/result.png",
             "scripts/dev/example.py", "docs/agent-guidance/guide.md",
             "codex-skills/aglit-development-validation/SKILL.md",
             "docs/remote-access/screenshots/proof.png", "proof/result.png",
@@ -62,6 +64,9 @@ class SparseWorktreeTests(unittest.TestCase):
         self.assertEqual(receipt["base"], self.head)
         self.assertTrue((self.destination / "src/code.py").is_file())
         self.assertTrue((self.destination / "AGENTS.md").is_file())
+        self.assertTrue((self.destination / "agents/README.md").is_file())
+        self.assertFalse((self.destination / "agents/tmp").exists())
+        self.assertFalse((self.destination / "agents/artifacts").exists())
         self.assertTrue((self.destination / "scripts/dev/example.py").is_file())
         for name in ["docs/remote-access", "other", "proof", "src/.env.local",
                      "src/dist", "src/node_modules", ".env.local"]:
@@ -74,6 +79,13 @@ class SparseWorktreeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.destination / "docs/agent-guidance/guide.md").exists())
         self.assertFalse((self.destination / "docs/remote-access").exists())
+
+    def test_agent_helpers_include_without_temporary_output(self):
+        result = self.invoke("--include", "agents", "--with-proof-media")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.destination / "agents/README.md").exists())
+        self.assertFalse((self.destination / "agents/tmp").exists())
+        self.assertFalse((self.destination / "agents/artifacts").exists())
 
     def test_explicit_media_opt_in_does_not_allow_secrets_or_dependencies(self):
         result = self.invoke("--include", "docs", "--include", "src",

@@ -2,6 +2,7 @@
   "version": 1,
   "rootFiles": [
     "AGENTS.md",
+    "agents/README.md",
     ".gitignore",
     "package.json",
     "pnpm-lock.yaml",
@@ -22,6 +23,8 @@
     ".agents/proofs"
   ],
   "alwaysExcludes": [
+    "agents/tmp/**",
+    "agents/artifacts/**",
     "test-coverage-reports/**",
     "**/coverage/**",
     "**/node_modules/**",
