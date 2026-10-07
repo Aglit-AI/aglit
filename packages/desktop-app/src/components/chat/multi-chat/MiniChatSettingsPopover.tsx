@@ -156,7 +156,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
   );
   const streamMap = useLiveStreamStore(state => state.streams[chat.sessionId]);
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<Tab>('participants');
+  const [tab, setTab] = useState<Tab>('task');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [activityStream, setActivityStream] = useState<LiveStream | null>(null);
   const [email, setEmail] = useState('');
@@ -183,7 +183,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
 
   useEffect(() => {
     if (!open) {
-      setTab('participants');
+      setTab('task');
       setNotice(null);
       return;
     }
@@ -351,8 +351,8 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
   };
 
   const tabs: Array<{ id: Tab; label: string; Icon: typeof UserPlus }> = [
-    { id: 'participants', label: 'Participants', Icon: UserPlus },
     { id: 'task', label: identity.label, Icon: CalendarClock },
+    { id: 'participants', label: 'Participants', Icon: UserPlus },
     ...(identity.kind === 'project'
       ? [{ id: 'tasks' as const, label: 'Tasks', Icon: CalendarClock }]
       : []),
@@ -389,6 +389,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
               <button
                 key={id}
                 type="button"
+                aria-current={tab === id ? 'page' : undefined}
                 onClick={() => {
                   setTab(id);
                   setNotice(null);
@@ -401,7 +402,6 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
             ))}
           </nav>
           <section className="min-w-0">
-            <ChatNameEditor chat={chat} />
             {notice ? (
               <div className="mb-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-[11px] text-neutral-700">
                 {notice}
@@ -417,6 +417,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
             ) : null}
             {tab === 'task' ? (
               <div className="space-y-3">
+                <ChatNameEditor chat={chat} />
                 <header>
                   <h3 className="text-sm font-semibold">{identity.settingsLabel}</h3>
                   <p className="mt-1 text-[11px] text-neutral-500">
