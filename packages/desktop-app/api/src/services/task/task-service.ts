@@ -1479,6 +1479,10 @@ export class TaskService {
     );
     if (configuredPrefix) return configuredPrefix;
 
+    return this.resolveAgentTicketPrefix(agentId);
+  }
+
+  private async resolveAgentTicketPrefix(agentId?: string): Promise<string> {
     if (!agentId) return 'TASK';
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
     const managedName = snapshot.agents.find(entry => entry.id === agentId)?.agent.name;
@@ -1490,7 +1494,8 @@ export class TaskService {
 
   private async getNextTicketNumber(
     workspaceId: string | undefined,
-    agentId?: string
+    agentId?: string,
+    ticketPrefixOverride?: string
   ): Promise<number> {
     return this.withTaskCounterLock(workspaceId, async () => {
       const counterKey = this.getTaskCounterKey(workspaceId);
@@ -1499,7 +1504,8 @@ export class TaskService {
         counterKey
       );
       const storedNext = toPositiveInteger(counter?.nextNumber);
-      const ticketPrefix = await this.resolveWorkspaceTicketPrefix(workspaceId, agentId);
+      const ticketPrefix =
+        ticketPrefixOverride ?? (await this.resolveWorkspaceTicketPrefix(workspaceId, agentId));
       const existingTasks = await this.listLocalTasks();
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
       const taskPool = [...existingTasks, ...snapshot.tasks.map(entry => entry.task)];
@@ -1534,16 +1540,20 @@ export class TaskService {
     task = normalizeTask(task);
     const workspaceId = (await resolveWorkspaceScope(this.storageManager, {})).workspaceId;
     const taskAgentId = getTaskDefinitionAgentId(task);
+    const isTeamTask =
+      !!task.delegatedExecution || (await isManagedTaskId(this.storageManager, task.id));
+    const prefix = isTeamTask
+      ? await this.resolveWorkspaceTicketPrefix(workspaceId, taskAgentId)
+      : await this.resolveAgentTicketPrefix(taskAgentId);
 
     if (existingTicketId && resolvedExistingTicketNumber) {
-      if (workspaceId) {
-        const expectedPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(
-          workspaceId,
-          taskAgentId
-        );
+      if (workspaceId || !isTeamTask) {
+        const expectedPrefix = isTeamTask
+          ? await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId, taskAgentId)
+          : prefix;
         const existingPrefix = getTaskTicketPrefix(existingTicketId);
-        // A team namespace correction preserves the numeric ticket when free and keeps the
-        // previous label as an alias. This is scoped to code-owned employee assignments.
+        // Keep agent-local labels distinct from team tickets. Preserve the number when
+        // free and retain the old label as an alias for existing links and callers.
         if (expectedPrefix && expectedPrefix !== existingPrefix) {
           const candidateTicketId = `${expectedPrefix}-${resolvedExistingTicketNumber}`;
           const alreadyClaimed = (await this.listLocalTasks()).some(
@@ -1551,7 +1561,7 @@ export class TaskService {
               candidate.id !== task.id && getTaskTicketId(candidate) === candidateTicketId
           );
           const ticketNumber = alreadyClaimed
-            ? await this.getNextTicketNumber(workspaceId, taskAgentId)
+            ? await this.getNextTicketNumber(workspaceId, taskAgentId, prefix)
             : resolvedExistingTicketNumber;
           const previousTicketIds = Array.isArray(record.previousTicketIds)
             ? record.previousTicketIds.filter(
@@ -1574,8 +1584,8 @@ export class TaskService {
     }
 
     const ticketNumber =
-      resolvedExistingTicketNumber ?? (await this.getNextTicketNumber(workspaceId, taskAgentId));
-    const prefix = await this.resolveWorkspaceTicketPrefix(workspaceId, taskAgentId);
+      resolvedExistingTicketNumber ??
+      (await this.getNextTicketNumber(workspaceId, taskAgentId, prefix));
     const ticketId =
       existingTicketId && resolvedExistingTicketNumber
         ? existingTicketId
@@ -2168,6 +2178,7 @@ export class TaskService {
     void workspaceId;
     const localTasks = await this.listLocalTasks();
     return (
+      localTasks.find(task => getTaskTicketId(task) === normalizedTicketId) ??
       localTasks.find(task => {
         const record = task as Record<string, unknown>;
         const previousTicketIds = Array.isArray(record.previousTicketIds)

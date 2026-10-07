@@ -277,6 +277,49 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.listTasks()).find(row => row.id === task.id)?.status).toBe('active');
   });
 
+  it('separates agent-local tickets from the configured team namespace', async () => {
+    const teamPrefix = jest.spyOn(workspaceService, 'getManagedWorkspaceTeamTicketPrefix')
+      .mockResolvedValue('AGLI');
+    try {
+      await storageManager.put('agents', 'list', [{ id: 'agle-local', name: 'Agle' }]);
+      const task = await taskService.createTask({
+        name: 'Agent-local work', status: 'paused', source: 'chat-session',
+        workspaceId: 'ws_aglit', chatSessionId: 'original-local-chat',
+        trigger: [], sequence: { tool: { id: 'local-node', type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'agle-local',
+            arguments: { action: 'send_message', message: 'Local work' } } } },
+      } as any);
+      expect(task.ticketId).toMatch(/^AGLE-\d+$/);
+      await storageManager.put('tasks', `task:${task.id}`, {
+        ...task, ticketId: 'AGLI-2582', ticketNumber: 2582,
+      });
+      const updated = await taskService.updateTask(task.id, { description: 'Keep local identity' });
+      expect(updated).toEqual(expect.objectContaining({
+        id: task.id, ticketId: 'AGLE-2582', ticketNumber: 2582,
+        status: 'paused', chatSessionId: 'original-local-chat',
+      }));
+      expect((updated as any).previousTicketIds).toContain('AGLI-2582');
+      expect((await taskService.resolveTaskByTicketId('AGLI-2582', 'ws_aglit'))?.id).toBe(task.id);
+      expect((await taskService.resolveTaskByTicketId('AGLE-2582'))?.id).toBe(task.id);
+
+      const taskId = `et-${'b'.repeat(40)}`;
+      const delegated = await taskService.createTask(
+        { name: 'Canonical team work', status: 'draft', workspaceId: 'ws_aglit' } as any,
+        { taskId, ticketId: 'AGLI-2582', ticketNumber: 2582,
+          delegatedExecution: { role: 'employee', managerEmployeeId: 'manager-employee',
+            managerDeviceId: 'manager-device', managerAgentId: 'manager-agent',
+            employeeId: 'employee', employeeDeviceId: 'employee-device',
+            employeeAgentId: 'employee-agent', taskId, originSessionId: 'manager-session' } }
+      );
+      expect(delegated.ticketId).toBe('AGLI-2582');
+      expect((await taskService.resolveTaskByTicketId('AGLI-2582'))?.id).toBe(taskId);
+      expect((await taskService.updateTask(taskId, { description: 'Preserve canonical ticket' })).ticketId)
+        .toBe('AGLI-2582');
+    } finally {
+      teamPrefix.mockRestore();
+    }
+  });
+
   it('lets an authenticated employee task allocate its canonical ticket', async () => {
     const taskId = `et-${'a'.repeat(40)}`;
     const task = await taskService.createTask(
