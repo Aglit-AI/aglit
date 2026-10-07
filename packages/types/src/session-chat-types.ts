@@ -690,7 +690,6 @@ export interface ToolExecutionRecord {
   requiresApproval?: boolean; // Whether this tool requires user approval before execution
   approvalStatus?: 'pending' | 'approved' | 'rejected'; // Approval state
   provider?: string; // Provider that emitted this tool execution (claude, mcp, etc.)
-  hiddenFromConversation?: boolean; // Whether this execution should be hidden from conversation prefills
   source?: 'user' | 'automation'; // Origin of the tool execution (user = interact mode, automation = agent)
   [key: string]: unknown;
 }
@@ -791,8 +790,6 @@ export interface ConversationLogEntry {
   content: string;
   timestamp: string; // ISO 8601 timestamp
   hidden?: boolean;
-  hidden_from_conversation?: boolean;
-  hiddenFromConversation?: boolean;
   // Tool-specific fields (when role === 'tool')
   // snake_case variants (original schema)
   tool_name?: string; // Name of the tool executed
@@ -817,8 +814,6 @@ export interface ConversationLogEntry {
     /** Exclude internal bookkeeping entries from provider conversation context. */
     excludeFromLLM?: boolean;
     /** Exclude internal bookkeeping entries from user-visible conversation history. */
-    hidden_from_conversation?: boolean;
-    hiddenFromConversation?: boolean;
     toolUse?: string; // Tool name if this message triggered tool use
     sessionId?: string;
     agentId?: string;

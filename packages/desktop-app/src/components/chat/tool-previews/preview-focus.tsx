@@ -25,7 +25,6 @@ const buildFocusContext = ({
   ...(deviceId ? { deviceId } : {}),
   source: 'user' as const,
   userInitiated: true,
-  hiddenFromConversation: true,
   userHidden: true,
 });
 

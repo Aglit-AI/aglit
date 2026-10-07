@@ -274,8 +274,7 @@ export class DurablePendingUserMessageStore {
       return (
         normalizePendingMessage(candidate.entry.message) === normalizedMessage &&
         (candidate.entry.source ?? '') === (entry.source ?? '') &&
-        (candidate.entry.displayMessage ?? '') === (entry.displayMessage ?? '') &&
-        Boolean(candidate.entry.hiddenFromConversation) === Boolean(entry.hiddenFromConversation)
+        (candidate.entry.displayMessage ?? '') === (entry.displayMessage ?? '')
       );
     });
     if (duplicate) return false;

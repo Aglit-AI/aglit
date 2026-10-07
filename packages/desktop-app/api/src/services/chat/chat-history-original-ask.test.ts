@@ -228,9 +228,7 @@ describe('original user ask hydration', () => {
         role: 'user',
         content: 'User Request:\nCheck the assigned chat.\n\nRespond with the result.',
         timestamp: '2026-09-09T17:28:32.217Z',
-        hiddenFromConversation: true,
         metadata: {
-          hiddenFromConversation: true,
           source: 'p1_chat',
           author,
           internalOnly: 'must not be projected',
@@ -268,8 +266,7 @@ describe('original user ask hydration', () => {
         role: 'user',
         content: 'User Request:\nLabel my messages with my name.',
         timestamp: '2026-09-09T17:28:32.217Z',
-        hiddenFromConversation: true,
-        metadata: { hiddenFromConversation: true, source: 'p1_chat' },
+        metadata: {  source: 'p1_chat' },
       });
       const service = await createService(tmpRoot, {
         getTask: jest.fn().mockResolvedValue({
@@ -481,8 +478,7 @@ describe('original user ask hydration', () => {
       tool_use_id: 'respond-final',
       content: 'OK',
       timestamp: '2026-09-04T12:02:01.000Z',
-      hiddenFromConversation: true,
-      metadata: { hiddenFromConversation: true, isExecuting: false },
+      metadata: {  isExecuting: false },
       arguments: {
         action: 'respond_to_user',
         finalMessage: 'The rollout is complete.',

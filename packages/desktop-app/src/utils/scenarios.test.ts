@@ -35,7 +35,6 @@ describe('runAgentScenario', () => {
         agentId: 'agent-123',
         sessionId: 'session-abc',
         userHidden: false,
-        hiddenFromConversation: false,
         x_aglit_ai_tool_reason: 'UI: Launch scenario Demo Scenario',
         args: {
           foo: 'override',

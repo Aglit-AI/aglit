@@ -1973,9 +1973,6 @@ class VoiceWebSocketService {
               data?.metadata && typeof data.metadata === 'object'
                 ? (data.metadata as Record<string, unknown>)
                 : null;
-            const hiddenFromConversation =
-              metadata?.hiddenFromConversation === true ||
-              metadata?.hidden_from_conversation === true;
             const metadataReason = (() => {
               if (!data?.metadata || typeof data.metadata !== 'object') {
                 return null;
@@ -2109,8 +2106,7 @@ class VoiceWebSocketService {
               isAvatarSpeak ||
               isRespondToUserMessage ||
               wasPendingApproval ||
-              hasApprovalRequest ||
-              hiddenFromConversation;
+              hasApprovalRequest;
 
             // Also skip tool reason if the LLM just output text explaining what it's doing
             // This prevents redundant speech like "I'll check the markets" + "Opening a web page"

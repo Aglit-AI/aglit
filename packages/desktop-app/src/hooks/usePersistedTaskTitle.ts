@@ -53,7 +53,6 @@ const usePersistedTaskPresentationQuery = ({
         },
         x_aglit_ai_tool_reason: 'UI: Resolve task chat title',
         x_aglit_ai_risk_score: 10,
-        hiddenFromConversation: true,
         ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
         ...(normalizedDeviceId ? { deviceId: normalizedDeviceId } : {}),
       });

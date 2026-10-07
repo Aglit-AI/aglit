@@ -5660,12 +5660,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               const isToolEntry = role === 'tool';
               const entryMetadata =
                 entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
-              const hiddenFromConversation =
-                entry.hiddenFromConversation === true ||
-                entryMetadata.hiddenFromConversation === true ||
+              const isInternalMessage =
                 entryMetadata.excludeFromLLM === true;
               const allowHiddenInLlm = entryMetadata.includeInLlm === true;
-              if (hiddenFromConversation && !allowHiddenInLlm) {
+              if (isInternalMessage && !allowHiddenInLlm) {
                 continue;
               }
               const roleLabel =

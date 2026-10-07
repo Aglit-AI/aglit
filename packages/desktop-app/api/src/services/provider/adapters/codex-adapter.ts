@@ -1828,7 +1828,6 @@ class CodexInvocationRuntime {
             type: 'session_finalized',
             finalMessage: text,
             finalMessageSource: 'provider_final_answer',
-            hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });
         }
@@ -1847,7 +1846,6 @@ class CodexInvocationRuntime {
             type: 'session_finalized',
             finalMessage: lastAgentMessage,
             finalMessageSource: 'provider_final_answer',
-            hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });
           return { handled: true };
@@ -2186,7 +2184,6 @@ class CodexInvocationRuntime {
         safeWrite({
           type: 'session_finalized',
           finalMessage: finalText,
-          hiddenFromConversation: false,
           timestamp: new Date().toISOString(),
         });
         this.appendStreamingOutput(finalText + '\n');

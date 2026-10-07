@@ -4553,7 +4553,7 @@ export class AgentManagementService {
         (toolListIncludesIdentifier(agenttoolIds, approvedParentCustomToolId) ||
           toolListIncludesIdentifier(sessionToolIds, approvedParentCustomToolId));
 
-      // The chat composer uses p1_chat.queue_message as a hidden transport even when
+      // The chat composer uses p1_chat.queue_message as a UI transport even when
       // p1_chat is intentionally not exposed to the agent/model. Requiring it in the
       // agent's tool allowlist makes barge-in fail for restricted agents such as team
       // managers. Keep this bypass limited to the exact user-authored UI envelope so a
@@ -4562,8 +4562,7 @@ export class AgentManagementService {
         stableId === 'p1_chat' &&
         args?.action === 'queue_message' &&
         args?.__userInitiated === true &&
-        _meta?.source === 'user' &&
-        _meta?.hiddenFromConversation === true;
+        _meta?.source === 'user';
       // The resume handler owns releasing a manual stop. Let only this explicit
       // same-session composer control reach it; ordinary tools remain cancelled.
       const isStoppedSessionResumeControl =
@@ -5028,8 +5027,6 @@ export class AgentManagementService {
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
       const userInitiated = args.__userInitiated === true;
       const hiddenToolCallRequested =
-        params?.hiddenFromConversation === true ||
-        _meta?.hiddenFromConversation === true ||
         this.shouldHideToolExecutionFromConversation(_meta, toolName, args, sessionPath);
       if (hiddenToolCallRequested && !consumerMode) {
         requiresApproval = false;
@@ -5274,12 +5271,12 @@ export class AgentManagementService {
         | 'user_initiated'
         | 'session_auto_approve'
         | 'desktop_disabled'
-        | 'hidden_from_conversation'
+        | 'internal_tool_metadata'
         | 'execute_tools_child_call'
         | null = requiresRuntimeApproval
         ? null
         : hiddenToolCallRequested && !consumerMode
-          ? 'hidden_from_conversation'
+          ? 'internal_tool_metadata'
           : userInitiated
             ? 'user_initiated'
             : sessionAutoApprove
@@ -5648,7 +5645,6 @@ export class AgentManagementService {
             ...(!isSensitiveApproval && normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
               ? { approvalImage: normalizeOptionalString(args.x_aglit_ai_tool_approval_image)! }
               : {}),
-            hiddenFromConversation: false,
             isExecuting: false,
             ...(typeof normalizedToolRiskScore === 'number'
               ? { riskScore: normalizedToolRiskScore }
@@ -5870,7 +5866,6 @@ export class AgentManagementService {
           sessionId: requestSessionId,
           toolName,
           toolArgs: args,
-          hiddenFromConversation: hideToolExecutionFromConversation,
           hasProviderOwner: getActiveProviderInvocations(true, 'runtime').some(
             invocation =>
               invocation.sessionId === requestSessionId && invocation.agentId === agentId
@@ -5951,7 +5946,6 @@ export class AgentManagementService {
         agentId,
         sessionId: requestSessionId ?? null,
         isExecuting: true,
-        hiddenFromConversation: hideToolExecutionFromConversation,
         source: toolSource,
         displayName: toolDisplayName,
         resolvedToolId: resolvedToolIdForMetadata,
@@ -6059,7 +6053,6 @@ export class AgentManagementService {
         await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
           toolExecutionId,
           timestamp: toolStartIso,
-          hiddenFromConversation: hideToolExecutionFromConversation,
           displayName: toolDisplayName,
           metadata: toolMetadataForLogs,
         });
@@ -6103,7 +6096,6 @@ export class AgentManagementService {
           const logStart = Date.now();
           await this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
             toolExecutionId,
-            hiddenFromConversation: hideToolExecutionFromConversation,
             displayName: toolDisplayName,
             metadata: toolMetadataForLogs,
           })
@@ -6269,7 +6261,6 @@ export class AgentManagementService {
           await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
             toolExecutionId,
             message: deferredErrorMessage,
-            hiddenFromConversation: hideToolExecutionFromConversation,
             displayName: toolDisplayName,
             metadata: toolMetadataForLogs,
           })
@@ -6423,7 +6414,7 @@ export class AgentManagementService {
           // Only the native approval resolution above may authorize credential consumption.
           approvedExecution: approvalStatusForMetadata === 'approved',
           employeeTaskDelegation: getAuthenticatedEmployeeTaskDelegation(req),
-          id: toolExecutionId,
+          id: toolExecutionId ?? crypto.randomUUID(),
           persistExecution: persistToolExecutionRequested,
           agentId,
           toolContext: requestToolContext,
@@ -6451,7 +6442,6 @@ export class AgentManagementService {
           displayName: toolDisplayName,
           ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
           toolId: resolvedToolIdForMetadata,
-          hiddenFromConversation: hideToolExecutionFromConversation,
           metadata: {
             ..._meta,
             // Sender attribution is trusted request-boundary data. Always overwrite any
@@ -6460,7 +6450,6 @@ export class AgentManagementService {
             remoteAuth: authenticatedSenderEmail
               ? { userEmail: authenticatedSenderEmail }
               : undefined,
-            hiddenFromConversation: hideToolExecutionFromConversation,
             userInitiated,
           },
           source: typeof _meta?.source === 'string' ? _meta.source : undefined,
@@ -6757,7 +6746,6 @@ export class AgentManagementService {
           sessionPath,
           {
             toolExecutionId,
-            hiddenFromConversation: hideToolExecutionFromConversation,
             displayName: toolDisplayName,
             metadata: toolMetadataForLogs,
           }
@@ -6942,12 +6930,6 @@ export class AgentManagementService {
         await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
           toolExecutionId: toolExecutionIdForNonStreaming,
           message: errorMessage,
-          hiddenFromConversation: this.shouldHideToolExecutionFromConversation(
-            _meta,
-            toolName,
-            args,
-            sessionPath
-          ),
           displayName:
             normalizeOptionalString(
               baseMetadataForNonStreaming
@@ -9445,7 +9427,6 @@ export class AgentManagementService {
     options: {
       toolExecutionId: string;
       timestamp: string;
-      hiddenFromConversation?: boolean;
       displayName?: string;
       metadata?: Record<string, unknown>;
     }
@@ -9499,9 +9480,6 @@ export class AgentManagementService {
       this.toolExecutionFileMap.set(options.toolExecutionId, toolFilePath);
       verboseLog(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
 
-      const hiddenFlags = this.buildHiddenConversationFlags(
-        options.hiddenFromConversation === true
-      );
       const toolLogEntry = {
         role: 'tool',
         tool_name: toolName,
@@ -9512,9 +9490,7 @@ export class AgentManagementService {
         timestamp: options.timestamp,
         metadata: {
           ...metadata,
-          ...hiddenFlags,
-        },
-        ...hiddenFlags,
+          },
       };
       appendSessionTimelineEntry(sessionPath, toolLogEntry);
     } catch (error) {
@@ -9532,7 +9508,6 @@ export class AgentManagementService {
       toolExecutionId?: string;
       approvalStatus?: 'approved' | 'rejected';
       message?: string;
-      hiddenFromConversation?: boolean;
       displayName?: string;
       metadata?: Record<string, unknown>;
     }
@@ -9591,7 +9566,6 @@ export class AgentManagementService {
       let toolFilePath = '';
       let toolFileName = '';
       let existingStartData: any | null = null;
-      const hiddenFromConversation = options?.hiddenFromConversation === true;
 
       if (options?.toolExecutionId) {
         const existingPath = this.toolExecutionFileMap.get(options.toolExecutionId);
@@ -9644,7 +9618,6 @@ export class AgentManagementService {
         toolFilePath = path.join(toolUseDir, toolFileName);
       }
 
-      const hiddenFlags = this.buildHiddenConversationFlags(hiddenFromConversation);
       const resultAudioPath =
         typeof resultForStorage?._meta?.result?.audioPath === 'string'
           ? resultForStorage._meta.result.audioPath
@@ -9712,7 +9685,6 @@ export class AgentManagementService {
           : {}),
         toolUseFileName: toolFileName,
         toolUseFilePath: toolFilePath,
-        ...hiddenFlags,
       };
 
       const toolLogEntry = {
@@ -9724,7 +9696,6 @@ export class AgentManagementService {
         is_error: resultForStorage?.isError || false,
         timestamp: timestampIso,
         metadata,
-        ...hiddenFlags,
       };
 
       appendSessionTimelineEntry(sessionPath, toolLogEntry);
@@ -9735,7 +9706,6 @@ export class AgentManagementService {
         ...toolLogEntry.metadata,
         isExecuting: false,
         completedAt: timestampIso,
-        ...hiddenFlags,
       };
       delete (mergedMetadata as Record<string, unknown>).pendingApproval;
       delete (mergedMetadata as Record<string, unknown>).isPendingApproval;
@@ -11362,7 +11332,6 @@ export class AgentManagementService {
           reason,
           displayName: undefined,
           resolvedToolId: toolName,
-          hiddenFromConversation: hideReasonFromConversation,
         },
         sessionPath
       );
@@ -11506,7 +11475,6 @@ export class AgentManagementService {
           reason,
           displayName: entry.presentation.displayName,
           resolvedToolId,
-          hiddenFromConversation: hideReasonFromConversation,
         },
         sessionPath
       );
@@ -11989,16 +11957,14 @@ export class AgentManagementService {
       reason?: string;
       displayName?: string;
       resolvedToolId?: string | null;
-      hiddenFromConversation?: boolean;
     },
     sessionPath: string
   ): Promise<void> {
     try {
       if (!sessionPath) return;
 
-      const hiddenFlags = this.buildHiddenConversationFlags(rejection.hiddenFromConversation);
       const rejectionReason = rejection.reason?.trim();
-      if (!rejection.hiddenFromConversation && rejectionReason) {
+      if (rejectionReason) {
         const userMessage = {
           role: 'user',
           content: rejectionReason,
@@ -12007,10 +11973,8 @@ export class AgentManagementService {
             source: 'tool_rejection_reason',
             toolExecutionId: rejection.toolExecutionId,
             toolName,
-            ...hiddenFlags,
-          },
-          ...hiddenFlags,
-        };
+              },
+          };
         appendSessionTimelineEntry(sessionPath, userMessage);
       }
 
@@ -12042,8 +12006,7 @@ export class AgentManagementService {
           agentId,
           rejectedAt: rejection.rejectedAt,
           requestedAt: rejection.requestedAt,
-          ...hiddenFlags,
-        },
+          },
       };
 
       await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
@@ -12430,7 +12393,6 @@ export class AgentManagementService {
         id: `session-recovery:${crypto.randomUUID()}`,
         agentId,
         sessionId,
-        hiddenFromConversation: true,
         metadata: { recoveredProviderRestart: true },
       }
     );
@@ -12523,7 +12485,7 @@ export class AgentManagementService {
   }
 
   private shouldHideToolExecutionFromConversation(
-    meta: AglitToolRequestMeta,
+    _meta: AglitToolRequestMeta,
     toolName?: string,
     toolArgs?: Record<string, any> | null,
     _sessionPath?: string
@@ -12536,9 +12498,7 @@ export class AgentManagementService {
       return false;
     }
 
-    if (meta?.hiddenFromConversation === true) {
-      return true;
-    }
+
     if (toolName === 'p1_system' && action === 'view_action_input_schema') {
       return true;
     }
@@ -12556,10 +12516,9 @@ export class AgentManagementService {
     sessionId?: string;
     toolName?: string;
     toolArgs?: Record<string, any> | null;
-    hiddenFromConversation?: boolean;
     hasProviderOwner?: boolean;
   }): boolean {
-    const { meta, sessionId, toolName, toolArgs, hiddenFromConversation } = options;
+    const { meta, sessionId, toolName, toolArgs } = options;
 
     // A persisted SDK tool receipt is not an agent conversation. Capture native ownership
     // at dispatch, so a genuine deferred provider tool can recover after its owner exits.
@@ -12568,9 +12527,6 @@ export class AgentManagementService {
       return false;
     }
     if (meta?.persistExecution === false) {
-      return false;
-    }
-    if (hiddenFromConversation === true || meta?.hiddenFromConversation === true) {
       return false;
     }
 
@@ -12582,14 +12538,6 @@ export class AgentManagementService {
     return true;
   }
 
-  private buildHiddenConversationFlags(hidden?: boolean): Record<string, true> {
-    if (!hidden) {
-      return {};
-    }
-    return {
-      hiddenFromConversation: true,
-    };
-  }
 
   private getLiveStreamController(): LiveStreamControllerService | null {
     if (this.liveStreamControllerService) {

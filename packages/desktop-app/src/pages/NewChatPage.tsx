@@ -1030,7 +1030,6 @@ const upsertLiveStreamMetadata = async ({
       reason,
       {
         agentId,
-        hiddenFromConversation: true,
         sessionId,
         source: 'user',
         userHidden: true,
@@ -3245,7 +3244,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             'UI: Focus app selected from stream picker',
             {
               agentId: stableSessionLaunchAgentId ?? undefined,
-              hiddenFromConversation: true,
               sessionId: targetSessionId ?? undefined,
               source: 'user',
               userHidden: true,
@@ -3275,7 +3273,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             'UI: Focus browser tab selected from stream picker',
             {
               agentId: stableSessionLaunchAgentId ?? undefined,
-              hiddenFromConversation: true,
               sessionId: targetSessionId ?? undefined,
               source: 'user',
               userHidden: true,
@@ -5232,7 +5229,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             `${reason}: prepare existing start script terminal`,
             {
               agentId: targetAgentId,
-              hiddenFromConversation: true,
               sessionId,
               source: 'user',
               userHidden: true,
@@ -5257,7 +5253,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             `${reason}: inspect existing start script terminal`,
             {
               agentId: targetAgentId,
-              hiddenFromConversation: true,
               sessionId,
               source: 'user',
               userHidden: true,
@@ -5283,7 +5278,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             `${reason}: run start script`,
             {
               agentId: targetAgentId,
-              hiddenFromConversation: true,
               sessionId,
               source: 'user',
               userHidden: true,
@@ -5317,7 +5311,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             reason,
             {
               agentId: targetAgentId,
-              hiddenFromConversation: true,
               sessionId,
               source: 'user',
               userHidden: true,
@@ -5348,7 +5341,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             `${reason}: view existing output`,
             {
               agentId: targetAgentId,
-              hiddenFromConversation: true,
               sessionId,
               source: 'user',
               userHidden: true,
@@ -5408,7 +5400,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 `${reason}: run start script`,
                 {
                   agentId: targetAgentId,
-                  hiddenFromConversation: true,
                   sessionId,
                   source: 'user',
                   userHidden: true,
@@ -5450,7 +5441,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               `${reason}: find existing browser tab`,
               {
                 agentId: targetAgentId,
-                hiddenFromConversation: true,
                 sessionId,
                 source: 'user',
                 userHidden: true,
@@ -5491,7 +5481,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               viewReason,
               {
                 agentId: targetAgentId,
-                hiddenFromConversation: true,
                 sessionId,
                 source: 'user',
                 userHidden: true,
@@ -5535,7 +5524,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               reason,
               {
                 agentId: targetAgentId,
-                hiddenFromConversation: true,
                 sessionId,
                 source: 'user',
                 userHidden: true,
@@ -5696,7 +5684,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               `${reason}: view app stream`,
               {
                 agentId: targetAgentId,
-                hiddenFromConversation: true,
                 sessionId,
                 source: 'user',
                 userHidden: true,
@@ -5714,7 +5701,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 `${reason}: open app`,
                 {
                   agentId: targetAgentId,
-                  hiddenFromConversation: true,
                   sessionId,
                   source: 'user',
                   userHidden: true,
@@ -5737,7 +5723,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 `${reason}: view app stream after open`,
                 {
                   agentId: targetAgentId,
-                  hiddenFromConversation: true,
                   sessionId,
                   source: 'user',
                   userHidden: true,
@@ -6591,7 +6576,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             agentId,
             sessionId,
             source: 'user',
-            hiddenFromConversation: true,
             userInitiated: true,
           }
         );
@@ -6626,7 +6610,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             agentId,
             sessionId,
             source: 'user',
-            hiddenFromConversation: true,
             userInitiated: true,
           }
         );

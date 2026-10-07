@@ -54,11 +54,10 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
         const finalMessage = (event as any)?.finalMessage;
         const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
         const bugReports = sanitizeBugReportPayload((event as any)?.bugs);
-        const hiddenFromConversation = (event as any)?.hiddenFromConversation === true;
         const hasFinalMessage =
           typeof finalMessage === 'string' &&
           finalMessage.trim().length > 0 &&
-          !hiddenFromConversation;
+          true;
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
             '✅ [ChatDialogController] session_finalized:',
@@ -66,7 +65,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
               sessionId: trackedSessionId,
               hasFinalMessage,
               followUpCount: Array.isArray(followUpSuggestions) ? followUpSuggestions.length : 0,
-              hiddenFromConversation,
             },
           ]);
         }

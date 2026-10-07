@@ -24,7 +24,6 @@ const openAssistTab = async (url: string): Promise<{ windowId?: string; tabId?: 
     },
     reason: 'custom_web_github:start_oauth:assist_navigate',
     timeoutMs: 30_000,
-    hiddenFromConversation: true,
   }).catch(() => null);
 
   const navResult = navResponse ? unwrapToolResult(navResponse) : null;

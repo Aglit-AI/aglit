@@ -457,7 +457,7 @@ describe('ToolsProviderService Integration', () => {
         {
           sessionId: 'abc',
           source: 'mcp_stdio',
-          metadata: { hiddenFromConversation: true },
+          metadata: {  },
         } as any
       );
 

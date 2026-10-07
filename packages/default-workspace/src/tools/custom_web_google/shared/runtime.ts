@@ -501,7 +501,6 @@ export type ToolRunRequest = {
   agentId?: string;
   sessionId?: string;
   timeoutMs?: number;
-  hiddenFromConversation?: boolean;
   skipDeferredPolling?: boolean;
 };
 
@@ -1904,7 +1903,6 @@ const waitForDeferredToolResult = async (params: {
         agentId: params.agentId,
         sessionId: params.sessionId,
         timeoutMs: DEFERRED_POLL_TIMEOUT_MS,
-        hiddenFromConversation: true,
         skipDeferredPolling: true,
       });
     } catch {
@@ -1934,11 +1932,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const parentReason = resolveParentToolReason();
-  // Child calls from custom tools should stay internal by default so approval/chat UX
-  // behaves like a single custom-tool action unless explicitly overridden.
-  const hiddenFromConversation =
-    request.hiddenFromConversation === true ||
-    (request.hiddenFromConversation !== false && Boolean(parentReason));
   const requestArgs: Record<string, unknown> = { ...request.args };
   seedExecutionStateFromToolInput();
 
@@ -2033,7 +2026,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const isViewToolResultCall =
     request.toolName === 'p1_system' && toNonEmptyString(requestArgs.action) === 'view_tool_result';
   const requestMeta: Record<string, unknown> = {
-    ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
     ...(internalCustomToolId ? { internalCustomToolId } : {}),
   };
 
@@ -2043,7 +2035,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     params: {
       name: request.toolName,
       arguments: toolArgs,
-      ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
     },
     context: { agentId, sessionId },
     // AgentManagementService reads hidden/internal child-call flags from _meta.

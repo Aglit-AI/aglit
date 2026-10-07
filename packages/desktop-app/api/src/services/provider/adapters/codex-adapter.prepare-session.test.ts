@@ -1653,7 +1653,6 @@ describe('CodexAdapter prepareSession', () => {
       expect.objectContaining({
         type: 'session_finalized',
         finalMessage: 'Hi.',
-        hiddenFromConversation: false,
       })
     );
   });
@@ -1966,7 +1965,6 @@ describe('CodexAdapter prepareSession', () => {
       expect.objectContaining({
         type: 'session_finalized',
         finalMessage: 'Hi.',
-        hiddenFromConversation: false,
       })
     );
   });

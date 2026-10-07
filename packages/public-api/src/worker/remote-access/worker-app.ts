@@ -2894,6 +2894,11 @@ const removeCookiesByName = (
 const app = new Hono<{ Bindings: RemoteChatEnv; Variables: Variables }>();
 app.use('*', async (c, next) => {
   initializeInfoLogging(getRemoteEnv(c));
+  if ((c.req.method === 'GET' || c.req.method === 'HEAD') &&
+      /\/session-assets(?:\/|$)/.test(new URL(c.req.url).pathname)) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'asset_url_retired' }, 410);
+  }
   await next();
 });
 
