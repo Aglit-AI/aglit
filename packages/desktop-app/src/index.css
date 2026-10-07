@@ -3277,6 +3277,12 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 }
 
+/* Full-page mobile menus own the available height. The desktop popover cap
+   otherwise leaves a blank region below Recent chats on native phones. */
+[data-responsive-overlay-layout='mobile-sheet'] .aglit-header-chat-panel {
+  max-height: none;
+}
+
 .aglit-header-chat-panel > * {
   flex: 0 1 auto;
   min-height: 0;

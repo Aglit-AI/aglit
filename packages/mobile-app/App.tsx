@@ -911,7 +911,7 @@ function AppContent(): React.JSX.Element {
     (
       deviceId: string | null,
       session?: { sessionId: string; sessionToken: string; serverPublicKey: string } | null,
-      options?: { reloadWebView?: boolean }
+      options?: { reloadWebView?: boolean; updateWebView?: boolean }
     ) => {
       if (!deviceId) {
         activeRemoteDeviceIdRef.current = null;
@@ -990,7 +990,7 @@ function AppContent(): React.JSX.Element {
       if (options?.reloadWebView === true) {
         setRemoteSessionCookieResetKey(value => value + 1);
         setWebViewReloadKey(value => value + 1);
-      } else {
+      } else if (options?.updateWebView !== false) {
         injectMobileWebViewBridgeRepair(chatWebViewRef, 'mobile-web-shell-remote-session-applied');
       }
     },
@@ -2103,7 +2103,13 @@ function AppContent(): React.JSX.Element {
               serverPublicKey: remoteSession.serverPublicKey,
             }
           : null;
-      applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, { reloadWebView: false });
+      // The web runtime already owns this employee switch. Reapplying the old
+      // document bridge here would restore the employee we just left before
+      // React commits the new native scope.
+      applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, {
+        reloadWebView: false,
+        updateWebView: false,
+      });
     },
     [applyRemoteSessionForDevice, setRemoteSelection]
   );

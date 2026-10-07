@@ -1338,12 +1338,14 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     }
   }
 
+  // Repairs must use the most recent employee/auth closure, including when
+  // the native bridge is updated without replacing the current document.
+  window.__aglitMobileBridgeApply = apply;
   if (window.__aglitMobileBridgeInitialized) {
     apply();
     return true;
   }
   window.__aglitMobileBridgeInitialized = true;
-  window.__aglitMobileBridgeApply = apply;
   apply();
 
   if (document.readyState === 'loading') {

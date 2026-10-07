@@ -5,7 +5,7 @@ const test = require('node:test');
 const ts = require('typescript');
 const path = require('node:path');
 
-function report({ selector = true, mainDebug = null, diagnostics = null, route = null } = {}) {
+function report({ selector = true, mainDebug = null, diagnostics = null, route = null, repairDevices = null } = {}) {
   const module = { exports: {} };
   const source = fs.readFileSync(path.join(__dirname, 'useMobileWebViewBridgeScript.ts'), 'utf8');
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
@@ -34,12 +34,24 @@ function report({ selector = true, mainDebug = null, diagnostics = null, route =
     __AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__: diagnostics,
   };
   const script = module.exports.buildMobileWebViewBridgeScript({ surfaceMode: 'chat', parseCompositeAgentId: agentId => ({ agentId }) });
-  vm.runInNewContext(script, {
+  const context = {
     window, document, console: { warn() {}, log() {}, error() {} },
     setTimeout: schedule, setInterval: () => 1, clearTimeout() {}, clearInterval() {},
     MutationObserver: class { observe() {} },
     CustomEvent: function () {}, URL, URLSearchParams, performance: { now: () => 0 },
-  });
+  };
+  vm.runInNewContext(script, context);
+  if (repairDevices) {
+    for (const remoteDeviceId of repairDevices) {
+      vm.runInNewContext(module.exports.buildMobileWebViewBridgeScript({
+        surfaceMode: 'chat', remoteDeviceId,
+        parseCompositeAgentId: agentId => ({ agentId }),
+      }), context);
+    }
+    window.__AGLIT_REMOTE_DEVICE_ID__ = 'stale';
+    window.__aglitMobileBridgeApply();
+    return window.__AGLIT_REMOTE_DEVICE_ID__;
+  }
   timers.filter(timer => timer.delay === 250).forEach(timer => timer.fn());
   if (route) {
     listeners.route({ detail: { route } });
@@ -71,4 +83,8 @@ test('employee route bridge delivers device and chat identity without legacy wor
   const route = { deviceId: 'device', view: 'chat', sessionId: 'chat', mode: 'voice',
     agentId: 'employee', sessionInitAgentId: null };
   assert.deepEqual(report({ route: { ...route, workspaceId: 'obsolete' } }), [{ type: 'route', route }]);
+});
+
+test('repair after switching employees uses the latest bridge scope without restoring the previous employee', () => {
+  assert.equal(report({ repairDevices: ['employee-A', 'employee-B'] }), 'employee-B');
 });
