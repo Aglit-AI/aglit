@@ -10,6 +10,7 @@ import type { ChatAgentSummary } from './types';
 import type { ApiAgent } from '../../../types/api';
 import type { Agent } from '../../../stores/agentStore';
 import { resolveToolReason } from '../utils/toolReason';
+import { isComposerDeliveryExecution } from '../timelineModel';
 export type StreamEvent = {
   type: string;
   data?: unknown;
@@ -55,6 +56,9 @@ export const resolveToolDialogUpdate = (
 ): ToolDialogUpdate | null => {
   const toolName = payload.toolName || payload.name || 'tool';
   const toolArgs = (payload.arguments as Record<string, any>) ?? {};
+  if (isComposerDeliveryExecution(payload as ToolExecutionRecord)) {
+    return null;
+  }
   if (
     toolName === 'p1_system' &&
     toolArgs?.action === 'respond_to_user' &&

@@ -1,4 +1,5 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
+import { normalizeToolIdentifier } from './toolIdentifiers';
 
 export const toTimelineTimestampValue = (
   value: Date | string | number | null | undefined
@@ -257,6 +258,33 @@ export const resolveToolTimelineTimestamp = (
     return fileNameTimestamp.ms;
   }
   return 0;
+};
+
+export const isComposerDeliveryExecution = (
+  tool: ToolExecutionRecord | null | undefined
+): boolean => {
+  if (!tool || typeof tool !== 'object') {
+    return false;
+  }
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const args =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : null;
+  const toolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+  const action = typeof args?.action === 'string' ? args.action : metadata?.action;
+  // Composer delivery is transport bookkeeping, not an assistant action. Keep the
+  // audit record but hide its chrome even when an older runtime drops the hidden flag.
+  if (
+    ((toolId === 'p1_chat' && action === 'queue_message') || toolId === 'p1_chat_queue_message') &&
+    (args?.__userInitiated === true || metadata?.source === 'user')
+  ) {
+    return true;
+  }
+  return false;
 };
 
 const compareToolsByCausalSequence = (

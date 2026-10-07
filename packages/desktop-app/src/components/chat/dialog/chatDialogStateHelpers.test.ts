@@ -46,6 +46,23 @@ const {
   isStalePendingApprovalError,
 } = require('./useToolApproval');
 const { sanitizeConversationUserMessages } = require('./chatDialogStateText');
+const { resolveToolDialogUpdate } = require('./chatDialogStateText');
+
+describe('composer delivery dialog text', () => {
+  it('does not replace filler with internal delivery reasons', () => {
+    expect(
+      resolveToolDialogUpdate({
+        id: 'delivery',
+        toolName: 'p1_chat',
+        arguments: {
+          action: 'queue_message',
+          __userInitiated: true,
+          x_aglit_ai_tool_reason: 'UI: Deliver chat turn with durable follow-up',
+        },
+      })
+    ).toBeNull();
+  });
+});
 
 describe('createChatStreamEventOwnerId', () => {
   it('uses the runtime UUID implementation when available', () => {

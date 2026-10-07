@@ -4,6 +4,7 @@ import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { AlertCircle, Clock, Hourglass, Loader2 } from 'lucide-react';
 
 import { WaitPillLabel, isWaitPreviewExecution } from '../text/WaitPreviewBadge';
+import { isComposerDeliveryExecution } from '../timelineModel';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { ToolPillDisplay, type ToolPillPresentationOverride } from './ToolPillDisplay';
 import { isToolExecutionPendingOrExecuting } from './toolExecutionStatus';
@@ -57,7 +58,9 @@ export const isToolExecutionHiddenFromPill = (
   if (!tool || typeof tool !== 'object') {
     return false;
   }
-
+  if (isComposerDeliveryExecution(tool)) {
+    return true;
+  }
   const metadata =
     tool.metadata && typeof tool.metadata === 'object'
       ? (tool.metadata as Record<string, unknown>)

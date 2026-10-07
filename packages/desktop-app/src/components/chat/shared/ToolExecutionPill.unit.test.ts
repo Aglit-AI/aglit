@@ -36,6 +36,14 @@ describe('ToolExecutionPill wait presentation', () => {
 });
 
 describe('isToolExecutionHiddenFromPill', () => {
+  it('hides the composer delivery pill even without persisted hidden metadata', () => {
+    expect(
+      isToolExecutionHiddenFromPill({
+        toolId: 'p1_chat',
+        arguments: { action: 'queue_message', __userInitiated: true },
+      } as unknown as ToolExecutionRecord)
+    ).toBe(true);
+  });
   it('hides p1_memory search executions', () => {
     const tool = {
       toolName: 'p1_memory',
