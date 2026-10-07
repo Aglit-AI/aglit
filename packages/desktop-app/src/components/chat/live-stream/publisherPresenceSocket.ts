@@ -3,7 +3,7 @@ import type {
   CloudflareRealtimeSource,
 } from './cloudflareRealtimeProtocol';
 
-type PresenceScope = Pick<CloudflareRealtimeScope, 'deviceId' | 'streamId' | 'workspaceId'>;
+type PresenceScope = Pick<CloudflareRealtimeScope, 'deviceId' | 'streamId'>;
 const discoveries = new Map<string, Promise<CloudflareRealtimeSource | null>>();
 
 const sourceFromSnapshot = (
@@ -51,7 +51,6 @@ export const waitForSharedPublisherPresence = (
       origin
     );
     url.searchParams.set('deviceId', scope.deviceId);
-    url.searchParams.set('workspaceId', scope.workspaceId);
     url.searchParams.set('streamId', scope.streamId);
     const response = await fetch(url, {
       credentials: 'include',

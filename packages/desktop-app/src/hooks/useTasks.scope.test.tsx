@@ -46,12 +46,10 @@ jest.mock('./useDocumentVisibility', () => ({
 
 const managerScope: TaskActionScope = {
   deviceId: 'manager-device',
-  workspaceId: 'workspace-a',
   agentId: 'manager-agent',
 };
 const workerScope: TaskActionScope = {
   deviceId: 'worker-device',
-  workspaceId: 'workspace-a',
   agentId: 'worker-agent',
 };
 
@@ -68,10 +66,8 @@ describe('canonical delegated task mirrors', () => {
   };
   const manager = {
     id: 'et-shared',
-    workspaceId: 'workspace-a',
     name: 'Canonical manager task',
     __remoteDeviceId: 'manager-device',
-    __remoteWorkspaceId: 'workspace-a',
     delegatedExecution: { ...identity, role: 'manager' },
   } as unknown as Task;
   const worker = {
@@ -86,7 +82,7 @@ describe('canonical delegated task mirrors', () => {
     expect(dedupeTasks([manager, worker])).toEqual([manager]);
   });
 
-  it('retains distinct tasks when ownership, workspace, or device provenance differs', () => {
+  it('retains distinct tasks when ownership or device provenance differs', () => {
     for (const changed of [
       {
         ...worker,
@@ -101,12 +97,6 @@ describe('canonical delegated task mirrors', () => {
       },
       { ...worker, __remoteDeviceId: 'other-device' },
       { ...worker, __remoteAgentId: 'other-agent' },
-      {
-        ...worker,
-        workspaceId: 'workspace-b',
-        __remoteWorkspaceId: 'workspace-b',
-      },
-      { ...worker, workspaceId: undefined, __remoteWorkspaceId: undefined },
     ]) {
       expect(dedupeTasks([manager, changed as Task])).toHaveLength(2);
     }
@@ -114,16 +104,12 @@ describe('canonical delegated task mirrors', () => {
       dedupeTasks([
         {
           ...manager,
-          workspaceId: undefined,
-          __remoteWorkspaceId: undefined,
         } as Task,
         {
           ...worker,
-          workspaceId: undefined,
-          __remoteWorkspaceId: undefined,
         } as Task,
       ])
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 });
 const mockExecute = executeTool as jest.Mock;
@@ -187,7 +173,7 @@ beforeEach(() => {
 afterEach(() => clients.splice(0).forEach(client => client.clear()));
 
 describe('authenticated task cache boundaries', () => {
-  it('loads the requested employee without a client workspace ID and retains server scope', async () => {
+  it('loads the requested employee in authenticated device and agent scope', async () => {
     mockRemote = true;
     mockExecute.mockResolvedValue({
       success: true,
@@ -196,7 +182,6 @@ describe('authenticated task cache boundaries', () => {
           {
             id: 'team-task',
             name: 'Team task',
-            workspaceId: 'server-team',
             status: 'active',
             trigger: [],
             sequence: {},
@@ -210,7 +195,6 @@ describe('authenticated task cache boundaries', () => {
           scopes: [
             {
               deviceId: 'manager-device',
-              workspaceId: '',
               agentId: 'manager-agent',
             },
           ],
@@ -220,13 +204,13 @@ describe('authenticated task cache boundaries', () => {
     );
     await waitFor(() => expect(result.current.data[0]?.id).toBe('team-task'));
     expect(mockExecute.mock.calls[0][0].deviceId).toBe('manager-device');
-    expect(mockExecute.mock.calls[0][0].workspaceId).toBeUndefined();
-    expect(result.current.data[0]).toMatchObject({
-      __remoteWorkspaceId: 'server-team',
-    });
+    expect(Object.keys(mockExecute.mock.calls[0][0]).sort()).toEqual([
+      'agentId', 'args', 'deviceId', 'persistExecution', 'toolName',
+      'x_aglit_ai_risk_score', 'x_aglit_ai_tool_reason',
+    ].sort());
     expect(subscribeTaskChanges).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ deviceId: 'manager-device', workspaceId: '' }),
+      expect.objectContaining({ deviceId: 'manager-device' }),
       expect.any(Function)
     );
   });
@@ -256,7 +240,6 @@ describe('authenticated task cache boundaries', () => {
       expect.any(String),
       expect.objectContaining({
         deviceId: 'manager-device',
-        workspaceId: 'workspace-a',
       }),
       expect.any(Function)
     );
@@ -302,7 +285,6 @@ describe('authenticated task cache boundaries', () => {
       expect(request).toEqual(
         expect.objectContaining({
           deviceId: managerScope.deviceId,
-          workspaceId: managerScope.workspaceId,
           args: expect.objectContaining({ action: 'list' }),
         })
       );
@@ -327,10 +309,10 @@ describe('authenticated task cache boundaries', () => {
     });
     expect(mockExecute.mock.calls.map(([request]) => request.deviceId)).toEqual(['worker-device']);
   });
-  it('does not publish a late old-scope response after a workspace switch', async () => {
+  it('does not publish a late old-scope response after an employee switch', async () => {
     let finishOld!: (value: unknown) => void;
-    mockExecute.mockImplementation(({ workspaceId }) =>
-      workspaceId === 'workspace-a'
+    mockExecute.mockImplementation(({ deviceId }) =>
+      deviceId === 'device-a'
         ? new Promise(resolve => {
             finishOld = resolve;
           })
@@ -340,14 +322,14 @@ describe('authenticated task cache boundaries', () => {
           })
     );
     const { result, rerender } = renderHook(
-      ({ workspaceId }) => useTasks({ ...managerScope, workspaceId }),
+      ({ deviceId }) => useTasks({ ...managerScope, deviceId }),
       {
-        initialProps: { workspaceId: 'workspace-a' },
+        initialProps: { deviceId: 'device-a' },
         wrapper: wrapper(),
       }
     );
     await waitFor(() => expect(finishOld).toBeDefined());
-    rerender({ workspaceId: 'workspace-b' });
+    rerender({ deviceId: 'device-b' });
     await waitFor(() => expect(result.current.data.map(row => row.id)).toEqual(['new-task']));
     await act(async () => {
       finishOld({ success: true, data: { tasks: [task('old-task')] } });
@@ -383,8 +365,8 @@ describe('authenticated task cache boundaries', () => {
   it('does not hydrate persisted tasks before authenticated identity or retain an authoritative empty list', async () => {
     mockRemote = true;
     const key =
-      'aglit-remote-tasks-v3-' +
-      JSON.stringify(['first@example.com', 'manager-device', 'workspace-a', 'manager-agent']);
+      'aglit-remote-tasks-v4-' +
+      JSON.stringify(['first@example.com', 'manager-device', 'manager-agent']);
     localStorage.setItem(key, JSON.stringify({ tasks: [task('persisted')], savedAt: Date.now() }));
     mockIdentityState.activeContext = null;
     mockIdentityState.authReady = false;
@@ -405,44 +387,27 @@ describe('authenticated task cache boundaries', () => {
 });
 
 describe('task List contract', () => {
-  it('loads every page using only canonical List schema fields with legacy client scope', async () => {
+  it('loads every page through the canonical List validator', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const schema = require(
       path.join(path.dirname(require.resolve('yaml/package.json')), 'dist/index.js')
-    ).parse(
-      fs.readFileSync(
-        path.resolve(__dirname, '../../../types/schema/tool-schemas/task/list.yaml'),
-        'utf8'
-      )
-    ).$defs.P1TaskListInput;
-    const validate = new (require('ajv'))({ strict: false, validateFormats: false }).compile(
-      schema
-    );
-    expect(validate({ action: 'list', strict_workspace_scope: true })).toBe(false);
+    ).parse(fs.readFileSync(
+      path.resolve(__dirname, '../../../types/schema/tool-schemas/task/list.yaml'), 'utf8'
+    )).$defs.P1TaskListInput;
+    const validate = new (require('ajv'))({ strict: false, validateFormats: false }).compile(schema);
+    expect(validate({ action: 'list', unsupported_argument: true })).toBe(false);
     mockExecute.mockImplementation(async request => {
-      if (!validate(request.args)) {
-        return { success: false, error: JSON.stringify(validate.errors) };
-      }
-      expect(request).toMatchObject({
-        deviceId: managerScope.deviceId,
-        agentId: managerScope.agentId,
-      });
+      if (!validate(request.args)) return { success: false, error: JSON.stringify(validate.errors) };
+      expect(request).toMatchObject({ deviceId: managerScope.deviceId, agentId: managerScope.agentId });
       const secondPage = request.args.cursor === 'next-page';
-      return {
-        success: true,
-        data: {
-          hasMore: !secondPage,
-          tasks: [
-            { id: secondPage ? 'second-task' : 'first-task', name: 'Task', status: 'active' },
-          ],
-          ...(secondPage ? {} : { nextCursor: 'next-page' }),
-        },
-      };
+      return { success: true, data: {
+        hasMore: !secondPage,
+        tasks: [{ id: secondPage ? 'second-task' : 'first-task', name: 'Task', status: 'active' }],
+        ...(secondPage ? {} : { nextCursor: 'next-page' }),
+      } };
     });
-    const { result } = renderHook(() => useTasks({ scopes: [managerScope], live: false }), {
-      wrapper: wrapper(),
-    });
+    const { result } = renderHook(() => useTasks({ scopes: [managerScope], live: false }), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.data).toHaveLength(2));
     expect(mockExecute).toHaveBeenCalledTimes(2);
     expect(mockExecute.mock.calls[1][0].args.cursor).toBe('next-page');
@@ -481,34 +446,24 @@ describe('task Run contract', () => {
       await expect(
         result.current.mutateAsync({
           taskId: 'canonical-task',
-          workspaceId: managerScope.workspaceId,
-          defaultWorkspaceId: managerScope.workspaceId,
         })
       ).resolves.toMatchObject({ runId: 'run-started', sessionId: 'chat-started' });
     });
     expect(mockExecute).toHaveBeenCalledTimes(1);
     expect(
-      validate({ action: 'run', taskId: 'canonical-task', default_workspace_id: 'workspace-a' })
+      validate({ action: 'run', taskId: 'canonical-task', unexpected_field: 'unsupported' })
     ).toBe(false);
   });
 
-  it.each(['workspaceId', 'defaultWorkspaceId'])(
-    'ignores retired %s and dispatches only Run schema fields',
-    async field => {
-      mockExecute.mockResolvedValue({
-        success: true,
-        data: { runId: 'run-started', sessionId: 'chat-started', agentId: managerScope.agentId },
-      });
-      const { result } = renderHook(() => useRunTask(managerScope), { wrapper: wrapper() });
-      await act(async () => {
-        await expect(
-          result.current.mutateAsync({ taskId: 'canonical-task', [field]: 'workspace-b' })
-        ).resolves.toMatchObject({ runId: 'run-started' });
-      });
-      expect(mockExecute).toHaveBeenCalledTimes(1);
-      expect(mockExecute.mock.calls[0][0].args).not.toHaveProperty(field);
-    }
-  );
+  it('dispatches the exact Run contract', async () => {
+    mockExecute.mockResolvedValue({ success: true, data: { runId: 'run-started', sessionId: 'chat-started' } });
+    const { result } = renderHook(() => useRunTask(managerScope), { wrapper: wrapper() });
+    await act(async () => {
+      await expect(result.current.mutateAsync({ taskId: 'canonical-task' })).resolves.toBeDefined();
+    });
+    expect(mockExecute).toHaveBeenCalledTimes(1);
+    expect(mockExecute.mock.calls[0][0].args).toEqual({ action: 'run', taskId: 'canonical-task' });
+  });
 });
 
 describe('Tasks mutation directory readiness', () => {
@@ -581,7 +536,7 @@ describe('Tasks mutation directory readiness', () => {
     });
     await waitFor(() => expect(requireTouchId).toHaveBeenCalledTimes(1));
     rerender({
-      scope: { ...managerScope, workspaceId: 'workspace-b' },
+      scope: { ...managerScope, deviceId: 'another-manager-device' },
       ready: true,
     });
     await act(async () => {
@@ -676,7 +631,7 @@ describe('Tasks list request scope', () => {
     expect(mockExecute.mock.calls[0]?.[0]?.args).not.toHaveProperty('range_start');
   });
 
-  it('keeps workspace routing in the authenticated envelope and sends only schema fields', async () => {
+  it('routes by employee device and sends only schema fields', async () => {
     mockExecute.mockResolvedValue({
       success: true,
       data: { tasks: [], hasMore: false },
@@ -689,13 +644,14 @@ describe('Tasks list request scope', () => {
     await waitFor(() => expect(mockExecute).toHaveBeenCalledTimes(1));
     expect(mockExecute).toHaveBeenCalledWith(
       expect.objectContaining({
-        workspaceId: 'workspace-a',
+        deviceId: managerScope.deviceId,
         args: expect.objectContaining({
           action: 'list',
         }),
       })
     );
-    expect(mockExecute.mock.calls[0]?.[0]?.args).not.toHaveProperty('workspaceId');
-    expect(mockExecute.mock.calls[0]?.[0]?.args).not.toHaveProperty('strict_workspace_scope');
+    expect(mockExecute.mock.calls[0]?.[0]?.args).toEqual({
+      action: 'list', prioritize_actionable: true, date_field: 'activity', limit: 100,
+    });
   });
 });

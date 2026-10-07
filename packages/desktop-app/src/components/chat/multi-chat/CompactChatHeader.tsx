@@ -77,7 +77,6 @@ export function CompactChatHeader({
     taskId: chat.taskId,
     sessionId: chat.sessionId,
     agentId: chat.agentId,
-    workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
   });
   const employeeName =
@@ -87,7 +86,6 @@ export function CompactChatHeader({
   const { openProject, pending: projectPending } = useTaskProjectChat({
     project,
     deviceId: chat.deviceId,
-    workspaceId: chat.workspaceId,
     agentId: chat.agentId,
   });
   const title =

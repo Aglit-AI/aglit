@@ -34,7 +34,6 @@ export async function adoptEmployeeTaskSessionTicket(
           current.taskId !== task.id ||
           (current.sessionId !== undefined && current.sessionId !== sessionId) ||
           (current.agentId !== undefined && current.agentId !== execution.employeeAgentId) ||
-          (current.workspaceId !== undefined && current.workspaceId !== task.workspaceId) ||
           (current.taskRunId !== undefined && current.taskRunId !== run.id)
         )
           return null;

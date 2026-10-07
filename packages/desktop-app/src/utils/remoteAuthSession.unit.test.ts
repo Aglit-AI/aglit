@@ -32,7 +32,6 @@ describe('logoutRemoteAuthSession', () => {
     remoteScope.setRuntime({ enabled: true, authReady: true });
     remoteScope.applyContext({
       authenticatedEmail: 'person@example.com',
-      workspaceId: 'workspace-a',
       deviceId: 'device-a',
     });
 

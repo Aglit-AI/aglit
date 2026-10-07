@@ -30,7 +30,6 @@ type ScopedRequestBase = {
   role: CloudflareRealtimeRole;
   sessionId: string;
   streamId: string;
-  workspaceId: string;
 };
 
 export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
@@ -211,7 +210,6 @@ export const createCloudflareRealtimeSessionApi = (
     role: options.role,
     sessionId: options.scope.sessionId,
     streamId: options.scope.streamId,
-    workspaceId: options.scope.workspaceId,
   };
   return {
     async createSession(input) {

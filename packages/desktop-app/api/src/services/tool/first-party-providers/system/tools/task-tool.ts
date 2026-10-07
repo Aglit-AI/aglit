@@ -93,9 +93,9 @@ import {
   taskActionIdentifier,
 } from './task-action-authorization';
 import {
-  buildTaskWorkspaceSource,
   getAgentWorkspaceId,
   isTaskAccessibleForWorkspaceScope,
+  requireConfiguredTeamId,
   resolveWorkspaceScope,
 } from './workspace-scope';
 
@@ -787,7 +787,7 @@ export class TaskTool extends BaseTool {
           return this.createErrorResult('Authenticated canonical manager session is required');
         const storage = container.resolve(FileStorageManager);
         const workspace = await resolveWorkspaceScope(storage, {}, context);
-        if (workspace.workspaceIdSource !== 'session' || !workspace.workspaceId)
+        if (workspace.workspaceIdSource !== 'device' || !workspace.workspaceId)
           return this.createErrorResult('Authenticated workspace membership is required');
         const assignments = await getManagedWorkspaceDeviceAssignments(
           storage,
@@ -805,7 +805,7 @@ export class TaskTool extends BaseTool {
           args.task_id,
           workspace.workspaceId
         );
-        if (!project || project.workspaceId !== workspace.workspaceId)
+        if (!project)
           return this.createErrorResult('Project not found in the authenticated workspace');
         await recordProjectProgress(
           storage,
@@ -819,7 +819,7 @@ export class TaskTool extends BaseTool {
             decision: args.decision as 'pending' | 'accepted' | 'rejected' | undefined,
             deploymentState: args.deployment_state as 'deployed' | 'not_deployed' | undefined,
           },
-          async (id, workspaceId) => this.taskService.getTaskForLifecycle(id, workspaceId)
+          async id => this.taskService.getTaskForLifecycle(id, workspace.workspaceId)
         );
         return this.createSuccessResult(
           {
@@ -846,7 +846,7 @@ export class TaskTool extends BaseTool {
       ) {
         const storage = container.resolve(FileStorageManager);
         const workspace = await resolveWorkspaceScope(storage, {}, context);
-        if (workspace.workspaceIdSource === 'session' && workspace.workspaceId) {
+        if (workspace.workspaceIdSource === 'device' && workspace.workspaceId) {
           const assignments = await getManagedWorkspaceDeviceAssignments(
             storage,
             workspace.workspaceId
@@ -970,10 +970,7 @@ export class TaskTool extends BaseTool {
         let task =
           action === 'create'
             ? await this.taskService.getDelegatedTaskForExecution(delegation.employeeTaskId)
-            : await this.taskService.getTaskForLifecycle(
-                delegation.employeeTaskId,
-                delegation.workspaceId
-              );
+            : await this.taskService.getTaskForLifecycle(delegation.employeeTaskId);
         assertEmployeeTaskBinding(task, delegation, action);
         if (action === 'create' && task) {
           return this.createErrorResult('Task already exists; use continue with its exact task ID');
@@ -986,7 +983,7 @@ export class TaskTool extends BaseTool {
         ) {
           const assignments = await getManagedWorkspaceDeviceAssignments(
             container.resolve(FileStorageManager),
-            delegation.workspaceId
+            await requireConfiguredTeamId(container.resolve(FileStorageManager))
           );
           const manager = assignments.find(
             entry => entry.employeeId === delegation.managerEmployeeId
@@ -1415,7 +1412,6 @@ export class TaskTool extends BaseTool {
         : baseSequence;
 
     const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
     const explicitSource = parseOptionalNonEmptyString(args.source);
     const normalizedCategories = Array.isArray(categories) ? categories.map(String) : [];
     const creationObjective = [name, description, ...normalizedCategories]
@@ -1486,7 +1482,6 @@ export class TaskTool extends BaseTool {
       if (
         !project ||
         project.kind !== 'project' ||
-        project.workspaceId !== scopedWorkspaceId ||
         getTaskDefinitionAgentId(project) !== callerAgentId
       ) {
         return this.createErrorResult('Project is not owned by this agent in the task workspace');
@@ -1524,8 +1519,7 @@ export class TaskTool extends BaseTool {
         (args as Record<string, unknown>).allowedNotificationRecipientEmails
       )?.map(value => value.toLowerCase()),
       categories: normalizedCategories.length > 0 ? normalizedCategories : undefined,
-      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-      source: workspaceSource || explicitSource,
+      source: explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       parentTaskId: requestedParentId,
@@ -1558,7 +1552,7 @@ export class TaskTool extends BaseTool {
       const scope = args._employeeTaskDelegation;
       const assignments = await getManagedWorkspaceDeviceAssignments(
         container.resolve(FileStorageManager),
-        scope.workspaceId
+        await requireConfiguredTeamId(container.resolve(FileStorageManager))
       );
       const manager = assignments.find(entry => entry.employeeId === scope.managerEmployeeId);
       if (!manager) return this.createErrorResult('Canonical manager assignment is unavailable');
@@ -1653,7 +1647,6 @@ export class TaskTool extends BaseTool {
         task.name,
         {
           ticketId: task.ticketId,
-          workspaceId: task.workspaceId,
           sessionId: task.chatSessionId,
           imageUrl: parseOptionalNonEmptyString(task.imageAttachments?.[0]?.imageAssetUri),
           toolReason,
@@ -1718,7 +1711,6 @@ export class TaskTool extends BaseTool {
   ): Promise<CallToolResult> {
     const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
     const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
     const actionName =
       options.openMode === 'native-browser'
         ? 'create_ephemeral_native_link_task'
@@ -1769,8 +1761,7 @@ export class TaskTool extends BaseTool {
         name,
         description,
         categories,
-        ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-        source: workspaceSource || sourceRaw,
+        source: sourceRaw,
         status: 'draft',
         trigger: [],
         sequence: {
@@ -1853,7 +1844,6 @@ export class TaskTool extends BaseTool {
         ? 'create_ephemeral_play_music_task'
         : 'create_ephemeral_play_video_task';
     const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
     const rawUrl =
       parseOptionalNonEmptyString(args.url) ??
       (options.mediaType === 'music'
@@ -1960,8 +1950,7 @@ export class TaskTool extends BaseTool {
         name: truncateLabel(name, 96),
         description,
         categories,
-        ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-        source: workspaceSource || sourceRaw,
+        source: sourceRaw,
         status: 'draft',
         trigger: [],
         sequence: {
@@ -2168,13 +2157,13 @@ export class TaskTool extends BaseTool {
     const task = materializeTaskForOutput(
       !args._employeeTaskDelegation &&
         accessibleProjectParent &&
-        getScopedWorkspaceId(args) === accessibleProjectParent.workspaceId &&
+        Boolean(getScopedWorkspaceId(args)) &&
         Object.keys(updateRequest).length === 1 &&
         updateRequest.parentTaskId === accessibleProjectParent.id
         ? await this.taskService.assignTaskToProject(
             existingTask.id,
             accessibleProjectParent.id,
-            accessibleProjectParent.workspaceId!
+            getScopedWorkspaceId(args)!
           )
         : await this.taskService.updateTask(
             existingTask.id,
@@ -2182,7 +2171,6 @@ export class TaskTool extends BaseTool {
             args._employeeTaskDelegation?.projectParentTaskId
               ? {
                   id: args._employeeTaskDelegation.projectParentTaskId,
-                  workspaceId: args._employeeTaskDelegation.workspaceId,
                 }
               : undefined
           )
@@ -2289,9 +2277,7 @@ export class TaskTool extends BaseTool {
       categories: Array.isArray(mergedConfig.categories)
         ? mergedConfig.categories.map(String)
         : undefined,
-      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       source:
-        buildTaskWorkspaceSource(scopedWorkspaceId) ||
         parseOptionalNonEmptyString(cleanOverrides.source) ||
         parseOptionalNonEmptyString(sourceTask.source),
       parentTaskId: parseOptionalNonEmptyString(
@@ -2829,7 +2815,6 @@ export class TaskTool extends BaseTool {
       const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
       if (
         !task ||
-        (scopedWorkspaceId && task.workspaceId !== scopedWorkspaceId) ||
         (context?.agentId && getConfiguredTaskAgentId(task) !== context.agentId)
       ) {
         continue;
@@ -3048,7 +3033,7 @@ export class TaskTool extends BaseTool {
     for (let depth = 0; depth < 64 && ancestor.parentTaskId; depth++) {
       const identifier = ancestor.parentTaskId.trim();
       const parent = await this.resolveAccessibleTask(identifier, args);
-      if (!parent || parent.workspaceId !== task.workspaceId) break;
+      if (!parent) break;
       resolvedAliases.push({ task: parent, identifier });
       if (seen.has(parent.id)) break;
       ancestry.push(parent);
@@ -3143,15 +3128,15 @@ export class TaskTool extends BaseTool {
         'The recipient is not authorized by the existing email access policy. No access was granted.'
       );
     }
-    if (!task.workspaceId)
-      return this.createErrorResult('The email task has no canonical workspace scope.');
+    const teamConfigurationId = getScopedWorkspaceId(args);
+    if (!teamConfigurationId)
+      return this.createErrorResult('The email task has no configured team.');
     const sessionId =
       args.session_id ||
       (await getOrCreateTaskIntroSession(
         {
           taskId: task.id,
           agentId: args._contextAgentId,
-          workspaceId: task.workspaceId,
           recipientEmail,
         },
         {
@@ -3172,7 +3157,6 @@ export class TaskTool extends BaseTool {
       mailboxEmail: trigger.mailbox!,
       replyAlias: trigger.to!,
       agentName,
-      workspaceId: task.workspaceId,
       emailTaskId: task.id,
     });
     if (!result.sent)
@@ -3457,7 +3441,7 @@ export class TaskTool extends BaseTool {
             'Pause dependencies must be an existing, different task on the employee laptop'
           );
         }
-        if (!isTeamTaskDependency(task, blockingTask, args._employeeTaskDelegation.workspaceId)) {
+        if (!isTeamTaskDependency(task, blockingTask)) {
           return this.createErrorResult('Pause dependencies must belong to the authenticated team');
         }
       }
@@ -3491,14 +3475,14 @@ export class TaskTool extends BaseTool {
     if (delegation && isManagerPause) {
       const assignments = await getManagedWorkspaceDeviceAssignments(
         container.resolve(FileStorageManager),
-        delegation.workspaceId
+        await requireConfiguredTeamId(container.resolve(FileStorageManager))
       );
       const manager = assignments.find(entry => entry.employeeId === delegation.managerEmployeeId);
       const managerProfile =
         manager &&
         (await getManagedWorkspaceAgent(
           container.resolve(FileStorageManager),
-          delegation.workspaceId,
+          await requireConfiguredTeamId(container.resolve(FileStorageManager)),
           manager.agentId
         ));
       if (manager) {

@@ -1375,7 +1375,6 @@ describe('recovered task session identity', () => {
       JSON.stringify({
         sessionId,
         agentId,
-        workspaceId: 'workspace-1',
         taskRunId: 'run-1',
       })
     );
@@ -1384,7 +1383,6 @@ describe('recovered task session identity', () => {
       id: 'task-1',
       ticketId: 'AGLE-1',
       requestedByEmail: 'Requester@Aglit.AI',
-      workspaceId: 'workspace-1',
       sequence: {
         tool: {
           id: 'chat-node',
@@ -1426,7 +1424,6 @@ describe('recovered task session identity', () => {
       JSON.stringify({
         sessionId,
         agentId,
-        workspaceId: 'workspace-1',
         taskRunId: 'run-1',
         terminalReason: 'stopped',
         stopAudit: [
@@ -1441,7 +1438,6 @@ describe('recovered task session identity', () => {
     service.taskService.getTaskForExecution.mockResolvedValue({
       id: 'task-1',
       status: 'active',
-      workspaceId: 'workspace-1',
       sequence: {
         tool: {
           type: 'call-tool',
@@ -2242,7 +2238,7 @@ describe('TaskSchedulerService polling interval', () => {
       fs.mkdirSync(sessionDir, { recursive: true });
       fs.writeFileSync(
         path.join(sessionDir, 'session-config.json'),
-        JSON.stringify({ workspaceId: 'workspace-1' })
+        JSON.stringify({  })
       );
     }
     service.taskService.listTasks.mockResolvedValue([dueTask]);
@@ -4355,7 +4351,6 @@ describe('TaskSchedulerService refreshed due-time admission', () => {
     const task = {
       ...fixture.getTask(),
       ticketId: 'AGLI-2615',
-      workspaceId: 'scheduler-race-workspace',
       categories: [],
       createdAt: overdue,
       updatedAt: overdue,
@@ -5741,7 +5736,6 @@ describe('TaskSchedulerService chat task session routing', () => {
       name: 'Enterprise Task',
       trigger: [],
       managedSource: {
-        workspaceId: 'acme',
       },
     } as any;
 
@@ -8580,7 +8574,6 @@ describe('TaskSchedulerService chat task session routing', () => {
     const task = {
       id: 'task-managed-agent',
       name: 'Managed agent task',
-      workspaceId: 'workspace-managed',
       trigger: [],
       sequence: {
         tool: {
@@ -8694,7 +8687,6 @@ describe('TaskSchedulerService chat task session routing', () => {
       const task = {
         id: 'workspace-new-report',
         name: 'Team stand-up',
-        workspaceId: 'workspace-new',
         chatSessionId,
         reportHandoffPolicy: 'hourly_persistent_chat',
         trigger: [
@@ -8722,7 +8714,6 @@ describe('TaskSchedulerService chat task session routing', () => {
         require('../chat/canonical-standup-chat') as typeof import('../chat/canonical-standup-chat');
       await ensureCanonicalStandupChat({
         taskId: task.id,
-        workspaceId: task.workspaceId,
         deviceId: 'manager-device',
         agentId: 'manager-agent',
         title: task.name,

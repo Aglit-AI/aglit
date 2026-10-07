@@ -113,7 +113,6 @@ export async function listManagedEmployees(
         filename.slice(0, -5)
       );
       if (
-        reference.delegation.workspaceId !== workspace.workspaceId ||
         reference.delegation.managerEmployeeId !== self.employeeId ||
         reference.delegation.sourceDeviceId !== sourceDeviceId
       )
@@ -172,7 +171,6 @@ export async function listManagedEmployees(
               .filter(
                 reference =>
                   reference.delegation.employeeId === report.employeeId &&
-                  reference.delegation.workspaceId === workspace.workspaceId &&
                   reference.delegation.managerEmployeeId === self.employeeId
               )
               .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))

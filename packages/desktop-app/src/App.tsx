@@ -486,10 +486,8 @@ function AppShell({
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const locationDockRoute =
     remoteScoped && typeof window !== 'undefined'
       ? matchRemoteRoute(window.location.pathname ?? '')
@@ -499,23 +497,12 @@ function AppShell({
     remoteRouteDeviceId?.trim() ||
     remoteScopeDeviceId?.trim() ||
     null;
-  const dockEmployeeWorkspaceId =
-    locationDockRoute?.workspaceId?.trim() ||
-    remoteRouteWorkspaceId?.trim() ||
-    remoteScopeWorkspaceId?.trim() ||
-    null;
   useWebChatAttentionNotifications({
     enabled: remoteScoped && !isElectronDesktopContext(),
     deviceId: dockEmployeeDeviceId,
-    workspaceId: dockEmployeeWorkspaceId,
   });
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
-  const shellForcedReferenceId = remoteScoped
-    ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null
-    : null;
-  const { selectedWorkspace: shellWorkspace } = useWorkspace({
-    forcedReferenceId: shellForcedReferenceId,
-  });
+  const { selectedWorkspace: shellWorkspace } = useWorkspace();
   const shellWorkspaceThemeStyle = useWorkspaceThemeStyle(shellWorkspace);
   const shellWorkspaceBranding = useWorkspaceBranding(shellWorkspace);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -1300,7 +1287,6 @@ function AppShell({
         console.log('[App] Opening chat timeline deep link:', { agentId, sessionId });
         useRemoteRouteStore.getState().replaceRoute({
           deviceId: null,
-          workspaceId: null,
           view: 'chat',
           sessionId,
           mode: 'text',

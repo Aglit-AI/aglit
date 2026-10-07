@@ -12,8 +12,6 @@ import {
 } from '../../../../workspace/workspace-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
-const WORKSPACE_TASK_SOURCE_PREFIX = 'workspace:';
-
 /** Retired caller hints have no effect on server-resolved team configuration. */
 export const omitRetiredWorkspaceSelectors = (
   args: Record<string, unknown>
@@ -40,14 +38,6 @@ const trimToUndefined = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
-const parseManagedSourceWorkspaceId = (value: unknown): string | undefined => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return undefined;
-  }
-  const record = value as Record<string, unknown>;
-  return trimToUndefined(record.workspaceId);
-};
-
 const resolveDefaultWorkspaceIdFromReferences = (
   references: PackageReferenceRecord[]
 ): string | undefined => {
@@ -57,37 +47,10 @@ const resolveDefaultWorkspaceIdFromReferences = (
   return enabled.length === 1 ? trimToUndefined(enabled[0].id) : undefined;
 };
 
-const readSessionWorkspaceId = async (
-  storageManager: FileStorageManager,
-  context?: ToolExecutionContext
-): Promise<string | undefined> => {
-  const agentId = trimToUndefined(context?.agentId);
-  const sessionId = trimToUndefined(context?.sessionId);
-  if (!agentId || !sessionId) {
-    return undefined;
-  }
-
-  const configPath = storageManager.getFullFilePath([
-    'agents',
-    agentId,
-    'sessions',
-    sessionId,
-    'session-config.json',
-  ]);
-
-  try {
-    const raw = await fs.readFile(configPath, 'utf8');
-    const parsed = JSON.parse(raw) as { workspaceId?: unknown };
-    return trimToUndefined(parsed.workspaceId);
-  } catch {
-    return undefined;
-  }
-};
-
 export type ResolvedWorkspaceScope = {
   workspaceId?: string;
   defaultWorkspaceId?: string;
-  workspaceIdSource?: 'session' | 'default';
+  workspaceIdSource?: 'device' | 'default';
 };
 
 export type WorkspaceScopedArgs = {
@@ -100,89 +63,50 @@ export const resolveWorkspaceScope = async (
   args: WorkspaceScopedArgs,
   context?: ToolExecutionContext
 ): Promise<ResolvedWorkspaceScope> => {
-  // Tool callers do not choose tenant scope. Only persisted session context and
-  // an unambiguous configured team reference may supply the workspace.
+  // Configuration comes from the local runtime assignment, never session or caller hints.
   void args;
-
-  const [sessionWorkspaceId, references] = await Promise.all([
-    readSessionWorkspaceId(storageManager, context),
-    listPackageReferences(storageManager),
-  ]);
-  let defaultWorkspaceId = resolveDefaultWorkspaceIdFromReferences(references);
-  if (!sessionWorkspaceId && !defaultWorkspaceId) {
-    // Settings and other sessionless local callers still belong to the runtime's
-    // configured team. The device assignment routes scope; it does not grant access.
-    const deviceId = getLocalSessionDeviceId();
-    const matches: string[] = [];
-    for (const reference of references.filter(reference => reference.enabled !== false)) {
-      const assignments = await getManagedWorkspaceDeviceAssignments(storageManager, reference.id);
-      if (assignments.some(assignment => assignment.primaryLaptopDeviceId === deviceId))
-        matches.push(reference.id);
-    }
-    if (matches.length === 1) defaultWorkspaceId = matches[0];
+  void context;
+  const references = await listPackageReferences(storageManager);
+  const deviceId = getLocalSessionDeviceId();
+  const matches: string[] = [];
+  for (const reference of references.filter(reference => reference.enabled !== false)) {
+    const assignments = await getManagedWorkspaceDeviceAssignments(storageManager, reference.id);
+    if (assignments.some(assignment => assignment.primaryLaptopDeviceId === deviceId))
+      matches.push(reference.id);
   }
-  if (
-    !sessionWorkspaceId &&
-    !defaultWorkspaceId &&
-    references.some(reference => reference.enabled !== false)
-  ) {
+  if (matches.length > 1) {
+    throw new Error('Team workspace is ambiguous. Complete team setup before using tools.');
+  }
+  const deviceWorkspaceId = matches.length === 1 ? matches[0] : undefined;
+  const defaultWorkspaceId = deviceWorkspaceId || resolveDefaultWorkspaceIdFromReferences(references);
+  if (!deviceWorkspaceId && !defaultWorkspaceId && references.some(reference => reference.enabled !== false)) {
     throw new Error('Team workspace is ambiguous. Complete team setup before using tools.');
   }
 
   return {
-    workspaceId: sessionWorkspaceId || defaultWorkspaceId,
+    workspaceId: deviceWorkspaceId || defaultWorkspaceId,
     defaultWorkspaceId,
-    workspaceIdSource: sessionWorkspaceId ? 'session' : defaultWorkspaceId ? 'default' : undefined,
+    workspaceIdSource: deviceWorkspaceId ? 'device' : defaultWorkspaceId ? 'default' : undefined,
   };
+};
+
+/** Configuration identity comes from the runtime assignment, never caller hints. */
+export const getConfiguredTeamId = async (storageManager: FileStorageManager): Promise<string | undefined> =>
+  (await resolveWorkspaceScope(storageManager, {})).workspaceId;
+
+/** Internal configuration lookup; never accepts task, session or request selectors. */
+export const requireConfiguredTeamId = async (storageManager: FileStorageManager): Promise<string> => {
+  const scope = await resolveWorkspaceScope(storageManager, {});
+  if (!scope.workspaceId) throw new Error('Employee team is not configured');
+  return scope.workspaceId;
 };
 
 export const getAgentWorkspaceId = (
   agent: AgentConfig | null | undefined,
   fallbackWorkspaceId?: string
 ): string | undefined => {
-  if (!agent || typeof agent !== 'object') {
-    return fallbackWorkspaceId;
-  }
-  const record = agent as unknown as Record<string, unknown>;
-  return (
-    parseManagedSourceWorkspaceId(record.managedSource) ||
-    trimToUndefined(record.workspaceId) ||
-    fallbackWorkspaceId
-  );
-};
-
-export const getTaskWorkspaceId = (
-  task: Task | null | undefined,
-  fallbackWorkspaceId?: string
-): string | undefined => {
-  const explicitWorkspaceId = getExplicitTaskWorkspaceId(task);
-  if (explicitWorkspaceId) {
-    return explicitWorkspaceId;
-  }
+  void agent;
   return fallbackWorkspaceId;
-};
-
-export const getExplicitTaskWorkspaceId = (task: Task | null | undefined): string | undefined => {
-  if (!task || typeof task !== 'object') {
-    return undefined;
-  }
-  const record = task as Record<string, unknown>;
-  const workspaceId = trimToUndefined(record.workspaceId);
-  if (workspaceId) {
-    return workspaceId;
-  }
-
-  const managedWorkspaceId = parseManagedSourceWorkspaceId(record.managedSource);
-  if (managedWorkspaceId) {
-    return managedWorkspaceId;
-  }
-
-  const source = trimToUndefined(record.source);
-  if (source && source.toLowerCase().startsWith(WORKSPACE_TASK_SOURCE_PREFIX)) {
-    return trimToUndefined(source.slice(WORKSPACE_TASK_SOURCE_PREFIX.length));
-  }
-
-  return undefined;
 };
 
 export const isTaskAccessibleForWorkspaceScope = (
@@ -191,29 +115,19 @@ export const isTaskAccessibleForWorkspaceScope = (
   defaultWorkspaceId?: string,
   options?: { strict?: boolean }
 ): boolean => {
+  // The local authenticated device store belongs to its configured team. Retired
+  // task metadata cannot select a team or grant access to another device store.
+  if (!task) return false;
   const normalizedScopedWorkspaceId = trimToUndefined(scopedWorkspaceId);
   if (!normalizedScopedWorkspaceId) {
     return true;
   }
 
-  const explicitWorkspaceId = getExplicitTaskWorkspaceId(task);
-  if (explicitWorkspaceId) {
-    return explicitWorkspaceId === normalizedScopedWorkspaceId;
-  }
-
-  if (options?.strict) {
-    return false;
-  }
-
+  void options;
   const normalizedDefaultWorkspaceId = trimToUndefined(defaultWorkspaceId);
   return Boolean(
     normalizedDefaultWorkspaceId && normalizedScopedWorkspaceId === normalizedDefaultWorkspaceId
   );
-};
-
-export const buildTaskWorkspaceSource = (workspaceId?: string): string | undefined => {
-  const normalized = trimToUndefined(workspaceId);
-  return normalized ? `${WORKSPACE_TASK_SOURCE_PREFIX}${normalized}` : undefined;
 };
 
 export const sanitizeWorkspaceToolSessionId = (

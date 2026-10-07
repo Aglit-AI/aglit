@@ -6,7 +6,6 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 export interface RemoteRuntimeState {
   enabled: boolean;
-  workspaceId: string | null;
   pageBasePath: string | null;
   apiBasePath: string | null;
   authReady: boolean;
@@ -47,28 +46,6 @@ const readInjectedRemoteRuntime = (): Record<string, unknown> | null => {
   }
   const runtime = (window as any).__REMOTE_RUNTIME__;
   return runtime && typeof runtime === 'object' ? (runtime as Record<string, unknown>) : null;
-};
-
-const readInjectedRemoteWorkspaceId = (): string | null => {
-  const runtimeWorkspaceId = normalizeText(readInjectedRemoteRuntime()?.workspaceId);
-  if (runtimeWorkspaceId) {
-    return runtimeWorkspaceId;
-  }
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const bootstrap = (window as any).__AGLIT_REMOTE_BOOTSTRAP__;
-  if (bootstrap && typeof bootstrap === 'object') {
-    return normalizeText((bootstrap as Record<string, unknown>).workspaceId);
-  }
-  return null;
-};
-
-const readRouteRemoteWorkspaceId = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  return normalizeText(matchRemoteRoute(window.location.pathname || '').workspaceId);
 };
 
 const hasInjectedRemoteSurface = (): boolean => {
@@ -189,26 +166,21 @@ export const getRemoteRuntime = (): RemoteRuntimeState => {
   const injectedRuntime = readInjectedRemoteRuntime();
   const injectedEnabled = injectedRuntime?.enabled === true;
   const enabled = remoteScopeState.enabled || injectedEnabled || Boolean(apiBasePath);
-  const workspaceId =
-    normalizeText(remoteScopeState.workspaceId) ??
-    readInjectedRemoteWorkspaceId() ??
-    readRouteRemoteWorkspaceId();
   const pageBasePath =
     normalizeText(remoteScopeState.pageBasePath) ?? derivePageBasePath(apiBasePath);
 
   return {
     enabled,
-    workspaceId,
     apiBasePath,
     authReady:
       remoteScopeState.authReady ||
       ((typeof injectedRuntime?.authReady === 'boolean' ? injectedRuntime.authReady : false) &&
         hasRemoteSessionBootstrap()) ||
-      // Scoped remote workspaces must become auth-ready through the bootstrap flow.
+      // Remote employee surfaces become auth-ready through the bootstrap flow.
       // A stale session id/token in localStorage is not enough: the active
       // signing/encryption material may belong to an older device/session and can
       // otherwise trigger protected GET/SSE calls before repair commits.
-      (!workspaceId && deriveAuthReady()),
+      (!isRemoteRuntimeRoute() && deriveAuthReady()),
     pageBasePath,
   };
 };
@@ -218,9 +190,10 @@ export const isRemoteRuntimeEnabled = (): boolean => getRemoteRuntime().enabled;
 export const hasRemoteWorkspaceContext = (
   runtime: RemoteRuntimeState = getRemoteRuntime()
 ): boolean =>
-  runtime.enabled &&
-  typeof runtime.workspaceId === 'string' &&
-  runtime.workspaceId.trim().length > 0;
+  runtime.enabled && Boolean(
+    useRemoteScopeStore.getState().deviceId ||
+    (typeof window !== 'undefined' && matchRemoteRoute(window.location.pathname || '').deviceId)
+  );
 
 export const isUserRemoteRuntime = (runtime: RemoteRuntimeState = getRemoteRuntime()): boolean =>
   runtime.enabled && !hasRemoteWorkspaceContext(runtime) && runtime.authReady;
@@ -243,10 +216,9 @@ export const applyRemoteRuntimeWindowState = (options: ApplyRemoteRuntimeStateOp
         : null;
   const runtime: RemoteRuntimeState = {
     enabled: options.enabled !== false && Boolean(apiBasePath),
-    workspaceId: normalizeText(useRemoteScopeStore.getState().workspaceId),
     apiBasePath,
     pageBasePath,
-    authReady: typeof options.authReady === 'boolean' ? options.authReady : deriveAuthReady(),
+    authReady: typeof options.authReady === 'boolean' ? options.authReady : false,
   };
   useRemoteScopeStore.getState().setRuntime({
     enabled: runtime.enabled,

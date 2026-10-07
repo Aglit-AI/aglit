@@ -134,7 +134,6 @@ export async function listChatDesktopParticipants(
     const delegation = parseEmployeeTaskDelegation(reference.delegation);
     if (
       delegation.originSessionId !== scope.sessionId ||
-      delegation.workspaceId !== scope.workspaceId ||
       delegation.sourceDeviceId !== scope.primaryLaptopDeviceId ||
       delegation.managerEmployeeId !== own.assignment.employeeId
     )

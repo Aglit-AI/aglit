@@ -20,12 +20,12 @@ import {
   setPublicChatSessionOwnerToken,
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { getRemoteUserEmail } from '../config/api-auth-storage';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
 } from '../constants/sessionHistoryPagination';
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
-import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 import { useRemoteScopeStore } from './remoteScopeStore';
 import { useRemoteBootstrapStore } from './remoteBootstrapStore';
@@ -56,7 +56,7 @@ const isInternalHiddenConversationId = (sessionId: string | null | undefined): b
 
 type LoadRecentConversationsOptions = {
   /** A display scope, intersected with the authenticated account inventory. */
-  employeeScope?: { deviceId: string; workspaceId?: string | null };
+  employeeScope?: { deviceId: string };
   /** Optional "chats only from this user" query; omitted by default. */
   remoteAuthUserEmail?: string;
   force?: boolean;
@@ -79,7 +79,7 @@ interface SessionHistoryState {
   loadConversation: (sessionId: string, agentId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
   clearCurrentConversation: () => void;
-  loadPersistedRemoteRecents: (deviceId?: string | null, workspaceId?: string | null) => boolean;
+  loadPersistedRemoteRecents: (deviceId?: string | null) => boolean;
 }
 
 type RemoteSummaryLike = {
@@ -127,22 +127,11 @@ const normalizeRemoteAuthUserEmailFilter = (value?: string | null): string | und
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
-const resolveRemoteWorkspaceId = (): string | null => {
-  const scopedWorkspaceId = useRemoteScopeStore.getState().workspaceId;
-  if (typeof scopedWorkspaceId === 'string' && scopedWorkspaceId.trim().length > 0) {
-    return scopedWorkspaceId.trim();
-  }
-  const urlWorkspaceId = getRemoteScopedReferenceIdFromUrl();
-  return typeof urlWorkspaceId === 'string' && urlWorkspaceId.trim().length > 0
-    ? urlWorkspaceId.trim()
-    : null;
-};
-
 const hasUsableRemoteWorkspaceAuth = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  if (!resolveRemoteWorkspaceId()) {
+  if (!getRemoteRuntime().enabled) {
     return true;
   }
   const remoteScopeAuthReady = useRemoteScopeStore.getState().authReady;
@@ -166,17 +155,16 @@ const shouldSuppressRemoteHistory = (): boolean => {
   return false;
 };
 
-const REMOTE_RECENTS_STORAGE_KEY_PREFIX = 'aglit-remote-recents-';
+const REMOTE_RECENTS_STORAGE_KEY_PREFIX = 'aglit-remote-recents-v2-';
 
-function getRemoteRecentsStorageKey(deviceId: string | null, workspaceId: string | null): string {
+function getRemoteRecentsStorageKey(deviceId: string | null): string {
   const d = deviceId ? deviceId.trim() : '';
-  const w = workspaceId ? workspaceId.trim() : '';
-  return `${REMOTE_RECENTS_STORAGE_KEY_PREFIX}${d}:${w}`;
+  const account = useRemoteScopeStore.getState().activeContext?.authenticatedEmail || getRemoteUserEmail();
+  return `${REMOTE_RECENTS_STORAGE_KEY_PREFIX}${JSON.stringify([account?.toLowerCase(), d])}`;
 }
 
 function persistRemoteRecents(
   deviceId: string | null,
-  workspaceId: string | null,
   data: {
     summaries: P1ChatConversationSummary[];
     totalCount: number;
@@ -184,8 +172,8 @@ function persistRemoteRecents(
     lastScanTime: Date | null;
   }
 ) {
-  if (!deviceId && !workspaceId) return;
-  const key = getRemoteRecentsStorageKey(deviceId, workspaceId);
+  if (!deviceId || !getRemoteRuntime().authReady || !getRemoteUserEmail()) return;
+  const key = getRemoteRecentsStorageKey(deviceId);
   try {
     localStorage.setItem(
       key,
@@ -203,16 +191,15 @@ function persistRemoteRecents(
 }
 
 function loadPersistedRemoteRecents(
-  deviceId: string | null,
-  workspaceId: string | null
+  deviceId: string | null
 ): {
   summaries: P1ChatConversationSummary[];
   totalCount: number;
   hasMore: boolean;
   lastScanTime: Date | null;
 } | null {
-  if (!deviceId && !workspaceId) return null;
-  const key = getRemoteRecentsStorageKey(deviceId, workspaceId);
+  if (!deviceId || !getRemoteRuntime().authReady || !getRemoteUserEmail()) return null;
+  const key = getRemoteRecentsStorageKey(deviceId);
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
@@ -370,15 +357,9 @@ const recentChatTargets = async () => {
   if (!inventory?.success || !Array.isArray(inventory.devices)) {
     throw new Error('Accessible devices could not be loaded');
   }
-  return inventory.devices.flatMap<{ deviceId: string; workspaceId: string | null }>(device => {
+  return inventory.devices.flatMap<{ deviceId: string }>(device => {
     if (device.enabled === false || !device.deviceId) return [];
-    const workspaces = device.managedWorkspaces?.filter(workspace => workspace.workspaceId) ?? [];
-    return workspaces.length
-      ? workspaces.map(workspace => ({
-          deviceId: device.deviceId,
-          workspaceId: workspace.workspaceId!,
-        }))
-      : [{ deviceId: device.deviceId, workspaceId: null }];
+    return [{ deviceId: device.deviceId }];
   });
 };
 
@@ -403,8 +384,7 @@ const loadRecentConversationSummaries = async (
     };
   }
   const isRemote = isRemoteChatMode();
-  const workspaceId = isRemote ? resolveRemoteWorkspaceId() : null;
-  if (workspaceId && !hasUsableRemoteWorkspaceAuth()) {
+  if (isRemote && !hasUsableRemoteWorkspaceAuth()) {
     return {
       summaries: [],
       totalCount: 0,
@@ -421,9 +401,7 @@ const loadRecentConversationSummaries = async (
     const targets = (await recentChatTargets()).filter(
       target =>
         !options?.employeeScope ||
-        (target.deviceId === options.employeeScope.deviceId &&
-          (!options.employeeScope.workspaceId ||
-            target.workspaceId === options.employeeScope.workspaceId))
+        target.deviceId === options.employeeScope.deviceId
     );
     if (!targets.length)
       return { summaries: [], totalCount: 0, hasMore: false, lastScanTime: new Date() };
@@ -452,7 +430,6 @@ const loadRecentConversationSummaries = async (
                 agentId: normalizedAgentId,
                 remoteAuthUserEmail,
                 deviceId: target.deviceId,
-                workspaceId: target.workspaceId,
                 ...(showHiddenChats ? { includeHidden: true } : {}),
               },
               headers: getRemotePublicApiAuthHeaders(),
@@ -477,9 +454,6 @@ const loadRecentConversationSummaries = async (
                     sessionContext: {
                       ...item.sessionContext,
                       deviceId: target.deviceId,
-                      workspaceId:
-                        target.workspaceId ??
-                        (item.sessionContext as Record<string, unknown> | undefined)?.workspaceId,
                     },
                   })
                 )
@@ -494,9 +468,6 @@ const loadRecentConversationSummaries = async (
                     sessionContext: {
                       ...item.sessionContext,
                       deviceId: target.deviceId,
-                      workspaceId:
-                        target.workspaceId ??
-                        (item.sessionContext as Record<string, unknown> | undefined)?.workspaceId,
                     },
                   })
                 )
@@ -528,7 +499,6 @@ const loadRecentConversationSummaries = async (
     offset: String(normalizedOffset),
     ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
     ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
   });
   const data = (await recentDeviceRequests.run(
@@ -559,7 +529,7 @@ const loadRecentConversationSummaries = async (
       : Array.isArray(data.chats)
         ? data.chats
         : [];
-  if (isRemoteChatMode() && !workspaceId) {
+  if (isRemoteChatMode()) {
     for (const item of sourceItems) {
       const sessionId = typeof item?.id === 'string' ? item.id.trim() : '';
       const ownerToken =
@@ -600,7 +570,6 @@ const buildRecentConversationRequestKey = (
   options?: LoadRecentConversationsOptions
 ): string => {
   const isRemote = isRemoteChatMode();
-  const workspaceId = isRemote ? resolveRemoteWorkspaceId() : null;
   const deviceId = isRemote ? getRemoteDeviceId() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   return JSON.stringify({
@@ -612,7 +581,6 @@ const buildRecentConversationRequestKey = (
     agentId: agentId ?? null,
     showHiddenChats,
     deviceId: isGlobalRecentChats() ? null : (deviceId ?? null),
-    workspaceId: isGlobalRecentChats() ? null : (workspaceId ?? null),
     remoteAuthUserEmail: normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail) ?? null,
   });
 };
@@ -629,7 +597,6 @@ const buildRecentConversationScopeKey = (
     account: useRemoteBootstrapStore.getState().remoteAccountLabel,
     global: isGlobalRecentChats(),
     deviceId: isRemote && !isGlobalRecentChats() ? (getRemoteDeviceId() ?? null) : null,
-    workspaceId: isRemote && !isGlobalRecentChats() ? resolveRemoteWorkspaceId() : null,
   });
 };
 
@@ -648,7 +615,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     offset?: number,
     options?: LoadRecentConversationsOptions
   ) => {
-    const isWorkspaceRemote = Boolean(resolveRemoteWorkspaceId());
+    const isWorkspaceRemote = getRemoteRuntime().enabled;
     if (isWorkspaceRemote && !hasUsableRemoteWorkspaceAuth()) {
       recentConversationsLastRequestKey = null;
       return { success: false, skipped: true };
@@ -668,10 +635,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       normalizedOffset === 0 &&
       get().summaries.length === 0
     ) {
-      const wsId = resolveRemoteWorkspaceId();
       const devId = getRemoteDeviceId() || null;
-      if (devId || wsId) {
-        const seeded = loadPersistedRemoteRecents(devId, wsId); // the helper, not the action
+      if (devId) {
+        const seeded = loadPersistedRemoteRecents(devId); // the helper, not the action
         if (seeded && seeded.summaries.length > 0) {
           set({
             summaries: seeded.summaries,
@@ -684,7 +650,6 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             '[sessionHistoryStore] auto-seeded remote recents on loadRecent (before fetch)',
             {
               devId,
-              wsId,
               count: seeded.summaries.length,
             }
           );
@@ -787,11 +752,10 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         // Persist for remote scopes so recents survive refresh and show immediately on next load
         // while still fetching fresh in background.
         if (isWorkspaceRemote && !isGlobalRecentChats()) {
-          const wsId = resolveRemoteWorkspaceId();
           const devId = getRemoteDeviceId() || null;
           const final = get();
-          if (devId || wsId) {
-            persistRemoteRecents(devId, wsId, {
+          if (devId) {
+            persistRemoteRecents(devId, {
               summaries: final.summaries,
               totalCount: final.totalCount,
               hasMore: final.hasMore,
@@ -799,7 +763,6 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             });
             console.log('[sessionHistoryStore] persisted remote recents', {
               devId,
-              wsId,
               count: final.summaries.length,
             });
           }
@@ -903,9 +866,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     }
   },
 
-  loadPersistedRemoteRecents(deviceId?: string | null, workspaceId?: string | null) {
+  loadPersistedRemoteRecents(deviceId?: string | null) {
     if (isGlobalRecentChats()) return false;
-    const persisted = loadPersistedRemoteRecents(deviceId || null, workspaceId || null);
+    const persisted = loadPersistedRemoteRecents(deviceId || null);
     if (persisted) {
       set({
         summaries: persisted.summaries,

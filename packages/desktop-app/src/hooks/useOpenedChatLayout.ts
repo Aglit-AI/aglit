@@ -22,7 +22,6 @@ export const openedChatLayout = (chats: MiniChatDescriptor[]): Chat[] =>
       sessionId: chat.sessionId,
       agentId: chat.agentId,
       deviceId: chat.deviceId!,
-      workspaceId: chat.workspaceId || null,
       title: chat.title.slice(0, 500),
       minimized: chat.minimized === true,
     }));

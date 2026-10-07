@@ -24,7 +24,6 @@ const project = { id: 'canonical-project', name: 'Sprint', color: '#10b981', isS
 const scope = {
   project,
   deviceId: 'owner-device',
-  workspaceId: 'workspace',
   agentId: 'owner-agent',
 };
 const task = {
@@ -32,7 +31,6 @@ const task = {
   name: 'Sprint',
   kind: 'project',
   chatSessionId: 'existing-project-chat',
-  workspaceId: 'workspace',
   ticketId: 'TASK-44',
 };
 
@@ -52,7 +50,6 @@ describe('useTaskProjectChat', () => {
       expect.objectContaining({
         sessionId: 'existing-project-chat',
         deviceId: 'owner-device',
-        workspaceId: 'workspace',
         agentId: 'owner-agent',
         taskId: 'canonical-project',
         title: 'Sprint',

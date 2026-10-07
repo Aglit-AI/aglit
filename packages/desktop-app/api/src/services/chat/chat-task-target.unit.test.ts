@@ -1,11 +1,10 @@
 import type { Task } from '@aglit-ai/types';
 import { resolveChatTaskInput } from './chat-task-target';
 
-const scope = { workspaceId: 'workspace', deviceId: 'device' };
+const scope = {  deviceId: 'device' };
 const task = {
   id: 'task',
   ticketId: 'AGLI-2712',
-  workspaceId: 'workspace',
   chatSessionId: 'session',
   sequence: { tool: { config: { agentId: 'agent' } } },
 } as Task;
@@ -20,7 +19,7 @@ describe('chat task selectors', () => {
         session_id: 'session',
         agent_id: 'agent',
       });
-      expect(read).toHaveBeenCalledWith(Object.values(input)[0], 'workspace');
+      expect(read).toHaveBeenCalledWith(Object.values(input)[0]);
     }
   );
   it('keeps an ordinary session selector unchanged', async () => {
@@ -39,7 +38,7 @@ describe('chat task selectors', () => {
     ).rejects.toThrow();
   });
   it.each([
-    { ...task, workspaceId: 'other-workspace' },
+    { ...task, sequence: undefined },
     { ...task, chatSessionId: undefined },
     {
       ...task,
@@ -54,10 +53,10 @@ describe('chat task selectors', () => {
       resolveChatTaskInput({ task_id: 'task' }, scope, async () => record as Task)
     ).rejects.toThrow();
   });
-  it('requires a workspace for explicit task selectors', async () => {
+  it('requires a device for explicit task selectors', async () => {
     const read = jest.fn(async () => task);
     await expect(
-      resolveChatTaskInput({ task_id: 'task' }, { ...scope, workspaceId: null }, read)
+      resolveChatTaskInput({ task_id: 'task' }, { deviceId: '' }, read)
     ).rejects.toThrow();
     expect(read).not.toHaveBeenCalled();
   });

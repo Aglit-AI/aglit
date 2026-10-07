@@ -83,7 +83,6 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   /** Minted only by this consolidated middleware for participant receipt routes. */
   authorizedViewedUpdate?: {
     deviceId: string;
-    workspaceId: string;
     agentId: string;
     sessionId: string;
     participantEmail: string;
@@ -92,7 +91,6 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   /** Set only after consolidated remote authorization completes; never read routing input as proof. */
   authorizedSessionEventScope?: {
     deviceId: string;
-    workspaceIds: ReadonlySet<string>;
     /** Installed by consolidated session authorization; absent means deny attention. */
     canAccessAttention?: (input: {
       agentId: string;
@@ -452,73 +450,12 @@ function extractOptionalQueryString(value: unknown): string | null {
   return null;
 }
 
-function extractToolWorkspaceIds(req: RemoteAccessRequest): string[] {
-  const args = req.body?.params?.arguments;
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return [];
-  return [args.workspace_id, args.workspaceId]
-    .map(extractOptionalQueryString)
-    .filter((value): value is string => Boolean(value));
-}
-
-function hasConflictingToolWorkspace(req: RemoteAccessRequest): boolean {
-  const toolScopes = extractToolWorkspaceIds(req);
-  if (!toolScopes.length) return false;
-  const scopes = [
-    ...toolScopes,
-    extractOptionalQueryString(req.params?.workspaceId),
-    extractOptionalQueryString(req.query?.workspaceId),
-    extractOptionalQueryString(req.body?.workspaceId),
-  ].filter(Boolean);
-  return new Set(scopes).size > 1;
-}
-
 function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
   const fromParams = extractOptionalQueryString(
     (req.params as Record<string, unknown> | undefined)?.workspaceId
   );
   if (fromParams) {
     return fromParams;
-  }
-
-  const fromQuery = extractOptionalQueryString(req.query?.workspaceId);
-  if (fromQuery) {
-    return fromQuery;
-  }
-
-  const body = req.body;
-  if (body && typeof body === 'object' && !Array.isArray(body)) {
-    const fromBody = extractOptionalQueryString((body as { workspaceId?: unknown }).workspaceId);
-    if (fromBody) {
-      return fromBody;
-    }
-  }
-
-  const toolWorkspaceId = extractToolWorkspaceIds(req)[0];
-  if (toolWorkspaceId) return toolWorkspaceId;
-
-  const refererHeader = normalizeHeaderValue(req.headers?.referer);
-  if (refererHeader) {
-    try {
-      const refererUrl = new URL(refererHeader);
-      const fromReferer = refererUrl.searchParams.get('workspaceId')?.trim();
-      if (fromReferer) {
-        return fromReferer;
-      }
-      const fromScopedRemoteRoute = extractScopedRemoteBrowserRouteIds(refererUrl.pathname);
-      if (fromScopedRemoteRoute.workspaceId) {
-        return fromScopedRemoteRoute.workspaceId;
-      }
-      const fromRefererPath = refererUrl.pathname.match(/^\/workspaces\/([^/?#]+)/);
-      if (fromRefererPath?.[1]) {
-        try {
-          return decodeURIComponent(fromRefererPath[1]).trim() || null;
-        } catch {
-          return fromRefererPath[1].trim() || null;
-        }
-      }
-    } catch {
-      // Ignore malformed referer.
-    }
   }
 
   const originalUrl =
@@ -1204,9 +1141,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       let agentId: string | null = null;
       const usedDemoAgentFallback = false;
 
-      if (hasConflictingToolWorkspace(req)) {
-        return res.status(403).json({ error: 'Conflicting workspace scope.' });
-      }
       let requestedWorkspaceId = extractRequestedWorkspaceId(req);
       let requestedDeviceId = extractRequestedDeviceId(req);
       let resolvedWorkspaceAgentId: string | null = null;
@@ -2210,10 +2144,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             return;
           }
         }
-        if (hasConflictingToolWorkspace(req)) {
-          res.status(403).json({ error: 'Conflicting workspace scope.' });
-          return;
-        }
         try {
           const registeredDevice = normalizeRegisteredDeviceCatalog(
             registeredDeviceCatalogSource
@@ -2300,7 +2230,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               viewerEmail: participantEmail,
               localOwnerEmail,
               recipientEmails: [],
-              workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
             })
           ) {
             res.status(403).json({ error: 'Session access denied' });
@@ -2308,7 +2237,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
           req.authorizedViewedUpdate = Object.freeze({
             deviceId: requestedDeviceId,
-            workspaceId: requestedWorkspaceId,
             agentId,
             sessionId,
             participantEmail,
@@ -2324,14 +2252,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           ) {
             req.authorizedSessionEventScope = {
               deviceId: requestedDeviceId,
-              workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
               canAccessAttention: input => {
                 try {
                   return canReceiveSessionAttention(attentionStorage, {
                     ...input,
                     viewerEmail: req.remoteUser?.email ?? '',
                     localOwnerEmail,
-                    workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
                   });
                 } catch {
                   return false;
@@ -2368,7 +2294,6 @@ export const mcpSecurity = createRemoteAccessSecurityMiddleware('mcp');
 
 export const __testOnly__ = {
   extractRequestedWorkspaceId,
-  hasConflictingToolWorkspace,
   extractExplicitBodyAgentId,
   extractScopedRemoteBrowserRouteIds,
   getTrustedWorkspaceEmailSessionIdentity,

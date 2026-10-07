@@ -119,7 +119,17 @@ export async function authenticateEmployeeRequest(
         { status: 400 }
       );
     }
-    const workspace = workspaces.workspaces.find(entry => entry.workspaceId === scope.workspaceId);
+    // Select candidate configuration by its enrolled source device. The signature
+    // below must authenticate that exact device before this candidate grants access.
+    const configuredTeams = workspaces.workspaces.filter(
+      entry =>
+        'deviceAssignments' in entry &&
+        entry.deviceAssignments?.some(
+          assignment => assignment.primaryLaptopDeviceId === actualSourceDeviceId
+        )
+    );
+    if (configuredTeams.length !== 1) return deny(403, 'Employee team assignment unavailable');
+    const workspace = configuredTeams[0];
     const assignments = selectEmployeeTeamAssignments(
       workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [],
       workspace && 'employeeTeams' in workspace ? (workspace.employeeTeams ?? []) : [],

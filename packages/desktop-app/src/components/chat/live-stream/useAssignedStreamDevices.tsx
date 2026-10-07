@@ -44,12 +44,11 @@ const AssignedDeviceIcon = ({ src }: { src?: string | null }) => {
 /** Backend-resolved device owner, independent of the conversation's agent. */
 export function useDeviceDesktopAgentId(scope: {
   deviceId?: string | null;
-  workspaceId?: string | null;
 }): string | null {
   return useRemoteScopeStore(state => {
     const context = state.activeContext;
     if (!context) return null;
-    return context?.deviceId === scope.deviceId && context?.workspaceId === scope.workspaceId
+    return context?.deviceId === scope.deviceId
       ? context.resolvedAgentId?.trim() || null
       : null;
   });
@@ -59,13 +58,12 @@ export function useAssignedStreamDevices(scope: {
   enabled: boolean;
   sessionId?: string | null;
   agentId?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
   initialDeviceId?: string | null;
 }) {
-  const { enabled, sessionId, agentId, workspaceId, deviceId, initialDeviceId } = scope;
+  const { enabled, sessionId, agentId, deviceId, initialDeviceId } = scope;
   const isVisible = useDocumentVisibility();
-  const scopeKey = JSON.stringify([sessionId, agentId, workspaceId, deviceId, initialDeviceId]);
+  const scopeKey = JSON.stringify([sessionId, agentId, deviceId, initialDeviceId]);
   const [inventory, setInventory] = useState<{
     scopeKey: string;
     devices: RegisteredDeviceDescriptor[];
@@ -104,7 +102,7 @@ export function useAssignedStreamDevices(scope: {
       current.scopeKey === scopeKey ? current : { scopeKey, deviceId: initialDeviceId ?? null }
     );
     setError(null);
-    if (!isVisible || !enabled || !sessionId || !agentId || !workspaceId || !deviceId) return;
+    if (!isVisible || !enabled || !sessionId || !agentId || !deviceId) return;
     const controller = new AbortController();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
@@ -148,7 +146,7 @@ export function useAssignedStreamDevices(scope: {
       controller.abort();
       if (refreshTimer !== undefined) clearTimeout(refreshTimer);
     };
-  }, [isVisible, enabled, sessionId, agentId, workspaceId, deviceId, initialDeviceId, scopeKey]);
+  }, [isVisible, enabled, sessionId, agentId, deviceId, initialDeviceId, scopeKey]);
 
   const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId)) ?? null;
   return {

@@ -285,7 +285,7 @@ describe('requireTwoFactorSession (security)', () => {
     verifyRemoteWorkerEmailIdentity.mockReturnValue(verified);
     if (signature === 'full') verifyRemoteWorkerIdentity.mockReturnValue(verified);
     const encryptedBody = { _aglitEncrypted: true, ciphertext: 'encrypted-device-scope' };
-    const plaintext = { registeredDeviceId: 'assigned-phone', workspaceId: 'workspace-1' };
+    const plaintext = { registeredDeviceId: 'assigned-phone',  };
     mockRemoteSessionService.isEncryptedEnvelope.mockImplementation(
       ((payload: unknown) => payload === encryptedBody) as any
     );
@@ -352,14 +352,13 @@ describe('requireTwoFactorSession (security)', () => {
       method: 'GET',
       path: '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png',
       originalUrl:
-        '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=device-1&workspaceId=workspace-1',
+        "/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=device-1",
       remoteUser: { email: 'user@example.com' },
       body: undefined,
       get: () => undefined,
       query: {
         agentId: 'root-agent',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
       },
       headers: {},
       ip: '1.2.3.4',

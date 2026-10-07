@@ -16,7 +16,6 @@ const revealChat = (): void => {
 const openLinkedChat = async (
   deviceId: string,
   sessionId: string,
-  workspaceId: string | null,
   expectedSessionId?: string
 ): Promise<void> => {
   const dock = useWebChatDockStore.getState();
@@ -26,7 +25,6 @@ const openLinkedChat = async (
     chat =>
       chat.sessionId === sessionId &&
       chat.deviceId === deviceId &&
-      (!workspaceId || chat.workspaceId === workspaceId) &&
       (!expectedSessionId || chat.sessionId === expectedSessionId)
   );
   if (existing) {
@@ -34,8 +32,6 @@ const openLinkedChat = async (
     revealChat();
     return;
   }
-  const resolvedWorkspaceId = workspaceId ?? useRemoteRouteStore.getState().workspaceId;
-  if (!resolvedWorkspaceId) throw new Error('Select the chat’s workspace to open it.');
 
   // Resolve owner metadata through the authenticated read path. A URL is not an
   // authorization grant, and opening history must never initialize or run a chat.
@@ -45,7 +41,6 @@ const openLinkedChat = async (
   const target = await resolveChatRouteTarget(
     sessionId,
     {
-      workspaceId: resolvedWorkspaceId,
       deviceId,
       agentId: null,
     },
@@ -56,7 +51,6 @@ const openLinkedChat = async (
             identifier,
             null,
             { includeMessages: false, includeToolExecutions: false },
-            scope.workspaceId,
             scope.deviceId,
             { revalidateAuthorization: true }
           );
@@ -91,7 +85,6 @@ const openLinkedChat = async (
     {
       sessionId: target.sessionId,
       deviceId: target.deviceId,
-      workspaceId: target.workspaceId,
       agentId,
       title: conversation.title,
       participants: [{ id: agentId, name: 'Assistant' }],
@@ -146,16 +139,13 @@ export const navigateEmployeeChatLink = (
   event.preventDefault();
   const taskId = url.searchParams.get('taskId')?.trim();
   const current = useRemoteRouteStore.getState();
-  const workspaceId = route.workspaceId ?? url.searchParams.get('workspaceId');
-  if (!taskId && current.deviceId === route.deviceId && current.sessionId === route.sessionId &&
-      (!workspaceId || current.workspaceId === workspaceId)) {
+  if (!taskId && current.deviceId === route.deviceId && current.sessionId === route.sessionId) {
     current.setRemoteSurfaceChatOpen(true);
     revealChat();
   } else {
     void openLinkedChat(
       route.deviceId,
       taskId || route.sessionId,
-      workspaceId,
       taskId && taskId !== route.sessionId ? route.sessionId : undefined
     ).catch(error => {
       useToastStore

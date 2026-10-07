@@ -14,7 +14,7 @@ describe('explicit employee routing during device recovery', () => {
     'protects the canonical %s device route without a workspace from fallback navigation',
     suffix => {
       const route = matchRemoteRoute(`/employees/miki-device/${suffix}`);
-      expect(route.workspaceId).toBeNull();
+      expect(route.deviceId).toBe('miki-device');
       expect(hasExplicitRemoteDeviceRoute(route)).toBe(true);
     }
   );
@@ -110,8 +110,8 @@ describe('selectRemoteDeviceMetadataCandidates', () => {
 describe('resolveRemoteManagedWorkspaceReference', () => {
   const device = {
     managedWorkspaces: [
-      { workspaceId: 'workspace-agle', slug: 'aglit-workspace' },
-      { workspaceId: 'workspace-other', slug: 'other-workspace' },
+      {  slug: 'aglit-workspace' },
+      {  slug: 'other-workspace' },
     ],
   };
 

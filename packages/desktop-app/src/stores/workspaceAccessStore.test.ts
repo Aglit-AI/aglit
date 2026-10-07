@@ -18,7 +18,6 @@ describe('workspaceAccessStore', () => {
 
   it('does not update access state again when the payload is unchanged', () => {
     const payload = {
-      workspaceId: 'workspace-1',
       slug: 'workspace-one',
       displayName: 'Workspace One',
       primaryAssistantAgentId: 'agent-1',
@@ -26,7 +25,7 @@ describe('workspaceAccessStore', () => {
     };
 
     const firstAccess = applyWorkspaceAccessPayload(payload);
-    expect(firstAccess?.workspaceId).toBe('workspace-1');
+    expect(firstAccess?.primaryAssistantAgentId).toBe('agent-1');
 
     let accessNotifications = 0;
     let selectionNotifications = 0;

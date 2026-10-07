@@ -67,9 +67,9 @@ type AuditAction = ToolExecutionRecord & {
 
 const chatUrl = (chat: MiniChatDescriptor) => {
   if (typeof window === 'undefined') return '';
-  if (!chat.deviceId || !chat.workspaceId) return window.location.href;
+  if (!chat.deviceId) return window.location.href;
   return new URL(
-    buildRemoteAccessViewPath(chat.deviceId, chat.workspaceId, {
+    buildRemoteAccessViewPath(chat.deviceId, {
       page: 'chat',
       sessionId: chat.sessionId,
     }),
@@ -412,7 +412,6 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                 projectId={identity.taskId}
                 agentId={chat.agentId}
                 deviceId={chat.deviceId}
-                workspaceId={chat.workspaceId}
                 onClose={() => setOpen(false)}
               />
             ) : null}
@@ -435,14 +434,12 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                       sessionId={chat.sessionId}
                       agentId={chat.agentId}
                       deviceId={chat.deviceId}
-                      workspaceId={chat.workspaceId}
                     />
                     <TaskTriggerSettingsCard
                       taskId={identity.taskId}
                       sessionId={chat.sessionId}
                       agentId={chat.agentId}
                       deviceId={chat.deviceId}
-                      workspaceId={chat.workspaceId}
                     />
                   </>
                 ) : null}
@@ -551,7 +548,6 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                               stream,
                               agentId: chat.agentId,
                               sessionId: chat.sessionId,
-                              workspaceId: chat.workspaceId,
                               deviceId: chat.deviceId,
                               onOpening: () => setNotice('Opening tab or window…'),
                               onOpenFrames: () => {
@@ -762,7 +758,6 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
         stream={activityStream}
         sessionId={chat.sessionId}
         agentId={chat.agentId}
-        workspaceId={chat.workspaceId}
         deviceId={chat.deviceId}
         interactionBlocked
         onClose={() => setActivityStream(null)}

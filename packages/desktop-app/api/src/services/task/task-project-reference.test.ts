@@ -5,7 +5,6 @@ const task = (id: string, fields: Partial<Task> = {}): Task =>
   ({
     id,
     name: id,
-    workspaceId: 'workspace',
     status: 'paused',
     trigger: [],
     sequence: { tool: { id: 'chat', type: 'call-tool', config: {} } },
@@ -86,9 +85,8 @@ describe('authorized Project ancestry', () => {
     });
   });
 
-  it('never resolves another workspace or trusts a stored Project hint', () => {
+  it('never resolves an unauthorized Project or trusts a stored Project hint', () => {
     const foreign = task('foreign', {
-      workspaceId: 'denied-workspace',
       kind: 'project',
       name: 'Secret',
     });
@@ -100,7 +98,7 @@ describe('authorized Project ancestry', () => {
         projectName: 'Forged',
       },
     });
-    expect(createTaskProjectResolver([foreign, child]).project(child).projectReference).toEqual({
+    expect(createTaskProjectResolver([child]).project(child).projectReference).toEqual({
       status: 'unavailable',
     });
   });

@@ -15,7 +15,6 @@ export type RemoteRouteView =
 
 export type RemoteRouteIdentity = {
   deviceId: string | null;
-  workspaceId: string | null;
   view: RemoteRouteView;
   sessionId: string | null;
   mode: ChatUIMode;
@@ -30,5 +29,5 @@ export type RemoteRouteChangedEventDetail = {
 
 export type MobileRemoteRouteChangedMessage = {
   type: typeof MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE;
-  route: Omit<RemoteRouteIdentity, 'workspaceId'>;
+  route: RemoteRouteIdentity;
 };

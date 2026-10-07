@@ -1,7 +1,7 @@
 import { readChatRouteSession } from './chatRouteSessionRead';
 import { resolveChatRouteTarget } from './chatRouteTarget';
 
-const scope = { workspaceId: 'workspace-a', deviceId: 'device-a', agentId: 'agent-a' };
+const scope = {  deviceId: 'device-a', agentId: 'agent-a' };
 describe('chat route runtime read adapter', () => {
   it('revalidates authorization for every read with explicit scope and owner resolution', async () => {
     const getChat = jest
@@ -15,7 +15,6 @@ describe('chat route runtime read adapter', () => {
       'session',
       null,
       { includeMessages: false, includeToolExecutions: false },
-      scope.workspaceId,
       scope.deviceId,
       { revalidateAuthorization: true }
     );

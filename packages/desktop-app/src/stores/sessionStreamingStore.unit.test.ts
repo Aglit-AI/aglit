@@ -33,7 +33,6 @@ jest.mock('./remoteScopeStore', () => ({
       authReady: false,
       deviceId: null,
       enabled: false,
-      workspaceId: null,
     })),
     subscribe: jest.fn(() => jest.fn()),
   },
@@ -83,7 +82,7 @@ describe('sessionStreamingStore', () => {
     status: 'active' as const,
     providerProcessAlive: true,
   };
-  const otherScope = { deviceId: 'other-device', workspaceId: 'workspace' };
+  const otherScope = { deviceId: 'other-device',  };
 
   it.each(['interrupted', 'completed'])(
     'restores a remote running invocation over stale %s history',
@@ -111,7 +110,6 @@ describe('sessionStreamingStore', () => {
     (useRemoteScopeStore.getState as jest.Mock).mockReturnValueOnce({
       enabled: true,
       deviceId: 'selected-device',
-      workspaceId: 'workspace',
     });
     const store = useSessionStreamingStore.getState();
     store.reconcileSessionSnapshot(remoteSnapshot, otherScope);
@@ -136,7 +134,6 @@ describe('sessionStreamingStore', () => {
     getScope.mockReturnValueOnce({
       enabled: true,
       deviceId: 'selected-device',
-      workspaceId: 'workspace',
     });
     store.applySseSnapshot({});
     expect(store.getActivityState('other-chat').isRunActive).toBe(true);
@@ -205,11 +202,9 @@ describe('sessionStreamingStore', () => {
       enabled: true,
       authReady: true,
       cacheEpoch: 1,
-      workspaceId: 'workspace',
       deviceId: 'miki',
       activeContext: {
         authenticatedEmail: 'user@example.com',
-        workspaceId: 'workspace',
       },
     };
     (useRemoteScopeStore.getState as jest.Mock).mockReturnValueOnce(initial);
@@ -220,7 +215,6 @@ describe('sessionStreamingStore', () => {
     scopeChanged({
       ...initial,
       deviceId: 'agle',
-      workspaceId: null,
       activeContext: null,
     });
     scopeChanged({ ...initial, deviceId: 'agle', authReady: false });

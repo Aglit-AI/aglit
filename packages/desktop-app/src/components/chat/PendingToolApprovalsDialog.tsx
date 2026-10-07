@@ -63,7 +63,6 @@ export function PendingToolApprovalsDialog({
     taskId: selected?.taskId,
     agentId: selected?.agentId,
     deviceId: selected?.deviceId,
-    workspaceId: selected?.workspaceId,
   });
   const decide = async (snapshot: PendingApprovalItem[], action: 'approve' | 'reject') => {
     if (inFlight.current || !snapshot.length || loading) return;

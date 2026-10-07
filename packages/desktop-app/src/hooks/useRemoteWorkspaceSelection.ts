@@ -24,17 +24,12 @@ export function useRemoteWorkspaceSelection() {
     state => state.remoteHeaderSelectedDeviceId
   );
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
-  const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const syncSelection = useRemoteWorkspaceSelectionStore(state => state.syncSelection);
 
-  const forcedReferenceId = React.useMemo(
-    () => routeWorkspaceId?.trim() || remoteScopeWorkspaceId?.trim() || null,
-    [remoteScopeWorkspaceId, routeWorkspaceId]
-  );
+  const forcedReferenceId = React.useMemo<string | null>(() => null, []);
   const selectedRemoteDeviceId = resolveRemoteWorkspaceDeviceId({
     routeDeviceId,
     headerDeviceId: remoteHeaderSelectedDeviceId,
@@ -210,11 +205,6 @@ export function useRemoteWorkspaceSelection() {
         : [...effectiveRemoteHeaderWorkspaces, selectedWorkspace],
     [effectiveRemoteHeaderWorkspaces, selectedWorkspace]
   );
-  const isDefaultSelectedWorkspace = isDefaultWorkspace(selectedWorkspace);
-  const canonicalSelectedWorkspaceId = isDefaultSelectedWorkspace
-    ? null
-    : resolveWorkspaceCanonicalId(selectedWorkspace);
-  const workspaceId = forcedReferenceId || canonicalSelectedWorkspaceId || null;
   const deviceId = selectedRemoteDeviceId;
   const primaryAgentId =
     normalizePrimaryAssistantAgentId(selectedWorkspace.primaryAssistantAgentId) ||
@@ -225,27 +215,21 @@ export function useRemoteWorkspaceSelection() {
     remoteResolvedContext?.resolvedAgentName?.trim() ||
     selectedWorkspace.label ||
     'Aglit';
-  const source = forcedReferenceId ? (routeWorkspaceId?.trim() ? 'route' : 'scope') : 'workspace';
+  const source = 'workspace' as const;
 
   React.useEffect(() => {
     syncSelection({
-      workspaceId,
       deviceId,
       primaryAgentId,
       primaryAgentName,
-      selectedWorkspaceId: selectedWorkspace.id,
-      headerWorkspaceId: selectedHeaderWorkspaceId,
       source,
     });
   }, [
     deviceId,
     primaryAgentId,
     primaryAgentName,
-    selectedHeaderWorkspaceId,
-    selectedWorkspace.id,
     source,
     syncSelection,
-    workspaceId,
   ]);
 
   return {
@@ -255,7 +239,6 @@ export function useRemoteWorkspaceSelection() {
     isRemoteScopedPage,
     headerWorkspaces,
     selectedHeaderWorkspaceId,
-    workspaceId,
     deviceId,
     primaryAgentId,
     primaryAgentName,

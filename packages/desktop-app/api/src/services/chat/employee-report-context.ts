@@ -7,7 +7,7 @@ type EmployeeReportAuthor = { kind: 'agent'; id: string; displayName: string };
 type EmployeeReportPolicy = {
   wake: boolean;
   author: EmployeeReportAuthor;
-  report?: { taskId: string; workspaceId: string; sourceSessionId: string; status: string };
+  report?: { taskId: string; sourceSessionId: string; status: string };
 };
 type ReportContext = ToolExecutionContext & { [EMPLOYEE_REPORT]?: EmployeeReportPolicy };
 
@@ -46,7 +46,6 @@ export function isAcceptedEmployeeReport(
     task?.status === 'completed' &&
     task.resolution === 'completed' &&
     task.id === report.taskId &&
-    task.workspaceId === report.workspaceId &&
     execution?.role === 'manager' &&
     execution.taskId === report.taskId &&
     execution.managerAgentId === managerAgentId &&

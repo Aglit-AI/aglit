@@ -27,7 +27,6 @@ export function projectSettingsTasks(
         task,
         status: task.status,
         chatSessionId: task.chatTarget?.sessionId || task.chatSessionId,
-        workspaceId: task.workspaceId,
         deviceId: task.chatTarget?.deviceId,
         recentPreviewLatestKind: task.status === 'draft' ? 'draft_task' : 'task_definition',
       } as P1ChatConversationSummary['sessionContext'],

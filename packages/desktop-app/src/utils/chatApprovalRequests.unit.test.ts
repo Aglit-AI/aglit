@@ -85,7 +85,6 @@ describe('approvePendingToolRequest', () => {
   it('forwards the owner rather than the selected employee for rejection', async () => {
     const ownerScope = {
       deviceId: 'owner-device',
-      workspaceId: 'owner-team',
       agentId: 'agent-owner',
     };
     rejectPendingTool.mockResolvedValue({ success: true });
