@@ -263,8 +263,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           typeof (toolMeta as { action?: string }).action === 'string'
             ? ((toolMeta as { action?: string }).action ?? '').trim().toLowerCase()
             : '');
-        const hiddenFromConversation =
-          toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
         const isUserInitiated =
           (toolArgs && typeof toolArgs === 'object'
             ? (toolArgs as { __userInitiated?: boolean }).__userInitiated === true
@@ -309,10 +307,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           streamingOutputRef.current = '';
           syntheticFillerTextRef.current = null;
         } else if (isRespondToUser) {
-          const suppressReplyMetadata =
-            hiddenFromConversation &&
-            (currentSession?.sessionContext as { hiddenUntilUserMessage?: boolean } | undefined)
-              ?.hiddenUntilUserMessage === true;
           awaitingUserMessageRef.current[trackedSessionId] = true;
           updateLocalSessionContext(trackedSessionId, {
             awaitingUserMessage: true,
@@ -338,7 +332,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             toolMeta?.status === 'error';
           if (
             normalizedEventType === 'tool_complete' &&
-            !suppressReplyMetadata &&
             !toolFailed
           ) {
             // Tool completion updates status and suggestions. Message delivery belongs
@@ -369,7 +362,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         }
         const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;
         const shouldHoldStop =
-          !isUserInitiated && !hiddenFromConversation && !isRespondToUser && !isAwaitingUserMessage;
+          !isUserInitiated && !isRespondToUser && !isAwaitingUserMessage;
         if (shouldHoldStop) {
           activateStopLatch(1500);
         }

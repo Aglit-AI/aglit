@@ -81,7 +81,7 @@ export async function registerIphoneToolStream(
     !context?.agentId ||
     !context.sessionId ||
     context.sessionId === 'hidden' ||
-    context.hiddenFromConversation ||
+    undefined ||
     context.persistExecution === false ||
     context.abortSignal?.aborted
   )

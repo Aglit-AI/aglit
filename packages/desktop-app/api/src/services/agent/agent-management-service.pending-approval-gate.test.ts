@@ -257,7 +257,6 @@ describe('AgentManagementService pending-approval dependency gate', () => {
             sessionId,
             conversationSessionId: sessionId,
             source: 'user',
-            hiddenFromConversation: true,
             stream: false,
           },
         },
@@ -290,7 +289,6 @@ describe('AgentManagementService pending-approval dependency gate', () => {
         expect.objectContaining({
           agentId: agent.id,
           sessionId,
-          hiddenFromConversation: true,
           source: 'user',
         })
       );
@@ -325,7 +323,6 @@ describe('AgentManagementService pending-approval dependency gate', () => {
         _meta: {
           sessionId: 'provider-session',
           source: 'mcp_stdio',
-          hiddenFromConversation: false,
         },
       },
       headers: {},

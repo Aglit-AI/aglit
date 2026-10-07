@@ -11,6 +11,23 @@ import { container } from 'tsyringe';
 (globalThis as unknown as { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
   MessageChannel;
 
+jest.mock('./employee-task-delegation-auth', () => ({
+  authenticateEmployeeTaskDelegation: jest.fn(),
+}));
+jest.mock('../services/devices/employee-device-scope', () => ({
+  resolveKeyBoundEmployeeScope: jest.fn(),
+}));
+jest.mock('../services/remote/notification-session-scope', () => ({
+  canReceiveSessionAttention: jest.fn(),
+  resolveLocalAttentionOwner: jest.fn(),
+}));
+jest.mock('../routers/remote-access-assets-server', () => ({
+  loadChatResources: jest.fn(),
+}));
+jest.mock('../routers/remote-access-two-factor-middleware', () => ({
+  requireTwoFactorSession: jest.fn(),
+}));
+
 jest.mock('../services/agent/agent-management-service', () => ({
   AgentManagementService: class AgentManagementService {
     getManagedAgentForWorkspace = jest.fn();
@@ -21,6 +38,15 @@ jest.mock('../services/auth/api-key-service', () => ({
 }));
 jest.mock('../services/core/file-storage-manager', () => ({
   FileStorageManager: class FileStorageManager {},
+}));
+jest.mock('../services/chat/session-config-utils', () => ({
+  getLocalSessionDeviceId: () => 'laptop',
+}));
+jest.mock('../services/tool/first-party-providers/system/tools/workspace-scope', () => ({
+  resolveWorkspaceScope: jest.fn(),
+}));
+jest.mock('../services/devices/registered-device-service', () => ({
+  resolveAssignedDeviceConnection: jest.fn(),
 }));
 jest.mock('../services/system-settings-service', () => ({
   SystemSettingsService: class SystemSettingsService {},
@@ -53,8 +79,26 @@ const { AgentManagementService } = require('../services/agent/agent-management-s
 const { getManagedResourcesSnapshot } = require('../services/workspace/workspace-service');
 
 describe('registered device request scope', () => {
-  const run = async (query: Record<string, unknown>, body = {}) => {
-    const req: any = { query, body, headers: {}, params: {}, get: () => undefined };
+  const {
+    resolveWorkspaceScope,
+  } = require('../services/tool/first-party-providers/system/tools/workspace-scope');
+  const {
+    resolveAssignedDeviceConnection,
+  } = require('../services/devices/registered-device-service');
+  const {
+    getManagedWorkspaceDeviceAssignments,
+  } = require('../services/workspace/workspace-service');
+  const { FileStorageManager } = require('../services/core/file-storage-manager');
+  beforeEach(() => {
+    container.registerInstance(FileStorageManager, {});
+    resolveWorkspaceScope
+      .mockReset()
+      .mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'device' });
+    getManagedWorkspaceDeviceAssignments.mockReset().mockResolvedValue([]);
+    resolveAssignedDeviceConnection.mockReset().mockReturnValue({ transport: 'ios_bridge' });
+  });
+  const run = async (query: Record<string, unknown>, body = {}, params = {}) => {
+    const req: any = { query, body, headers: {}, params, get: () => undefined };
     const res: any = {
       status: jest.fn(function (this: any, code: number) {
         this.statusCode = code;
@@ -67,10 +111,78 @@ describe('registered device request scope', () => {
     return { req, res, next };
   };
 
-  it('rejects a selected device without explicit employee and workspace scope', async () => {
+  it('rejects a selected device without explicit employee and laptop scope', async () => {
     const { res, next } = await run({ registeredDeviceId: 'phone' });
     expect(res.statusCode).toBe(400);
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it('resolves the configured team without a retired workspace selector', async () => {
+    const { req, res, next } = await run({
+      registeredDeviceId: 'phone',
+      agentId: 'agle',
+      deviceId: 'laptop',
+    });
+    expect(res.status).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(resolveAssignedDeviceConnection).toHaveBeenCalledWith(
+      expect.anything(),
+      [],
+      { workspaceId: 'workspace', agentId: 'agle', primaryLaptopDeviceId: 'laptop' },
+      'phone',
+      'screen_view',
+      'laptop'
+    );
+    expect(req.registeredDeviceTarget.workspaceId).toBe('workspace');
+  });
+
+  it('denies foreign laptop and unconfigured team scope before assignment lookup', async () => {
+    for (const source of ['default', undefined]) {
+      resolveWorkspaceScope.mockResolvedValueOnce({
+        workspaceId: 'workspace',
+        workspaceIdSource: source,
+      });
+      const { res, next } = await run({
+        registeredDeviceId: 'phone',
+        agentId: 'agle',
+        deviceId: 'laptop',
+      });
+      expect(res.statusCode).toBe(403);
+      expect(next).not.toHaveBeenCalled();
+    }
+    const { res, next } = await run({
+      registeredDeviceId: 'phone',
+      agentId: 'agle',
+      deviceId: 'foreign',
+    });
+    expect(res.statusCode).toBe(403);
+    expect(next).not.toHaveBeenCalled();
+    expect(getManagedWorkspaceDeviceAssignments).not.toHaveBeenCalled();
+  });
+
+  it('preserves denial for an unassigned selected device', async () => {
+    resolveAssignedDeviceConnection.mockImplementationOnce(() => {
+      throw new Error('unassigned');
+    });
+    const { res, next } = await run({
+      registeredDeviceId: 'phone',
+      agentId: 'agle',
+      deviceId: 'laptop',
+    });
+    expect(res.statusCode).toBe(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('denies a conflicting legacy workspace and ambiguous configured team', async () => {
+    const query = { registeredDeviceId: 'phone', agentId: 'agle', deviceId: 'laptop' };
+    const conflicting = await run(query, {}, { workspaceId: 'foreign' });
+    expect(conflicting.res.statusCode).toBe(403);
+    expect(conflicting.next).not.toHaveBeenCalled();
+    resolveWorkspaceScope.mockRejectedValueOnce(new Error('ambiguous'));
+    const ambiguous = await run(query);
+    expect(ambiguous.res.statusCode).toBe(403);
+    expect(ambiguous.next).not.toHaveBeenCalled();
+    expect(resolveAssignedDeviceConnection).not.toHaveBeenCalled();
   });
 
   it('rejects conflicting selected devices before assignment lookup', async () => {
@@ -117,7 +229,7 @@ describe('remote-api-access-security-middleware workspace email session identity
       body: {
         params: {
           name: 'p1_task',
-          arguments: { action: 'get_reviewers',  },
+          arguments: { action: 'get_reviewers' },
         },
       },
     };
@@ -187,8 +299,7 @@ describe('remote-api-access-security-middleware workspace email session identity
         publicChatSession: {
           authMode: 'email',
           authenticatedEmail: 'Test@Anthropic.com',
-          aglitAccess: {
-          },
+          aglitAccess: {},
         },
         requestedWorkspaceId: 'ws_workspace_1',
         requestedRemoteUserEmail: null,
@@ -203,8 +314,7 @@ describe('remote-api-access-security-middleware workspace email session identity
         publicChatSession: {
           authMode: 'email',
           authenticatedEmail: 'Test@Anthropic.com',
-          aglitAccess: {
-          },
+          aglitAccess: {},
         },
         requestedWorkspaceId: 'aglref_ws_workspace_1',
         requestedRemoteUserEmail: null,
@@ -219,8 +329,7 @@ describe('remote-api-access-security-middleware workspace email session identity
         publicChatSession: {
           authMode: 'email',
           authenticatedEmail: 'test@anthropic.com',
-          aglitAccess: {
-          },
+          aglitAccess: {},
         },
         requestedWorkspaceId: 'ws_workspace_1',
         requestedRemoteUserEmail: null,
@@ -235,8 +344,7 @@ describe('remote-api-access-security-middleware workspace email session identity
         publicChatSession: {
           authMode: 'email',
           authenticatedEmail: 'test@anthropic.com',
-          aglitAccess: {
-          },
+          aglitAccess: {},
         },
         requestedWorkspaceId: 'ws_workspace_1',
         requestedRemoteUserEmail: 'other@anthropic.com',
@@ -251,8 +359,7 @@ describe('remote-api-access-security-middleware workspace email session identity
         publicChatSession: {
           authMode: 'api_key',
           authenticatedEmail: 'test@anthropic.com',
-          aglitAccess: {
-          },
+          aglitAccess: {},
         },
         requestedWorkspaceId: 'ws_workspace_1',
         requestedRemoteUserEmail: null,

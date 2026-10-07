@@ -594,7 +594,6 @@ export type EnsureTaskForChatSessionParams = {
   requestedByEmail?: string | null;
   parentTaskId?: string | null;
   blockedByTaskIds?: string[] | null;
-  hiddenFromConversation?: boolean | null;
 };
 
 export type ChatSessionTaskMetadata = {
@@ -1847,10 +1846,6 @@ export class TaskService {
         limit: 80,
         newestFirst: false,
         predicate: entry => {
-          const record = entry as unknown as Record<string, unknown>;
-          if (record.hiddenFromConversation === true || record.hidden_from_conversation === true) {
-            return false;
-          }
           return entry.role === 'user' || entry.role === 'assistant';
         },
       });
@@ -4184,9 +4179,7 @@ export class TaskService {
       };
     }
 
-    if (params.hiddenFromConversation === true) {
-      return null;
-    }
+
 
     const id = randomUUID();
     const title = toTrimmedString(params.title);

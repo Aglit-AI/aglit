@@ -1,21 +1,31 @@
 import fs from 'node:fs';
+
+import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
+import { resolveGoogleAccessTokenWithRecovery } from '../../../shared/google-workspace-oauth-recovery';
+import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import {
-  gmailSearchEvidenceScript,
+  markdownToAglitEmailText,
+  renderAglitTaskEmail,
+} from '../../shared/email-presentation/task-email-template.js';
+import {
+  buildStringEmailTemplate,
+  readNativeEmailTemplateFile,
+  resolveFileEmailTemplate,
+} from '../email-template-input';
+import {
   gmailOpenUniqueThreadScript,
+  gmailSearchEvidenceScript,
   gmailThreadEvidenceScript,
   isStableGmailSearchEvidence,
 } from '../history-evidence';
 import {
-  renderAglitTaskEmail,
-  markdownToAglitEmailText,
-} from '../../shared/email-presentation/task-email-template.js';
-import {
   accountChooserUrl,
   browserCall,
-  captureRenderedResult,
   buildFailureResult,
   buildSuccessResult,
+  captureRenderedResult,
   clickElementByText,
+  executeScript,
   normalizeAccountIndex,
   parseWaitMs,
   readPageInfo,
@@ -24,13 +34,9 @@ import {
   resolveNavigationOverrides,
   resolveTargetFromInput,
   runSimpleNavigation,
-  executeScript,
   toNonEmptyString,
   typeIntoSelectors,
 } from './runtime';
-import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
-import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
-import { resolveGoogleAccessTokenWithRecovery } from '../../../shared/google-workspace-oauth-recovery';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'gmail';
@@ -578,6 +584,7 @@ export function buildGmailTemplateBodies(
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('email_template must be an object.');
   const t = value as Record<string, unknown>;
+  if (t.id === undefined) return buildStringEmailTemplate(input);
   const allowed = new Set([
     'id',
     'body_markdown',
@@ -663,7 +670,16 @@ const runToolActionWithoutProof = async (
   let target = resolveTargetFromInput(context.input);
   let templateBody: { html: string; text: string } | null;
   try {
-    templateBody = buildGmailTemplateBodies(context.input, readString(context.input, ['subject']));
+    const requestedTemplate = context.input.email_template;
+    templateBody =
+      requestedTemplate &&
+      typeof requestedTemplate === 'object' &&
+      !Array.isArray(requestedTemplate) &&
+      (requestedTemplate as Record<string, unknown>).file_path !== undefined
+        ? await resolveFileEmailTemplate(context.input, filePath =>
+            readNativeEmailTemplateFile(filePath, { runTool, unwrapToolResult })
+          )
+        : buildGmailTemplateBodies(context.input, readString(context.input, ['subject']));
   } catch (error) {
     return buildFailureResult(
       context,

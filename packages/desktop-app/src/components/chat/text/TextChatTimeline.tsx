@@ -52,7 +52,7 @@ import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus
 import {
   compareToolsByTimelineAsc,
   compareToolsByTimelineDesc,
-  isToolHiddenFromConversation,
+  isComposerDeliveryExecution,
   mergeTimelineToolExecutions as mergeTimelineToolExecutionRecord,
   resolveToolTimelineTimestamp,
   sortTimelineRecordsByTimestamp,
@@ -81,12 +81,12 @@ import { getMessageAuthor, resolveFallbackRequestMetadata } from './messageAutho
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
+import { handleTimelineScrollInput, timelineWheelDeltaPixels } from './timelineScrollInput';
 import { isTimelineAtBottom, resolveTimelineFollowing } from './timelineScrollPosition';
 import { timelineScrollRestoration } from './timelineScrollRestoration';
 import { fingerprintToolRecord } from './toolTimelineFingerprint';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 import { useTimelineActivityFollow } from './useTimelineActivityFollow';
-import { handleTimelineScrollInput, timelineWheelDeltaPixels } from './timelineScrollInput';
 import { useTimelineEntryMotion } from './useTimelineEntryMotion';
 
 const resolveSystemAction = (
@@ -694,7 +694,9 @@ export function buildTimelineItems(
     tools: ToolExecutionRecord[]
   ): { text: string; isReasoning: boolean } | null => {
     if (!tools.length) return null;
-    const sortedTools = prioritizeFallbackTools([...tools].sort(compareToolsByTimelineDesc));
+    const sortedTools = prioritizeFallbackTools(
+      tools.filter(tool => !isComposerDeliveryExecution(tool)).sort(compareToolsByTimelineDesc)
+    );
     for (const tool of sortedTools) {
       const speakText = resolveSpeakText(tool);
       if (speakText) {
@@ -1293,9 +1295,7 @@ export function buildTimelineItems(
   );
   const visibleTools = session.toolExecutions?.length
     ? filterExecuteToolsChildExecutions(
-        includeHiddenMessages
-          ? session.toolExecutions
-          : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool))
+        session.toolExecutions.filter(tool => !isComposerDeliveryExecution(tool))
       )
     : [];
   const filteredTools = hidePrewarmGreeting
@@ -3531,12 +3531,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         key: `message:${message.id ?? message.clientMessageId ?? `${message.role}:${toTimestampValue(message.timestamp) ?? index}`}`,
         timestamp: toTimestampValue(message.timestamp) ?? 0,
       })),
-      ...stableToolExecutions
-        .filter(tool => !isToolHiddenFromConversation(tool))
-        .map((tool, index) => ({
-          key: `tool:${resolveToolExecutionKey(tool, `activity-${index}`)}`,
-          timestamp: resolveToolTimelineTimestamp(tool),
-        })),
+      ...stableToolExecutions.map((tool, index) => ({
+        key: `tool:${resolveToolExecutionKey(tool, `activity-${index}`)}`,
+        timestamp: resolveToolTimelineTimestamp(tool),
+      })),
     ],
     [session.messages, stableToolExecutions]
   );
@@ -3748,8 +3746,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       const tool = item.data as ToolExecutionRecord;
       return (
         <div className="px-1 sm:px-3" data-task-message-entry>
-          <TaskMessagePreview args={tool.arguments} result={tool.result}
-            _meta={resolveToolPreviewMetadata(tool)} isError={tool.isError} />
+          <TaskMessagePreview
+            args={tool.arguments}
+            result={tool.result}
+            _meta={resolveToolPreviewMetadata(tool)}
+            isError={tool.isError}
+          />
         </div>
       );
     }
@@ -4373,7 +4375,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         onWheelCapture={event => {
           handleTimelineScrollInput(
             scrollContainerRef.current,
-            timelineWheelDeltaPixels(event.deltaY, event.deltaMode, event.currentTarget.clientHeight),
+            timelineWheelDeltaPixels(
+              event.deltaY,
+              event.deltaMode,
+              event.currentTarget.clientHeight
+            ),
             cancelSmoothTimelineScroll,
             pauseTimelineFollowing
           );

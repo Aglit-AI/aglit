@@ -1,5 +1,25 @@
 # Aglit guidance
 
+## Conversation visibility
+
+Conversation history has no general-purpose visibility flag. Scheduled trigger
+messages are persisted verbatim in the original chat. Agent coordination,
+employee reports, and completion-review communication must remain visible.
+UI tool receipts, including root-agent calls, do not become Recent Chats without
+conversation messages. A tool reason preview alone is not a conversation.
+Audited tool executions appear consistently in shared web/mobile history, previews, and live events; legacy
+visibility metadata does not suppress them. Attribution and provider delivery
+instructions are separate from the original message text. Conversation visibility
+does not authorize access or bypass tool approvals.
+
+```mermaid
+flowchart LR
+    Trigger[Scheduled trigger] --> Chat[Original task chat]
+    Chat --> Timeline[Persisted message and tool records]
+    Timeline --> History[Shared history and previews]
+    Timeline --> Events[Live web/mobile events]
+```
+
 This guide now lives in the [aglit-product-architecture skill](../../codex-skills/aglit-product-architecture/SKILL.md). Its [maintained reference](../../codex-skills/aglit-product-architecture/references/guidance.md) preserves the detailed guidance.
 
 ## Tool team scope

@@ -24,7 +24,6 @@ type RuntimeFns = {
     args: Record<string, unknown>;
     reason: string;
     timeoutMs?: number;
-    hiddenFromConversation?: boolean;
   }) => Promise<unknown>;
   unwrapToolResult: (response: unknown) => any;
   sleep: (ms: number) => Promise<void>;

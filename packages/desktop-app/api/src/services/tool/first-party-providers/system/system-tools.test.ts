@@ -487,7 +487,6 @@ describe('SystemToolsProvider completion proof follow-up', () => {
       expect.objectContaining({
         agentId: 'source-agent',
         sessionId: 'source-session',
-        hiddenFromConversation: false,
         metadata: expect.objectContaining({
           completionProofFollowUp: true,
           userInitiated: true,

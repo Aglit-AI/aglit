@@ -80,7 +80,6 @@ export function useSessionActions({
             agentId: targetAgentId,
             sessionId: targetSessionId,
             source: 'user',
-            hiddenFromConversation: true,
             userInitiated: true,
           }
         );
@@ -133,7 +132,6 @@ export function useSessionActions({
             agentId: targetAgentId,
             sessionId: targetSessionId,
             source: 'user',
-            hiddenFromConversation: true,
             userInitiated: true,
           }
         );

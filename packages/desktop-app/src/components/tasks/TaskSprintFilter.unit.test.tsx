@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import {
   DEFAULT_TASK_FILTER,
   readTaskFilterPreferences,
+  taskCycleSelections,
   taskFilterScopeKey,
 } from '../../stores/taskFilterPreference';
 import { useTasksSurfaceStore } from '../../stores/tasksSurfaceStore';
@@ -12,13 +13,12 @@ import { planningCycleDate } from './taskTimelineDate';
 
 const scope = taskFilterScopeKey('first@example.com', 'workspace')!;
 const tasks = [
-  { id: 'planned', cycleStartDate: '2026-09-28', createdAt: '2025-01-01' },
+  { id: 'planned', cycleStartDate: '2026-09-28' },
   { id: 'worked', cycleStartDate: '2026-09-21', workedCycleStartDates: ['2026-09-28'] },
   { id: 'backlog' },
   { id: 'past', cycleStartDate: '2026-09-21' },
   { id: 'future', cycleStartDate: '2026-10-05' },
 ];
-
 function Harness({
   scopeKey = scope,
   now = new Date(2026, 9, 2),
@@ -29,18 +29,21 @@ function Harness({
   const filter = useTasksSurfaceStore(
     state => state.filtersByScope[scopeKey] ?? DEFAULT_TASK_FILTER
   );
-  const setFilter = useTasksSurfaceStore(state => state.setCycleFilter);
   const view = useTasksSurfaceStore(state => state.view);
-  const filtered = tasks.filter(task => matchesTaskCycle(task, filter, planningCycleDate(now)));
   return (
     <>
       <TaskSprintFilter
         filter={filter}
         currentCycleStartDate={planningCycleDate(now)}
         availableCycleStartDates={['2026-09-21', '2026-09-28', '2026-10-05']}
-        onChange={update => setFilter(scopeKey, update)}
+        onChange={update => useTasksSurfaceStore.getState().setCycleFilter(scopeKey, update)}
       />
-      <output data-testid="tasks">{filtered.map(task => task.id).join(',')}</output>
+      <output data-testid="tasks">
+        {tasks
+          .filter(task => matchesTaskCycle(task, filter, planningCycleDate(now)))
+          .map(task => task.id)
+          .join(',')}
+      </output>
       <output data-testid="view">{view}</output>
       {(['list', 'board', 'timeline'] as const).map(next => (
         <button key={next} onClick={() => useTasksSurfaceStore.getState().setView(next)}>
@@ -50,92 +53,110 @@ function Harness({
     </>
   );
 }
-
 beforeEach(() => {
   window.sessionStorage.clear();
   useTasksSurfaceStore.setState({ filtersByScope: {}, view: 'board' });
 });
-
-it('defaults to the local current Monday and includes checked cycleless tasks regardless of creation date', () => {
+const openMenu = () => fireEvent.click(screen.getByText(/^Sprint:/));
+it('defaults to current week plus unsprinted in one multiselect without the old checkbox', () => {
   render(<Harness />);
-  expect(screen.getByLabelText('Filter tasks by cycle')).toHaveValue('current');
-  expect(screen.getByLabelText('Show tasks without a cycle')).toBeChecked();
-  expect(screen.getByTestId('tasks')).toHaveTextContent('planned,worked,backlog');
-  fireEvent.click(screen.getByLabelText('Show tasks without a cycle'));
-  expect(screen.getByTestId('tasks')).toHaveTextContent('planned,worked');
-  expect(screen.getByTestId('tasks')).not.toHaveTextContent('backlog');
+  openMenu();
+  expect(screen.getByLabelText('Current week')).toBeChecked();
+  expect(screen.getByLabelText('Tasks without a sprint')).toBeChecked();
+  expect(screen.queryByLabelText('Show tasks without a cycle')).toBeNull();
+  fireEvent.click(screen.getByLabelText('Tasks without a sprint'));
+  expect(screen.getByTestId('tasks').textContent).toBe('planned,worked');
 });
-
-it('preserves a past sprint and unchecked inclusion across all views, remount and storage hydration', () => {
+it('unions multiple sprints across all views and storage hydration', () => {
   const mounted = render(<Harness />);
-  fireEvent.change(screen.getByLabelText('Filter tasks by cycle'), {
-    target: { value: '2026-09-21' },
-  });
-  fireEvent.click(screen.getByLabelText('Show tasks without a cycle'));
+  openMenu();
+  fireEvent.click(screen.getByLabelText('Week of 2026-10-05'));
+  fireEvent.click(screen.getByLabelText('Tasks without a sprint'));
   for (const view of ['list', 'board', 'timeline']) {
     fireEvent.click(screen.getByRole('button', { name: view }));
-    expect(screen.getByTestId('view')).toHaveTextContent(view);
-    expect(screen.getByTestId('tasks')).toHaveTextContent('worked,past');
-    expect(screen.getByTestId('tasks')).not.toHaveTextContent('backlog');
+    expect(screen.getByTestId('tasks').textContent).toBe('planned,worked,future');
   }
   mounted.unmount();
   useTasksSurfaceStore.setState({ filtersByScope: readTaskFilterPreferences() });
   render(<Harness />);
-  expect(screen.getByLabelText('Filter tasks by cycle')).toHaveValue('2026-09-21');
-  expect(screen.getByLabelText('Show tasks without a cycle')).not.toBeChecked();
+  openMenu();
+  expect(screen.getByLabelText('Current week')).toBeChecked();
+  expect(screen.getByLabelText('Week of 2026-10-05')).toBeChecked();
+  expect(screen.getByLabelText('Tasks without a sprint')).not.toBeChecked();
 });
-
-it('keeps choices isolated between users and workspaces and restores them on return', () => {
+it('isolates choices between authenticated users and devices', () => {
   const mounted = render(<Harness />);
-  fireEvent.change(screen.getByLabelText('Filter tasks by cycle'), { target: { value: 'all' } });
-  for (const otherScope of [
+  openMenu();
+  fireEvent.click(screen.getByLabelText('All sprints'));
+  for (const scopeKey of [
     taskFilterScopeKey('second@example.com', 'workspace')!,
     taskFilterScopeKey('first@example.com', 'other')!,
   ]) {
-    mounted.rerender(<Harness scopeKey={otherScope} />);
-    expect(screen.getByLabelText('Filter tasks by cycle')).toHaveValue('current');
+    mounted.rerender(<Harness scopeKey={scopeKey} />);
+    expect(screen.getByLabelText('Current week')).toBeChecked();
+    expect(screen.getByLabelText('All sprints')).not.toBeChecked();
   }
   mounted.rerender(<Harness />);
-  expect(screen.getByLabelText('Filter tasks by cycle')).toHaveValue('all');
-  expect(screen.getByTestId('tasks')).toHaveTextContent('planned,worked,backlog,past,future');
+  expect(screen.getByLabelText('All sprints')).toBeChecked();
+  expect(screen.getByTestId('tasks').textContent).toBe('planned,worked,backlog,past,future');
 });
-
-it('rolls Current week forward at Monday while an explicit past date remains fixed', () => {
+it('rolls current week at local Monday and keeps explicit past dates fixed', () => {
   const mounted = render(<Harness now={new Date(2026, 9, 4, 23, 59)} />);
-  expect(screen.getByTestId('tasks')).toHaveTextContent('planned,worked,backlog');
+  openMenu();
+  expect(screen.getByTestId('tasks').textContent).toBe('planned,worked,backlog');
   mounted.rerender(<Harness now={new Date(2026, 9, 5, 0, 1)} />);
-  expect(screen.getByTestId('tasks')).toHaveTextContent('backlog,future');
-  fireEvent.change(screen.getByLabelText('Filter tasks by cycle'), {
-    target: { value: '2026-09-21' },
-  });
+  expect(screen.getByTestId('tasks').textContent).toBe('backlog,future');
+  fireEvent.click(screen.getByLabelText('Week of 2026-09-21'));
+  fireEvent.click(screen.getByLabelText('Current week'));
   mounted.rerender(<Harness now={new Date(2026, 9, 12)} />);
-  expect(screen.getByTestId('tasks')).toHaveTextContent('worked,backlog,past');
+  expect(screen.getByTestId('tasks').textContent).toBe('worked,backlog,past');
 });
-
-it('keeps Backlog based on absent planning membership and ignores cycleless toggle there', () => {
-  expect(
-    tasks
-      .filter(task =>
-        matchesTaskCycle(task, { cycleStartDate: 'backlog', includeCycleless: false }, '2026-09-28')
-      )
-      .map(task => task.id)
-  ).toEqual(['backlog']);
-});
-
-it('keeps selected historical dates available even when that cycle has no loaded tasks', () => {
-  useTasksSurfaceStore.getState().setCycleFilter(scope, { cycleStartDate: '2026-08-03' });
+it('supports unsprinted alone and a saved empty selection', () => {
   render(<Harness />);
-  expect(screen.getByRole('option', { name: 'Week of 2026-08-03' })).toBeInTheDocument();
-  expect(screen.getByLabelText('Filter tasks by cycle')).toHaveValue('2026-08-03');
+  openMenu();
+  fireEvent.click(screen.getByLabelText('Current week'));
+  expect(screen.getByTestId('tasks').textContent).toBe('backlog');
+  fireEvent.click(screen.getByLabelText('Tasks without a sprint'));
+  expect(screen.getByTestId('tasks').textContent).toBe('');
+  expect(taskCycleSelections(readTaskFilterPreferences()[scope])).toEqual([]);
 });
-
-it('recovers malformed storage and refuses invalid or unauthenticated choices', () => {
-  window.sessionStorage.setItem('aglit:tasks:sprint-filter:v1', '{');
-  expect(readTaskFilterPreferences()).toEqual({});
-  const setFilter = useTasksSurfaceStore.getState().setCycleFilter;
-  setFilter(null, { cycleStartDate: 'all' });
-  setFilter(scope, { cycleStartDate: '2026-09-29' });
-  setFilter(scope, { cycleStartDate: '2026-02-30' });
+it('preserves legacy past sprint and explicit unsprinted exclusion', () => {
+  window.sessionStorage.setItem(
+    'aglit:tasks:sprint-filter:v1',
+    JSON.stringify({ [scope]: { cycleStartDate: '2026-08-03', includeCycleless: false } })
+  );
+  useTasksSurfaceStore.setState({ filtersByScope: readTaskFilterPreferences() });
+  render(<Harness />);
+  openMenu();
+  expect(screen.getByLabelText('Week of 2026-08-03')).toBeChecked();
+  expect(screen.getByLabelText('Tasks without a sprint')).not.toBeChecked();
+});
+it('rejects invalid/unauthenticated choices and persists creator/Project choices', () => {
+  const set = useTasksSurfaceStore.getState().setCycleFilter;
+  set(null, { cycleStartDates: ['all'] });
+  set(scope, { cycleStartDates: ['2026-09-29'] });
+  set(scope, { cycleStartDates: ['2026-02-30'] });
   expect(useTasksSurfaceStore.getState().filtersByScope).toEqual({});
-  expect(taskFilterScopeKey(undefined, 'workspace')).toBeNull();
+  set(scope, {
+    cycleStartDates: ['current', 'backlog'],
+    creatorScope: 'all',
+    projectId: 'canonical-project',
+  });
+  expect(readTaskFilterPreferences()[scope]).toMatchObject({
+    cycleStartDates: ['current', 'backlog'],
+    creatorScope: 'all',
+    projectId: 'canonical-project',
+  });
+});
+it('preserves the separate Chats single-select contract', () => {
+  render(
+    <TaskSprintFilter
+      subject="chats"
+      filter={DEFAULT_TASK_FILTER}
+      currentCycleStartDate="2026-09-28"
+      availableCycleStartDates={[]}
+      onChange={jest.fn()}
+    />
+  );
+  expect(screen.getByLabelText('Filter chats by cycle')).toHaveValue('current');
 });

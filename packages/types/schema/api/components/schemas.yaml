@@ -292,9 +292,6 @@ components:
               type: string
             progressToken:
               type: string
-            hiddenFromConversation:
-              type: boolean
-              description: When true, tool execution will not be logged to the session timeline
         profiles:
           type: object
           description: Optional profile overrides

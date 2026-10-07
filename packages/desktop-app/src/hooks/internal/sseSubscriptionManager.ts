@@ -1292,24 +1292,13 @@ class SSESubscriptionManager {
       };
     };
     const resolveToolEventVisibility = (
-      resolvedToolEventData: ReturnType<typeof resolveToolData> | null
+      _resolvedToolEventData: ReturnType<typeof resolveToolData> | null
     ): {
       isHiddenToolEvent: boolean;
       isCrossAgentToolEvent: boolean;
     } => {
-      const toolMeta = resolvedToolEventData?.toolMeta;
-      const resolvedToolId =
-        (typeof toolMeta?.resolvedToolId === 'string' && toolMeta.resolvedToolId.trim()) ||
-        resolvedToolEventData?.toolName ||
-        '';
-      const normalizedToolId = resolvedToolId.trim().toLowerCase();
-      const action = (resolvedToolEventData?.toolAction || '').trim().toLowerCase();
-      const isTerminalSystemAction =
-        normalizedToolId === 'p1_system' &&
-        (action === 'speak' || action === 'respond_to_user' || action === 'request_clarification');
       const isHiddenToolEvent =
-        !isTerminalSystemAction &&
-        (toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true);
+        false;
       const normalizedEventAgentId =
         typeof eventAgentId === 'string' && eventAgentId.trim().length > 0
           ? eventAgentId.trim()
@@ -1377,8 +1366,7 @@ class SSESubscriptionManager {
           const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
           const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
           const isHiddenFromConversation =
-            toolMeta?.hiddenFromConversation === true ||
-            toolMeta?.hidden_from_conversation === true;
+            false;
           const isPendingApproval = resolveIsPendingToolApproval({
             toolArgs,
             toolMeta,

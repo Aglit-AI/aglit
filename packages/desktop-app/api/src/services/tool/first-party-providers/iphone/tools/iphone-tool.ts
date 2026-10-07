@@ -45,6 +45,7 @@ const DEFAULT_STREAM_FPS = 2;
 const DEFAULT_REQUEST_TIMEOUT_MS = 120000;
 const STATUS_REQUEST_TIMEOUT_MS = 30000;
 const WATCH_REQUEST_TIMEOUT_MS = 120000;
+const ACTION_PROOF_TIMEOUT_MS = 10000;
 // Interactive calls must fail promptly if XCTest/WDA becomes unhealthy. A wedged
 // accessibility request should never occupy the small dev VM for two minutes.
 const INTERACTIVE_REQUEST_TIMEOUT_MS = 30000;
@@ -203,6 +204,48 @@ export class IphoneTool extends BaseTool {
         udid
       );
       const success = result.ok !== false && result.success !== false && !result.error;
+      // Persist one passive frame for visual controls. Proof failure must never
+      // replay input or turn an already successful native action into a failure.
+      if (
+        success &&
+        target &&
+        !result.sessionAssetUri &&
+        !result.outputPath &&
+        [
+          'tap',
+          'type',
+          'swipe',
+          'press',
+          'set_value',
+          'launch',
+          'launch_dev_client',
+          'set_orientation',
+          'lock',
+          'wake',
+          'unlock',
+        ].includes(action) &&
+        context?.agentId &&
+        context.sessionId &&
+        context.sessionId !== 'hidden' &&
+        context.persistExecution !== false &&
+        !context.abortSignal?.aborted
+      ) {
+        try {
+          const proof = await this.captureScreenshot(
+            bridgeUrl,
+            target.udid,
+            undefined,
+            context,
+            ACTION_PROOF_TIMEOUT_MS
+          );
+          if (proof.ok !== false && typeof proof.sessionAssetUri === 'string') {
+            result.outputPath = proof.outputPath;
+            result.sessionAssetUri = proof.sessionAssetUri;
+          }
+        } catch {
+          console.warn('[IphoneTool] Passive action proof unavailable');
+        }
+      }
       const payload = {
         action,
         success,
@@ -321,6 +364,7 @@ export class IphoneTool extends BaseTool {
             outputPath,
             startedAt,
             backend: payload.backend,
+            sessionAssetUri: payload.sessionAssetUri,
             error: payload.error,
           });
         } catch (error) {
@@ -335,7 +379,12 @@ export class IphoneTool extends BaseTool {
           await sleep(intervalMs);
         }
       }
-      return { ok: captures.some(capture => capture.ok), captures };
+      return {
+        ok: captures.some(capture => capture.ok),
+        captures,
+        sessionAssetUri: captures.filter(capture => capture.ok && capture.sessionAssetUri).at(-1)
+          ?.sessionAssetUri,
+      };
     }
 
     if (action === 'install') {
@@ -429,6 +478,7 @@ export class IphoneTool extends BaseTool {
             backend: payload.backend,
             error: payload.error,
             changedFromBaseline,
+            sessionAssetUri: payload.sessionAssetUri,
           });
         } catch (error) {
           captures.push({
@@ -463,6 +513,8 @@ export class IphoneTool extends BaseTool {
         },
         tap,
         captures,
+        sessionAssetUri: captures.filter(capture => capture.ok && capture.sessionAssetUri).at(-1)
+          ?.sessionAssetUri,
         ...(!verified && requireVisualChange
           ? { error: 'Tap completed but no visual change was detected in follow-up captures.' }
           : {}),
@@ -843,7 +895,8 @@ export class IphoneTool extends BaseTool {
     bridgeUrl: string,
     udid: string,
     outputPath?: unknown,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    timeoutMs = WATCH_REQUEST_TIMEOUT_MS
   ): Promise<BridgePayload> {
     const payload = await this.request(
       bridgeUrl,
@@ -853,7 +906,7 @@ export class IphoneTool extends BaseTool {
       // background the application being validated when native capture is
       // merely slow, invalidating every subsequent interaction check.
       { udid, allowWda: false, systemUi: false },
-      { timeoutMs: WATCH_REQUEST_TIMEOUT_MS }
+      { timeoutMs }
     );
     const explicitOutputPath =
       typeof outputPath === 'string' && outputPath.trim() ? outputPath.trim() : null;
@@ -887,6 +940,17 @@ export class IphoneTool extends BaseTool {
         payload.outputPath = resolvedOutputPath;
         if (defaultTarget) {
           payload.sessionAssetUri = defaultTarget.sessionAssetUri;
+        } else {
+          const proofTarget = this.defaultScreenshotTarget(context);
+          if (proofTarget) {
+            try {
+              fs.mkdirSync(path.dirname(proofTarget.outputPath), { recursive: true });
+              fs.copyFileSync(resolvedOutputPath, proofTarget.outputPath);
+              payload.sessionAssetUri = proofTarget.sessionAssetUri;
+            } catch {
+              console.warn('[IphoneTool] Scoped screenshot proof unavailable');
+            }
+          }
         }
       } else if (defaultTarget) {
         throw new Error('iPhone bridge did not return accessible screenshot data');
@@ -900,7 +964,13 @@ export class IphoneTool extends BaseTool {
   ): { outputPath: string; sessionAssetUri: string } | null {
     const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
     const agentId = typeof context?.agentId === 'string' ? context.agentId.trim() : '';
-    if (!agentId || !sessionId || sessionId === 'hidden') {
+    if (
+      !agentId ||
+      !sessionId ||
+      sessionId === 'hidden' ||
+      context?.persistExecution === false ||
+      context?.abortSignal?.aborted
+    ) {
       return null;
     }
     const safeAgentId = sanitizePathPart(agentId);

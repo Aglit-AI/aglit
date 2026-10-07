@@ -9,7 +9,7 @@ const ts = require('typescript');
 const contract = require('../../../../types/src/employee-task-delegation.ts');
 const { managedDeviceErrorMessage } = require('../../../../crypto/src/managed-device-request.ts');
 
-function harness() {
+function harness(configure = () => {}) {
   const assignments = [
     {
       employeeId: 'manager',
@@ -67,6 +67,7 @@ function harness() {
       },
     },
   };
+  configure(dependencies['../generated-enterprise-workspaces.json'].workspaces, assignments);
   const filename = path.join(__dirname, 'employee-task-delegation-auth.ts');
   const exports = {};
   vm.runInNewContext(
@@ -233,6 +234,35 @@ test('invalid signature, claimed signer, wrong route, cross-team, revoked and un
     assert.ok(result instanceof Response, scenario);
     assert.ok([401, 403].includes(result.status), scenario);
     assert.equal(state.claimed, 0, scenario);
+  }
+});
+
+test('project workspaces do not obscure explicit team discovery, updates or continuation', async () => {
+  for (const operation of ['discovery', 'continue', 'update']) {
+    const { auth, body, state, request, env } = harness((workspaces, assignments) => {
+      workspaces.push({ deviceAssignments: assignments });
+    });
+    const payload = operation === 'discovery' ? body : continuationBody(body);
+    if (operation === 'update') payload.params.arguments = {
+      action: 'update', taskId: 'et-original', cycle_start_date: '2026-10-05',
+    };
+    const result = await auth(request(payload), env);
+    assert.equal(result.kind, operation === 'discovery' ? 'discovery' : 'task', operation);
+    assert.equal(state.verified, 1, operation);
+    assert.equal(state.claimed, 1, operation);
+  }
+});
+
+test('missing and ambiguous explicit teams deny before signature or nonce effects', async () => {
+  for (const configure of [
+    workspaces => { delete workspaces[0].employeeTeams; },
+    workspaces => { workspaces.push({ ...workspaces[0] }); },
+  ]) {
+    const { auth, body, state, request, env } = harness(configure);
+    const result = await auth(request(body), env);
+    assert.equal(result.status, 403);
+    assert.equal(state.verified, 0);
+    assert.equal(state.claimed, 0);
   }
 });
 

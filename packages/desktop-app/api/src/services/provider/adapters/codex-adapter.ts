@@ -604,6 +604,12 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
+    // Call audited MCP tools directly instead of exposing Codex's functions.exec wrapper.
+    // Append after inherited/profile arguments so resumed sessions use the same policy.
+    for (const feature of ['code_mode', 'code_mode_host', 'code_mode_only']) {
+      sanitizedProviderArgs.push('-c', `features.${feature}=false`);
+    }
+
     const enableProviderNativeSearch = enableNativeSearchTools && !disableAllTools;
     sanitizedProviderArgs.push(
       '-c',
@@ -971,6 +977,9 @@ tools_view_image = true
 developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
+code_mode = false
+code_mode_host = false
+code_mode_only = false
 fast_mode = true
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
@@ -1828,7 +1837,6 @@ class CodexInvocationRuntime {
             type: 'session_finalized',
             finalMessage: text,
             finalMessageSource: 'provider_final_answer',
-            hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });
         }
@@ -1847,7 +1855,6 @@ class CodexInvocationRuntime {
             type: 'session_finalized',
             finalMessage: lastAgentMessage,
             finalMessageSource: 'provider_final_answer',
-            hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });
           return { handled: true };
@@ -2186,7 +2193,6 @@ class CodexInvocationRuntime {
         safeWrite({
           type: 'session_finalized',
           finalMessage: finalText,
-          hiddenFromConversation: false,
           timestamp: new Date().toISOString(),
         });
         this.appendStreamingOutput(finalText + '\n');

@@ -106,7 +106,7 @@ describe('iPhone stream publication', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env.AGLIT_MANAGED_DEVICE_ID = 'laptop';
-    mockScope.mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'session' });
+    mockScope.mockResolvedValue({ workspaceId: 'workspace', workspaceIdSource: 'device' });
     mockAssignments.mockResolvedValue(assignments);
   });
   afterAll(() => {
@@ -214,7 +214,6 @@ describe('iPhone tool stream assignment', () => {
       undefined,
       { id: 'call', agentId: 'agent' },
       { id: 'call', agentId: 'agent', sessionId: 'hidden' },
-      { id: 'call', agentId: 'agent', sessionId: 'chat', hiddenFromConversation: true },
       { id: 'call', agentId: 'agent', sessionId: 'chat', persistExecution: false },
       { id: 'call', agentId: 'agent', sessionId: 'chat', abortSignal: AbortSignal.abort() },
     ])

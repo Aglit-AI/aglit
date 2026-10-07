@@ -169,8 +169,7 @@ const normalizeSummary = (
     `Session ${conversation.id.split('-').pop()}`;
 
   const visibleMessages = conversation.messages?.filter(message => message?.hidden !== true) ?? [];
-  const visibleToolExecutions =
-    conversation.toolExecutions?.filter(tool => tool?.hiddenFromConversation !== true) ?? [];
+  const visibleToolExecutions = conversation.toolExecutions ?? [];
   const sessionContext = conversation.sessionContext ?? {};
   const lastMessageActivity = toIsoString(
     (sessionContext as Record<string, unknown>).lastMessageActivity
@@ -580,9 +579,7 @@ const normalizeConversation = (conversation: SessionConversation) => {
     ...(record.requiresApproval !== undefined ? { requiresApproval: record.requiresApproval } : {}),
     ...(record.approvalStatus ? { approvalStatus: record.approvalStatus } : {}),
     ...(record.provider ? { provider: record.provider } : {}),
-    ...(record.hiddenFromConversation !== undefined
-      ? { hiddenFromConversation: record.hiddenFromConversation }
-      : {}),
+    ...({}),
     ...(record.source ? { source: record.source } : {}),
   }));
 

@@ -192,7 +192,6 @@ export const resolvePreviewFramePathFromToolExecutions = (
     index -= 1, scanned += 1
   ) {
     const execution = executions[index];
-    const metadata = asRecord(execution.metadata);
     const parsed = readExecution(execution);
     if (parsed.isCompletion && parsed.explicitProofPath) {
       explicitProofPath ??= parsed.explicitProofPath;
@@ -200,13 +199,7 @@ export const resolvePreviewFramePathFromToolExecutions = (
         proofExecutionId ??= parsed.proofExecutionId;
       }
     }
-    if (
-      execution.hiddenFromConversation === true ||
-      metadata?.hiddenFromConversation === true ||
-      metadata?.hidden_from_conversation === true
-    ) {
-      continue;
-    }
+
     if (parsed.framePath) {
       frameByExecutionId.set(execution.id, parsed.framePath);
     }

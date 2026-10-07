@@ -52,7 +52,7 @@ test('preserves the original ask from legacy hidden task launch scaffolding', ()
     canProjectHiddenTaskLaunch({
       role: 'user',
       content: 'Build the feature.\nTask title: Implement delegation',
-      metadata: { hiddenFromConversation: true },
+      metadata: {  },
     }),
     true
   );
@@ -86,7 +86,6 @@ test('projects the plain original scheduler request but not later hidden continu
     metadata: {
       source: 'p1_chat',
       sourceDetail: 'background_task_execution',
-      hiddenFromConversation: true,
     },
   };
   assert.equal(canProjectHiddenTaskLaunch(entry), true);

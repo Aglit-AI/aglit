@@ -58,8 +58,8 @@ import {
 import { partitionRecurringTaskSummaries } from './taskRecurrence';
 import {
   type TaskStatusBucket,
-  getTaskDependencyIds,
   getTaskAttentionReason,
+  getTaskDependencyIds,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
 } from './taskStatus';
@@ -357,13 +357,8 @@ const isVisibleToolExecutionRecord = (
   if (!tool || typeof tool !== 'object') {
     return false;
   }
-  if (tool.hiddenFromConversation === true) {
-    return false;
-  }
-  const metadata = asRecord(tool.metadata);
-  return !(
-    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
-  );
+
+  return true;
 };
 
 const resolveLatestVisibleToolReason = (
@@ -1426,7 +1421,7 @@ export function TaskBoardPanel({
                         </div>
                         <div className="flex min-w-0 items-center gap-2">
                           <div
-                            className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-3' : 'truncate'}`}
+                            className={`min-w-0 flex-1 break-words text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-3' : 'truncate'}`}
                             title={displayTitle}
                           >
                             {displayTitle}
@@ -1469,14 +1464,14 @@ export function TaskBoardPanel({
                             ))}
                           </div>
                         ) : null}
-                        <TaskCardDetails summary={summary} />
+                        {!compactCards ? <TaskCardDetails summary={summary} /> : null}
                         <TaskCompactMetadata
                           summary={summary}
                           conversation={conversation}
                           progressLoading={loading}
                           project={cardProject?.name === 'No Project' ? undefined : cardProject}
                           requesterEmail={requesterEmail ?? undefined}
-                          showStatus={column.id === 'recurring'}
+                          showStatus={compactCards || column.id === 'recurring'}
                           onOpenParentTask={onOpenParentTask}
                           parentTaskLabels={parentTaskLabels}
                         />

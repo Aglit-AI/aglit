@@ -39,7 +39,6 @@ it('queues the complete composer turn through the canonical agent chat tool with
       focus: false,
     },
     expect.objectContaining({
-      hiddenFromConversation: true,
       metadata: {
         userInitiated: true,
         remoteAuth: { userEmail: 'allen@aglit.ai' },

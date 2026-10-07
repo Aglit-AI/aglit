@@ -293,8 +293,6 @@ const normalizeExecutingToolRecord = ({
   const isSystemTool = execution.toolName === SYSTEM_TOOL_NAME;
   const isFinalizationSystemAction =
     isSystemTool && (action === 'request_clarification' || action === 'respond_to_user');
-  const hiddenFromConversation =
-    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
   const pendingByMetadata =
     typeof metadata?.approvalStatus === 'string' &&
     metadata.approvalStatus.trim().toLowerCase() === 'pending';
@@ -312,7 +310,6 @@ const normalizeExecutingToolRecord = ({
   const shouldClearExecuting =
     forceComplete ||
     awaitingUserMessage ||
-    hiddenFromConversation ||
     isPendingApproval ||
     isFinalizationSystemAction ||
     startedBeforeFinalMessage ||

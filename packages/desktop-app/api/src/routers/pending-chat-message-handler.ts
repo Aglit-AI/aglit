@@ -63,7 +63,6 @@ export function createPendingChatMessageHandler(deps: {
           id: randomUUID(),
           agentId,
           sessionId,
-          hiddenFromConversation: true,
           metadata: {
             userInitiated: true,
             ...(userEmail ? { remoteAuth: { userEmail } } : {}),

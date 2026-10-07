@@ -176,7 +176,6 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
           conversationSessionId: scope.sessionId,
           stream: false,
           source: 'user',
-          hiddenFromConversation: true,
         },
       };
       const url = dependencies.url(

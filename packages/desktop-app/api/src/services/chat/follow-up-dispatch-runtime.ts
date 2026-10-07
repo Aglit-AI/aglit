@@ -1,4 +1,5 @@
 import path from 'path';
+import { FOLLOW_UP_CONTINUATION_PROMPT } from './native-mailbox-continuation';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PendingUserMessageService } from './pending-user-message-service';
@@ -61,8 +62,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
       return invokeSession({
         agentId: intent.agentId,
         sessionId: intent.sessionId,
-        query:
-          'Continue this existing conversation. Process pending follow-ups in arrival order before resuming prior work.',
+        query: FOLLOW_UP_CONTINUATION_PROMPT,
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isSubInvocation: false,
