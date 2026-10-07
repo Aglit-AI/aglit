@@ -62,6 +62,7 @@ import {
   parseExplicitChatStopSource,
 } from '../services/chat/chat-stop-request-policy';
 import { persistSessionTerminalState } from '../services/chat/session-lifecycle-state-service';
+import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
@@ -87,6 +88,7 @@ import {
   readSessionAgentIdFromPath,
 } from '../services/chat/session-path-resolver';
 import { resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
+import { getConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { readRecentChatAttention } from '../services/remote/chat-attention-events';
 import { TaskService } from '../services/task/task-service';
@@ -249,18 +251,6 @@ export const buildProviderStreamForwardHeaders = (req: Request): Record<string, 
   return headers;
 };
 
-const extractWorkspaceIdFromRequest = (req: Request): string | null => {
-  const queryWorkspaceId = Array.isArray(req.query?.workspaceId)
-    ? req.query.workspaceId[0]
-    : req.query?.workspaceId;
-  const bodyWorkspaceId =
-    req.body && typeof req.body === 'object' && !Array.isArray(req.body)
-      ? (req.body as { workspaceId?: unknown }).workspaceId
-      : null;
-
-  return toTrimmedString(bodyWorkspaceId) ?? toTrimmedString(queryWorkspaceId);
-};
-
 const decryptRemoteAccessBodyIfNeeded = (req: Request, res: Response): boolean => {
   const remoteReq = req as Request & { encryptionKey?: Buffer };
   if (!remoteReq.encryptionKey) {
@@ -343,14 +333,14 @@ const getLocalMainServerUrl = (): string => {
   return `http://127.0.0.1:${port}`;
 };
 
-export const resolveWorkspaceChatHistoryUserEmailFilter = (params: {
-  workspaceId?: string;
+export const resolveTeamChatHistoryUserEmailFilter = (params: {
+  authorizedTeamScope?: boolean;
   remoteAuthUserEmail?: string;
 }): string | undefined => {
   // The consolidated remote-access boundary has already authenticated the caller and authorized
   // the workspace before this handler runs. Within that scope, chats are shared workspace records,
   // so filtering by the email that created a chat would hide it from other authorized subscribers.
-  if (params.workspaceId?.trim()) {
+  if (params.authorizedTeamScope === true) {
     return undefined;
   }
 
@@ -765,9 +755,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             !aid ||
             data.agentId !== aid ||
             data.sessionId !== sid ||
-            data.deviceId !== scope.deviceId ||
-            typeof data.workspaceId !== 'string' ||
-            !scope.workspaceIds.has(data.workspaceId)
+            data.deviceId !== scope.deviceId
           )
             return;
           if (evt.type === 'chat_attention') {
@@ -1412,11 +1400,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
       // Persist the task pause independently of in-memory provider ownership. Recovered
       // providers may be stopped below without killProcessBySessionId finding an entry.
-      await taskService.applyChatSessionTaskLifecycleEvent(
+      await withTaskLifecycleActor({ kind: 'user', label: 'User' }, () => taskService.applyChatSessionTaskLifecycleEvent(
         sessionId,
         'session_stopped',
         'Session stopped by user before completion.'
-      );
+      ));
       const cancelledTools = agentManagementService.cancelActiveToolExecutions(
         sessionId,
         'Tool execution cancelled due to session stop'
@@ -1756,15 +1744,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         req.query.remoteAuthUserEmail.trim().length > 0
           ? req.query.remoteAuthUserEmail.trim()
           : undefined;
-      const workspaceId = extractWorkspaceIdFromRequest(req) ?? undefined;
-      const historyUserEmailFilter = resolveWorkspaceChatHistoryUserEmailFilter({
-        workspaceId,
-        remoteAuthUserEmail,
+      const authenticatedRequest = req as RemoteAccessRequest;
+      const historyUserEmailFilter = resolveTeamChatHistoryUserEmailFilter({
+        authorizedTeamScope: Boolean(authenticatedRequest.registeredDeviceTarget),
+        remoteAuthUserEmail: authenticatedRequest.remoteUser?.email ?? remoteAuthUserEmail,
       });
 
       const result = await chatHistoryService.getRecentConversations({
         ...(agentId ? { agentId } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
         limit,
         offset,
         sortBy: 'lastActivity',
@@ -1877,11 +1864,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery
     );
     const explicitAgentId = bodyAgentId ?? queryAgentId;
-    const workspaceId = extractWorkspaceIdFromRequest(req);
-    const normalizedAgentId = await resolveInitSessionAgentId(explicitAgentId, workspaceId);
+    const teamConfigurationId = await getConfiguredTeamId(storageManager);
+    const normalizedAgentId = await resolveInitSessionAgentId(explicitAgentId, teamConfigurationId ?? null);
     console.log('[ChatsRouter] initSession', {
       explicitAgentId: explicitAgentId ?? null,
-      workspaceId: workspaceId ?? null,
       normalizedAgentId: normalizedAgentId ?? null,
       path: req.path,
       originalUrl: req.originalUrl,
@@ -1889,7 +1875,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       body: req.body,
     });
     if (!normalizedAgentId) {
-      return res.status(400).json({ error: 'agentId or workspaceId is required' });
+      return res.status(400).json({ error: 'An assigned agent is required' });
     }
     const {
       provider,
@@ -1905,7 +1891,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const result = await initializeAgentSession(
       {
         agentId: normalizedAgentId,
-        workspaceId,
         provider,
         model,
         context,

@@ -51,13 +51,11 @@ const project = {
   id: 'project',
   name: 'Mobile Launch',
   kind: 'project',
-  workspaceId: 'team-a',
   sequence: { tool: { config: { agentId: 'owner-agent' } } },
 };
 const setup = (projectRecord: unknown = project, strict = false) => {
   mockResolveWorkspaceScope.mockResolvedValue({
-    workspaceId: 'team-a',
-    workspaceIdSource: 'session',
+    workspaceIdSource: 'device',
     defaultWorkspaceId: 'team-a',
   });
   mockAssignments.mockResolvedValue([]);
@@ -69,7 +67,7 @@ const setup = (projectRecord: unknown = project, strict = false) => {
     ),
     assignTaskToProject: jest
       .fn()
-      .mockResolvedValue({ ...root, workspaceId: 'team-a', parentTaskId: project.id }),
+      .mockResolvedValue({ ...root,  parentTaskId: project.id }),
     updateTask: jest.fn(),
   };
   return {
@@ -79,7 +77,6 @@ const setup = (projectRecord: unknown = project, strict = false) => {
       action: 'update',
       taskId: root.id,
       parentTaskId: project.id,
-      strict_workspace_scope: strict,
     },
   };
 };
@@ -98,7 +95,7 @@ it('uses authenticated accessible project context for metadata-only legacy adopt
   expect(service.updateTask).not.toHaveBeenCalled();
 });
 
-it.each([null, { ...project, workspaceId: 'team-b' }])(
+it.each([null, { ...project,  }])(
   'does not adopt to an inaccessible or foreign project',
   async foreignProject => {
     const { service, tool, args } = setup(foreignProject);

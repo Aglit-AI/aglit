@@ -28,14 +28,12 @@ export function UniversalChatDock({
   const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const { filters } = useRecentChatFilters(account);
   const expandedChat = dockChats.filter(
     chat =>
       chat.sessionId === remoteRouteSessionId &&
-      chat.deviceId === routeDeviceId &&
-      chat.workspaceId === routeWorkspaceId
+      chat.deviceId === routeDeviceId
   );
   const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
   const { authorizedChatKeys, restoring } = useRestoredDockChatState(
@@ -54,7 +52,6 @@ export function UniversalChatDock({
       return filters.employee === 'selected'
         ? filterDockChatsForEmployee(authorizedChats, {
             deviceId: routeDeviceId,
-            workspaceId: routeWorkspaceId,
           })
         : authorizedChats;
     },
@@ -65,7 +62,6 @@ export function UniversalChatDock({
       excludedIdentity,
       filters.employee,
       routeDeviceId,
-      routeWorkspaceId,
     ]
   );
   const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {

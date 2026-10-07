@@ -19,7 +19,7 @@ describe('authenticated initialization boundary', () => {
     { headers: { 'cf-access-authenticated-user-email': 'owner@example.test' } },
     { headers: { 'x-cloudflare-oauth-email': 'owner@example.test' } },
     {
-      body: { requestedByEmail: 'owner@example.test', role: 'manager', workspaceId: 'workspace-1' },
+      body: { requestedByEmail: 'owner@example.test', role: 'manager',  },
     },
     { body: { delegation: { requestedByEmail: 'owner@example.test', signed: true } } },
     {},

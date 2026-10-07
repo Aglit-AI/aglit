@@ -18,7 +18,6 @@ describe('RemoteChatPage rapid employee switch', () => {
     expect(bindingStart).toBeGreaterThan(-1);
     expect(binding).toContain('chat.sessionId === sessionIdParam');
     expect(binding).toContain('chat.deviceId === remoteRouteDeviceId');
-    expect(binding).toContain('chat.workspaceId === authenticatedConversationWorkspaceId');
     expect(binding).toContain('isAuthenticated');
   });
 });
@@ -30,11 +29,9 @@ describe('authenticated prehydration switch retention', () => {
     title: 'A-owned chat',
     participants: [{ id: 'agent-a', name: 'A' }],
     deviceId: 'device-a',
-    workspaceId: 'workspace-1',
   };
   const selection = {
     deviceId: 'device-a',
-    workspaceId: 'workspace-1',
     primaryAgentId: 'selected-assistant',
   };
   const resolve = (overrides: Partial<Parameters<typeof resolveAuthenticatedSwitchChat>[0]> = {}) =>
@@ -42,7 +39,6 @@ describe('authenticated prehydration switch retention', () => {
       chat: savedChat,
       activeSessionId: 'session-a',
       routeDeviceId: 'device-a',
-      workspaceId: 'workspace-1',
       authenticatedAgentId: resolveAuthenticatedConversationAgentId(
         null,
         'device-a',
@@ -82,7 +78,6 @@ describe('authenticated prehydration switch retention', () => {
       sessionId: 'session-a',
       agentId: 'agent-a',
       deviceId: 'device-a',
-      workspaceId: 'workspace-1',
     };
     expect(resolve({ savedChat: null, hydratedIdentity })).toMatchObject({
       authenticatedOwner: true,

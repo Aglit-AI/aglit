@@ -21,7 +21,6 @@ const input = () => ({
   teamId: 'mike',
   deviceId: 'local',
   agentId: 'mike',
-  workspaceId: 'workspace',
   sessionId: 'session',
   invitationId: 'invite',
   deliveryAttempt: 'attempt',

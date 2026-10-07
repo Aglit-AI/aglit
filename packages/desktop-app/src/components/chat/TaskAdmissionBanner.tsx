@@ -19,7 +19,6 @@ type Props = {
   userStopped?: boolean;
   awaitingClarification?: boolean;
   deviceId?: string | null;
-  workspaceId?: string | null;
 };
 type ActiveTask = {
   taskId: string;
@@ -41,14 +40,12 @@ const record = (value: unknown): Record<string, any> =>
 const taskAdmissionKey = (
   taskId: string,
   deviceId?: string | null,
-  sessionId?: string | null,
-  workspaceId?: string | null
+  sessionId?: string | null
 ) => [
   'task-admission',
   deviceId || 'local',
   taskId,
   sessionId || 'no-session',
-  workspaceId || 'default-workspace',
 ];
 
 export function TaskAdmissionBanner({
@@ -59,13 +56,12 @@ export function TaskAdmissionBanner({
   userStopped = false,
   awaitingClarification = false,
   deviceId,
-  workspaceId,
 }: Props) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: taskId
-      ? taskAdmissionKey(taskId, deviceId, sessionId, workspaceId)
+      ? taskAdmissionKey(taskId, deviceId, sessionId)
       : ['task-admission', 'disabled'],
     enabled: Boolean(taskId),
     refetchInterval: 5_000,
@@ -75,7 +71,6 @@ export function TaskAdmissionBanner({
         agentId,
         ...(sessionId ? { sessionId } : {}),
         ...(deviceId ? { deviceId } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
         persistExecution: false,
       };
       const [taskResult, runsResult, capacityResult] = await Promise.all([
@@ -199,7 +194,6 @@ export function TaskAdmissionBanner({
         agentId: delegation.managerAgentId,
         deviceId: delegation.managerDeviceId,
         sessionId: delegation.originSessionId,
-        ...(workspaceId ? { workspaceId } : {}),
         userInitiated: true,
         hiddenFromConversation: false,
         x_aglit_ai_tool_reason: 'UI: Move queued employee task to the front',
@@ -209,7 +203,7 @@ export function TaskAdmissionBanner({
     },
     onSuccess: () =>
       queryClient.invalidateQueries({
-        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, workspaceId),
+        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId),
       }),
   });
 
@@ -228,7 +222,6 @@ export function TaskAdmissionBanner({
         agentId,
         ...(sessionId ? { sessionId } : {}),
         ...(deviceId ? { deviceId } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
         userInitiated: true,
         hiddenFromConversation: false,
         persistExecution: true,
@@ -240,7 +233,7 @@ export function TaskAdmissionBanner({
     onSuccess: async () => {
       setReviewOpen(false);
       await queryClient.invalidateQueries({
-        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, workspaceId),
+        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId),
       });
     },
   });

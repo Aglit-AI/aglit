@@ -45,8 +45,7 @@ export async function publishChatAttention(
   const agentId = readString(source.agentId);
   const sessionId = readString(source.sessionId);
   const deviceId = readString(source.deviceId);
-  const workspaceId = readString(source.workspaceId);
-  if (!agentId || !sessionId || !deviceId || !workspaceId) return null;
+  if (!agentId || !sessionId || !deviceId) return null;
 
   const originalCreatedAt = readString(source.createdAt);
   const data: ChatAttentionData = {
@@ -59,7 +58,6 @@ export async function publishChatAttention(
     agentId,
     sessionId,
     deviceId,
-    workspaceId,
     title: readString(sensitivePayload?.title) || payload.title,
     body: readString(sensitivePayload?.body) || payload.body,
   };
@@ -88,7 +86,7 @@ export async function publishChatAttention(
   // Reconnect uses this exact identity and timestamp, including ordinary chats.
   await persist(data);
   await new ParticipantViewedUpdates(container.resolve(FileStorageManager)).recordUpdate(
-    { deviceId, workspaceId, agentId, sessionId },
+    { deviceId, agentId, sessionId },
     { id: data.eventId, occurredAt: data.createdAt }
   );
 
@@ -108,7 +106,6 @@ export async function publishChatAttention(
     sessionId,
     agentId,
     deviceId,
-    workspaceId,
     createdAt: data.createdAt,
   });
   return data;

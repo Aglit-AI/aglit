@@ -12,7 +12,6 @@ const mockChats = [
   {
     sessionId: 'mike-chat',
     deviceId: 'mike-device',
-    workspaceId: 'mike-workspace',
     agentId: 'aglit-mike-agent',
   },
 ];
@@ -55,13 +54,12 @@ it.each([
     useRemoteScopeStore.setState({
       enabled: true,
       deviceId: 'mike-device',
-      workspaceId: 'mike-workspace',
     });
     store.updateConversation(sessionId, {
       id: sessionId,
       agentId: 'aglit-mike-agent',
       agentName: 'Mike',
-      sessionContext: { deviceId: 'mike-device', workspaceId: 'mike-workspace' },
+      sessionContext: { deviceId: 'mike-device',  },
       messages: [],
       toolExecutions: [],
       startTime: new Date(),
@@ -69,11 +67,10 @@ it.each([
       title: 'Projects',
       sessionPath: '',
     } as SessionConversation);
-    useRemoteScopeStore.setState({ deviceId: 'agle-device', workspaceId: 'agle-workspace' });
+    useRemoteScopeStore.setState({ deviceId: 'agle-device', });
     const otherScope = {
       sessionId,
       deviceId: 'agle-device',
-      workspaceId: 'agle-workspace',
       agentId: 'aglit-agle-agent',
     };
     if (collidingOwner) {
@@ -81,7 +78,7 @@ it.each([
       store.updateConversation(sessionId, {
         ...store.getConversation(sessionId, mockChats[0])!,
         agentId: otherScope.agentId,
-        sessionContext: { deviceId: otherScope.deviceId, workspaceId: otherScope.workspaceId },
+        sessionContext: { deviceId: otherScope.deviceId,  },
         messages: [
           {
             id: 'other-turn',
@@ -126,7 +123,6 @@ it.each([
       queue = useChatInputQueue({
         conversationScope: mockChats[0],
         deviceId: 'mike-device',
-        workspaceId: 'agle-workspace',
         resolvedAgent: { id: 'aglit-agle-agent', name: 'Agle' },
         currentSession: null,
         resolvedApiAgent: null,

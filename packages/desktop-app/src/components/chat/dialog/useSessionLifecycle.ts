@@ -138,7 +138,6 @@ const mergeHydrationEvents = (existingEvents: any[], incomingEvents: any[]): any
 export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
   const {
     agentId,
-    workspaceId,
     deviceId,
     sessionId,
     currentSession,
@@ -191,10 +190,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       );
       if (
         deviceId &&
-        workspaceId &&
         ((normalized.sessionContext?.deviceId && normalized.sessionContext.deviceId !== deviceId) ||
-          (normalized.sessionContext?.workspaceId &&
-            normalized.sessionContext.workspaceId !== workspaceId) ||
           (agentId && normalized.agentId && normalized.agentId !== agentId))
       ) {
         throw new Error('Chat history owner does not match the requested scope');
@@ -261,13 +257,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         }
       }
       conversationForState = stripConversationSnapshots(conversationForState);
-      if (deviceId && workspaceId) {
+      if (deviceId) {
         conversationForState = {
           ...conversationForState,
           sessionContext: {
             ...conversationForState.sessionContext,
             deviceId,
-            workspaceId,
           },
         };
       }
@@ -282,7 +277,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           .getState()
           .getConversation(
             normalized.id,
-            deviceId && workspaceId ? { deviceId, workspaceId, agentId } : undefined
+            deviceId ? { deviceId, agentId } : undefined
           ) ?? conversationForState;
 
       const authoritativeActivity = useSessionStreamingStore
@@ -383,7 +378,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       updateAwaitingUserMessageState,
       windowed,
       deviceId,
-      workspaceId,
       agentId,
     ]
   );
@@ -392,8 +386,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     if (sessionApiConfig) {
       return true;
     }
-    return Boolean(getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId || workspaceId);
-  }, [sessionApiConfig, workspaceId]);
+    return Boolean(getPublicChatAuthSessionId() || getRemoteRuntime().enabled || deviceId);
+  }, [sessionApiConfig, deviceId]);
   const hydrateRecentToolWindow = useCallback(
     async (targetSessionId: string, targetAgentId: string, { force }: { force?: boolean } = {}) => {
       if (!targetSessionId || !targetAgentId) {
@@ -406,7 +400,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           ? activeCurrentSession
           : storeState.getConversation(
               targetSessionId,
-              deviceId && workspaceId ? { deviceId, workspaceId, agentId } : undefined
+              deviceId ? { deviceId, agentId } : undefined
             )
       ) as SessionConversation | null;
       if (
@@ -443,7 +437,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
                 toolExecutionOffset: 0,
               },
-              workspaceId ?? undefined,
               deviceId ?? undefined
             )
           : await p1_chatTools.chat(
@@ -574,7 +567,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const conversationStore = useSessionConversationStore.getState();
       const existingConversation = conversationStore.getConversation(
         targetSessionId,
-        deviceId && workspaceId ? { deviceId, workspaceId, agentId } : undefined
+        deviceId ? { deviceId, agentId } : undefined
       );
       const cachedMessageCount = existingConversation?.messages?.length ?? 0;
       const lastStoreHydratedAt = conversationStore.hydratedAtBySessionId[targetSessionId] ?? 0;
@@ -671,14 +664,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       // reopening any session (including historical ones).
 
       try {
-        const workspaceScopedRemote = Boolean(getRemoteRuntime().workspaceId);
         if (
           useRuntimeChatHistory &&
-          !workspaceScopedRemote &&
           !primedRuntimeHistorySessionsRef.current.has(targetSessionId)
         ) {
           try {
-            await getRuntimeAPI().checkAuth(targetSessionId, workspaceId ?? undefined);
+            await getRuntimeAPI().checkAuth(targetSessionId);
             primedRuntimeHistorySessionsRef.current.add(targetSessionId);
           } catch (error) {
             console.warn('⚠️ Failed to prime runtime chat history auth:', error);
@@ -701,7 +692,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                     }
                   : {}),
               },
-              workspaceId ?? undefined,
               deviceId ?? undefined
             )
           : await p1_chatTools.chat(
@@ -945,7 +935,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             agentId,
             provider: sessionProvider,
             ...(sessionModel ? { model: sessionModel } : {}),
-            ...(workspaceId ? { workspaceId } : {}),
             ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
             userInitiated: true,
             remotelyInitiated: true,
@@ -1003,7 +992,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         pausedAction: null,
         sessionContext: {
           ...(deviceId ? { deviceId } : {}),
-          ...(workspaceId ? { workspaceId } : {}),
           providerSettings: {
             chatProvider:
               normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
@@ -1047,7 +1035,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     hydrateSessionLiveStreams,
     initialSession?.id,
     normalizedSessionContext,
-    workspaceId,
     deviceId,
     resolvedAgent?.name,
     resolvedAgent?.providerSettings?.chatModel,

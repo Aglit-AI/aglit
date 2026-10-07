@@ -25,7 +25,6 @@ export function scopeEmployeeTaskResult(
   const scope = reference.delegation;
   if (
     managerTask.id !== scope.employeeTaskId ||
-    managerTask.workspaceId !== scope.workspaceId ||
     !managerTask.delegatedExecution ||
     Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
       ([field, value]) =>
@@ -44,7 +43,6 @@ export function scopeEmployeeTaskResult(
   const manager = {
     taskId: managerTask.id,
     ...(managerTask.ticketId ? { ticketId: managerTask.ticketId } : {}),
-    workspaceId: scope.workspaceId,
     deviceId: scope.sourceDeviceId,
     agentId: managerAgentId,
     sessionId: scope.originSessionId,
@@ -52,7 +50,6 @@ export function scopeEmployeeTaskResult(
   const employee = {
     employeeId: scope.employeeId,
     deviceId: scope.targetDeviceId,
-    workspaceId: scope.workspaceId,
     agentId: scope.agentId,
     taskId: scope.employeeTaskId,
     ...(employeeSessionId ? { sessionId: employeeSessionId } : {}),

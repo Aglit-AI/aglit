@@ -13,7 +13,6 @@ export type TaskApprovalAction =
   | 'reject_pending_tool';
 export type ApprovalScope = {
   task: Task;
-  workspaceId: string;
   agentId: string;
   deviceId: string;
   employeeId?: string;

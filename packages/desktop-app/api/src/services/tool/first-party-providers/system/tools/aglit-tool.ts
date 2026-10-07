@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { resolveWorkspaceScope } from './workspace-scope';
+import { getConfiguredTeamId } from './workspace-scope';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -109,7 +109,7 @@ export class AglitTool extends BaseTool {
       if (!validation.ok) return this.createErrorResult('Invalid workspace tool input.');
       const scopedActions: AglitAction[] = ['get_resources', 'get_history', 'get_diff', 'list_api_keys', 'create_api_key', 'delete_api_key', 'clone_repo', 'publish', 'get_publish_status', 'update_resource_selection', 'refresh_references', 'get_workspace_details', 'get_source_zip_url'];
       const workspaceId = scopedActions.includes(action)
-        ? (await resolveWorkspaceScope(container.resolve(FileStorageManager), {}, context)).workspaceId
+        ? await getConfiguredTeamId(container.resolve(FileStorageManager))
         : undefined;
       const response = await this.executeAction(action, { ...args, workspaceId });
       return this.createSuccessResult(

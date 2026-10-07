@@ -17,7 +17,6 @@ export const buildWebRtcCaptureTargetKey = (request: {
   captureSpeakerAudio?: boolean;
   sendViewerMicrophoneAudio?: boolean;
   registeredDeviceId?: string;
-  workspaceId?: string;
   primaryLaptopDeviceId?: string;
 }): string => {
   const streamType = normalizeCaptureTargetPart(request.streamType || 'desktop') || 'desktop';
@@ -31,7 +30,6 @@ export const buildWebRtcCaptureTargetKey = (request: {
   if (request.registeredDeviceId) {
     return JSON.stringify([
       'registered-device',
-      request.workspaceId,
       request.primaryLaptopDeviceId,
       request.registeredDeviceId,
     ]);

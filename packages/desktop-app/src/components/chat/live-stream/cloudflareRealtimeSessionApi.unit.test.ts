@@ -11,7 +11,6 @@ describe('Cloudflare Realtime session cleanup', () => {
         deviceId: 'device-1',
         sessionId: 'chat-1',
         streamId: 'stream-1',
-        workspaceId: 'workspace-1',
       },
     });
 
@@ -25,7 +24,6 @@ describe('Cloudflare Realtime session cleanup', () => {
       role: 'viewer',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
   });
 });

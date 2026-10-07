@@ -111,23 +111,18 @@ export const useRuntimeAPI = (options: UseRuntimeAPIOptions = {}): UseRuntimeAPI
   const initSession = useCallback(
     async (params: UseRuntimeInitSessionParams) => {
       const targetAgentId = params.agentId ?? resolvedAgentId;
-      const normalizedWorkspaceId =
-        typeof params.workspaceId === 'string' && params.workspaceId.trim().length > 0
-          ? params.workspaceId.trim()
-          : null;
 
       if (!targetAgentId) {
         throw new Error('Agent ID is required for session initialization');
       }
 
-      const { agentId: _agentId, userInitiated, workspaceId: _workspaceId, ...rest } = params;
+      const { agentId: _agentId, userInitiated, ...rest } = params;
       const effectiveUserInitiated =
         userInitiated ?? (rest.remotelyInitiated === true ? false : true);
 
       const normalizedParams: InitSessionParams = {
         ...rest,
         agentId: targetAgentId,
-        ...(normalizedWorkspaceId ? { workspaceId: normalizedWorkspaceId } : {}),
         userInitiated: effectiveUserInitiated,
       };
 

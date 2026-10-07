@@ -47,7 +47,6 @@ export interface InitSessionParams {
   provider?: string;
   model?: string;
   context?: string | null;
-  workspaceId?: string | null;
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
   autoApproveTools?: boolean;
@@ -223,11 +222,9 @@ const humanPrincipal = (auth: unknown): string | null => {
 
 const matchesAcquisitionScope = (
   config: Record<string, unknown>,
-  remoteAuth: SessionContext['remoteAuth'] | undefined,
-  workspaceId: string | null
+  remoteAuth: SessionContext['remoteAuth'] | undefined
 ): boolean =>
-  (typeof config.workspaceId === 'string' ? config.workspaceId.trim() || null : null) ===
-    workspaceId && humanPrincipal(config.remoteAuth) === humanPrincipal(remoteAuth);
+  humanPrincipal(config.remoteAuth) === humanPrincipal(remoteAuth);
 
 type ReusableRemoteDesktopSession = {
   sessionId: string;
@@ -264,7 +261,6 @@ const areToolSnapshotsEqual = (left: unknown, right: string[]): boolean => {
 const findReusableRemoteDesktopSession = async (
   storageManager: FileStorageManager,
   agentId: string,
-  workspaceId: string,
   options?: {
     expectedToolIds?: string[];
     autoApproveTools?: boolean;
@@ -315,9 +311,6 @@ const findReusableRemoteDesktopSession = async (
         continue;
       }
 
-      if (sessionConfig?.workspaceId !== workspaceId) {
-        continue;
-      }
       if (typeof sessionConfig?.agentId === 'string' && sessionConfig.agentId !== agentId) {
         continue;
       }
@@ -327,7 +320,7 @@ const findReusableRemoteDesktopSession = async (
       if (sessionConfig?.remotelyInitiated !== true) {
         continue;
       }
-      if (!matchesAcquisitionScope(sessionConfig, options?.remoteAuth, workspaceId)) {
+      if (!matchesAcquisitionScope(sessionConfig, options?.remoteAuth)) {
         continue;
       }
 
@@ -372,7 +365,7 @@ const findReusableRemoteDesktopSession = async (
   // Recheck ownership inside the write queue: selection is only a candidate, never authority.
   await patchSessionConfigFile(newestMatch.configPath, current => {
     if (
-      !matchesAcquisitionScope(current, options?.remoteAuth, workspaceId) ||
+      !matchesAcquisitionScope(current, options?.remoteAuth) ||
       (typeof current.agentId === 'string' && current.agentId !== agentId) ||
       current.context !== REMOTE_DESKTOP_SESSION_CONTEXT ||
       current.remotelyInitiated !== true
@@ -414,7 +407,6 @@ export async function initializeAgentSession(
     provider,
     model,
     context,
-    workspaceId,
     userInitiated,
     remotelyInitiated,
     autoApproveTools,
@@ -433,14 +425,6 @@ export async function initializeAgentSession(
       sessionContext = trimmed.length > 0 ? trimmed : null;
     }
 
-    let normalizedAglitReferenceId: string | null = null;
-    if (workspaceId !== undefined && workspaceId !== null) {
-      if (typeof workspaceId !== 'string') {
-        return { status: 400, body: { error: 'workspaceId must be a string' } };
-      }
-      const trimmedReferenceId = workspaceId.trim();
-      normalizedAglitReferenceId = trimmedReferenceId.length > 0 ? trimmedReferenceId : null;
-    }
     const normalizedRemoteAuth = normalizeRemoteAuthMetadata(remoteAuth);
     const normalizedContext = sessionContext?.trim() || null;
 
@@ -518,7 +502,7 @@ export async function initializeAgentSession(
           : undefined;
 
     let warmRecord: any = null;
-    if (!normalizedAglitReferenceId) {
+    if (remotelyInitiated !== true || normalizedContext !== REMOTE_DESKTOP_SESSION_CONTEXT) {
       try {
         warmRecord = await warmSessionManager.reserveWarmSession(
           agentId,
@@ -534,14 +518,12 @@ export async function initializeAgentSession(
     }
 
     if (
-      normalizedAglitReferenceId &&
       remotelyInitiated === true &&
       normalizedContext === REMOTE_DESKTOP_SESSION_CONTEXT
     ) {
       const reusableRemoteDesktopSession = await findReusableRemoteDesktopSession(
         storageManager,
         agentId,
-        normalizedAglitReferenceId,
         {
           expectedToolIds: toolIdsSnapshot,
           autoApproveTools: resolvedAutoApproveTools,
@@ -580,7 +562,6 @@ export async function initializeAgentSession(
         const currentPrincipal = humanPrincipal(current.remoteAuth);
         compatible =
           (typeof current.agentId !== 'string' || current.agentId === agentId) &&
-          (typeof current.workspaceId !== 'string' || !current.workspaceId.trim()) &&
           (!currentPrincipal || currentPrincipal === humanPrincipal(normalizedRemoteAuth));
         if (!compatible) return null;
         return {
@@ -646,7 +627,6 @@ export async function initializeAgentSession(
       context: sessionContext,
       ...(agentFilePath ? { agentFilePath } : {}),
       ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
-      ...(normalizedAglitReferenceId ? { workspaceId: normalizedAglitReferenceId } : {}),
       hiddenUntilUserMessage: true,
       userInitiated: userInitiated === true,
       remotelyInitiated: remotelyInitiated === true,

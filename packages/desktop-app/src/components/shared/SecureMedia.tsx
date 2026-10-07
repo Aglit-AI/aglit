@@ -156,7 +156,7 @@ function getRemoteMediaRouting(): RemoteMediaRouting {
       pagePrefix:
         runtime.pageBasePath ??
         (runtime.apiBasePath ? runtime.apiBasePath.replace(/\/api$/, '') : null),
-      isWorkspace: Boolean(remoteScope.workspaceId),
+      isWorkspace: Boolean(remoteScope.deviceId),
       isShared: !remoteScope.authReady,
     };
   }
@@ -381,7 +381,7 @@ async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promi
   if (
     !normalizedSessionId ||
     !getRemoteMediaRouting().isShared ||
-    Boolean(useRemoteScopeStore.getState().workspaceId)
+    Boolean(useRemoteScopeStore.getState().deviceId)
   ) {
     return null;
   }
@@ -900,11 +900,7 @@ function getUnscopedAssetCacheKey(
         const previewVersion =
           parsed.searchParams.get('devicePreviewVersion')?.trim() ||
           parsed.searchParams.get('devicePreviewTs')?.trim();
-        const workspaceId = parsed.searchParams.get('workspaceId')?.trim();
         const keyParams = new URLSearchParams({ deviceId });
-        if (workspaceId) {
-          keyParams.set('workspaceId', workspaceId);
-        }
         if (previewVersion) {
           keyParams.set('devicePreviewVersion', previewVersion);
         }
@@ -1955,7 +1951,6 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 ) {
   const isDocumentVisible = useDocumentVisibility();
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
   const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
@@ -2157,7 +2152,6 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     assetId,
     retryNonce,
     remoteScopeAuthReady,
-    remoteScopeWorkspaceId,
     remoteScopeDeviceId,
     remoteScopeApiBasePath,
     workspaceMediaAuthReady,
@@ -2286,7 +2280,6 @@ export const SecureVideo = memo(function SecureVideo({
 }: SecureVideoProps) {
   const isDocumentVisible = useDocumentVisibility();
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
   const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
@@ -2459,7 +2452,6 @@ export const SecureVideo = memo(function SecureVideo({
     loadRequested,
     isDocumentVisible,
     remoteScopeAuthReady,
-    remoteScopeWorkspaceId,
     remoteScopeDeviceId,
     remoteScopeApiBasePath,
     workspaceMediaAuthReady,
@@ -2554,7 +2546,6 @@ export const SecureAudio = memo(
   ) {
     const isDocumentVisible = useDocumentVisibility();
     const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
-    const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
     const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
     const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
     const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
@@ -2627,7 +2618,6 @@ export const SecureAudio = memo(
       src,
       isDocumentVisible,
       remoteScopeAuthReady,
-      remoteScopeWorkspaceId,
       remoteScopeDeviceId,
       remoteScopeApiBasePath,
       workspaceMediaAuthReady,

@@ -94,7 +94,7 @@ const createFixturePackage = (options?: {
     path.join(defaultsRoot, 'metadata.json'),
     JSON.stringify(
       {
-        ...(options?.workspaceId ? { workspaceId: options.workspaceId } : {}),
+        ...(options?.workspaceId ? {  } : {}),
         slug: 'fixture-workspace',
         version: '1.0.0',
         displayName: 'Fixture Aglit',
@@ -575,7 +575,7 @@ describe('workspaces router pointer mode', () => {
     });
 
     const scopedResponse = await request(app).get(
-      '/workspaces?workspaceId=ws_team_alpha&teamId=team-alpha'
+      "/workspaces?teamId=team-alpha"
     );
     expect(scopedResponse.status).toBe(200);
     expect(scopedResponse.body?.success).toBe(true);
@@ -586,7 +586,7 @@ describe('workspaces router pointer mode', () => {
       }),
     ]);
 
-    const workspaceOnlyResponse = await request(app).get('/workspaces?workspaceId=ws_unscoped');
+    const workspaceOnlyResponse = await request(app).get("/workspaces");
     expect(workspaceOnlyResponse.status).toBe(200);
     expect(workspaceOnlyResponse.body?.success).toBe(true);
     expect(workspaceOnlyResponse.body?.references).toEqual([
@@ -1129,7 +1129,6 @@ describe('workspaces router pointer mode', () => {
       expect.objectContaining({
         id: buildScopedId('ws_new', 'daily-summary'),
         source: expect.objectContaining({
-          workspaceId: 'ws_new',
         }),
       })
     );
@@ -1981,7 +1980,6 @@ describe('workspaces router pointer mode', () => {
       });
 
       const packageRoot = createFixturePackage({
-        workspaceId: 'fixture_sync_pinned_workspace_123456',
       });
       const metadataPath = path.join(packageRoot, 'dist', 'defaults', 'metadata.json');
       const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
@@ -2196,7 +2194,6 @@ describe('workspaces router pointer mode', () => {
       const storage = new InMemoryStorageManager();
       container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
       const packageRoot = createFixturePackage({
-        workspaceId: 'fixture_pinned_workspace_123456',
       });
 
       const app = express();
@@ -2861,7 +2858,7 @@ describe('workspaces router pointer mode', () => {
       )
     );
 
-    const packagePath = createFixturePackage({ workspaceId: 'ws_bundled_refresh' });
+    const packagePath = createFixturePackage({  });
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-bundled-workspaces-'));
     fs.cpSync(
       path.join(packagePath, 'dist', 'defaults'),
@@ -2881,7 +2878,7 @@ describe('workspaces router pointer mode', () => {
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
       expect(response.body.results).toEqual(
-        expect.arrayContaining([expect.objectContaining({ workspaceId: 'ws_bundled_refresh' })])
+        expect.arrayContaining([expect.objectContaining({  })])
       );
 
       const stored = await storage.get('workspaces', 'reference:ws_bundled_refresh');

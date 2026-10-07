@@ -37,9 +37,8 @@ it('preserves each employee’s backend metadata only from the selected device w
   const remoteHeaderDevices = employees.map((employee, index) => ({
     deviceId: employee.deviceId,
     managedWorkspaces: [
-      { workspaceId: 'other-workspace', primaryAssistantShortDescription: 'Other workspace' },
+      {  primaryAssistantShortDescription: 'Other workspace' },
       {
-        workspaceId: 'selected-workspace',
         primaryAssistantShortDescription: descriptions[index],
         primaryAssistantExamplePhrases: [`Ask ${employee.name}`],
       },
@@ -58,7 +57,6 @@ it('preserves each employee’s backend metadata only from the selected device w
     result.map((device: { managedWorkspaces: unknown[] }) => device.managedWorkspaces[0])
   ).toEqual(
     employees.map((employee, index) => ({
-      workspaceId: 'selected-workspace',
       displayName: 'Team',
       primaryAssistantAgentId: employee.agentId,
       primaryAssistantName: employee.name,

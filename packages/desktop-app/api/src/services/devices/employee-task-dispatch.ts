@@ -40,6 +40,7 @@ import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteAccessService } from '../remote/remote-access-service';
 import { resolveMessageOrigin } from '../chat/message-origin-runtime';
+import { buildTaskMessagePresentation } from '../chat/task-message-presentation';
 import { TaskService } from '../task/task-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
@@ -167,7 +168,6 @@ async function recoverCreationIntent(
     !['p1_task', 'p1_employee'].includes(execution.request?.toolName) ||
     args?.action !== 'create' ||
     args.employee_id !== scope.employeeId ||
-    (args.workspaceId !== undefined && args.workspaceId !== scope.workspaceId) ||
     typeof args.name !== 'string'
   ) {
     throw new Error('The audited creation intent does not match the delegated task');
@@ -386,7 +386,6 @@ export async function executeEmployeeTaskOperation(
         employeeId: employee.employeeId,
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,
-        workspaceId: workspace.workspaceId,
         agentId: employee.agentId,
         originSessionId: context.sessionId,
         employeeTaskId: canonicalTaskId,
@@ -405,7 +404,7 @@ export async function executeEmployeeTaskOperation(
       const project = await container
         .resolve(TaskService)
         .getTaskForLifecycle(requestedProjectId, workspace.workspaceId);
-      if (!project || project.kind !== 'project' || project.workspaceId !== workspace.workspaceId) {
+      if (!project || project.kind !== 'project') {
         throw new Error('Manager-owned project not found in the assigned workspace');
       }
       requestedProjectId = project.id;
@@ -438,7 +437,6 @@ export async function executeEmployeeTaskOperation(
       await listOutboundReceipts(storage, context.agentId),
       {
         employeeId: employee.employeeId,
-        workspaceId: workspace.workspaceId,
         originSessionId: context.sessionId,
         requestId,
         name: String(args.name ?? ''),
@@ -484,7 +482,6 @@ export async function executeEmployeeTaskOperation(
         employeeId: employee.employeeId,
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,
-        workspaceId: workspace.workspaceId,
         agentId: employee.agentId,
         originSessionId: context.sessionId,
         employeeTaskId,
@@ -539,7 +536,7 @@ export async function executeEmployeeTaskOperation(
         args.parentTaskId,
         workspace.workspaceId
       );
-      if (!project || project.kind !== 'project' || project.workspaceId !== workspace.workspaceId) {
+      if (!project || project.kind !== 'project') {
         throw new Error('Manager-owned project not found in the assigned workspace');
       }
     }
@@ -777,7 +774,6 @@ export async function executeEmployeeTaskOperation(
     !result.isError &&
     !confirmsEmployeeProjectAssociation(result, {
       taskId: reference.delegation.employeeTaskId,
-      workspaceId: workspace.workspaceId,
       parentTaskId: reference.projectTaskId,
       action: recovered ? 'get' : 'run',
     })
@@ -816,7 +812,6 @@ export async function executeEmployeeTaskOperation(
   if (args.action === 'update' && args.parentTaskId !== undefined) {
     const associationFailure = employeeProjectAssociationFailure(result, {
       taskId: reference.delegation.employeeTaskId,
-      workspaceId: workspace.workspaceId,
       parentTaskId: args.parentTaskId === null ? null : String(args.parentTaskId),
       action: recovered ? 'get' : 'update',
     });
@@ -858,7 +853,10 @@ export async function executeEmployeeTaskOperation(
         context.agentId
       );
   }
-  const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId;
+  const continuationOutcome = outcome as Record<string, unknown> | undefined;
+  const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId ??
+    (typeof continuationOutcome?.selectedChatSessionId === 'string'
+      ? continuationOutcome.selectedChatSessionId : undefined);
   const navigation =
     !result.isError && employeeSessionId
       ? {
@@ -867,9 +865,25 @@ export async function executeEmployeeTaskOperation(
           sessionId: employeeSessionId,
           agentId: reference.delegation.agentId,
           deviceId: reference.delegation.targetDeviceId,
-          workspaceId: reference.delegation.workspaceId,
         }
       : undefined;
+  const messagePresentation =
+    args.action === 'continue' && !result.isError && continuationOutcome?.followUpQueued === true &&
+    managerProfile?.name && employeeSessionId
+      ? buildTaskMessagePresentation(
+          { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
+          {
+            kind: 'task',
+            title: reference.handoff?.task_name ?? 'Task',
+            ticketId: reference.delegation.canonicalTicketId,
+            sessionId: employeeSessionId,
+            agentId: reference.delegation.agentId,
+            deviceId: reference.delegation.targetDeviceId,
+            workspaceId: reference.delegation.workspaceId,
+          },
+          args.user_summary ?? args.message ?? args.objective
+        )
+      : {};
   return {
     ...result,
     content: [
@@ -879,7 +893,7 @@ export async function executeEmployeeTaskOperation(
       },
       ...(Array.isArray(result.content) ? result.content : []),
     ],
-    _meta: { ...result._meta, employeeTask: reference, ...(navigation ? { navigation } : {}) },
+    _meta: { ...result._meta, employeeTask: reference, ...(navigation ? { navigation } : {}), ...messagePresentation },
   };
 }
 

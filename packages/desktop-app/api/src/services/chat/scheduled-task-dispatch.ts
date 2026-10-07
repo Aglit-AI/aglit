@@ -12,13 +12,12 @@ export function withScheduledTaskDispatch(
   agentId: string | null,
   sessionId: string | undefined
 ): ToolExecutionContext {
-  if (!agentId || !sessionId || sessionId === 'hidden' || !task.workspaceId) return context;
+  if (!agentId || !sessionId || sessionId === 'hidden') return context;
   return {
     ...context,
     [SCHEDULED_TASK_ORIGIN]: Object.freeze({
       agentId,
       sessionId,
-      workspaceId: task.workspaceId,
       kind: task.kind === 'project' ? 'project' : 'task',
       title: task.name,
       taskId: task.id,

@@ -52,7 +52,7 @@ jest.mock('../workspace/workspace-service', () => ({
 }));
 jest.mock('../remote/remote-access-service', () => ({ RemoteAccessService: class RemoteAccessService {} }));
 jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({
-  resolveWorkspaceScope: async () => ({ workspaceId: 'workspace', workspaceIdSource: 'session' }),
+  resolveWorkspaceScope: async () => ({  workspaceIdSource: 'device' }),
 }));
 const delegation = {
   version: 1 as const,
@@ -61,7 +61,6 @@ const delegation = {
   employeeId: 'a',
   sourceDeviceId: 'manager-device',
   targetDeviceId: 'a-device',
-  workspaceId: 'workspace',
   agentId: 'a-agent',
   originSessionId: 'manager-chat',
   employeeTaskId: 'task-a',
@@ -93,7 +92,6 @@ beforeEach(() => {
   jest.spyOn(fs, 'readFile').mockResolvedValue(
     JSON.stringify({
       agentId: 'manager-agent',
-      workspaceId: 'workspace',
       sessionId: 'manager-chat',
       deviceId: 'manager-device',
     })
@@ -109,14 +107,13 @@ it('accepts an existing unticketed manager inbox without synthetic parent or out
 });
 it.each([
   { agentId: 'other' },
-  { workspaceId: 'other' },
+  {  },
   { deviceId: 'a-device' },
   { sessionId: 'other' },
 ])('denies wrong receiving session scope %j', async change => {
   jest.mocked(fs.readFile).mockResolvedValue(
     JSON.stringify({
       agentId: 'manager-agent',
-      workspaceId: 'workspace',
       sessionId: 'manager-chat',
       deviceId: 'manager-device',
       ...change,
@@ -151,14 +148,12 @@ it('allows teammates through the communication relationship and an exact recipie
   jest.mocked(fs.readFile).mockResolvedValue(
     JSON.stringify({
       agentId: 'b-agent',
-      workspaceId: 'workspace',
       sessionId: 'b-chat',
       deviceId: 'b-device',
     })
   );
   mockTasks.getTaskForExecution.mockResolvedValue({
     id: 'task-b',
-    workspaceId: 'workspace',
     agentId: 'b-agent',
   });
   mockTasks.listTaskRuns.mockResolvedValue([
@@ -191,7 +186,7 @@ it('allows teammates through the communication relationship and an exact recipie
   ).toBe(false);
   expect(
     isEmployeePeerCoordinationAuthorized(
-      { ...scope, workspaceId: 'other' },
+      { ...scope,  },
       mockAssignments as any,
       catalog,
       'get'
@@ -201,7 +196,6 @@ it('allows teammates through the communication relationship and an exact recipie
 it('lets an unticketed manager send without manufacturing a task run', async () => {
   mockTasks.resolveTaskBySessionId.mockResolvedValue({
     id: 'unrelated-manager-task',
-    workspaceId: 'workspace',
     agentId: 'manager-agent',
   });
   const result = await resolveEmployeeTransferSource(
@@ -230,7 +224,6 @@ it('constructs current team return scope without historical parent bindings', as
   mockRegisteredDeviceId = 'a-device';
   mockTasks.getTaskForExecution.mockResolvedValue({
     id: 'task-a',
-    workspaceId: 'workspace',
     agentId: 'a-agent',
   });
   mockTasks.listTaskRuns.mockResolvedValue([

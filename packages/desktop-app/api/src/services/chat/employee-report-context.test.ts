@@ -7,7 +7,6 @@ import {
 
 const acceptedTask = {
   id: 'delegated-task',
-  workspaceId: 'workspace',
   status: 'completed',
   resolution: 'completed',
   delegatedExecution: {
@@ -25,7 +24,7 @@ const makeContext = (status = 'completed', sourceSessionId = 'employee-run-chat'
     {
       wake: true,
       author: { kind: 'agent', id: 'employee', displayName: 'Employee' },
-      report: { taskId: 'delegated-task', workspaceId: 'workspace', status, sourceSessionId },
+      report: { taskId: 'delegated-task',  status, sourceSessionId },
     }
   );
 
@@ -41,7 +40,7 @@ describe('accepted employee report wake suppression', () => {
     ['a reopened task', { ...acceptedTask, status: 'active' }],
     ['a cancelled task', { ...acceptedTask, resolution: 'cancelled' }],
     ['another task', { ...acceptedTask, id: 'other-task' }],
-    ['another workspace', { ...acceptedTask, workspaceId: 'other-workspace' }],
+    ['another delegated task', { ...acceptedTask, delegatedExecution: { ...acceptedTask.delegatedExecution!, taskId: 'other-task' } }],
     [
       'employee-side completion',
       {

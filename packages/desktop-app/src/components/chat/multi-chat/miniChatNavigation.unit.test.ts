@@ -44,7 +44,6 @@ const chat: MiniChatDescriptor = {
   sessionId: 'mike-chat',
   agentId: 'mike',
   deviceId: 'mike-device',
-  workspaceId: 'workspace',
   title: 'Existing task',
   participants: [],
   returnView: 'tasks',
@@ -61,7 +60,7 @@ test('shrinking a task-originated chat returns to the chat dock', () => {
   expect(useRemoteRouteStore.getState().pushRoute).toHaveBeenCalledWith(
     {
       view: 'new-chat', sessionId: null, agentId: 'mike',
-      sessionInitAgentId: 'mike', deviceId: 'mike-device', workspaceId: 'workspace',
+      sessionInitAgentId: 'mike', deviceId: 'mike-device',
     }
   );
   expect(usePageStore.getState().setCurrentView).toHaveBeenCalledWith('new-chat');
@@ -73,7 +72,6 @@ test('shrinking a task-originated chat returns to the chat dock', () => {
 test('expansion preserves the selected desktop from the exact device owner', () => {
   const owner = buildRemoteDesktopStreamSessionId({
     deviceId: chat.deviceId,
-    workspaceId: chat.workspaceId,
     remoteScoped: true,
   });
   const selected = {
@@ -97,7 +95,6 @@ test('expansion preserves the selected desktop from the exact device owner', () 
   expect(useFocusedLiveStreamStore.getState().selectedStreamIds[chat.sessionId]).toBe('display-2');
   expect(requestCloudflareRealtimeViewerHandoff).toHaveBeenCalledWith({
     agentId: chat.agentId,
-    workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
     streamId: 'display-2',
   });
@@ -131,7 +128,6 @@ test('expansion switches to the chat owner and preserves the selected browser wi
     chat.sessionId,
     expect.objectContaining({
       deviceId: chat.deviceId,
-      workspaceId: chat.workspaceId,
       agentId: chat.agentId,
     })
   );
@@ -154,7 +150,6 @@ test('thumbnail selection updates the desktop scope and leaves the conversation 
       view: 'new-chat',
       sessionId: null,
       deviceId: chat.deviceId,
-      workspaceId: chat.workspaceId,
       agentId: chat.agentId,
     })
   );

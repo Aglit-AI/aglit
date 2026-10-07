@@ -6,7 +6,7 @@ const schemaPath=path.join(root,'packages/types/schema/tool-schemas/passwords/p1
 const original={...process.env};let io=0;
 class Storage {}
 class Base {get name(){return 'p1_passwords';} createErrorResult(text){return {isError:true,content:[{type:'text',text}]};}}
-let scope={workspaceId:'workspace',workspaceIdSource:'session'},assignments=[{agentId:'agent',primaryLaptopDeviceId:'device'}];
+let scope={workspaceId:'workspace',workspaceIdSource:'device'},assignments=[{agentId:'agent',primaryLaptopDeviceId:'device'}];
 const catalog={devices:[{descriptor:{deviceId:'device',platform:process.platform==='win32'?'win':'mac'},workspaceIds:['workspace']}],runtimeRegistrations:[]};
 const deps={
 tsyringe:{container:{resolve:()=>new Storage()}},
@@ -50,7 +50,7 @@ io=0;const response=await tool.execute(args,context);assert.equal(response.isErr
 test('local system lookup preserves persisted workspace and assigned employee restriction',async()=>{
 assert.equal((await result({website:'system'})).success,true);
 for(const ctx of [undefined,{agentId:'other-agent',sessionId:'session'}])assert.equal((await tool.execute({website:'system'},ctx))._meta.result.success,false);
-scope.workspaceIdSource='default';assert.equal((await result({website:'system'})).success,false);scope.workspaceIdSource='session';
+scope.workspaceIdSource='default';assert.equal((await result({website:'system'})).success,false);scope.workspaceIdSource='device';
 assignments=[];assert.equal((await result({website:'system'})).success,false);assignments=[{agentId:'agent',primaryLaptopDeviceId:'device'}];
 assert.equal((await result({website:'system',username:'other-user'})).success,false);
 });

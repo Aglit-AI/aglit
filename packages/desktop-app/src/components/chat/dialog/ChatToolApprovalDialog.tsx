@@ -151,7 +151,6 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
           sessionId,
           agentId: ownerScope?.agentId ?? approval.agentId,
           deviceId: ownerScope?.deviceId,
-          workspaceId: ownerScope?.workspaceId,
           title: taskTitle,
           ticketId,
           taskId,

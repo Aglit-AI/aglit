@@ -104,7 +104,6 @@ function roster(
     FileStorageManager: 'storage',
     RemoteAccessService: 'remote',
     resolveWorkspaceScope: async (_storage: unknown, input: any) => ({
-      workspaceId: input.workspaceId || 'workspace',
       workspaceIdSource,
     }),
     getDeviceId: () => {
@@ -269,7 +268,6 @@ test('fresh oversight reads only current capacity, without historical receipts o
 test('cached roster is a bounded recent summary and does not create or update tasks', async () => {
   const references = Array.from({ length: 35 }, (_, i) => ({
     delegation: {
-      workspaceId: 'workspace',
       managerEmployeeId: 'manager',
       sourceDeviceId: 'manager-laptop',
       employeeId: 'worker',

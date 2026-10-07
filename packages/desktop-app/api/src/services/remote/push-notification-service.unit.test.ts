@@ -278,13 +278,13 @@ describe('PushNotificationService notification image resolution', () => {
     try {
       const resolved = (service as any).resolveLocalImageSource(
         '/session-assets/aglit-agle-agent/session-relative/proof.png',
-        { deviceId: 'desktop-1', workspaceId: 'workspace-1' }
+        { deviceId: 'desktop-1',  }
       );
 
       expect(resolved).toMatchObject({
         localPath: proofPath,
         notificationAssetBaseUrl: 'https://console.aglit.ai/remote-access/api',
-        notificationAssetRoutingQuery: 'deviceId=desktop-1&workspaceId=workspace-1',
+        notificationAssetRoutingQuery: "deviceId=desktop-1",
         mimeType: 'image/png',
       });
     } finally {
@@ -364,17 +364,17 @@ describe('PushNotificationService notification image resolution', () => {
     } as any;
     try {
       const source = (service as any).resolveLocalImageSource(
-        `https://console.aglit.ai/remote-access/api/session-assets/${agentId}/${sessionId}/${relativePath}?deviceId=desktop-1&workspaceId=workspace-1`
+        `https://console.aglit.ai/remote-access/api/session-assets/${agentId}/${sessionId}/${relativePath}?deviceId=desktop-1`
       );
       expect(source).toMatchObject({
         localPath,
         notificationAssetBaseUrl: 'https://console.aglit.ai/remote-access/api',
-        notificationAssetRoutingQuery: 'deviceId=desktop-1&workspaceId=workspace-1',
+        notificationAssetRoutingQuery: "deviceId=desktop-1",
       });
       const encryptedUrl = (service as any).createEncryptedNotificationImageUrl(device, source);
 
       expect(encryptedUrl).toMatch(
-        /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?deviceId=desktop-1&workspaceId=workspace-1&token=/
+        /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?deviceId=desktop-1&token=/
       );
     } finally {
       userDataPathSpy.mockRestore();
@@ -413,7 +413,6 @@ describe('PushNotificationService tool approval notifications', () => {
         approvalImage: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
         toolArgs: 'Action: type — Command: pnpm deploy:testflight',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
       }
     );
 
@@ -433,7 +432,6 @@ describe('PushNotificationService tool approval notifications', () => {
       autoDismiss: false,
       data: {
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
         deepLink: 'aglit-ai://employees/device-1/chats/session-1',
       },
     });
@@ -457,7 +455,6 @@ describe('PushNotificationService tool approval notifications', () => {
       proofImageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
       toolArgs: 'Action: type — Command: pnpm deploy:testflight',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       deepLink: 'aglit-ai://employees/device-1/chats/session-1',
     });
   });
@@ -486,7 +483,6 @@ describe('PushNotificationService tool approval notifications', () => {
         toolName: 'Terminal',
         approvalRequest: 'Can I deploy the build?',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
       }
     );
 
@@ -629,7 +625,6 @@ describe('PushNotificationService clarification notifications', () => {
         taskName: 'Deploy the mobile app',
         taskTicketId: 'AGLE-816',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
         imageUrl: '/session-assets/aglit-agle-agent/session-login/proofs/latest.png',
       }
     );
@@ -654,7 +649,6 @@ describe('PushNotificationService clarification notifications', () => {
         taskName: 'Deploy the mobile app',
         ticketId: 'AGLE-816',
         deviceId: 'device-1',
-        workspaceId: 'workspace-1',
       },
     });
     expect(sensitivePayload).toMatchObject({
@@ -665,7 +659,6 @@ describe('PushNotificationService clarification notifications', () => {
       taskName: 'Deploy the mobile app',
       taskTicketId: 'AGLE-816',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       proofImageUrl: '/session-assets/aglit-agle-agent/session-login/proofs/latest.png',
       deepLink:
         'aglit-ai://employees/device-1/chats/session-login?taskId=task-deploy&ticketId=AGLE-816',
@@ -968,11 +961,11 @@ describe('PushNotificationService session completed notifications', () => {
       ];
       expect(payload.data).toMatchObject({
         deviceId: 'remote-device-1',
-        deepLink: 'aglit-ai://session/aglit-agle-agent/session-1?deviceId=remote-device-1',
+        deepLink: 'aglit-ai://employees/remote-device-1/chats/session-1',
       });
       expect(sensitivePayload).toMatchObject({
         deviceId: 'remote-device-1',
-        deepLink: 'aglit-ai://session/aglit-agle-agent/session-1?deviceId=remote-device-1',
+        deepLink: 'aglit-ai://employees/remote-device-1/chats/session-1',
       });
     } finally {
       if (originalRemoteAccessDeviceId === undefined) {
@@ -1397,7 +1390,6 @@ describe('PushNotificationService todo completed notifications', () => {
       recipientName: 'Brian',
       message: 'Please check the preview.',
       deviceId: 'brian-device',
-      workspaceId: 'demo-workspace',
       ticketId: 'DEMO-20',
       allowedNotificationRecipientEmails: ['owner@aglit.ai'],
     });
@@ -1459,7 +1451,6 @@ describe('PushNotificationService todo completed notifications', () => {
       taskName: 'Finish notification proof',
       ticketId: 'AGLE-754',
       deviceId: 'remote-device-1',
-      workspaceId: 'workspace-1',
       sessionId: 'session-1',
       toolReason: 'Track the notification proof work requested by the user.',
       allowedNotificationRecipientEmails: ['owner@aglit.ai'] as string[],
@@ -1475,7 +1466,6 @@ describe('PushNotificationService todo completed notifications', () => {
       data: {
         taskId: 'task-1',
         deviceId: 'remote-device-1',
-        workspaceId: 'workspace-1',
         sessionId: 'session-1',
         deepLink: expectedDeepLink,
       },
@@ -1487,7 +1477,6 @@ describe('PushNotificationService todo completed notifications', () => {
       toolReason: 'Track the notification proof work requested by the user.',
       taskId: 'task-1',
       deviceId: 'remote-device-1',
-      workspaceId: 'workspace-1',
       sessionId: 'session-1',
       deepLink: expectedDeepLink,
     });
@@ -1544,7 +1533,6 @@ describe('PushNotificationService todo completed notifications', () => {
     const common = {
       taskName: 'Verify portal',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       allowedNotificationRecipientEmails: ['owner@aglit.ai'],
     };
 
@@ -1704,13 +1692,13 @@ describe('PushNotificationService todo completed notifications', () => {
       expect(payload.data).toMatchObject({
         deviceId: 'remote-device-1',
         deepLink:
-          'aglit-ai://session/aglit-agle-agent/session-1?deviceId=remote-device-1&ticketId=AGLE-903',
+          'aglit-ai://employees/remote-device-1/chats/session-1?ticketId=AGLE-903',
         proofImageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
       });
       expect(sensitivePayload).toMatchObject({
         deviceId: 'remote-device-1',
         deepLink:
-          'aglit-ai://session/aglit-agle-agent/session-1?deviceId=remote-device-1&ticketId=AGLE-903',
+          'aglit-ai://employees/remote-device-1/chats/session-1?ticketId=AGLE-903',
         proofImageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
       });
     } finally {
@@ -1744,7 +1732,6 @@ describe('PushNotificationService todo completed notifications', () => {
       taskTicketId: 'AGLE-904',
       taskName: 'Verify scoped proof',
       deviceId: 'remote-device-1',
-      workspaceId: 'workspace-1',
       imageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
     });
 
@@ -1764,7 +1751,6 @@ describe('PushNotificationService todo completed notifications', () => {
         agentId: 'aglit-agle-agent',
         sessionId: 'session-1',
         deviceId: 'remote-device-1',
-        workspaceId: 'workspace-1',
         deepLink: expectedDeepLink,
         toolExecutionId: 'iphone-execution-1',
         toolName: 'p1_iphone',
@@ -1776,7 +1762,6 @@ describe('PushNotificationService todo completed notifications', () => {
       toolExecutionId: 'iphone-execution-1',
       toolName: 'p1_iphone',
       deviceId: 'remote-device-1',
-      workspaceId: 'workspace-1',
       deepLink: expectedDeepLink,
       imageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
       proofImageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
@@ -1924,7 +1909,6 @@ describe('PushNotificationService todo completed notifications', () => {
             taskId: 'task-1277',
             ticketId: 'AGLE-1277',
             sessionId: 'session-1277',
-            workspaceId: 'workspace-1',
             deviceId: 'desktop-1',
           },
         },
@@ -1950,7 +1934,6 @@ describe('PushNotificationService todo completed notifications', () => {
           taskId: 'task-1277',
           ticketId: 'AGLE-1277',
           sessionId: 'session-1277',
-          workspaceId: 'workspace-1',
           remoteDeviceId: 'desktop-1',
         },
         targets: [

@@ -287,7 +287,6 @@ const readTodoSummaryContext = async (
 };
 
 type RecentSessionMetadata = SessionMetadata & {
-  workspaceId?: string;
   remoteAuth?: SessionContext['remoteAuth'];
 };
 
@@ -683,7 +682,6 @@ type ExtractedLLMInfo = {
   defaultStarred?: boolean;
   providerSettings: ProviderModelSettings;
   reasoningEffortOverride?: ProviderModelSettings['reasoningEffort'] | null;
-  workspaceId?: string;
   taskId?: string;
   ticketId?: string;
   ticketNumber?: number;
@@ -763,7 +761,6 @@ const buildRecentConversationCacheKey = (query: SessionHistoryQuery = {}): strin
     sortBy: query.sortBy ?? 'lastActivity',
     sortOrder: query.sortOrder ?? 'desc',
     includeHidden: query.includeHidden === true,
-    workspaceId: query.workspaceId ?? null,
     remoteAuthApiKey: query.remoteAuthApiKey ?? null,
     remoteAuthUserEmail: query.remoteAuthUserEmail ?? null,
   });
@@ -1408,12 +1405,9 @@ export class ChatHistoryService {
       includeMessages = false,
       includeToolExecutions = false,
       includeHidden = false,
-      workspaceId,
       remoteAuthApiKey,
       remoteAuthUserEmail,
     } = query;
-    const normalizedWorkspaceId =
-      typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : '';
     const normalizedRemoteAuthApiKey =
       typeof remoteAuthApiKey === 'string' && remoteAuthApiKey.trim().length > 0
         ? remoteAuthApiKey.trim().toLowerCase()
@@ -1437,7 +1431,6 @@ export class ChatHistoryService {
       await this.collectRecentSessionMetadataGroups(agentId, includeHidden, recentCandidateLimit)
     ).filter(metadataGroup =>
       this.matchesRecentMetadataFilters(metadataGroup, {
-        workspaceId: normalizedWorkspaceId,
         apiKeyFilter: normalizedRemoteAuthApiKey,
         userEmailFilter: normalizedRemoteAuthUserEmail,
       })
@@ -1931,20 +1924,10 @@ export class ChatHistoryService {
   private matchesRecentMetadataFilters(
     metadataGroup: RecentSessionMetadata[],
     filters: {
-      workspaceId: string;
       apiKeyFilter: string;
       userEmailFilter: string;
     }
   ): boolean {
-    if (filters.workspaceId) {
-      const workspaceMatches = metadataGroup.some(
-        metadata => metadata.workspaceId?.trim() === filters.workspaceId
-      );
-      if (!workspaceMatches) {
-        return false;
-      }
-    }
-
     if (!filters.apiKeyFilter && !filters.userEmailFilter) {
       return true;
     }
@@ -2471,10 +2454,6 @@ export class ChatHistoryService {
         ? options.sessionConfig
         : await readSessionConfigAsync(sessionPath);
     const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
-    const workspaceId =
-      typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
-        ? sessionConfig.workspaceId.trim()
-        : undefined;
     const taskId =
       typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim().length > 0
         ? sessionConfig.taskId.trim()
@@ -2518,7 +2497,6 @@ export class ChatHistoryService {
         hasTerminalData: false,
         hasToolUseData: false,
         hasConversationLog: hasSessionTimelineEntries(sessionPath),
-        ...(workspaceId ? { workspaceId } : {}),
         ...(remoteAuth ? { remoteAuth } : {}),
       };
     }
@@ -2566,7 +2544,6 @@ export class ChatHistoryService {
       hasTerminalData: terminalExists,
       hasToolUseData: toolUseExists,
       hasConversationLog: conversationExists,
-      ...(workspaceId ? { workspaceId } : {}),
       ...(remoteAuth ? { remoteAuth } : {}),
     };
   }
@@ -2866,7 +2843,6 @@ export class ChatHistoryService {
           : {}),
         ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
         ...(agentVersion ? { agentVersion } : {}),
-        ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
         ...(extractedInfo.defaultStarred ? { defaultStarred: true } : {}),
         ...(extractedInfo.taskId ? { taskId: extractedInfo.taskId } : {}),
         ...(extractedInfo.ticketId ? { ticketId: extractedInfo.ticketId } : {}),
@@ -3768,7 +3744,6 @@ ${toolsList}
         : {}),
       ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
       ...(agentVersion ? { agentVersion } : {}),
-      ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
       ...(extractedInfo.defaultStarred ? { defaultStarred: true } : {}),
       ...(taskId ? { taskId } : {}),
       ...(ticketId ? { ticketId } : {}),
@@ -6012,10 +5987,6 @@ ${toolsList}
       pickNonEmptyString(sessionMetadata?.requestedByEmail) ??
       pickNonEmptyString(remoteAuth?.userEmail);
     const requestedByEmail = requestedByEmailRaw?.toLowerCase();
-    const workspaceId =
-      typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
-        ? sessionConfig.workspaceId.trim()
-        : undefined;
     const taskId =
       typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim().length > 0
         ? sessionConfig.taskId.trim()
@@ -6125,7 +6096,6 @@ ${toolsList}
             ...(visionModel ? { visionModel } : {}),
           },
           ...(agentVersion ? { agentVersion } : {}),
-          ...(workspaceId ? { workspaceId } : {}),
           ...(taskId ? { taskId } : {}),
           ...(ticketId ? { ticketId } : {}),
           ...(ticketNumber ? { ticketNumber } : {}),
@@ -6211,7 +6181,6 @@ ${toolsList}
                   visionProvider,
                   visionModel,
                 },
-                ...(workspaceId ? { workspaceId } : {}),
                 ...(taskId ? { taskId } : {}),
                 ...(ticketId ? { ticketId } : {}),
                 ...(ticketNumber ? { ticketNumber } : {}),
@@ -6259,7 +6228,6 @@ ${toolsList}
               ...(visionProvider ? { visionProvider } : {}),
               ...(visionModel ? { visionModel } : {}),
             },
-            ...(workspaceId ? { workspaceId } : {}),
             ...(taskId ? { taskId } : {}),
             ...(ticketId ? { ticketId } : {}),
             ...(ticketNumber ? { ticketNumber } : {}),
@@ -6306,7 +6274,6 @@ ${toolsList}
         ...(visionProvider ? { visionProvider } : {}),
         ...(visionModel ? { visionModel } : {}),
       },
-      ...(workspaceId ? { workspaceId } : {}),
       ...(taskId ? { taskId } : {}),
       ...(ticketId ? { ticketId } : {}),
       ...(ticketNumber ? { ticketNumber } : {}),

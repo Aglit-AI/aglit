@@ -60,7 +60,6 @@ describe('createDefaultCloudflareRealtimeViewerBindings auth startup', () => {
       deviceId: 'device-1',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
 
     try {

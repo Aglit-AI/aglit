@@ -25,7 +25,6 @@ interface UseChatTitleRenameOptions {
   /** Agent ID for the session */
   agentId: string | null;
   deviceId?: string | null;
-  workspaceId?: string | null;
   /** Current session ID (from controller or props) */
   sessionId: string | null;
   /** Current session title to display */
@@ -66,7 +65,6 @@ interface UseChatTitleRenameResult {
 export function useChatTitleRename({
   agentId,
   deviceId: explicitDeviceId,
-  workspaceId: explicitWorkspaceId,
   sessionId,
   sessionTitle,
   reconnectSession: _reconnectSession,
@@ -85,16 +83,14 @@ export function useChatTitleRename({
       chat =>
         chat.sessionId === sessionId &&
         chat.agentId === agentId &&
-        (!explicitDeviceId || chat.deviceId === explicitDeviceId) &&
-        (!explicitWorkspaceId || chat.workspaceId === explicitWorkspaceId)
+        (!explicitDeviceId || chat.deviceId === explicitDeviceId)
     )
   );
   const conversation = useSessionConversationStore(state =>
     sessionId
-      ? explicitDeviceId && explicitWorkspaceId
+      ? explicitDeviceId
         ? selectScopedConversation(state.conversations, sessionId, {
             deviceId: explicitDeviceId,
-            workspaceId: explicitWorkspaceId,
             agentId,
           })
         : state.conversations[sessionId]
@@ -107,12 +103,8 @@ export function useChatTitleRename({
     explicitDeviceId ??
     descriptor?.deviceId ??
     (typeof context?.deviceId === 'string' ? context.deviceId : undefined);
-  const workspaceId =
-    explicitWorkspaceId ??
-    descriptor?.workspaceId ??
-    (typeof context?.workspaceId === 'string' ? context.workspaceId : undefined);
   const updateTask = useUpdateTask(
-    deviceId && workspaceId ? { deviceId, workspaceId, agentId: agentId ?? undefined } : undefined
+    deviceId ? { deviceId, agentId: agentId ?? undefined } : undefined
   );
   const [optimisticSessionTitle, setOptimisticSessionTitle] = useState<string | null>(null);
   const displaySessionTitle = optimisticSessionTitle ?? sessionTitle;
@@ -180,7 +172,6 @@ export function useChatTitleRename({
         if (agentId)
           propagateChatTitle(targetSessionId, agentId, trimmedTitle, taskId, {
             deviceId,
-            workspaceId,
           });
         void refreshSessionHistory(undefined, agentId ?? undefined, undefined, {
           force: true,

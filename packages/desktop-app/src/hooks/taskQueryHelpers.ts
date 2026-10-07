@@ -3,16 +3,8 @@ import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 export const taskKeys = {
   all: ['tasks'] as const,
   listPrefix: () => [...taskKeys.all, 'list'] as const,
-  list: (workspaceId?: string | null, agentId?: string | null, deviceId?: string | null) =>
-    workspaceId && workspaceId.trim().length > 0
-      ? ([
-          ...taskKeys.all,
-          'list',
-          workspaceId.trim(),
-          agentId?.trim() || 'any-agent',
-          deviceId?.trim() || 'any-device',
-        ] as const)
-      : ([
+  list: (agentId?: string | null, deviceId?: string | null) =>
+       ([
           ...taskKeys.all,
           'list',
           agentId?.trim() || 'any-agent',

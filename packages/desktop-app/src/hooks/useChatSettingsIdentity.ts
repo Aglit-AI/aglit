@@ -10,7 +10,6 @@ export function useChatSettingsIdentity(scope: {
   sessionId?: string | null;
   taskId?: string | null;
   agentId?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
 }) {
   const conversation = useSessionConversationStore(state =>
@@ -18,7 +17,7 @@ export function useChatSettingsIdentity(scope: {
       ? undefined
       : scope.agentId
         ? selectScopedConversation(state.conversations, scope.sessionId, scope)
-        : scope.deviceId || scope.workspaceId
+        : scope.deviceId
           ? selectEmployeeConversation(state.conversations, scope.sessionId, scope)
           : state.conversations[scope.sessionId]
   );

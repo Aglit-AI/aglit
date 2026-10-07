@@ -4,7 +4,6 @@ test("returning from Mike chat clears the session while retaining the entire own
     buildRemoteChatReturnRoute({
       agentId: " mike ",
       deviceId: " mike-device ",
-      workspaceId: " team ",
     }),
   ).toEqual({
     view: "new-chat",
@@ -12,7 +11,6 @@ test("returning from Mike chat clears the session while retaining the entire own
     agentId: "mike",
     sessionInitAgentId: "mike",
     deviceId: "mike-device",
-    workspaceId: "team",
   });
 });
 test("returning to tasks retains the same scope and does not invent an owner", () => {
@@ -22,6 +20,5 @@ test("returning to tasks retains the same scope and does not invent an owner", (
     agentId: null,
     sessionInitAgentId: null,
     deviceId: null,
-    workspaceId: null,
   });
 });

@@ -19,7 +19,7 @@ beforeEach(() => {
   for (const key of Object.keys(mockConversations)) delete mockConversations[key];
 });
 it('reads a hydrated remote chat using its exact owner when it has no dock descriptor', () => {
-  const scope = { deviceId: 'owner-device', workspaceId: 'team', agentId: 'agle' };
+  const scope = { deviceId: 'owner-device',  agentId: 'agle' };
   mockScopedConversationLookup.mockImplementation((id, requestedScope) =>
     id === 'chat' && JSON.stringify(requestedScope) === JSON.stringify(scope)
       ? { id, agentId: 'agle', sessionContext: scope }
@@ -30,9 +30,9 @@ it('reads a hydrated remote chat using its exact owner when it has no dock descr
   expect(readSessionRequestBinding('chat', { ...scope, deviceId: 'other-device' })).toBeNull();
 });
 it('selects only the explicit saved owner when session IDs collide', () => {
-  const scope = { deviceId: 'two', workspaceId: 'team', agentId: 'agle' };
+  const scope = { deviceId: 'two',  agentId: 'agle' };
   mockChats.push(
-    { sessionId: 'chat', deviceId: 'one', workspaceId: 'team', agentId: 'agle' },
+    { sessionId: 'chat', deviceId: 'one',  agentId: 'agle' },
     { sessionId: 'chat', ...scope }
   );
   expect(readSessionRequestBinding('chat', scope)).toMatchObject(scope);
@@ -42,7 +42,6 @@ it('pins messages, tool calls, history and assets to the upfront persisted bindi
     sessionId: 'chat',
     agentId: 'mike',
     deviceId: 'mike-device',
-    workspaceId: 'team',
   });
   for (const route of [
     '/chats/chat',
@@ -83,11 +82,11 @@ it('honors an explicit owner when an old dock descriptor has no device and histo
 });
 it('requires explicit scope instead of choosing the first colliding owner', () => {
   mockChats.push(
-    { sessionId: 'collision', deviceId: 'one', workspaceId: 'team' },
-    { sessionId: 'collision', deviceId: 'two', workspaceId: 'team' }
+    { sessionId: 'collision', deviceId: 'one',  },
+    { sessionId: 'collision', deviceId: 'two',  }
   );
   expect(() => readSessionRequestBinding('collision')).toThrow('Explicit chat scope');
   expect(
-    bindSessionRequestDevice('/chats/collision?deviceId=two&workspaceId=team', 'collision')
-  ).toBe('/chats/collision?deviceId=two&workspaceId=team');
+    bindSessionRequestDevice("/chats/collision?deviceId=two", 'collision')
+  ).toBe("/chats/collision?deviceId=two");
 });

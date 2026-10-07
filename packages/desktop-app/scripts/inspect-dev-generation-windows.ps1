@@ -1,6 +1,7 @@
 param(
-  [Parameter(Mandatory=$true)][ValidateSet('inventory','validate')][string]$Action,
-  [string]$Candidate
+  [Parameter(Mandatory=$true)][ValidateSet('inventory','validate','launcher')][string]$Action,
+  [string]$Candidate,
+  [int]$ProcessId
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -101,7 +102,26 @@ namespace Aglit {
 '@
 }
 $references = @()
-if ($Action -eq 'inventory') {
+if ($Action -eq 'launcher') {
+  if ($ProcessId -le 0) { throw 'Exact launcher PID is required.' }
+  $rows = @(Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop)
+  if ($rows.Count -gt 1) { throw 'Ambiguous launcher process.' }
+  $launcher = $null
+  if ($rows.Count -eq 1) {
+    $row = $rows[0]
+    if (-not $row.CreationDate -or -not $row.ExecutablePath -or -not $row.CommandLine) {
+      throw 'Launcher process ownership unavailable; cleanup deferred.'
+    }
+    $launcher = [pscustomobject]@{
+      pid=[int]$row.ProcessId
+      executablePath=[string]$row.ExecutablePath
+      commandLine=[string]$row.CommandLine
+      createdAt=$row.CreationDate.ToUniversalTime().ToString('o')
+    }
+  }
+  [pscustomobject]@{complete=$true;references=@();launcher=$launcher} | ConvertTo-Json -Depth 3 -Compress
+  exit 0
+} elseif ($Action -eq 'inventory') {
   $rows = @(Get-CimInstance Win32_Process -ErrorAction Stop)
   if (-not $rows.Count) { throw 'Process inventory unavailable; cleanup deferred.' }
   foreach ($row in $rows) {

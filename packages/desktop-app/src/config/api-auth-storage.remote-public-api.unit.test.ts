@@ -3,6 +3,8 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteSessionId,
+  getRemoteSessionBinding,
+  setRemoteSessionBinding,
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
   setPublicChatAuthSessionId,
   setRemoteSessionToken,
@@ -11,9 +13,8 @@ import {
 jest.mock('../stores/remoteScopeStore', () => ({
   useRemoteScopeStore: {
     getState: () => ({
-      activeContext: { workspaceId: 'workspace-test' },
+      activeContext: {  },
       enabled: true,
-      workspaceId: 'workspace-test',
     }),
   },
 }));
@@ -30,7 +31,6 @@ jest.mock('./remote-route-paths', () => ({
 jest.mock('./remote-runtime', () => ({
   getRemoteRuntime: jest.fn(() => ({
     enabled: true,
-    workspaceId: 'workspace-test',
     apiBasePath: '/remote-access/api',
     authReady: true,
   })),
@@ -38,6 +38,21 @@ jest.mock('./remote-runtime', () => ({
 }));
 
 describe('remote public API auth headers', () => {
+  it('binds credentials to employee, client and session without a workspace selector', () => {
+    const binding = {
+      version: 1 as const,
+      deviceId: 'device-test',
+      clientInstanceId: 'client-test',
+      sessionId: 'session-test',
+      sessionToken: 'token-test',
+    };
+    setRemoteSessionBinding(binding);
+    expect(getRemoteSessionBinding()).toEqual(binding);
+    setRemoteSessionBinding({ ...binding,  });
+    expect(getRemoteSessionBinding()).toEqual(binding);
+    localStorage.setItem('aglit.remoteSession.binding.v1', JSON.stringify({ ...binding, deviceId: '' }));
+    expect(getRemoteSessionBinding()).toBeNull();
+  });
   beforeEach(() => {
     window.history.replaceState({}, '', '/employees/device-test/chats');
     document.cookie = 'aglit_public_chat_session=; Max-Age=0; path=/';

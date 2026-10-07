@@ -18,7 +18,6 @@ import {
 
 import { RuntimeApiEndpoint, WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { useTypedTranslation } from '../../../i18n';
 import {
   deriveStreamTargetHints,
@@ -74,7 +73,6 @@ interface UseLiveStreamUIOptions {
   initialActiveStreamId?: string | null;
   sessionId: string | null;
   agentId: string | null;
-  workspaceId?: string | null;
   isOpen: boolean;
   liveStreams: LiveStream[];
   orderedStreams: LiveStream[];
@@ -123,7 +121,6 @@ export function useLiveStreamUI({
   initialActiveStreamId = null,
   sessionId,
   agentId,
-  workspaceId = null,
   isOpen,
   liveStreams,
   orderedStreams,
@@ -720,8 +717,7 @@ export function useLiveStreamUI({
       try {
         const state = await getRuntimeAPI().getLiveStreamState(
           targetSessionId,
-          targetAgentId,
-          workspaceId ?? undefined
+          targetAgentId
         );
         if (cancelled || !state || typeof state !== 'object') {
           return;
@@ -805,7 +801,6 @@ export function useLiveStreamUI({
     isPublicLayout,
     normalizePublicStateStream,
     sessionId,
-    workspaceId,
     isUsablePublicPreferredStream,
   ]);
 
@@ -1445,19 +1440,15 @@ export function useLiveStreamUI({
         if (isPublicLayout) {
           setStartingPublicDesktopStream(true);
           setPublicDesktopStreamError(null);
-          const workspaceScopedRemote = Boolean(getRemoteRuntime().workspaceId);
           if (
-            !workspaceScopedRemote &&
             publicDesktopAuthPrimedSessionRef.current !== targetSessionId
           ) {
             try {
-              await getRuntimeAPI().checkAuth(targetSessionId, workspaceId ?? undefined);
+              await getRuntimeAPI().checkAuth(targetSessionId);
               publicDesktopAuthPrimedSessionRef.current = targetSessionId;
             } catch (error) {
               console.warn('[useLiveStreamUI] Failed to prime workspace session auth:', error);
             }
-          } else if (workspaceScopedRemote) {
-            publicDesktopAuthPrimedSessionRef.current = targetSessionId;
           }
         }
 
@@ -1502,8 +1493,7 @@ export function useLiveStreamUI({
             try {
               const state = await getRuntimeAPI().getLiveStreamState(
                 targetSessionId,
-                targetAgentId,
-                workspaceId ?? undefined
+                targetAgentId
               );
               if (!state || typeof state !== 'object') {
                 return null;
@@ -1614,8 +1604,7 @@ export function useLiveStreamUI({
           try {
             const state = await getRuntimeAPI().getLiveStreamState(
               targetSessionId,
-              targetAgentId,
-              workspaceId ?? undefined
+              targetAgentId
             );
             if (state && typeof state === 'object') {
               const runningDesktopStream =
@@ -1683,7 +1672,6 @@ export function useLiveStreamUI({
       streamMessages.desktopAccessUnavailable,
       streamMessages.unableStartDesktopStream,
       streamMessages.unableStartDesktopStreamAskAgent,
-      workspaceId,
     ]
   );
 

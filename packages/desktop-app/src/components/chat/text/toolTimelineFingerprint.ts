@@ -1,5 +1,9 @@
-import { taskAssignmentSignature } from '../../../utils/taskAssignmentSignature';
 import type { ToolExecutionRecord } from '@aglit-ai/types';
+
+import {
+  taskAssignmentSignature,
+  taskMessageSignature,
+} from '../../../utils/taskAssignmentSignature';
 import { resolveToolPreviewMetadata } from '../utils/toolPreview';
 
 export const fingerprintToolRecord = (tool: ToolExecutionRecord | undefined): string => {
@@ -25,5 +29,9 @@ export const fingerprintToolRecord = (tool: ToolExecutionRecord | undefined): st
     metadata.waitingForUserResolved === true ? '1' : '0',
     metadata.isExecuting === true ? '1' : '0',
     taskAssignmentSignature(resolveToolPreviewMetadata(tool)?.employeeTask),
+    taskMessageSignature(
+      resolveToolPreviewMetadata(tool)?.taskMessage,
+      resolveToolPreviewMetadata(tool)?.navigation
+    ),
   ].join(':');
 };
