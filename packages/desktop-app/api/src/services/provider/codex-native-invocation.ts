@@ -150,15 +150,29 @@ export class CodexNativeConversation {
             throw new Error('Pending native user input belongs to a different thread');
           this.reconciled.set(entry.idempotencyKey!, entry.message);
         }
-      const input: any[] = [{ type: 'text', text: this.options.input.prompt, text_elements: [] }];
-      if (this.options.input.imagePath) {
-        input.push({ type: 'localImage', path: this.options.input.imagePath });
+      if (
+        resumed &&
+        !this.options.input.imagePath &&
+        this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length
+      ) {
+        // The resumed prompt is a continuation trigger. Let the oldest pending
+        // request start inference instead of racing a generic continuation turn.
+        // Reuse the durable before-send boundary and exact confirmation protocol.
+        await this.deliverFollowUps();
+        if (this.stopped) return;
+        if (!this.turnId) throw new Error('Pending native user input did not start a turn');
+      } else {
+        // Initial requests and explicit image input still need their own prompt.
+        const input: any[] = [{ type: 'text', text: this.options.input.prompt, text_elements: [] }];
+        if (this.options.input.imagePath) {
+          input.push({ type: 'localImage', path: this.options.input.imagePath });
+        }
+        const started = await this.request('turn/start', {
+          threadId: this.threadId,
+          input,
+        });
+        this.turnId = started.turn.id;
       }
-      const started = await this.request('turn/start', {
-        threadId: this.threadId,
-        input,
-      });
-      this.turnId = started.turn.id;
       this.poll = setInterval(() => void this.deliverFollowUps(), 100);
       this.poll.unref?.();
       await this.deliverFollowUps();
