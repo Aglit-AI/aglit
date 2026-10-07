@@ -3327,8 +3327,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     handleLoginSuccess,
     handleRemoteHeaderDeviceDelete,
     handleRemoteHeaderDeviceSelect,
-    handleRemoteHeaderDeviceWorkspaceSelect,
-    handleRemoteHeaderWorkspaceSelect,
     refreshRemoteHeaderDevices,
     handleRetry,
     retryLabel,
