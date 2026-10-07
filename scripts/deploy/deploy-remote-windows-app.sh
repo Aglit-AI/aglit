@@ -869,6 +869,9 @@ run_timed "upload-install-helper" run_scp "$REMOTE_INSTALL_SCRIPT" "${SSH_HOST}:
 run_timed "upload-deployment-cleanup" run_scp "$ROOT_DIR/scripts/deploy/remove-managed-windows-deployments.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/remove-managed-windows-deployments.ps1}"
 echo "Uploading managed Windows host runner to ${SSH_HOST}:${HOST_RUNNER_SCRIPT_PATH}"
 run_timed "upload-host-runner" run_scp "$REMOTE_HOST_RUNNER_SCRIPT" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH}"
+for recovery_script in managed-vm-recovery.cjs install-managed-vm-recovery.cjs; do
+  run_timed "upload-vm-recovery" run_scp "$ROOT_DIR/scripts/deploy/$recovery_script" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH/run-managed-windows-install-host.ps1/$recovery_script}"
+done
 echo "Uploading managed Windows install config to ${SSH_HOST}:${HOST_CONFIG_PATH}"
 run_timed "upload-install-config" run_scp "$LOCAL_CONFIG_PATH" "${SSH_HOST}:${HOST_CONFIG_SCP_PATH}"
 

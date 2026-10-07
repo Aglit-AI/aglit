@@ -73,8 +73,10 @@ import { matchManagedDeviceRealtimeAuthRoute } from './remote-access/realtime-ha
 import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/worker-app';
 import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite';
 import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
+import { authenticateVmRestartRequest } from './vm-restart-auth';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+  VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
   USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
@@ -350,6 +352,23 @@ const authenticateManagedDeviceRealtimeRequest = async (
 const requireApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
+    const recovery = await authenticateVmRestartRequest(c.req.raw);
+    if (recovery instanceof Response) return recovery;
+    if (recovery) {
+      if (!c.env.VM_RESTART_STATE) return c.json({ error: 'Recovery queue unavailable' }, 503);
+      // Exact signed operations terminate at the control plane, before guest proxying.
+      const response = await c.env.VM_RESTART_STATE
+        .get(c.env.VM_RESTART_STATE.idFromName(recovery.deviceId))
+        .fetch('https://vm-recovery.internal/' + recovery.operation, {
+          method: 'POST',
+          body: JSON.stringify({ ...recovery.body, device_id: recovery.deviceId, source_device_id: recovery.sourceDeviceId,
+            nonce: recovery.nonce, nonceExpiresAt: recovery.nonceExpiresAt }),
+          signal: AbortSignal.timeout(5000) as unknown as import('@cloudflare/workers-types').AbortSignal,
+        });
+      return new Response(response.body as unknown as BodyInit, {
+        status: response.status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      });
+    }
     const hasManagedDeviceSignature =
       Boolean(c.req.header('x-aglit-device-id')?.trim()) &&
       Boolean(c.req.header('x-aglit-request-signature')?.trim());
@@ -751,6 +770,11 @@ app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.get('/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
 app.on('HEAD', '/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
 app.post('/api/demo-requests', handleDemoRequest);
+// Recovery is executed by the consolidated signed boundary; handlers fail closed
+// if that boundary ever stops recognizing the route.
+app.post('/api/device-recovery/restarts', c => c.json({ error: 'Device signature required' }, 401));
+app.post('/api/device-recovery/poll', c => c.json({ error: 'Device signature required' }, 401));
+app.post('/api/device-recovery/result', c => c.json({ error: 'Device signature required' }, 401));
 
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
@@ -1219,6 +1243,7 @@ app.onError((err, c) => {
 });
 
 export default app;
+export { VmRestartState } from './vm-restart-state';
 export { UserChatStarState } from './chat-star-state';
 export { TeamAccessDurableObject as TeamAccessState } from './team-access-durable-object';
 
