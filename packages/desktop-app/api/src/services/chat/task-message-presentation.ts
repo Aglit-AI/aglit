@@ -1,4 +1,9 @@
-import type { MessageOrigin, ToolResultMeta } from '@aglit-ai/types';
+import type {
+  ConversationLogEntry,
+  MessageOrigin,
+  SessionMessage,
+  ToolResultMeta,
+} from '@aglit-ai/types';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -41,6 +46,28 @@ export function buildTaskMessagePresentation(
       deviceId: destination.deviceId,
       workspaceId: destination.workspaceId,
     },
+  };
+}
+
+/** A delivered message remains a conversation card outside the bounded tool window. */
+export function projectTaskMessageTimelineEntry(
+  entry: ConversationLogEntry,
+  sessionId: string,
+  agentId: string
+): SessionMessage | undefined {
+  if (entry.role !== 'tool' || entry.metadata?.isExecuting === true) return undefined;
+  const presentation = projectTaskMessagePresentation(entry.metadata);
+  const receipt = record(presentation.taskMessage);
+  if (!receipt.message || typeof entry.tool_use_id !== 'string') return undefined;
+  return {
+    id: `${sessionId}:${agentId}:task-message:${entry.tool_use_id}`,
+    sessionId,
+    role: 'system',
+    content: `${receipt.senderName} says to ${receipt.destinationLabel}: ${receipt.message}`,
+    timestamp: new Date(entry.timestamp),
+    toolUseId: entry.tool_use_id,
+    messageType: 'message',
+    metadata: { source: 'task_message', ...presentation },
   };
 }
 

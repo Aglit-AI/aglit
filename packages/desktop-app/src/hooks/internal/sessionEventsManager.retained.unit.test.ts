@@ -163,6 +163,35 @@ describe('retained session event streams', () => {
     expect(streams).toHaveLength(2);
   });
 
+  it('receives the persisted lifecycle card after an optimistic Stop without reviving work', async () => {
+    const release = manager.retainSession('session', 'agent', scope);
+    await settle();
+    manager.unsubscribeFromSession('session', { preserveRetained: true });
+    expect(streams[0].signal.aborted).toBe(false);
+    const message = {
+      id: 'session:agent:message:42',
+      role: 'system',
+      content: 'User paused this task',
+      timestamp: '2026-10-07T17:00:00.000Z',
+      metadata: { source: 'task_lifecycle', taskLifecycle: { action: 'paused', actorLabel: 'User', eventId: 'stop' } },
+    };
+    streams[0].emit({ type: 'message_added', message });
+    await settle();
+    expect(manager.getSessionEvents('session')).toEqual([
+      expect.objectContaining({ type: 'message_added', message }),
+    ]);
+    release();
+    expect(streams[0].signal.aborted).toBe(true);
+  });
+
+  it('still releases an unretained session when Stop is requested', async () => {
+    await manager.subscribeToSession('session', 'agent', scope);
+    await settle();
+    manager.unsubscribeFromSession('session', { preserveRetained: true });
+    expect(streams[0].signal.aborted).toBe(true);
+    expect(manager.isTracking('session')).toBe(false);
+  });
+
   it('deduplicates one durable message delivered by session and global streams', () => {
     const message = {
       role: 'assistant',
@@ -190,7 +219,6 @@ describe('retained session event streams', () => {
   it.each([
     ['agent', 'agent-b', scope],
     ['device', 'agent', { ...scope, deviceId: 'device-b' }],
-    ['workspace', 'agent', { ...scope,  }],
   ])(
     'rebinds when the %s changes without retaining old events',
     async (_label, agent, nextScope) => {

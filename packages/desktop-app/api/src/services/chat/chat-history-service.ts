@@ -1,4 +1,5 @@
 import { providerMessageType } from './provider-message-type';
+import { projectTaskMessageTimelineEntry } from './task-message-presentation';
 import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
 import {
   projectTaskAssignmentPresentation,
@@ -839,6 +840,12 @@ const isTimelinePrimaryCard = (message: SessionMessage): boolean => {
     message.metadata && typeof message.metadata === 'object'
       ? (message.metadata as Record<string, unknown>)
       : {};
+  if (
+    message.role === 'system' &&
+    (metadata.source === 'task_lifecycle' || metadata.source === 'task_message')
+  ) {
+    return true;
+  }
   if (
     metadata.fromTodoCompletedTool === true ||
     metadata.source === 'todo_completed' ||
@@ -4605,7 +4612,7 @@ ${toolsList}
         return isDisplayableHiddenUserEntry(entry);
       }
       if (entry.role === 'tool') {
-        return false;
+        return Boolean(projectTaskMessageTimelineEntry(entry, sessionId, agentId));
       }
       if (entry.role === 'assistant') {
         return sanitizeRecoveryScaffoldContent(entry.content ?? '').trim().length > 0;
@@ -4616,6 +4623,12 @@ ${toolsList}
       return true;
     };
     const isPrimaryTimelineLogEntry = (entry: ConversationLogEntry): boolean => {
+      if (
+        !this.isConversationEntryHidden(entry) &&
+        projectTaskMessageTimelineEntry(entry, sessionId, agentId)
+      ) {
+        return true;
+      }
       if (this.extractCompletedSpeakText(entry) !== null) {
         return true;
       }
@@ -4623,6 +4636,9 @@ ${toolsList}
         return false;
       }
       if (entry.role === 'user') {
+        return true;
+      }
+      if (entry.role === 'system' && entry.metadata?.source === 'task_lifecycle') {
         return true;
       }
       if (entry.role !== 'assistant') {
@@ -4682,6 +4698,13 @@ ${toolsList}
         // Keep the append-only source intact, but never project that orchestration prompt into UI.
         // The actual follow-up was persisted separately and remains visible.
         if (isSyntheticChatHistoryReplay(entry)) {
+          continue;
+        }
+        const taskMessage = !this.isConversationEntryHidden(entry)
+          ? projectTaskMessageTimelineEntry(entry, sessionId, agentId)
+          : undefined;
+        if (taskMessage) {
+          messages.push(taskMessage);
           continue;
         }
         const speakContent = this.extractCompletedSpeakText(entry);
