@@ -1468,7 +1468,7 @@ class SessionEventsManager {
         asString(messageMetadata?.model) ||
         asString(messageMetadata?.chatModel);
 
-      if (role) {
+      if (role === 'user' || role === 'assistant') {
         analyticsService.trackMessage({
           role,
           provider,
@@ -1699,7 +1699,10 @@ class SessionEventsManager {
   /**
    * Stop tracking events for a session and delete all data
    */
-  unsubscribeFromSession(sessionId: string): void {
+  unsubscribeFromSession(sessionId: string, options?: { preserveRetained?: boolean }): void {
+    // An explicit Stop ends provider work, but a visible chat still needs its
+    // persisted task lifecycle receipt and subsequent history updates.
+    if (options?.preserveRetained && this.retainedSessions.get(sessionId)?.count) return;
     sessionEventsDebugLog(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
 
     // Cancel async auth/setup work before it can install a late subscription.

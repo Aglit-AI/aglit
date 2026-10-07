@@ -131,7 +131,7 @@ export const navigateEmployeeChatLink = (
     !route.deviceId ||
     !route.sessionId ||
     url.hash ||
-    [...url.searchParams.keys()].some(key => !['workspaceId', 'mode', 'taskId'].includes(key))
+    [...url.searchParams.keys()].some(key => !['mode', 'taskId'].includes(key))
   ) {
     return false;
   }

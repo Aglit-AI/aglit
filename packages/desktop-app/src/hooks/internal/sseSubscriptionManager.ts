@@ -734,7 +734,7 @@ class SSESubscriptionManager {
       agentId: session?.agentId,
       stoppedAt,
     });
-    sessionEventsManager.unsubscribeFromSession(sessionId);
+    sessionEventsManager.unsubscribeFromSession(sessionId, { preserveRetained: true });
     if (!options?.suppressEnded) {
       this.markSessionEnded(sessionId);
     }

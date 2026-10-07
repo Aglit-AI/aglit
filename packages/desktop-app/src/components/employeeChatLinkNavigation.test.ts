@@ -251,6 +251,8 @@ describe('employee chat Markdown link click', () => {
       { href: chatPath, target: '_blank' },
       { href: 'https://other.example/employees/device-new/chats/session-new' },
       { href: `${chatPath}?unknown=1` },
+      { href: `${chatPath}?workspaceId=legacy-workspace` },
+      { href: `${chatPath}?workspace_id=legacy-workspace` },
       { href: `${chatPath}#message` },
       { href: 'http://[' },
     ];
