@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { pruneDevGenerations } = require('./prune-dev-generations');
+const { pruneDevGenerations, referenced, runtimeStatePaths } = require('./prune-dev-generations');
 
 test('collects unused builds but preserves open runtimes, rollback builds and embedded session data', () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dev-retention-')));
@@ -55,18 +55,197 @@ test('preserves an adopted controller referenced by the active launcher', () => 
   try {
     const old = path.join(root, '00000000-0000-0000-0000-000000000001');
     const recent = path.join(root, '00000000-0000-0000-0000-000000000002');
-    for (const dir of [old, recent]) fs.mkdirSync(path.join(dir, 'desktop-app'), { recursive: true });
+    for (const dir of [old, recent])
+      fs.mkdirSync(path.join(dir, 'desktop-app'), { recursive: true });
     fs.utimesSync(old, 1, 1);
     const result = pruneDevGenerations(root, {
       apply: true,
       keep: 1,
       now: Date.now(),
       getReferences: () => '',
-      getControllerReference: () => path.join(old, 'desktop-app', 'electron', 'runtime-supervisor.js'),
+      getControllerReference: () =>
+        path.join(old, 'desktop-app', 'electron', 'runtime-supervisor.js'),
     });
     assert.equal(result[1].reason, 'runtime-reference');
     assert.equal(fs.existsSync(old), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('protects exact cwd, lsof records and platform-normalized paths without matching siblings', () => {
+  assert.equal(referenced('/tmp/generation', '/tmp/generation'), true);
+  assert.equal(referenced('n/tmp/generation\n', '/tmp/generation'), true);
+  assert.equal(referenced('cwd=/tmp/generation\n', '/tmp/generation'), true);
+  assert.equal(referenced('/tmp/generation-other/runtime/node', '/tmp/generation'), false);
+  assert.equal(referenced('/other/tmp/generation/runtime/node', '/tmp/generation'), false);
+  const windows = 'C:\\Builds\\Generation';
+  assert.equal(referenced('c:/builds/generation/runtime/node.exe', windows, 'win32'), true);
+  assert.equal(referenced(JSON.stringify({ path: windows }), windows, 'win32'), true);
+  assert.equal(referenced('C:\\Builds\\Generation-other', windows, 'win32'), false);
+});
+
+test('uses owning Windows roaming state and refuses an unknown state location', () => {
+  assert.deepEqual(runtimeStatePaths('win32', { APPDATA: 'C:\\Users\\Test\\AppData\\Roaming' }), [
+    'C:\\Users\\Test\\AppData\\Roaming\\Aglit AI\\deploy\\runtime-generations.json',
+    'C:\\Users\\Test\\AppData\\Roaming\\Aglit AI (Dev)\\deploy\\runtime-generations.json',
+  ]);
+  assert.throws(() => runtimeStatePaths('win32', {}), /state location unknown/);
+  assert.equal(
+    runtimeStatePaths('win32', {
+      APPDATA: 'C:\\Users\\Test\\AppData\\Roaming',
+      AGLIT_USER_DATA_PATH: 'C:\\Apps\\Own Data',
+    }).at(-1),
+    'C:\\Apps\\Own Data\\deploy\\runtime-generations.json'
+  );
+  assert.throws(
+    () => runtimeStatePaths('win32', { APPDATA: 'C:\\AppData' }, '', ['relative']),
+    /must be absolute/
+  );
+});
+
+function fixture(run) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dev-retention-')));
+  const old = path.join(root, '00000000-0000-0000-0000-000000000001');
+  const recent = path.join(root, '00000000-0000-0000-0000-000000000002');
+  try {
+    for (const dir of [old, recent]) fs.mkdirSync(path.join(dir, 'runtime'), { recursive: true });
+    fs.utimesSync(old, 1, 1);
+    run({
+      root,
+      old,
+      options: {
+        apply: true,
+        keep: 1,
+        getReferences: () => '',
+        getControllerReference: () => '',
+        getDurableReferences: () => '',
+        validateCandidate: () => {},
+      },
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('a durable supervisor pin acquired after inventory preserves the old build', () => {
+  fixture(({ root, old, options }) => {
+    let scans = 0;
+    const results = pruneDevGenerations(root, {
+      ...options,
+      getDurableReferences: () => (++scans === 1 ? '' : JSON.stringify({ path: old })),
+    });
+    assert.equal(results[1].reason, 'runtime-reference-recheck');
+    assert.equal(fs.existsSync(old), true);
+  });
+});
+
+test('failed runtime or durable inventory refuses removal', () => {
+  fixture(({ root, old, options }) => {
+    assert.throws(
+      () =>
+        pruneDevGenerations(root, {
+          ...options,
+          getReferences: () => {
+            throw new Error('inventory unavailable');
+          },
+        }),
+      /inventory unavailable/
+    );
+    let scans = 0;
+    assert.throws(
+      () =>
+        pruneDevGenerations(root, {
+          ...options,
+          getDurableReferences: () => {
+            if (++scans > 1) throw new Error('state unreadable');
+            return '';
+          },
+        }),
+      /state unreadable/
+    );
+    assert.equal(fs.existsSync(old), true);
+  });
+});
+
+test('locked native dependency protects the complete generation before removal', () => {
+  fixture(({ root, old, options }) => {
+    fs.writeFileSync(path.join(old, 'runtime', 'node.exe'), 'locked fixture');
+    const results = pruneDevGenerations(root, {
+      ...options,
+      validateCandidate: () => {
+        throw new Error('locked dependency');
+      },
+    });
+    assert.equal(results[1].reason, 'locked-or-inaccessible-dependency');
+    assert.equal(fs.readFileSync(path.join(old, 'runtime', 'node.exe'), 'utf8'), 'locked fixture');
+  });
+});
+
+test('native dependency acquired during final refresh refuses partial collection', () => {
+  fixture(({ root, old, options }) => {
+    let validations = 0;
+    assert.throws(
+      () =>
+        pruneDevGenerations(root, {
+          ...options,
+          validateCandidate: () => {
+            if (++validations > 1) throw new Error('new mapping');
+          },
+        }),
+      /new mapping/
+    );
+    assert.equal(fs.existsSync(path.join(old, 'runtime')), true);
+  });
+});
+
+test('unexpected links to runtime data preserve compiler generations', () => {
+  fixture(({ root, old, options }) => {
+    fs.symlinkSync(
+      path.join(root, '00000000-0000-0000-0000-000000000002'),
+      path.join(old, 'runtime', 'linked-home'),
+      'junction'
+    );
+    const results = pruneDevGenerations(root, options);
+    assert.equal(results[1].reason, 'embedded-runtime-data');
+    assert.equal(fs.existsSync(old), true);
+  });
+});
+
+test('bounded batches retain a disposition for every deferred compiler generation', () => {
+  fixture(({ root, old, options }) => {
+    const oldest = path.join(root, '00000000-0000-0000-0000-000000000003');
+    fs.mkdirSync(path.join(oldest, 'runtime'), { recursive: true });
+    fs.utimesSync(oldest, 0, 0);
+    const results = pruneDevGenerations(root, { ...options, maxCandidates: 1 });
+    assert.equal(results.length, 3);
+    assert.equal(results[1].action, 'removed');
+    assert.equal(results[2].reason, 'inspection-budget');
+    assert.equal(fs.existsSync(oldest), true);
+    assert.equal(fs.existsSync(old), false);
+  });
+});
+
+test('unknown named output stays represented and intact beside eligible UUID builds', () => {
+  fixture(({ root, options }) => {
+    const unknown = path.join(root, 'squad-unverified');
+    fs.mkdirSync(path.join(unknown, 'runtime'), { recursive: true });
+    const result = pruneDevGenerations(root, options);
+    assert.equal(result.at(-1).reason, 'unexpected-generation-entry');
+    assert.equal(fs.existsSync(unknown), true);
+  });
+});
+
+test('an active compiler lease defers collection without touching old output', () => {
+  fixture(({ root, old, options }) => {
+    assert.throws(
+      () =>
+        pruneDevGenerations(root, {
+          ...options,
+          getReferences: () => 'node C:\\project\\scripts\\build-electron-main.js',
+        }),
+      /build lease is active/
+    );
+    assert.equal(fs.existsSync(old), true);
+  });
 });
