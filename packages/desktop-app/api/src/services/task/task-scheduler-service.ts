@@ -72,7 +72,8 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
-import { ensureDefaultDeviceTasks } from './default-device-tasks';
+import { ensureDefaultDeviceTasks, isDeviceMaintenanceTask } from './default-device-tasks';
+import { resolveDeviceMaintenanceOwner } from './device-maintenance-owner';
 import {
   DurableTaskRuntimeStore,
   type DurableTaskPriority,
@@ -1323,13 +1324,13 @@ export function isCompletedTaskRunOwnedBySession(
 ): boolean {
   return Boolean(
     task.status === 'completed' &&
-      run.sessionId &&
-      persistedRun &&
-      (persistedRun.status === 'running' ||
-        persistedRun.status === 'succeeded' ||
-        (persistedRun.status === 'pending' && hasCompletedSessionHandoff)) &&
-      persistedRun.chatSessionId === run.sessionId &&
-      (!task.chatSessionId || task.chatSessionId === run.sessionId)
+    run.sessionId &&
+    persistedRun &&
+    (persistedRun.status === 'running' ||
+      persistedRun.status === 'succeeded' ||
+      (persistedRun.status === 'pending' && hasCompletedSessionHandoff)) &&
+    persistedRun.chatSessionId === run.sessionId &&
+    (!task.chatSessionId || task.chatSessionId === run.sessionId)
   );
 }
 
@@ -1889,9 +1890,13 @@ export class TaskSchedulerService {
                 .getSetting<string>('remoteAccessDeviceId')
             );
           if (deviceId && this.defaultDeviceTasksSeededFor !== deviceId) {
+            const owner = await resolveDeviceMaintenanceOwner(
+              container.resolve(FileStorageManager),
+              deviceId
+            );
             await ensureDefaultDeviceTasks(
               this.taskService,
-              deviceId,
+              owner,
               Intl.DateTimeFormat().resolvedOptions().timeZone
             );
             this.defaultDeviceTasksSeededFor = deviceId;
@@ -1975,14 +1980,14 @@ export class TaskSchedulerService {
       const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
       const attachedProviderAlive = Boolean(
         run.sessionId &&
-          run.providerPid &&
-          ((await this.isPersistedProviderInvocationAlive(
-            run.sessionId,
-            run.taskId,
-            run.providerPid
-          )) ||
-            (liveTaskProcessSessionIds.has(run.sessionId) &&
-              (await this.isManagedProviderProcessAlive(run.providerPid))))
+        run.providerPid &&
+        ((await this.isPersistedProviderInvocationAlive(
+          run.sessionId,
+          run.taskId,
+          run.providerPid
+        )) ||
+          (liveTaskProcessSessionIds.has(run.sessionId) &&
+            (await this.isManagedProviderProcessAlive(run.providerPid))))
       );
       if (task?.status === 'paused' && attachedProviderAlive) {
         // Pausing controls future scheduling. It must never kill an already-running provider:
@@ -2407,8 +2412,8 @@ export class TaskSchedulerService {
           coerceOptionalString(parsed.workingDirectory) ?? coerceOptionalString(parsed.project);
         const configuredPathIsUsable = Boolean(
           configuredWorkingDirectory &&
-            !isAppBundleExecutableDirectory(configuredWorkingDirectory) &&
-            fs.existsSync(configuredWorkingDirectory)
+          !isAppBundleExecutableDirectory(configuredWorkingDirectory) &&
+          fs.existsSync(configuredWorkingDirectory)
         );
         if (!configuredPathIsUsable) {
           const workspaceRoot = resolveAglitWorkspaceRoot();
@@ -2656,10 +2661,10 @@ export class TaskSchedulerService {
       persistedRun,
       Boolean(
         persistedRun &&
-          persistedRun.status === 'pending' &&
-          run.sessionId &&
-          taskAgentId &&
-          readSessionTerminalReason(run.sessionId, taskAgentId) === 'completed'
+        persistedRun.status === 'pending' &&
+        run.sessionId &&
+        taskAgentId &&
+        readSessionTerminalReason(run.sessionId, taskAgentId) === 'completed'
       )
     );
     if (completedByOwningSession && persistedRun) {
@@ -2860,11 +2865,11 @@ export class TaskSchedulerService {
           );
           const durableProviderAlive = Boolean(
             run.providerPid &&
-              (await this.isPersistedProviderInvocationAlive(
-                run.sessionId,
-                run.taskId,
-                run.providerPid
-              ))
+            (await this.isPersistedProviderInvocationAlive(
+              run.sessionId,
+              run.taskId,
+              run.providerPid
+            ))
           );
           const persistedProviderAlive = Boolean(
             persistedProviderPid && (await this.isManagedProviderProcessAlive(persistedProviderPid))
@@ -3080,8 +3085,8 @@ export class TaskSchedulerService {
         }
         const recoverableProviderFailure = Boolean(
           task?.status === 'active' &&
-            persistedRun?.status === 'failed' &&
-            this.isRuntimeInterruptionFailure(persistedRun)
+          persistedRun?.status === 'failed' &&
+          this.isRuntimeInterruptionFailure(persistedRun)
         );
         if (
           persistedRun?.status === 'succeeded' ||
@@ -4216,7 +4221,7 @@ export class TaskSchedulerService {
       providerAlive = Boolean(
         (run.providerPid &&
           (await this.isPersistedProviderInvocationAlive(sessionId, task.id, run.providerPid))) ||
-          (persistedProviderPid && (await this.isManagedProviderProcessAlive(persistedProviderPid)))
+        (persistedProviderPid && (await this.isManagedProviderProcessAlive(persistedProviderPid)))
       );
       if (!providerAlive) {
         const requeued = run.providerPid
@@ -4458,9 +4463,8 @@ export class TaskSchedulerService {
           .resolve(AgentManagementService)
           .cancelActiveToolExecutions(run.sessionId, `Task paused: ${input.reason}`);
       }
-      const { releaseProviderInvocationsForSession } = await import(
-        '../chat/chat-orchestrator-service'
-      );
+      const { releaseProviderInvocationsForSession } =
+        await import('../chat/chat-orchestrator-service');
       const release = await releaseProviderInvocationsForSession(run.sessionId, {
         reason: input.reason,
         // A manager/user preemption must free capacity before reporting success.
@@ -5682,8 +5686,8 @@ export class TaskSchedulerService {
           typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
         satisfied = Boolean(
           resourceKey &&
-            resourceKey === run.resourceKey &&
-            (await this.durableRuntime.isLeaseAvailable(resourceKey))
+          resourceKey === run.resourceKey &&
+          (await this.durableRuntime.isLeaseAvailable(resourceKey))
         );
       } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
         const prerequisite = await this.taskService.getTask(condition.task_id);
@@ -6285,24 +6289,45 @@ export class TaskSchedulerService {
       (await this.taskService.getTaskForExecution(task.id).catch(() => null)) ?? task;
     const configuredAgentId = getConfiguredTaskAgentId(task);
     const persistentReport = persistedTask.reportHandoffPolicy === 'hourly_persistent_chat';
-    const canonicalReportSessionId = persistentReport
+    const persistentMaintenance = isDeviceMaintenanceTask(persistedTask);
+    if (persistentMaintenance) {
+      const deviceId =
+        resolveNotificationRemoteDeviceId() ??
+        coerceOptionalString(
+          await container.resolve(SystemSettingsService).getSetting<string>('remoteAccessDeviceId')
+        );
+      if (!deviceId) throw new Error('Maintenance device identity unavailable');
+      const owner = await resolveDeviceMaintenanceOwner(
+        container.resolve(FileStorageManager),
+        deviceId
+      );
+      if (
+        persistedTask.systemTaskKey !== `daily-device-maintenance:${owner.deviceId}` ||
+        persistedTask.workspaceId !== owner.workspaceId ||
+        configuredAgentId !== owner.agentId
+      ) {
+        throw new Error('Maintenance task does not belong to the enrolled device owner');
+      }
+    }
+    const persistentChat = persistentReport || persistentMaintenance;
+    const canonicalReportSessionId = persistentChat
       ? this.getExistingTaskSessionId(persistedTask)
       : null;
-    if (persistentReport && !canonicalReportSessionId) {
-      throw new Error(`Hourly report ${task.id} has no persisted canonical chat`);
+    if (persistentChat && !canonicalReportSessionId) {
+      throw new Error(`Persistent task ${task.id} has no persisted canonical chat`);
     }
     const existingTaskSessionId =
       canonicalReportSessionId ??
       this.getExistingTaskSessionId(persistedTask) ??
       this.getExistingTaskSessionId(task);
     const sharedTaskSession = await this.isTaskSessionShared(task.id, existingTaskSessionId);
-    if (persistentReport && sharedTaskSession) {
-      throw new Error(`Hourly report ${task.id} has a chat shared with another task`);
+    if (persistentChat && sharedTaskSession) {
+      throw new Error(`Persistent task ${task.id} has a chat shared with another task`);
     }
     const existingTaskSessionPresent = Boolean(
       existingTaskSessionId &&
-        configuredAgentId &&
-        readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
+      configuredAgentId &&
+      readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
     );
     // Resolve explicit creation before durable admission. workflow.sessionId keeps a
     // valid canonical chat, while workflow.runId (or a different literal) selects
@@ -6333,8 +6358,8 @@ export class TaskSchedulerService {
         )
       : null;
     const shouldUseFreshRunSession =
-      (!persistentReport && sharedTaskSession) ||
-      (!persistentReport &&
+      (!persistentChat && sharedTaskSession) ||
+      (!persistentChat &&
         (triggerSource === 'manual' || triggerSource === 'scenario') &&
         this.isCreateChatTaskWithExplicitSession(task) &&
         (!existingTaskSessionPresent || freshConfiguredChatSessionId !== existingTaskSessionId));
@@ -6344,7 +6369,7 @@ export class TaskSchedulerService {
     const taskNextRunAt = typeof task.nextRunAt === 'string' ? Date.parse(task.nextRunAt) : NaN;
     const shouldPreferLatestRunSession =
       !shouldUseFreshRunSession &&
-      !persistentReport &&
+      !persistentChat &&
       triggerSource === 'time' &&
       !getTimeTrigger(persistedTask.trigger) &&
       ((Number.isFinite(persistedTaskNextRunAt) && persistedTaskNextRunAt <= startedAt.getTime()) ||
@@ -6356,8 +6381,8 @@ export class TaskSchedulerService {
     );
     const latestRunChatIsPersisted = Boolean(
       latestRunNodeSessionId &&
-        configuredAgentId &&
-        readPersistedChatDispatchEvidence(configuredAgentId, latestRunNodeSessionId).sessionPresent
+      configuredAgentId &&
+      readPersistedChatDispatchEvidence(configuredAgentId, latestRunNodeSessionId).sessionPresent
     );
     const newTaskSessionId = `task-${task.id}-${runId}`;
     const reusableTaskSessionId =
@@ -6390,7 +6415,7 @@ export class TaskSchedulerService {
       reusableChatSessionEvidence?.taskId === task.id;
     const reusableChatSessionExists =
       isPreallocatedTaskChat ||
-      (persistentReport && reusableChatSessionEvidence?.sessionPresent === true) ||
+      (persistentChat && reusableChatSessionEvidence?.sessionPresent === true) ||
       !reusableTaskSessionId ||
       !isChatTask ||
       !configuredAgentId ||
@@ -6402,8 +6427,17 @@ export class TaskSchedulerService {
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
       (shouldUseFreshRunSession ? freshConfiguredChatSessionId : null) ??
       (shouldUseFreshRunSession && !sharedTaskSession ? runId : newTaskSessionId);
-    if (persistentReport && taskSessionId !== canonicalReportSessionId) {
-      throw new Error(`Hourly report ${task.id} cannot launch outside its canonical chat`);
+    if (persistentChat && taskSessionId !== canonicalReportSessionId) {
+      throw new Error(`Persistent task ${task.id} cannot launch outside its canonical chat`);
+    }
+    if (
+      persistentMaintenance &&
+      (!reusableChatSessionEvidence?.sessionPresent ||
+        reusableChatSessionEvidence.taskId !== task.id)
+    ) {
+      throw new Error(
+        `Maintenance task ${task.id} canonical chat is unavailable or belongs to another task`
+      );
     }
     const scheduledTimeTrigger = getTimeTrigger(task.trigger);
     const onceTriggerIdentity =
@@ -8583,11 +8617,11 @@ export class TaskSchedulerService {
     // turn a generated create request into an existing-session resume (the same ChatTool rule).
     const configuredCreateSessionExists = Boolean(
       isChatSendMessage &&
-        configuredCreateSessionId &&
-        configuredCreateSessionId === context.sessionId &&
-        configuredTaskAgentId &&
-        readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
-          .hasConversationHistory
+      configuredCreateSessionId &&
+      configuredCreateSessionId === context.sessionId &&
+      configuredTaskAgentId &&
+      readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
+        .hasConversationHistory
     );
     if (configuredCreateSessionExists && configuredCreateSessionId) {
       delete toolArgs.createSessionId;
