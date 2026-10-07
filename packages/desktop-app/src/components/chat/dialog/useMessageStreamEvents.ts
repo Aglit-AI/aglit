@@ -41,7 +41,8 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
             ? event.delta.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
             : '';
         if (delta) {
-          clearSlowTextFillers();
+          // Stop rotation but keep the card until the buffered text is rendered.
+          clearSlowTextFillers({ clearText: false });
           const currentBuffer = streamingBufferRef.current;
           if (currentBuffer && delta.startsWith(currentBuffer)) {
             streamingBufferRef.current = delta;
@@ -54,7 +55,8 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
           if (!streamingThrottleRef.current) {
             streamingThrottleRef.current = setTimeout(() => {
               const bufferedText = streamingBufferRef.current;
-              if (bufferedText) {
+              if (bufferedText.trim()) {
+                clearSlowTextFillers();
                 if (!isSyntheticFillerOutput(bufferedText)) {
                   syntheticFillerTextRef.current = null;
                 }
@@ -157,6 +159,9 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
         if (normalizedRole === 'user') {
           normalizedContent = stripSystemPromptPrefix(normalizedContent);
         }
+        if (!normalizedContent.trim()) {
+          return false;
+        }
         if (normalizedRole === 'assistant') {
           if (
             hiddenUntilUserMessageRef.current[trackedSessionId] &&
@@ -168,10 +173,6 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
           }
           clearSlowTextFillers();
           updateStreamingOutput(() => '');
-        }
-
-        if (!normalizedContent.trim()) {
-          return false;
         }
 
         const resolvedTimestamp = ensureDate(message.timestamp ?? Date.now());

@@ -2360,7 +2360,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       chatProvider: normalizedChatProvider,
     });
     const shouldRunSlowFillers =
-      !suppressSlowFillers && (effectiveLoading || slowTextFillerPending);
+      !suppressSlowFillers &&
+      (effectiveLoading || slowTextFillerPending || slowTextFillerText.length > 0);
 
     const emitNextFiller = () => {
       if (!fillerPhrases.length) {
@@ -2376,9 +2377,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
-      const nextIndex = fillerRotationIndexRef.current % fillerPhrases.length;
+      const nextIndex =
+        fillerRotationIndexRef.current === 0
+          ? Math.floor(Math.random() * fillerPhrases.length)
+          : fillerRotationIndexRef.current % fillerPhrases.length;
       const nextFiller = fillerPhrases[nextIndex];
-      fillerRotationIndexRef.current += 1;
+      fillerRotationIndexRef.current = nextIndex + 1;
       syntheticFillerTextRef.current = nextFiller;
       setSlowTextFillerText(nextFiller);
     };
@@ -2408,9 +2412,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ?.filter(message => message.role === 'user' && message.hidden !== true)
       .at(-1);
     const latestUserTimestamp = toTimestamp(latestUserMessage?.timestamp) ?? 0;
-    const sessionAlreadyHasToolExecution = (currentSession?.toolExecutions ?? []).some(
-      execution => (toTimestamp(execution.timestamp) ?? 0) >= latestUserTimestamp
-    );
     const sessionAlreadyHasAssistantThought = Array.isArray(currentSession?.messages)
       ? currentSession.messages.some(message => {
           if (
@@ -2435,15 +2436,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         })
       : false;
 
-    if (
-      sessionAlreadyHasAssistantMessage ||
-      sessionAlreadyHasToolExecution ||
-      sessionAlreadyHasAssistantThought
-    ) {
-      syntheticFillerTextRef.current = null;
+    if (sessionAlreadyHasAssistantMessage || sessionAlreadyHasAssistantThought) {
       if (isSyntheticFillerOutput(currentOutput)) {
         setStreamingOutput('');
       }
+      syntheticFillerTextRef.current = null;
       setSlowTextFillerText('');
       fillerRotationIndexRef.current = 0;
       return;
@@ -2480,7 +2477,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }, FILLER_ROTATION_INTERVAL_MS);
     };
 
-    if (isSyntheticFillerOutput(currentOutput)) {
+    if (slowTextFillerText || isSyntheticFillerOutput(currentOutput)) {
       fillerIntervalRef.current = setInterval(() => {
         emitNextFiller();
       }, FILLER_ROTATION_INTERVAL_MS);
@@ -2507,6 +2504,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
     sessionHasPersistedPendingApproval,
     slowTextFillerPending,
+    Boolean(slowTextFillerText),
     storeActiveSession?.hasPendingApproval,
   ]);
 
@@ -2983,10 +2981,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setQueuedPendingCount,
   ]);
   const { handleStream, queueMessageToSession, appendQueuedMessageLocally } = useChatInput({
-    conversationScope:
-      effectiveRemoteDeviceId
-        ? { deviceId: effectiveRemoteDeviceId, agentId }
-        : undefined,
+    conversationScope: effectiveRemoteDeviceId
+      ? { deviceId: effectiveRemoteDeviceId, agentId }
+      : undefined,
     resolvedAgent: agent,
     deviceId: effectiveRemoteDeviceId,
     agentId,
@@ -3853,9 +3850,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         .getState()
         .getConversation(
           targetSessionId,
-          effectiveRemoteDeviceId
-            ? { deviceId: effectiveRemoteDeviceId, agentId }
-            : undefined
+          effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId, agentId } : undefined
         );
       const candidateConversations = [storeConversation, currentSession, initialSession];
       const alreadyVisible = candidateConversations.some(conversation =>
@@ -4548,9 +4543,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           const store = useSessionConversationStore.getState();
           const conversation = store.getConversation(
             activeVoiceSessionId,
-            effectiveRemoteDeviceId
-              ? { deviceId: effectiveRemoteDeviceId, agentId }
-              : undefined
+            effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId, agentId } : undefined
           );
           const sessionContext = conversation?.sessionContext;
           if (!event.spoken && sessionContext?.lastDialogKind === 'spoken') {
@@ -5316,9 +5309,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         .getState()
         .getConversation(
           targetSessionId,
-          effectiveRemoteDeviceId
-            ? { deviceId: effectiveRemoteDeviceId, agentId }
-            : undefined
+          effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId, agentId } : undefined
         )?.sessionContext;
       if (!existingContext?.awaitingUserMessage && !existingContext?.hiddenUntilUserMessage) {
         return;
@@ -5404,20 +5395,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         lastDialogUpdatedAt: updatedAt ?? Date.now(),
       });
       setLastDialogContent(targetSessionId, trimmed, {
-        scope:
-          effectiveRemoteDeviceId
-            ? { deviceId: effectiveRemoteDeviceId, agentId }
-            : undefined,
+        scope: effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId, agentId } : undefined,
         kind,
         updatedAt: updatedAt ?? Date.now(),
       });
     },
-    [
-      setLastDialogContent,
-      updateLocalSessionContext,
-      effectiveRemoteDeviceId,
-      agentId,
-    ]
+    [setLastDialogContent, updateLocalSessionContext, effectiveRemoteDeviceId, agentId]
   );
 
   useEffect(() => {
@@ -6631,9 +6614,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             .getState()
             .getConversation(
               existingSessionId,
-              effectiveRemoteDeviceId
-                ? { deviceId: effectiveRemoteDeviceId, agentId }
-                : undefined
+              effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId, agentId } : undefined
             ),
           currentSession?.id === existingSessionId ? currentSession : null,
           effectiveRemoteDeviceId
